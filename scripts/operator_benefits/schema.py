@@ -33,6 +33,9 @@ _ID_RE = re.compile(r"[A-Z0-9](?:[A-Z0-9._:-]{0,198}[A-Z0-9])?\Z")
 _HEX_RE = re.compile(r"[0-9a-f]{64}\Z")
 _TIMESTAMP_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z\Z")
 _HOST_LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
+_HTTPS_AUTHORITY_RE = re.compile(
+    r"(?P<hostname>[A-Za-z0-9.-]+)(?::(?P<port>[0-9]+))?\Z"
+)
 
 
 class SchemaError(ValueError):
@@ -126,6 +129,21 @@ def require_canonical_timestamp(value: object) -> str:
     return value
 
 
+def _require_https_authority(parsed) -> str:
+    matched = _HTTPS_AUTHORITY_RE.fullmatch(parsed.netloc)
+    if not matched:
+        raise SchemaError("url")
+    port = None
+    invalid_port = False
+    try:
+        port = parsed.port
+    except ValueError:
+        invalid_port = True
+    if invalid_port or (port is not None and not (1 <= port <= 65535)):
+        raise SchemaError("url")
+    return matched.group("hostname")
+
+
 def require_https_url(value: object) -> str:
     if not isinstance(value, str) or not (1 <= len(value) <= 2048):
         raise SchemaError("url")
@@ -139,10 +157,8 @@ def require_https_url(value: object) -> str:
     if any(ord(character) < 0x21 or ord(character) == 0x7F for character in value):
         raise SchemaError("url")
     parsed = None
-    port = None
     try:
         parsed = urlsplit(value)
-        port = parsed.port
     except ValueError:
         parsed = None
     if parsed is None:
@@ -150,23 +166,10 @@ def require_https_url(value: object) -> str:
     if (
         parsed.scheme != "https"
         or not parsed.netloc
-        or parsed.username is not None
-        or parsed.password is not None
         or parsed.fragment
-        or parsed.hostname is None
     ):
         raise SchemaError("url")
-    authority = parsed.netloc
-    if "%" in authority or authority.endswith("."):
-        raise SchemaError("url")
-    hostname = parsed.hostname
-    ascii_hostname = None
-    try:
-        ascii_hostname = hostname.encode("ascii")
-    except UnicodeEncodeError:
-        pass
-    if ascii_hostname is None:
-        raise SchemaError("url")
+    hostname = _require_https_authority(parsed)
     try:
         ipaddress.ip_address(hostname)
     except ValueError:
@@ -177,8 +180,6 @@ def require_https_url(value: object) -> str:
     if len(labels) < 2 or any(not _HOST_LABEL_RE.fullmatch(label) for label in labels):
         raise SchemaError("url")
     if hostname.lower() == "localhost" or not labels[-1].isalpha() or len(labels[-1]) < 2:
-        raise SchemaError("url")
-    if port is not None and not (1 <= port <= 65535):
         raise SchemaError("url")
     return value
 

@@ -19,6 +19,25 @@ from scripts.operator_benefits.schema import (
 
 BATCH_ID = "synthetic-batch"
 MANIFEST = "retained-manifest.json"
+HTTPS_AUTHORITY_CASES = (
+    ("no-port", "official.example.test", True),
+    ("port-one", "official.example.test:1", True),
+    ("port-https", "official.example.test:443", True),
+    ("port-max", "official.example.test:65535", True),
+    ("empty-port", "official.example.test:", False),
+    ("port-zero", "official.example.test:0", False),
+    ("port-overflow", "official.example.test:65536", False),
+    ("port-long-overflow", "official.example.test:999999", False),
+    ("port-nonnumeric", "official.example.test:notaport", False),
+    ("port-plus", "official.example.test:+443", False),
+    ("port-minus", "official.example.test:-1", False),
+    ("port-mixed", "official.example.test:44x", False),
+    ("double-colon", "official.example.test::443", False),
+    ("userinfo", "operator@official.example.test", False),
+    ("percent-authority", "official%2eexample.test", False),
+    ("bracket-authority", "[official.example.test]", False),
+    ("malformed-bracket-authority", "[official.example.test", False),
+)
 
 
 def digest(raw: bytes) -> str:
@@ -679,31 +698,44 @@ class CustodyCase(unittest.TestCase):
 
         self._assert_sanitized_failure("url")
 
-    def test_https_url_ports_reject_invalid_values_and_accept_valid_boundaries(self):
-        for port in ("65536", "999999", "notaport"):
-            with self.subTest(port=port):
+    def test_https_authority_grammar_matrix(self):
+        for label, authority, accepted in HTTPS_AUTHORITY_CASES:
+            with self.subTest(label=label):
+                url = f"https://{authority}/café/복지?q=유급"
+                if accepted:
+                    self.assertEqual(require_https_url(url), url)
+                    self.assertRegex(
+                        expected_source_binding_id("COMPANY-ALPHA", url),
+                        r"^SRC-[0-9A-F]{32}$",
+                    )
+                    continue
                 with self.assertRaisesRegex(SchemaError, "^url$") as caught:
-                    require_https_url(f"https://official.example.test:{port}/benefits")
+                    require_https_url(url)
                 self.assertIsNone(caught.exception.__cause__)
                 self.assertIsNone(caught.exception.__context__)
 
-        for port in (1, 443, 65535):
-            with self.subTest(port=port):
-                url = f"https://official.example.test:{port}/café/복지?q=유급"
-                self.assertEqual(require_https_url(url), url)
-
-    def test_custody_rejects_invalid_url_ports_with_stable_content_free_error(self):
-        for port in ("65536", "999999", "notaport"):
-            with self.subTest(port=port):
+    def test_custody_enforces_https_authority_grammar_matrix(self):
+        for label, authority, accepted in HTTPS_AUTHORITY_CASES:
+            with self.subTest(label=label):
                 self._write_fixture()
-                self.observations[0]["source_url"] = (
-                    f"https://official.example.test:{port}/benefits"
+                url = f"https://{authority}/café/복지?q=유급"
+                self.observations[0]["source_url"] = url
+                self.leads[0]["source_url"] = url
+                self.sources[0] = self._source(
+                    "COMPANY-ALPHA", url,
+                    "company_owned", "exact_entity", "paraphrase_allowed",
                 )
+                self._write_sources()
                 (self.retained / "observations.jsonl").write_bytes(jsonl_bytes(self.observations))
                 self._rewrite_manifest()
+                self._write_leads()
                 self.pins = self._pins()
 
-                self._assert_sanitized_failure("url")
+                if accepted:
+                    result = self._load()
+                    self.assertEqual(result.observations[0].source_url, url)
+                else:
+                    self._assert_sanitized_failure("url")
 
     def test_descriptor_cleanup_after_success_and_failures(self):
         if not Path("/proc/self/fd").is_dir():
