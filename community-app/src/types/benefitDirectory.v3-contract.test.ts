@@ -315,11 +315,21 @@ const expectedContract = {
       invariants: [
         'observed_at <= reviewed_at when publication observed_at is nonnull',
       ],
-      currentness_limitation_scope: {
-        binding_owner: 'upstream candidate/review/import/database boundaries',
+      upstream_currentness_binding: {
+        authoritative_upstream_field: {
+          name: 'currentness', visibility: 'non_public', enum: ['current', 'historical', 'unknown'],
+        },
+        limitation_matrix: {
+          current: { historical: 'absent', currentness_unknown: 'absent' },
+          historical: { historical: 'present', currentness_unknown: 'absent' },
+          unknown: { currentness_unknown: 'present', historical: 'absent' },
+        },
+        enforced_independently_at: ['candidate', 'independent_review', 'import', 'database'],
+        public_wire_currentness: 'not_exposed',
         public_decoder_validation: 'limitation_codes item enum, order, and uniqueness only',
-        public_decoder_historical_inference: 'MUST NOT infer historical status from age or observed_at',
+        public_decoder_currentness_inference: 'MUST NOT infer currentness from age or observed_at',
         generic_freshness_cutoff: 'forbidden',
+        other_limitation_codes: 'orthogonal',
       },
     },
     source: {
@@ -373,7 +383,7 @@ describe('benefit directory v3 public contract', () => {
     expect(contract.shared).not.toHaveProperty('operator_v3_string')
   })
 
-  it('keeps historical metadata binding upstream and currentness inference out of the public decoder', () => {
+  it('binds upstream currentness to limitations exactly without widening the public decoder', () => {
     const contract = readContract()
     const publication = contract.detail.operator_publication
 
@@ -391,11 +401,21 @@ describe('benefit directory v3 public contract', () => {
     expect(publication.invariants).toEqual([
       'observed_at <= reviewed_at when publication observed_at is nonnull',
     ])
-    expect(publication.currentness_limitation_scope).toEqual({
-      binding_owner: 'upstream candidate/review/import/database boundaries',
+    expect(publication.upstream_currentness_binding).toEqual({
+      authoritative_upstream_field: {
+        name: 'currentness', visibility: 'non_public', enum: ['current', 'historical', 'unknown'],
+      },
+      limitation_matrix: {
+        current: { historical: 'absent', currentness_unknown: 'absent' },
+        historical: { historical: 'present', currentness_unknown: 'absent' },
+        unknown: { currentness_unknown: 'present', historical: 'absent' },
+      },
+      enforced_independently_at: ['candidate', 'independent_review', 'import', 'database'],
+      public_wire_currentness: 'not_exposed',
       public_decoder_validation: 'limitation_codes item enum, order, and uniqueness only',
-      public_decoder_historical_inference: 'MUST NOT infer historical status from age or observed_at',
+      public_decoder_currentness_inference: 'MUST NOT infer currentness from age or observed_at',
       generic_freshness_cutoff: 'forbidden',
+      other_limitation_codes: 'orthogonal',
     })
   })
 
