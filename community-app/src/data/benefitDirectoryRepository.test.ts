@@ -151,6 +151,26 @@ describe('benefit directory repository', () => {
     vi.useRealTimers()
   })
 
+  it('rejects duplicate operator publication IDs even when comparator order is ascending', () => {
+    const duplicateId = operatorPublication.publication_id
+    const operatorPublications = [
+      { ...operatorPublication, publication_id: duplicateId, category_id: 'leave', title: '가족 휴가' },
+      { ...operatorPublication, publication_id: duplicateId, category_id: 'health', title: '건강 지원' },
+    ]
+
+    expect(() => decodeBenefitCompanyDetailV3({ ...detailV3, operator_publications: operatorPublications }, company.company_id))
+      .toThrow()
+  })
+
+  it('rejects legacy categories outside the four-tier public category union', () => {
+    const wire = {
+      ...page,
+      items: [{ ...searchItem, categories: ['health'], public_benefit_categories: ['leave'] }],
+    }
+
+    expect(() => decodeBenefitDirectoryPageV3(wire, { pageSize: 20 })).toThrow()
+  })
+
   it.each([
     { ...page, items: [{ ...searchItem, total_public_benefit_count: 2 }] },
     { ...page, items: [{ ...searchItem, public_benefit_categories: [] }] },

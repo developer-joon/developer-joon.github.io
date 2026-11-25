@@ -165,6 +165,7 @@ function decodeSearchItemV3(value: unknown): BenefitDirectorySearchItemV3 {
   const sorted = [...publicCategories].sort()
   if (new Set(publicCategories).size !== publicCategories.length
     || publicCategories.some((category, index) => category !== sorted[index])
+    || legacy.categories.some(category => !publicCategories.includes(category))
     || value.total_public_benefit_count !== legacy.officialCount + legacy.communityCount
       + value.official_source_reviewed_count + value.operator_reviewed_count
     || publicCategories.length > value.total_public_benefit_count
@@ -392,6 +393,9 @@ export function decodeBenefitCompanyDetailV3(value: unknown, requestedCompanyId:
   }
   const legacy = decodeBenefitCompanyDetailV2({ company: value.company, publications: value.publications, claims: value.claims }, requestedCompanyId)
   const operatorPublications = value.operator_publications.map(decodeOperatorPublication)
+  if (new Set(operatorPublications.map(publication => publication.publicationId)).size !== operatorPublications.length) {
+    throw new Error('duplicate operator publication IDs')
+  }
   for (let index = 1; index < operatorPublications.length; index += 1) {
     if (compareOperatorPublications(operatorPublications[index - 1], operatorPublications[index]) >= 0) {
       throw new Error('unordered or duplicate operator publications')

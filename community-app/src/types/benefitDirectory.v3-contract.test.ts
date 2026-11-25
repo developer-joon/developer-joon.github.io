@@ -169,6 +169,7 @@ const expectedContract = {
         'categories.length <= benefit_count',
         '(benefit_count = 0) iff (categories.length = 0)',
         'total_public_benefit_count = official_count + community_count + official_source_reviewed_count + operator_reviewed_count',
+        'categories is a subset of public_benefit_categories',
         'public_benefit_categories.length <= total_public_benefit_count',
         '(total_public_benefit_count = 0) iff (public_benefit_categories.length = 0)',
       ],
