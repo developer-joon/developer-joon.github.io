@@ -511,13 +511,13 @@ describe('benefit directory v3 public contract', () => {
     type _V2Preserved = Expect<Equal<BenefitCompanyDetailV3['company'], BenefitCompanyDetailV2['company']>>
     type _V2PublicationsPreserved = Expect<Equal<BenefitCompanyDetailV3['publications'], BenefitCompanyDetailV2['publications']>>
     type _V2ClaimsPreserved = Expect<Equal<BenefitCompanyDetailV3['claims'], BenefitCompanyDetailV2['claims']>>
-    type _RepositoryAliasPreserved = Expect<Equal<BenefitCompanyDetail, BenefitCompanyDetailV2>>
+    type _RepositoryAliasCurrent = Expect<Equal<BenefitCompanyDetail, BenefitCompanyDetailV3>>
     type _TrustLabelStillExact = Expect<Equal<BenefitDirectoryTrustLabel, '공식 확인' | '사용자 제보'>>
 
     const checked: [
       _SearchExact, _PageExact, _SourceExact, _PublicationExact, _DetailExact, _DetailOperatorItem,
       _Authority, _SourceKind, _Limitation, _V2Preserved, _V2PublicationsPreserved,
-      _V2ClaimsPreserved, _RepositoryAliasPreserved, _TrustLabelStillExact,
+      _V2ClaimsPreserved, _RepositoryAliasCurrent, _TrustLabelStillExact,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true]
     expect(checked).toEqual(Array.from({ length: 14 }, () => true))
   })

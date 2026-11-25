@@ -43,22 +43,21 @@ export interface BenefitDirectoryCompanySummary {
   summary: string | null
 }
 
-export interface BenefitDirectorySearchItem extends BenefitDirectoryCompanySummary {
+export interface BenefitDirectorySearchItemV1 extends BenefitDirectoryCompanySummary {
   benefitCount: number
   officialCount: number
   communityCount: number
   categories: BenefitDirectoryCategory[]
 }
 
-export interface BenefitDirectoryPage {
-  items: BenefitDirectorySearchItem[]
+export interface BenefitDirectoryPageV1 {
+  items: BenefitDirectorySearchItemV1[]
   hasMore: boolean
   nextCursor: string | null
   total: number
 }
 
-/** Repository search wiring remains on the deployed v1 RPC until the v3 decoder is implemented. */
-export interface BenefitDirectorySearchItemV3 extends BenefitDirectorySearchItem {
+export interface BenefitDirectorySearchItemV3 extends BenefitDirectorySearchItemV1 {
   officialSourceReviewedCount: number
   operatorReviewedCount: number
   totalPublicBenefitCount: number
@@ -71,6 +70,10 @@ export interface BenefitDirectoryPageV3 {
   nextCursor: string | null
   total: number
 }
+
+/** Deliberate public repository aliases track the current V3 wire contract. */
+export type BenefitDirectorySearchItem = BenefitDirectorySearchItemV3
+export type BenefitDirectoryPage = BenefitDirectoryPageV3
 
 export interface BenefitDirectoryPublicationV1 {
   publicationId: string
@@ -159,8 +162,8 @@ export interface BenefitCompanyDetailV3 extends BenefitCompanyDetailV2 {
   operatorPublications: BenefitDirectoryOperatorPublicationV3[]
 }
 
-/** Repository wiring remains on the deployed v2 RPC until the v3 decoder is implemented. */
-export type BenefitCompanyDetail = BenefitCompanyDetailV2
+/** Deliberate public repository alias tracks the current V3 wire contract. */
+export type BenefitCompanyDetail = BenefitCompanyDetailV3
 
 export type BenefitDirectoryErrorCode =
   | 'invalid_argument'

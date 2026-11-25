@@ -13,10 +13,10 @@ const actorA = 'a1000000-0000-4000-8000-000000000001'
 const actorB = 'a1000000-0000-4000-8000-000000000002'
 const claim:BenefitDirectoryPublicClaim = { claimId, categoryId:'health', categoryName:'건강', title:'매년 건강 검진', description:'전 직원을 위한 검진', eligibilityText:null, conditionText:null, statusCode:'submitted', statusLabel:'제보됨', nickname:'제보자', submittedAt:'2026-11-23T00:00:00Z', observedOn:'2026-11-22', confirmCount:0, disputeCount:0, lastConfirmationAt:null }
 const company:BenefitDirectoryCompanySummary = { companyId, displayName:'테스트 기업', identityLabel:'법인', industry:null, sizeLabel:'분류 미확인', region:null, summary:null }
-const detailResult = () => ({ ok:true as const, data:{ company, publications:[], claims:[claim] } })
+const detailResult = () => ({ ok:true as const, data:{ company, publications:[], claims:[claim], operatorPublications:[] } })
 const promotedPublication:BenefitDirectoryPublicationV2 = { publicationId:'c1000000-0000-4000-8000-000000000001', categoryId:'health', title:'승격된 건강 검진', description:'커뮤니티 확인으로 게시된 검진', eligibilityText:'재직자', conditionText:null, trustLabel:'사용자 제보', revision:1, originClaimId:claimId }
 const promotedClaim:BenefitDirectoryPublicClaim = { ...claim, title:'승격된 건강 검진', description:'커뮤니티 확인으로 게시된 검진', statusCode:'community_confirmed', statusLabel:'커뮤니티 확인', confirmCount:3, lastConfirmationAt:'2026-11-23T01:00:00Z' }
-const promotedDetailResult = () => ({ ok:true as const, data:{ company, publications:[promotedPublication], claims:[promotedClaim] } })
+const promotedDetailResult = () => ({ ok:true as const, data:{ company, publications:[promotedPublication], claims:[promotedClaim], operatorPublications:[] } })
 const state = (reaction:null|'confirm'|'dispute'=null,isSubmitter=false) => ({ ok:true as const, data:{ claimId, reaction, isSubmitter } })
 const success = (reaction:null|'confirm'|'dispute', confirmCount=0, disputeCount=0) => ({ ok:true as const, data:{ claimId, reaction, status:disputeCount ? 'disputed' as const : confirmCount >= 3 ? 'community_confirmed' as const : 'submitted' as const, revision:2, confirmCount, disputeCount, activePublicationId:null, outcome:'set' as const } })
 function auth(actor=actorA, token=`token-${actor}`, generation=0):AuthContextValue{return{generation,loading:false,pending:false,session:{access_token:token} as never,user:{id:actor} as never,error:null,signIn:vi.fn(),signOut:vi.fn(),invalidateStaleSession:vi.fn(()=>false)}}
@@ -77,7 +77,7 @@ describe('BenefitClaimReactionPage',()=>{
     const oldRepo=repository({getReaction:vi.fn(async()=>state('confirm')),setReaction:vi.fn((_input,signal)=>{oldMutationSignal=signal;return oldMutation})})
     const newRepo=repository({getReaction:vi.fn(async()=>state())})
     const newClaim={...claim,title:'교체된 저장소의 건강 검진'}
-    const newDirectory=directory(vi.fn(async()=>({ok:true as const,data:{company,publications:[],claims:[newClaim]}})))
+    const newDirectory=directory(vi.fn(async()=>({ok:true as const,data:{company,publications:[],claims:[newClaim],operatorPublications:[]}})))
     const view=render(ui(auth(),oldRepo))
 
     fireEvent.click(await screen.findByRole('button',{name:'현재는 달라요'}))
@@ -149,7 +149,7 @@ describe('BenefitClaimReactionPage',()=>{
   })
 
   it('refreshes public and actor state after conflict without resubmitting',async()=>{
-    const detail=vi.fn().mockResolvedValueOnce(detailResult()).mockResolvedValueOnce({ok:true,data:{company,publications:[],claims:[{...claim,statusCode:'disputed',statusLabel:'재확인 필요',disputeCount:1}]}})
+    const detail=vi.fn().mockResolvedValueOnce(detailResult()).mockResolvedValueOnce({ok:true,data:{company,publications:[],claims:[{...claim,statusCode:'disputed',statusLabel:'재확인 필요',disputeCount:1}],operatorPublications:[]}})
     const getReaction=vi.fn().mockResolvedValueOnce(state()).mockResolvedValueOnce(state('dispute'))
     const setReaction=vi.fn(async()=>({ok:false as const,error:{code:'conflict' as const,message:'raw rpc detail'}}))
     const repo=repository({getReaction,setReaction})
@@ -172,7 +172,7 @@ describe('BenefitClaimReactionPage',()=>{
   it('fails closed when a publication linkage has no corresponding public claim',async()=>{
     const getReaction=vi.fn(async()=>state('confirm'))
     const repo=repository({getReaction})
-    const dangling = { ok:true as const, data:{ company, publications:[promotedPublication], claims:[] } }
+    const dangling = { ok:true as const, data:{ company, publications:[promotedPublication], claims:[], operatorPublications:[] } }
     render(ui(auth(),repo,directory(vi.fn(async()=>dangling))))
 
     expect(await screen.findByText('요청한 복지 제보를 찾을 수 없습니다.')).toBeInTheDocument()

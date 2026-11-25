@@ -9,6 +9,8 @@ const baseItem: BenefitDirectorySearchItem = {
   companyId: 'KR-CRN-1101111111111', displayName: '가나다 공식', identityLabel: '법인', industry: '소프트웨어',
   sizeLabel: '대기업', region: '서울', summary: '기업 설명', benefitCount: 2, officialCount: 1,
   communityCount: 1, categories: ['leave', 'health'],
+  officialSourceReviewedCount: 0, operatorReviewedCount: 0,
+  totalPublicBenefitCount: 2, publicBenefitCategories: ['leave', 'health'],
 }
 const page = (items = [baseItem], overrides: Partial<BenefitDirectoryPage> = {}): BenefitDirectoryPage => ({
   items, hasMore: false, nextCursor: null, total: items.length, ...overrides,

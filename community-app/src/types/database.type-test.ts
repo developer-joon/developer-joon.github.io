@@ -83,10 +83,17 @@ type SearchBenefitCompaniesArgsExact = Expect<Equal<SearchBenefitCompaniesArgs, 
 type SearchBenefitCompaniesExplicitNulls = Expect<Equal<{
   [Key in keyof SearchBenefitCompaniesArgs]-?: null extends SearchBenefitCompaniesArgs[Key] ? Key : never
 }[keyof SearchBenefitCompaniesArgs], 'p_categories' | 'p_cursor' | 'p_industry' | 'p_query' | 'p_region' | 'p_size'>>
+type SearchBenefitCompaniesV3ArgsExact = Expect<Equal<Database['public']['Functions']['search_benefit_companies_v3']['Args'], SearchBenefitCompaniesArgs>>
+type SearchBenefitCompaniesV3ReturnExact = Expect<Equal<Database['public']['Functions']['search_benefit_companies_v3']['Returns'], Json>>
+type GetBenefitCompanyV3Exact = Expect<Equal<Database['public']['Functions']['get_benefit_company_v3'], {
+  Args: { p_company_id: string }
+  Returns: Json
+}>>
 
 export type ProfileTypeAssertions = [
   CompanyStatusExact, CompanyQueueStatusExact, CompanyReviewActionExact, CompanyDestinationExact,
   SearchBenefitCompaniesArgsExact, SearchBenefitCompaniesExplicitNulls,
+  SearchBenefitCompaniesV3ArgsExact, SearchBenefitCompaniesV3ReturnExact, GetBenefitCompanyV3Exact,
   ProfileRowHasNullableGithubId,
   ProfileInsertMayOmitOrNullGithubId,
   ProfileUpdateMayNullGithubId,

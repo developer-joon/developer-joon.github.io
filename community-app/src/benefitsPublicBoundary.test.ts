@@ -106,7 +106,7 @@ describe('public benefits entry boundary', () => {
     expect(shell).toContain("lazy(() => import('./pages/BenefitDirectoryCompanyPage')")
     expect(directoryPage).toContain('repository = getBenefitDirectoryRepository()')
     expect(companyPage).toContain('repository = getBenefitDirectoryRepository()')
-    expect(repository).toContain("client.rpc('get_benefit_company_v2'")
+    expect(repository).toContain("client.rpc('get_benefit_company_v3'")
     expect(repository).toContain('getAnonymousSupabaseClient()')
     expect(repository).not.toMatch(/getSupabaseClient|AuthProvider|benefitClaimRepository|benefitSubmissionRepository/)
     expect(graph.files).not.toContain('src/pages/BenefitsDirectoryPage.tsx')

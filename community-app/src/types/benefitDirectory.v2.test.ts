@@ -3,6 +3,7 @@ import type {
   BenefitCompanyDetail,
   BenefitCompanyDetailV1,
   BenefitCompanyDetailV2,
+  BenefitCompanyDetailV3,
   BenefitDirectoryPublication,
   BenefitDirectoryPublicationV1,
   BenefitDirectoryPublicationV2,
@@ -24,8 +25,8 @@ it('keeps the v1 publication contract exact and versions linkage only in v2', ()
   type _V2LinkageIsRequiredNullable = Expect<Equal<BenefitDirectoryPublicationV2['originClaimId'], string | null>>
   type _V1DetailUsesV1 = Expect<Equal<BenefitCompanyDetailV1['publications'][number], BenefitDirectoryPublicationV1>>
   type _V2DetailUsesV2 = Expect<Equal<BenefitCompanyDetailV2['publications'][number], BenefitDirectoryPublicationV2>>
-  type _CurrentDetailIsV2 = Expect<Equal<BenefitCompanyDetail, BenefitCompanyDetailV2>>
+  type _CurrentDetailIsV3 = Expect<Equal<BenefitCompanyDetail, BenefitCompanyDetailV3>>
 
-  const checked: [_V1KeysAreExact, _LegacyNameStaysV1, _V2AddsOnlyLinkage, _V2LinkageIsRequiredNullable, _V1DetailUsesV1, _V2DetailUsesV2, _CurrentDetailIsV2] = [true, true, true, true, true, true, true]
+  const checked: [_V1KeysAreExact, _LegacyNameStaysV1, _V2AddsOnlyLinkage, _V2LinkageIsRequiredNullable, _V1DetailUsesV1, _V2DetailUsesV2, _CurrentDetailIsV3] = [true, true, true, true, true, true, true]
   void checked
 })
