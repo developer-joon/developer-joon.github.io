@@ -651,6 +651,19 @@ returns boolean language sql immutable set search_path='' as $$
    coalesce((select array_agg(key order by key collate "C") from jsonb_object_keys(p_value) key),'{}'::text[])=p_keys
 $$;
 
+create function private.operator_apply_fields_are_type(p_value jsonb,p_keys text[],p_type text)
+returns boolean language sql immutable set search_path='' as $$
+ select pg_catalog.jsonb_typeof(p_value)='object' and not exists(
+   select 1 from unnest(p_keys) key where pg_catalog.jsonb_typeof(p_value->key) is distinct from p_type)
+$$;
+
+create function private.operator_apply_array_is_type(p_value jsonb,p_type text)
+returns boolean language sql immutable set search_path='' as $$
+ select pg_catalog.jsonb_typeof(p_value)='array' and not exists(
+   select 1 from pg_catalog.jsonb_array_elements(p_value) value
+   where pg_catalog.jsonb_typeof(value) is distinct from p_type)
+$$;
+
 create function private.operator_apply_canonical_json(p_value jsonb)
 returns text language plpgsql immutable set search_path='' as $$
 declare v_type text:=pg_catalog.jsonb_typeof(p_value); v_result text;
@@ -695,7 +708,9 @@ begin
  end if;
  v:=private.validate_operator_apply_raw_json(p_envelope);
  if not private.operator_apply_exact_keys(v,array['action','batch_id','bundle','schema_version','transitions'])
+    or not private.operator_apply_fields_are_type(v,array['action','batch_id','schema_version'],'string')
     or v->>'schema_version'<>'operator-benefit-apply-envelope-v1'
+    or jsonb_typeof(v->'bundle')<>'object'
     or not private.operator_apply_exact_keys(v->'bundle',array['import_batch','operator_publication_sources','operator_publications','reviewed_items'])
     or jsonb_typeof(v->'transitions')<>'array' then
   raise exception 'operator apply payload shape invalid' using errcode='22023';
@@ -717,7 +732,10 @@ begin
     or encode(extensions.digest(convert_to((select string_agg(private.operator_apply_canonical_json(value)||chr(10),'' order by ordinality) from jsonb_array_elements(v_sources) with ordinality),'utf8'),'sha256'),'hex')<>p_operator_publication_sources_sha256 then
   raise exception 'operator apply authority digest mismatch' using errcode='22023';
  end if;
- if v_batch->>'schema_version'<>'operator-benefit-import-v1'
+ if not private.operator_apply_fields_are_type(v_batch,array['schema_version','import_contract_version','import_contract_sha256',
+      'candidate_inventory_sha256','candidate_manifest_sha256','source_registry_input_sha256','decision_input_sha256',
+      'reviewer_receipt_sha256','review_inventory_sha256','producer_id','reviewer_id','reviewed_at'],'string')
+    or v_batch->>'schema_version'<>'operator-benefit-import-v1'
     or v_batch->>'import_contract_version'<>'operator-benefit-public-import-v1'
     or v_batch->>'import_contract_sha256'<>'185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69'
     or jsonb_typeof(v_batch->'producer_id')<>'string' or jsonb_typeof(v_batch->'reviewer_id')<>'string'
@@ -732,7 +750,8 @@ begin
     or v_batch->>'decision_input_sha256'!~'^[0-9a-f]{64}$'
     or v_batch->>'reviewer_receipt_sha256'!~'^[0-9a-f]{64}$'
     or v_batch->>'review_inventory_sha256'!~'^[0-9a-f]{64}$'
-    or jsonb_typeof(v_batch->'approved_ids')<>'array' or jsonb_typeof(v_batch->'decision_bindings')<>'array'
+    or not private.operator_apply_array_is_type(v_batch->'approved_ids','string')
+    or jsonb_typeof(v_batch->'decision_bindings')<>'array'
     or jsonb_typeof(v_batch->'rejected_decisions')<>'array' or jsonb_typeof(v_batch->'counts')<>'object' then
   raise exception 'operator apply authority binding invalid' using errcode='22023';
  end if;
@@ -747,10 +766,14 @@ begin
  end if;
  for v_row in select value from jsonb_array_elements(v_items) loop
   if not private.operator_apply_exact_keys(v_row,c_item) then raise exception 'operator apply item shape invalid' using errcode='22023'; end if;
-  if jsonb_typeof(v_row->'candidate_id')<>'string'
+  if not private.operator_apply_fields_are_type(v_row,array['candidate_id','candidate_inventory_sha256','category','currentness',
+       'decision_digest','decision_input_sha256','final_authority','import_schema_version','producer_id','review_inventory_sha256',
+       'reviewed_at','reviewed_candidate_digest','reviewer_id','reviewer_receipt_sha256','source_binding_digest',
+       'source_registry_input_sha256'],'string')
+     or jsonb_typeof(v_row->'candidate_id')<>'string'
      or v_row->>'candidate_id'!~'^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Z0-9](?:[A-Z0-9._:-]{0,198}[A-Z0-9])?)$'
      or char_length(v_row->>'candidate_id') not between 1 and 200 or octet_length(v_row->>'candidate_id')>800
-     or jsonb_typeof(v_row->'limitation_codes')<>'array'
+     or not private.operator_apply_array_is_type(v_row->'limitation_codes','string')
      or v_row->>'category' not in ('leave','family','health','growth','housing','commute','remote','retirement','meals','inclusion')
      or v_row->>'final_authority' not in ('official_source_reviewed','operator_reviewed')
      or not private.valid_operator_limitation_codes(array(select jsonb_array_elements_text(v_row->'limitation_codes')),v_row->>'currentness')
@@ -765,11 +788,17 @@ begin
  end loop;
  for v_row in select value from jsonb_array_elements(v_pubs) loop
   if not private.operator_apply_exact_keys(v_row,c_pub) then raise exception 'operator apply publication shape invalid' using errcode='22023'; end if;
-  if jsonb_typeof(v_row->'candidate_id')<>'string'
+  if not private.operator_apply_fields_are_type(v_row,array['authority','candidate_id','candidate_inventory_sha256','category_id',
+       'company_id','currentness','decision_digest','decision_input_sha256','description','import_schema_version','producer_id',
+       'review_inventory_sha256','reviewed_at','reviewed_candidate_digest','reviewer_id','reviewer_receipt_sha256',
+       'source_binding_digest','source_registry_input_sha256','title'],'string')
+     or jsonb_typeof(v_row->'eligibility_text') not in ('null','string')
+     or jsonb_typeof(v_row->'condition_text') not in ('null','string')
+     or jsonb_typeof(v_row->'candidate_id')<>'string'
      or v_row->>'candidate_id'!~'^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Z0-9](?:[A-Z0-9._:-]{0,198}[A-Z0-9])?)$'
      or jsonb_typeof(v_row->'company_id')<>'string'
      or jsonb_typeof(v_row->'title')<>'string' or jsonb_typeof(v_row->'description')<>'string'
-     or jsonb_typeof(v_row->'limitation_codes')<>'array'
+     or not private.operator_apply_array_is_type(v_row->'limitation_codes','string')
      or char_length(v_row->>'company_id') not between 1 and 200 or octet_length(v_row->>'company_id')>800
      or char_length(v_row->>'title') not between 1 and 200 or octet_length(v_row->>'title')>800 or v_row->>'title'<>btrim(v_row->>'title')
      or char_length(v_row->>'description') not between 1 and 5000 or octet_length(v_row->>'description')>20000 or v_row->>'description'<>btrim(v_row->>'description')
@@ -788,7 +817,11 @@ begin
  end loop;
  for v_row in select value from jsonb_array_elements(v_sources) loop
   if not private.operator_apply_exact_keys(v_row,c_source) then raise exception 'operator apply source shape invalid' using errcode='22023'; end if;
-  if jsonb_typeof(v_row->'candidate_id')<>'string' or jsonb_typeof(v_row->'source_id')<>'string'
+  if not private.operator_apply_fields_are_type(v_row,array['candidate_id','candidate_inventory_sha256','checked_at','company_id',
+       'decision_digest','decision_input_sha256','import_schema_version','ownership_scope','producer_id','record_digest',
+       'review_inventory_sha256','reviewed_at','reviewed_candidate_digest','reviewer_id','reviewer_receipt_sha256','rights_status',
+       'source_binding_digest','source_id','source_kind','source_registry_input_sha256','url'],'string')
+     or jsonb_typeof(v_row->'candidate_id')<>'string' or jsonb_typeof(v_row->'source_id')<>'string'
      or jsonb_typeof(v_row->'company_id')<>'string' or jsonb_typeof(v_row->'checked_at')<>'string'
      or v_row->>'candidate_id'!~'^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Z0-9](?:[A-Z0-9._:-]{0,198}[A-Z0-9])?)$'
      or v_row->>'checked_at'!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
@@ -819,15 +852,21 @@ begin
  end loop;
  for v_row in select value from jsonb_array_elements(v_batch->'decision_bindings') loop
   if not private.operator_apply_exact_keys(v_row,array['candidate_id','decision','decision_digest','reviewed_candidate_digest','source_binding_digest'])
+     or not private.operator_apply_fields_are_type(v_row,array['candidate_id','decision','decision_digest','reviewed_candidate_digest','source_binding_digest'],'string')
      or v_row->>'decision' not in ('approved','rejected') or v_row->>'decision_digest'!~'^[0-9a-f]{64}$'
      or v_row->>'reviewed_candidate_digest'!~'^[0-9a-f]{64}$' or v_row->>'source_binding_digest'!~'^[0-9a-f]{64}$' then
    raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
  end loop;
  for v_row in select value from jsonb_array_elements(v_batch->'rejected_decisions') loop
-  if not private.operator_apply_exact_keys(v_row,array['candidate_id','decision_digest']) or v_row->>'decision_digest'!~'^[0-9a-f]{64}$' then
+  if not private.operator_apply_exact_keys(v_row,array['candidate_id','decision_digest'])
+     or not private.operator_apply_fields_are_type(v_row,array['candidate_id','decision_digest'],'string')
+     or v_row->>'decision_digest'!~'^[0-9a-f]{64}$' then
    raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
  end loop;
  if not private.operator_apply_exact_keys(v_batch->'counts',array['approved','publications','rejected','sources']) then
+  raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
+ if not private.operator_apply_fields_are_type(v_batch->'counts',array['approved','publications','rejected','sources'],'number')
+    or exists(select 1 from jsonb_each(v_batch->'counts') where value::text!~'^(0|[1-9][0-9]*)$') then
   raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
  if exists(select 1 from jsonb_array_elements(v_pubs) p where
       (select count(*) from jsonb_array_elements(v_sources) s where s->>'candidate_id'=p->>'candidate_id') not between 1 and 8)
@@ -848,6 +887,7 @@ begin
      or jsonb_typeof(v_transition->'reviewed_item_id')<>'string'
      or jsonb_typeof(v_transition->'publication_id')<>'string'
      or jsonb_typeof(v_transition->'revision')<>'number'
+     or (v_transition->'revision')::text!~'^(0|[1-9][0-9]*)$'
      or jsonb_typeof(v_transition->'predecessor_publication_id') not in ('null','string')
      or v_transition->>'reviewed_item_id'!~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
      or v_transition->>'publication_id'!~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -1153,7 +1193,8 @@ revoke all on function private.valid_operator_limitation_codes(text[],text),priv
  private.validate_benefit_operator_publication_source_url(),private.enforce_benefit_operator_publication_source(),
  private.enforce_benefit_operator_publication_event(),private.enforce_benefit_operator_publication_final_state(),
  private.operator_apply_json_children(json),private.validate_operator_apply_raw_json(text),
- private.operator_apply_exact_keys(jsonb,text[]),private.operator_apply_canonical_json(jsonb)
+ private.operator_apply_exact_keys(jsonb,text[]),private.operator_apply_fields_are_type(jsonb,text[],text),
+ private.operator_apply_array_is_type(jsonb,text),private.operator_apply_canonical_json(jsonb)
  from public,anon,authenticated,service_role;
 
 commit;

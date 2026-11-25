@@ -270,6 +270,49 @@ select is(pg_temp.preflight_outcome('preflight-cardinality',jsonb_set(pg_temp.la
 select is(pg_temp.preflight_outcome('preflight-null-transition',jsonb_set(pg_temp.late_envelope()::jsonb,
  '{transitions,0,revision}','null')::text),
  '22023:operator apply transition shape invalid','null transition scalar rejects before the first write');
+
+-- Every Task 5 scalar class is type-exact before ->> extraction or casts.
+-- pg_temp.apply recomputes all four artifact hashes so these reach semantic preflight.
+create temporary table scalar_type_mutations(
+ test_name text primary key,path text[],bad_value jsonb,expected text
+);
+insert into scalar_type_mutations values
+ ('envelope-string-number',array['schema_version'],'1','22023:operator apply payload shape invalid'),
+ ('action-string-boolean',array['action'],'true','22023:operator apply payload shape invalid'),
+ ('batch-id-string-object',array['batch_id'],'{}','22023:operator apply payload shape invalid'),
+ ('batch-schema-string-array',array['bundle','import_batch','schema_version'],'[]','22023:operator apply authority binding invalid'),
+ ('batch-digest-string-number',array['bundle','import_batch','candidate_manifest_sha256'],'7','22023:operator apply authority binding invalid'),
+ ('batch-timestamp-string-boolean',array['bundle','import_batch','reviewed_at'],'false','22023:operator apply authority binding invalid'),
+ ('approved-id-element-string-object',array['bundle','import_batch','approved_ids','0'],'{}','22023:operator apply authority binding invalid'),
+ ('count-number-string',array['bundle','import_batch','counts','approved'],'"1"','22023:operator apply authority binding invalid'),
+ ('count-number-boolean',array['bundle','import_batch','counts','sources'],'true','22023:operator apply authority binding invalid'),
+ ('decision-id-string-array',array['bundle','import_batch','decision_bindings','0','candidate_id'],'[]','22023:operator apply authority binding invalid'),
+ ('item-enum-string-number',array['bundle','reviewed_items','0','category'],'1','22023:operator apply authority binding invalid'),
+ ('item-digest-string-object',array['bundle','reviewed_items','0','decision_digest'],'{}','22023:operator apply authority binding invalid'),
+ ('limitation-element-string-boolean',array['bundle','reviewed_items','0','limitation_codes','0'],'true','22023:operator apply authority binding invalid'),
+ ('publication-title-string-number',array['bundle','operator_publications','0','title'],'17','22023:operator apply authority binding invalid'),
+ ('publication-description-string-boolean',array['bundle','operator_publications','0','description'],'false','22023:operator apply authority binding invalid'),
+ ('eligibility-nullable-object',array['bundle','operator_publications','0','eligibility_text'],'{}','22023:operator apply authority binding invalid'),
+ ('condition-nullable-array',array['bundle','operator_publications','0','condition_text'],'[]','22023:operator apply authority binding invalid'),
+ ('source-url-string-number',array['bundle','operator_publication_sources','0','url'],'3','22023:operator apply authority binding invalid'),
+ ('source-timestamp-string-object',array['bundle','operator_publication_sources','0','checked_at'],'{}','22023:operator apply authority binding invalid'),
+ ('transition-candidate-string-boolean',array['transitions','0','candidate_id'],'true','22023:operator apply transition shape invalid'),
+ ('transition-revision-number-string',array['transitions','0','revision'],'"1"','22023:operator apply transition shape invalid'),
+ ('transition-revision-integer-fraction',array['transitions','0','revision'],'1.5','22023:operator apply transition shape invalid'),
+ ('transition-nullable-predecessor-object',array['transitions','0','predecessor_publication_id'],'{}','22023:operator apply transition shape invalid');
+
+select is_empty($$
+ select test_name||':'||actual||':'||expected
+ from scalar_type_mutations m
+ cross join lateral (select pg_temp.preflight_outcome('type-'||test_name,
+   jsonb_set(pg_temp.late_envelope()::jsonb,path,bad_value)::text) actual) r
+ where actual<>expected
+$$,'wrong JSON scalar types reject with their stable content-free pre-write error');
+select ok(not exists(select 1 from public.benefit_operator_apply_receipts where request_key like 'type-%')
+ and pg_temp.assert_no_apply_rows('71000000-0000-0000-0000-000000000090','72000000-0000-0000-0000-000000000090',
+ '73000000-0000-0000-0000-000000000090','type-envelope-string-number'),
+ 'type mutation matrix leaves zero receipt and domain residue');
+
 select is(pg_temp.preflight_outcome('preflight-uuid-canonical',jsonb_set(pg_temp.late_envelope()::jsonb,
  '{transitions,0,publication_id}','"73000000-0000-0000-0000-00000000009A"')::text),
  '22023:operator apply transition shape invalid','transition UUIDs require one canonical spelling before uniqueness checks');
