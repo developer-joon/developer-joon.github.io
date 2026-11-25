@@ -144,7 +144,7 @@ def require_https_url(value: object) -> str:
         parsed = urlsplit(value)
         port = parsed.port
     except ValueError:
-        pass
+        parsed = None
     if parsed is None:
         raise SchemaError("url")
     if (

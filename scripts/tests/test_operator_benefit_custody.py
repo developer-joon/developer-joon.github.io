@@ -679,6 +679,32 @@ class CustodyCase(unittest.TestCase):
 
         self._assert_sanitized_failure("url")
 
+    def test_https_url_ports_reject_invalid_values_and_accept_valid_boundaries(self):
+        for port in ("65536", "999999", "notaport"):
+            with self.subTest(port=port):
+                with self.assertRaisesRegex(SchemaError, "^url$") as caught:
+                    require_https_url(f"https://official.example.test:{port}/benefits")
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertIsNone(caught.exception.__context__)
+
+        for port in (1, 443, 65535):
+            with self.subTest(port=port):
+                url = f"https://official.example.test:{port}/café/복지?q=유급"
+                self.assertEqual(require_https_url(url), url)
+
+    def test_custody_rejects_invalid_url_ports_with_stable_content_free_error(self):
+        for port in ("65536", "999999", "notaport"):
+            with self.subTest(port=port):
+                self._write_fixture()
+                self.observations[0]["source_url"] = (
+                    f"https://official.example.test:{port}/benefits"
+                )
+                (self.retained / "observations.jsonl").write_bytes(jsonl_bytes(self.observations))
+                self._rewrite_manifest()
+                self.pins = self._pins()
+
+                self._assert_sanitized_failure("url")
+
     def test_descriptor_cleanup_after_success_and_failures(self):
         if not Path("/proc/self/fd").is_dir():
             self.skipTest("requires procfs")
