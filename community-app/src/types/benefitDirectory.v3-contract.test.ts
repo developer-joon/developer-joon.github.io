@@ -1,5 +1,7 @@
+// @vitest-environment node
+
 import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   decodeBenefitCompanyDetailV2,
@@ -30,7 +32,7 @@ type Equal<Left, Right> =
   (<Type>() => Type extends Right ? 1 : 2) ? true : false
 type Expect<Value extends true> = Value
 
-const fixturePath = resolve(process.cwd(), 'src/data/fixtures/benefit-directory-v3-contract.json')
+const fixturePath = fileURLToPath(new URL('../data/fixtures/benefit-directory-v3-contract.json', import.meta.url))
 const readContract = () => JSON.parse(readFileSync(fixturePath, 'utf8'))
 const categories = ['leave', 'family', 'health', 'growth', 'housing', 'commute', 'remote', 'retirement', 'meals', 'inclusion']
 const required = { required: true, nullable: false }
@@ -260,7 +262,17 @@ const expectedContract = {
     ],
     operator_publications: {
       type: 'array', dense: true, min_items: 0, max_items: 200, item: 'detail.operator_publication',
-      order: ['category_id', 'title', 'publication_id'], unique_by: 'publication_id',
+      order: {
+        direction: 'ascending',
+        validation_before_ordering: ['shape', 'bounds', 'canonical_lowercase_publication_id'],
+        comparator: [
+          { field: 'category_id', comparison: 'enum_ordinal', enum_ref: 'shared.categories' },
+          { field: 'title', comparison: 'unsigned_lexicographic_utf8_bytes' },
+          { field: 'publication_id', comparison: 'unsigned_lexicographic_utf8_bytes' },
+        ],
+        decoder_validation: 'compare_adjacent_pairs',
+      },
+      unique_by: 'publication_id',
     },
     operator_publication: {
       exact_keys: [
@@ -268,7 +280,7 @@ const expectedContract = {
         'authority', 'revision', 'observed_at', 'reviewed_at', 'limitation_codes', 'sources',
       ],
       fields: {
-        publication_id: { ...required, rule: 'shared.canonical_uuid' },
+        publication_id: { ...required, rule: 'shared.canonical_uuid', accepted_case: 'lowercase_only' },
         category_id: { ...required, type: 'string', enum_ref: 'shared.categories' },
         title: operatorV3Text(200),
         description: operatorV3Text(5000),
@@ -284,11 +296,20 @@ const expectedContract = {
           item_semantics: {
             historical: 'emitted when the upstream reviewed authority classifies the proposition or evidence as historical',
           },
-          sorted: 'ascending code-unit order', unique: true,
+          sorted: {
+            direction: 'ascending', comparison: 'item_enum_ordinal', enum_ref: 'item_enum',
+          },
+          unique: true,
         },
         sources: {
           ...required, type: 'array', dense: true, min_items: 1, max_items: 8,
-          item: 'detail.source', sorted_by: 'source_id ascending code-unit order', unique_by: 'source_id',
+          item: 'detail.source',
+          sorted_by: {
+            field: 'source_id', direction: 'ascending',
+            comparison: 'unsigned_lexicographic_utf8_bytes',
+            validation_before_ordering: ['unicode_scalar_sequence', 'scalar_and_utf8_byte_bounds'],
+          },
+          unique_by: 'source_id',
         },
       },
       invariants: [
@@ -362,7 +383,10 @@ describe('benefit directory v3 public contract', () => {
       item_semantics: {
         historical: 'emitted when the upstream reviewed authority classifies the proposition or evidence as historical',
       },
-      sorted: 'ascending code-unit order', unique: true,
+      sorted: {
+        direction: 'ascending', comparison: 'item_enum_ordinal', enum_ref: 'item_enum',
+      },
+      unique: true,
     })
     expect(publication.invariants).toEqual([
       'observed_at <= reviewed_at when publication observed_at is nonnull',
@@ -372,6 +396,32 @@ describe('benefit directory v3 public contract', () => {
       public_decoder_validation: 'limitation_codes item enum, order, and uniqueness only',
       public_decoder_historical_inference: 'MUST NOT infer historical status from age or observed_at',
       generic_freshness_cutoff: 'forbidden',
+    })
+  })
+
+  it('freezes portable v3 operator ordering after validation', () => {
+    const contract = readContract()
+
+    expect(contract.detail.operator_publications.order).toEqual({
+      direction: 'ascending',
+      validation_before_ordering: ['shape', 'bounds', 'canonical_lowercase_publication_id'],
+      comparator: [
+        { field: 'category_id', comparison: 'enum_ordinal', enum_ref: 'shared.categories' },
+        { field: 'title', comparison: 'unsigned_lexicographic_utf8_bytes' },
+        { field: 'publication_id', comparison: 'unsigned_lexicographic_utf8_bytes' },
+      ],
+      decoder_validation: 'compare_adjacent_pairs',
+    })
+    expect(contract.detail.operator_publication.fields.publication_id).toEqual({
+      ...required, rule: 'shared.canonical_uuid', accepted_case: 'lowercase_only',
+    })
+    expect(contract.detail.operator_publication.fields.sources.sorted_by).toEqual({
+      field: 'source_id', direction: 'ascending',
+      comparison: 'unsigned_lexicographic_utf8_bytes',
+      validation_before_ordering: ['unicode_scalar_sequence', 'scalar_and_utf8_byte_bounds'],
+    })
+    expect(contract.detail.operator_publication.fields.limitation_codes.sorted).toEqual({
+      direction: 'ascending', comparison: 'item_enum_ordinal', enum_ref: 'item_enum',
     })
   })
 

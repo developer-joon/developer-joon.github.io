@@ -659,11 +659,30 @@
       "min_items": 0,
       "max_items": 200,
       "item": "detail.operator_publication",
-      "order": [
-        "category_id",
-        "title",
-        "publication_id"
-      ],
+      "order": {
+        "direction": "ascending",
+        "validation_before_ordering": [
+          "shape",
+          "bounds",
+          "canonical_lowercase_publication_id"
+        ],
+        "comparator": [
+          {
+            "field": "category_id",
+            "comparison": "enum_ordinal",
+            "enum_ref": "shared.categories"
+          },
+          {
+            "field": "title",
+            "comparison": "unsigned_lexicographic_utf8_bytes"
+          },
+          {
+            "field": "publication_id",
+            "comparison": "unsigned_lexicographic_utf8_bytes"
+          }
+        ],
+        "decoder_validation": "compare_adjacent_pairs"
+      },
       "unique_by": "publication_id"
     },
     "operator_publication": {
@@ -685,7 +704,8 @@
         "publication_id": {
           "required": true,
           "nullable": false,
-          "rule": "shared.canonical_uuid"
+          "rule": "shared.canonical_uuid",
+          "accepted_case": "lowercase_only"
         },
         "category_id": {
           "required": true,
@@ -786,7 +806,11 @@
           "item_semantics": {
             "historical": "emitted when the upstream reviewed authority classifies the proposition or evidence as historical"
           },
-          "sorted": "ascending code-unit order",
+          "sorted": {
+            "direction": "ascending",
+            "comparison": "item_enum_ordinal",
+            "enum_ref": "item_enum"
+          },
           "unique": true
         },
         "sources": {
@@ -797,7 +821,15 @@
           "min_items": 1,
           "max_items": 8,
           "item": "detail.source",
-          "sorted_by": "source_id ascending code-unit order",
+          "sorted_by": {
+            "field": "source_id",
+            "direction": "ascending",
+            "comparison": "unsigned_lexicographic_utf8_bytes",
+            "validation_before_ordering": [
+              "unicode_scalar_sequence",
+              "scalar_and_utf8_byte_bounds"
+            ]
+          },
           "unique_by": "source_id"
         }
       },
