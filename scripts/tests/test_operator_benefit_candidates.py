@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from scripts.operator_benefits.candidates import (
+    CandidateInputs,
     CandidateError,
     compile_candidates,
     verify_candidate_output,
@@ -155,6 +156,18 @@ class Fixture:
         arguments.update(overrides)
         return compile_candidates(**arguments)
 
+    @property
+    def inputs(self):
+        return CandidateInputs(
+            retained_root=self.retained,
+            retained_manifest_path=self.manifest,
+            retained_batch_id=BATCH_ID,
+            public_leads_path=self.public,
+            company_index_path=self.companies,
+            source_registry_path=self.registry,
+            pins=self.pins,
+        )
+
 
 class CandidateCompilerCase(unittest.TestCase):
     def setUp(self):
@@ -187,7 +200,7 @@ class CandidateCompilerCase(unittest.TestCase):
             "source_registry_sha256": self.fixture.pins.source_registry_sha256,
         })
         self.assertEqual(result.candidate_sha256, digest((root / "candidate.json").read_bytes()))
-        verified = verify_candidate_output(root, result.candidate_sha256, self.fixture.pins)
+        verified = verify_candidate_output(root, self.fixture.inputs)
         self.assertEqual(verified["counts"]["publications"], 1)
 
     def test_excludes_ineligible_unknown_category_nonpublishable_and_unsafe_text(self):
@@ -242,10 +255,25 @@ class CandidateCompilerCase(unittest.TestCase):
         result = self.fixture.compile()
         self.assertEqual(result.reason_counts, {"verbatim_quote_not_permitted": 1})
 
+    def test_never_publishes_retained_quote_for_any_rights_status(self):
+        for rights in ("paraphrase_allowed", "quote_allowed"):
+            with self.subTest(rights=rights), tempfile.TemporaryDirectory() as tmp:
+                fixture = Fixture(tmp)
+                statement = fixture.observations[0]["statement"]
+                fixture.observations[0]["quote"] = statement
+                fixture.sources[0]["rights_status"] = rights
+                unsigned = {key: value for key, value in fixture.sources[0].items()
+                            if key != "record_digest"}
+                fixture.sources[0]["record_digest"] = digest(canonical_json_bytes(unsigned))
+                fixture.write()
+                result = fixture.compile()
+                self.assertEqual(result.counts["publications"], 0)
+                self.assertEqual(result.reason_counts, {"verbatim_quote_not_permitted": 1})
+
     def test_deduplicates_one_proposition_and_groups_unique_sources(self):
         statement = self.fixture.observations[0]["statement"]
         self.fixture.add(
-            statement="  The employer  provides employees a synthetic wellness allowance.\t",
+            statement="The employer  provides employees a synthetic wellness allowance.",
             url="https://alpha.example.test/wellness-two",
         )
         self.fixture.write()
@@ -255,6 +283,43 @@ class CandidateCompilerCase(unittest.TestCase):
         self.assertEqual(result.counts["publication_sources"], 2)
         sources = self.read_rows(root, "operator-publication-sources.jsonl")
         self.assertEqual(len({row["source_id"] for row in sources}), 2)
+
+    def test_grouped_source_limit_accepts_eight_and_excludes_nine(self):
+        statement = self.fixture.observations[0]["statement"]
+        for number in range(2, 9):
+            self.fixture.add(statement=statement, url=f"https://alpha.example.test/wellness-{number}")
+        self.fixture.write()
+        accepted = self.fixture.compile("eight")
+        self.assertEqual(accepted.counts["publications"], 1)
+        self.assertEqual(accepted.counts["publication_sources"], 8)
+
+        self.fixture.add(statement=statement, url="https://alpha.example.test/wellness-9")
+        self.fixture.write()
+        rejected = self.fixture.compile("nine")
+        self.assertEqual(rejected.counts["publications"], 0)
+        self.assertEqual(rejected.reason_counts, {"grouped_source_limit": 9})
+
+    def test_public_text_must_already_satisfy_ecmascript_trim(self):
+        for character, label in ((" ", "ascii"), ("\u00a0", "nbsp"), ("\ufeff", "bom")):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                fixture = Fixture(tmp)
+                statement = character + fixture.observations[0]["statement"] + character
+                fixture.observations[0]["statement"] = statement
+                fixture.leads[0]["producer_statement_sha256"] = digest(statement.encode())
+                fixture.write()
+                result = fixture.compile()
+                self.assertEqual(result.reason_counts, {"untrimmed_statement": 1})
+                self.assertEqual(result.counts["publications"], 0)
+
+    def test_public_text_preserves_internal_unicode_whitespace_exactly(self):
+        statement = "The employer provides employees\u2003a synthetic wellness allowance."
+        self.fixture.observations[0]["statement"] = statement
+        self.fixture.leads[0]["producer_statement_sha256"] = digest(statement.encode())
+        self.fixture.write()
+        self.fixture.compile()
+        rows = self.read_rows(self.fixture.parent / "candidate", "operator-publications.jsonl")
+        self.assertEqual(rows[0]["title"], statement)
+        self.assertEqual(rows[0]["description"], statement)
 
     def test_identity_uses_ascii_only_canonicalization_and_is_order_independent(self):
         self.fixture.add(
@@ -320,7 +385,7 @@ class CandidateCompilerCase(unittest.TestCase):
                 shutil.copytree(root, copy)
                 mutate(copy)
                 with self.assertRaises(CandidateError):
-                    verify_candidate_output(copy, baseline.candidate_sha256, self.fixture.pins)
+                    verify_candidate_output(copy, self.fixture.inputs)
 
     def _replace_with_symlink(self, path):
         target = path.with_name("target")
@@ -332,18 +397,56 @@ class CandidateCompilerCase(unittest.TestCase):
         path.unlink()
         os.mkfifo(path)
 
-    def test_verifier_rejects_self_consistent_rewrite_and_relational_rebinding(self):
+    def test_verifier_rejects_self_consistent_removal_with_rewritten_authority_digest(self):
         result = self.fixture.compile()
         root = self.fixture.parent / "candidate"
         manifest = json.loads((root / "candidate.json").read_bytes())
-        manifest["counts"]["publications"] = 999
+        (root / "operator-publications.jsonl").write_bytes(b"")
+        (root / "operator-publication-sources.jsonl").write_bytes(b"")
+        (root / "source-registry.jsonl").write_bytes(b"")
+        manifest["counts"].update(publications=0, publication_sources=0, registry_sources=0)
+        for artifact in manifest["artifacts"]:
+            raw = (root / artifact["filename"]).read_bytes()
+            artifact["byte_count"] = len(raw)
+            artifact["row_count"] = 0 if artifact["filename"] != "exclusions.json" else artifact["row_count"]
+            artifact["sha256"] = digest(raw)
         (root / "candidate.json").write_bytes(json_bytes(manifest))
-        rows = []
-        for name in sorted(INVENTORY - {"SHA256SUMS"}, key=lambda item: item.encode()):
-            rows.append(f"{digest((root / name).read_bytes())}  {name}\n")
-        (root / "SHA256SUMS").write_text("".join(rows))
-        with self.assertRaisesRegex(CandidateError, "^candidate:candidate-digest$"):
-            verify_candidate_output(root, result.candidate_sha256, self.fixture.pins)
+        self._refresh_checksums(root)
+        rewritten_digest = digest((root / "candidate.json").read_bytes())
+        self.assertNotEqual(rewritten_digest, result.candidate_sha256)
+        with self.assertRaisesRegex(CandidateError, "^candidate:authority-mismatch$"):
+            verify_candidate_output(root, self.fixture.inputs)
+
+    def test_verifier_rejects_self_consistent_rebinding_and_duplicate_inflation(self):
+        self.fixture.add(company="COMPANY-BETA", category="growth",
+                         statement="The employer provides employees synthetic coaching sessions.",
+                         url="https://beta.example.test/growth", kind="third_party_public",
+                         scope="third_party")
+        self.fixture.write()
+        self.fixture.compile()
+        original = self.fixture.parent / "candidate"
+        for label in ("rebind", "inflate"):
+            with self.subTest(label=label):
+                root = self.fixture.parent / label
+                shutil.copytree(original, root)
+                rows = self.read_rows(root, "operator-publications.jsonl")
+                if label == "rebind":
+                    rows[0]["company_id"] = rows[1]["company_id"]
+                else:
+                    rows.append(dict(rows[0]))
+                (root / "operator-publications.jsonl").write_bytes(jsonl_bytes(rows))
+                manifest = json.loads((root / "candidate.json").read_bytes())
+                manifest["counts"]["publications"] = len(rows)
+                for artifact in manifest["artifacts"]:
+                    raw = (root / artifact["filename"]).read_bytes()
+                    artifact["byte_count"] = len(raw)
+                    artifact["sha256"] = digest(raw)
+                    if artifact["filename"] == "operator-publications.jsonl":
+                        artifact["row_count"] = len(rows)
+                (root / "candidate.json").write_bytes(json_bytes(manifest))
+                self._refresh_checksums(root)
+                with self.assertRaisesRegex(CandidateError, "^candidate:authority-mismatch$"):
+                    verify_candidate_output(root, self.fixture.inputs)
 
     def test_verifier_rejects_unknown_keys_private_sentinels_and_source_rebinding(self):
         result = self.fixture.compile()
@@ -365,7 +468,7 @@ class CandidateCompilerCase(unittest.TestCase):
                 (root / "operator-publications.jsonl").write_bytes(jsonl_bytes(rows))
                 self._refresh_checksums(root)
                 with self.assertRaises(CandidateError):
-                    verify_candidate_output(root, result.candidate_sha256, self.fixture.pins)
+                    verify_candidate_output(root, self.fixture.inputs)
 
     def _refresh_checksums(self, root):
         lines = []
@@ -405,6 +508,42 @@ class CandidateCompilerCase(unittest.TestCase):
         self.assertFalse((self.fixture.parent / "candidate").exists())
         self.assertEqual(list(self.fixture.parent.iterdir()), [])
 
+    def test_post_rename_parent_fsync_failure_rolls_back_target_and_stage(self):
+        import scripts.operator_benefits.candidates as candidates
+        calls = 0
+
+        def fail_first_commit_sync(_parent):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise OSError(errno.EIO, "synthetic")
+
+        import errno
+        with mock.patch.object(candidates, "_fsync_parent", side_effect=fail_first_commit_sync):
+            with self.assertRaisesRegex(CandidateError, "^candidate:publish$"):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertFalse(any(path.name.startswith(".candidate.stage-")
+                             for path in self.fixture.parent.iterdir()))
+
+    def test_failed_post_rename_rollback_is_indeterminate(self):
+        import scripts.operator_benefits.candidates as candidates
+        with (
+            mock.patch.object(candidates, "_fsync_parent", side_effect=OSError("synthetic")),
+            mock.patch.object(candidates, "_rename_leaf_no_replace",
+                              side_effect=OSError("synthetic rollback")),
+        ):
+            with self.assertRaisesRegex(CandidateError, "^candidate:indeterminate$"):
+                self.fixture.compile()
+
+    def test_post_commit_cleanup_failure_cannot_reverse_success(self):
+        with mock.patch("scripts.operator_benefits.candidates.shutil.rmtree",
+                        side_effect=OSError("must not run after commit")) as cleanup:
+            result = self.fixture.compile()
+        self.assertTrue((self.fixture.parent / "candidate").is_dir())
+        self.assertEqual(result.counts["publications"], 1)
+        cleanup.assert_not_called()
+
     def test_cli_errors_are_bounded_and_content_free(self):
         import subprocess
         command = [
@@ -427,6 +566,77 @@ class CandidateCompilerCase(unittest.TestCase):
         self.assertRegex(completed.stderr, r"^candidate:[a-z0-9-]+\n$")
         self.assertNotIn(str(self.fixture.base), completed.stderr)
         self.assertNotIn("Traceback", completed.stderr)
+
+    def test_tracked_nonempty_fixture_compiles_exact_pending_projection(self):
+        fixture_root = Path(__file__).parents[1] / "fixtures" / "operator-benefits-candidates"
+        retained = fixture_root / "retained"
+        paths = {
+            "manifest": retained / "retained-manifest.json",
+            "public": fixture_root / "public-leads.jsonl",
+            "companies": fixture_root / "company-index.json",
+            "registry": fixture_root / "source-registry.jsonl",
+        }
+        pins = CustodyPins(*(digest(paths[name].read_bytes()) for name in
+                            ("manifest", "public", "companies", "registry")))
+        inputs = CandidateInputs(
+            retained_root=retained,
+            retained_manifest_path=paths["manifest"],
+            retained_batch_id="synthetic-candidate-fixture",
+            public_leads_path=paths["public"],
+            company_index_path=paths["companies"],
+            source_registry_path=paths["registry"],
+            pins=pins,
+        )
+        retained_rows = [json.loads(line) for line in
+                         (retained / "observations.jsonl").read_text().splitlines()]
+        self.assertTrue(all(set(row) == {
+            "category_guess", "company_id", "eligibility_note", "evidence_level",
+            "legal_name", "quote", "reviewer_needed", "source_url", "statement",
+        } for row in retained_rows))
+        self.assertTrue(all(row["statement"] != row["quote"] for row in retained_rows))
+        public_rows = [json.loads(line) for line in paths["public"].read_text().splitlines()]
+        self.assertTrue(all(set(row) == {
+            "batch_id", "row_number", "company_id", "legal_name", "source_url",
+            "source_url_sha256", "source_transport", "claim_eligible", "category_guess",
+            "producer_statement_sha256", "producer_scope_note_sha256", "private_origin",
+            "evidence_level", "source_rights_status",
+        } for row in public_rows))
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            os.chmod(parent, 0o700)
+            result = compile_candidates(
+                retained_root=inputs.retained_root,
+                retained_manifest_path=inputs.retained_manifest_path,
+                retained_batch_id=inputs.retained_batch_id,
+                public_leads_path=inputs.public_leads_path,
+                company_index_path=inputs.company_index_path,
+                source_registry_path=inputs.source_registry_path,
+                pins=inputs.pins,
+                output_parent=parent,
+                output_leaf="candidate",
+            )
+            root = parent / "candidate"
+            self.assertEqual(result.counts, {
+                "input_records": 3, "publications": 2, "publication_sources": 3,
+                "registry_sources": 3, "exclusions": 0,
+            })
+            self.assertEqual(result.reason_counts, {})
+            publications = self.read_rows(root, "operator-publications.jsonl")
+            self.assertEqual([row["company_id"] for row in publications],
+                             ["COMPANY-FIXTURE-ALPHA", "COMPANY-FIXTURE-BETA"])
+            self.assertEqual([row["source_eligibility"] for row in publications],
+                             ["official_source_candidate", "operator_review_candidate"])
+            self.assertTrue(all(row["status"] == "pending_independent_review"
+                                for row in publications))
+            self.assertTrue(all(row["currentness"] == "unknown" and
+                                row["limitation_codes"] == ["currentness_unknown"]
+                                for row in publications))
+            self.assertTrue(all(set(row) == {
+                "candidate_id", "status", "company_id", "category_id", "title",
+                "description", "eligibility_text", "condition_text", "source_eligibility",
+                "currentness", "limitation_codes",
+            } for row in publications))
+            self.assertEqual(verify_candidate_output(root, inputs)["counts"], result.counts)
 
 
 if __name__ == "__main__":

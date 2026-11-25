@@ -61,7 +61,13 @@ MAX_SOURCES = 8000
 MAX_EXCLUSIONS = 1000
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_OUTPUT_BYTES = 12 * 1024 * 1024
+MAX_SOURCES_PER_PUBLICATION = 8
 ASCII_WHITESPACE = frozenset(" \t\n\v\f\r")
+ECMASCRIPT_TRIM_CHARACTERS = frozenset(
+    "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
 PUBLICATION_KEYS = frozenset({
     "candidate_id", "status", "company_id", "category_id", "title", "description",
     "eligibility_text", "condition_text", "source_eligibility", "currentness",
@@ -77,6 +83,7 @@ REASON_CODES = frozenset({
     "producer_ineligible", "unknown_category", "source_ineligible", "blank_statement",
     "oversized_statement", "category_or_title_only", "generic_statement",
     "unsafe_statement", "unsafe_source", "verbatim_quote_not_permitted", "compound_statement",
+    "untrimmed_statement", "grouped_source_limit",
 })
 _GENERIC_RE = re.compile(
     r"(?:\bwelfare\b|\bculture\b|\bbenefits?\b|search results?|click here|learn more)", re.I
@@ -95,7 +102,8 @@ CONTRACT = {
     "status": STATUS,
     "currentness_matrix": {"unknown": ["currentness_unknown"]},
     "source_eligibilities": ["official_source_candidate", "operator_review_candidate"],
-    "canonicalization": "unicode-scalars+ascii-whitespace-collapse+utf8-byte-sort",
+    "canonicalization": "unicode-scalars+ecmascript-trim-required+ascii-whitespace-collapse+utf8-byte-sort",
+    "max_sources_per_publication": MAX_SOURCES_PER_PUBLICATION,
     "inventory": list(INVENTORY),
 }
 COMPILER_CONTRACT_SHA256 = hashlib.sha256(canonical_json_bytes(CONTRACT)).hexdigest()
@@ -119,6 +127,19 @@ class CompileResult:
     counts: dict[str, int]
     reason_counts: dict[str, int]
     digests: dict[str, str]
+
+
+@dataclass(frozen=True)
+class CandidateInputs:
+    """Frozen independent authority needed to reproduce a candidate."""
+
+    retained_root: str | Path
+    retained_manifest_path: str | Path
+    retained_batch_id: str
+    public_leads_path: str | Path
+    company_index_path: str | Path
+    source_registry_path: str | Path
+    pins: CustodyPins
 
 
 def _scalar_text(value: object, *, minimum: int = 1, maximum: int, max_bytes: int) -> str:
@@ -165,7 +186,7 @@ def _candidate_id(company: str, category: str, action: str) -> str:
     return str(uuid.UUID(bytes=bytes(hashed)))
 
 
-def _statement_reason(observation, rights_status: str) -> str | None:
+def _statement_reason(observation) -> str | None:
     if not observation.claim_eligible:
         return "producer_ineligible"
     if observation.category_guess not in CATEGORIES:
@@ -183,6 +204,8 @@ def _statement_reason(observation, rights_status: str) -> str | None:
         return "oversized_statement"
     if len(statement) > 200 or len(encoded) > 800:
         return "oversized_statement"
+    if statement[0] in ECMASCRIPT_TRIM_CHARACTERS or statement[-1] in ECMASCRIPT_TRIM_CHARACTERS:
+        return "untrimmed_statement"
     collapsed = canonical_identity_text(statement)
     if _UNSAFE_RE.search(statement):
         return "unsafe_statement"
@@ -190,7 +213,7 @@ def _statement_reason(observation, rights_status: str) -> str | None:
         return "category_or_title_only"
     if _GENERIC_RE.search(statement):
         return "generic_statement"
-    if observation.quote == statement and rights_status != "quote_allowed":
+    if observation.quote == statement:
         return "verbatim_quote_not_permitted"
     if _COMPOUND_RE.search(collapsed):
         return "compound_statement"
@@ -206,16 +229,14 @@ def _jsonl(rows: list[dict]) -> bytes:
 
 
 def _build(custody) -> tuple[dict[str, bytes], dict[str, int], dict[str, int]]:
-    sources_by_id = {row.source_binding_id: row for row in custody.source_records}
     propositions: dict[str, dict] = {}
     proposition_sources: dict[str, set[str]] = {}
+    proposition_records: dict[str, list[str]] = {}
     exclusions = []
     reason_counts: dict[str, int] = {}
 
     for observation in custody.observations:
-        source = sources_by_id.get(observation.source_binding_id)
-        rights = source.rights_status if source is not None else "prohibited"
-        reason = _statement_reason(observation, rights)
+        reason = _statement_reason(observation)
         if reason is not None:
             reason_counts[reason] = reason_counts.get(reason, 0) + 1
             exclusions.append({"record_id": observation.record_id, "reason_code": reason})
@@ -251,6 +272,16 @@ def _build(custody) -> tuple[dict[str, bytes], dict[str, int], dict[str, int]]:
                 ),
             )
         proposition_sources.setdefault(candidate_id, set()).add(observation.source_binding_id)
+        proposition_records.setdefault(candidate_id, []).append(observation.record_id)
+
+    for candidate_id in sorted(proposition_sources, key=lambda item: item.encode("ascii")):
+        if len(proposition_sources[candidate_id]) <= MAX_SOURCES_PER_PUBLICATION:
+            continue
+        propositions.pop(candidate_id, None)
+        proposition_sources.pop(candidate_id)
+        for record_id in proposition_records[candidate_id]:
+            exclusions.append({"record_id": record_id, "reason_code": "grouped_source_limit"})
+            reason_counts["grouped_source_limit"] = reason_counts.get("grouped_source_limit", 0) + 1
 
     category_order = {category: index for index, category in enumerate(CATEGORIES)}
     publications = sorted(
@@ -404,6 +435,27 @@ def _publish_no_replace(source: Path, target: Path) -> None:
         raise OSError(code, os.strerror(code))
 
 
+def _rename_leaf_no_replace(parent_fd: int, source: str, target: str) -> None:
+    """Rename one owned leaf without replacing a cooperating publisher's leaf."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    renameat2 = getattr(libc, "renameat2", None)
+    if renameat2 is None:
+        raise OSError(errno.ENOSYS, "renameat2 unavailable")
+    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    result = renameat2(parent_fd, os.fsencode(source), parent_fd, os.fsencode(target), 1)
+    if result != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def _fsync_parent(parent: Path) -> None:
+    parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
 def _write_private_stage(parent: Path, leaf: str, payloads: dict[str, bytes]) -> Path:
     stage = parent / f".{leaf}.stage-{os.getpid()}-{secrets.token_hex(8)}"
     try:
@@ -429,30 +481,47 @@ def _write_private_stage(parent: Path, leaf: str, payloads: dict[str, bytes]) ->
         _reject("staging")
 
 
+def _load_candidate_inputs(inputs: CandidateInputs):
+    if not isinstance(inputs, CandidateInputs) or not isinstance(inputs.pins, CustodyPins):
+        _reject("input-pins")
+    try:
+        expected_manifest = os.path.abspath(
+            os.path.join(os.fspath(inputs.retained_root), "retained-manifest.json")
+        )
+        supplied_manifest = os.path.abspath(os.fspath(inputs.retained_manifest_path))
+    except (OSError, TypeError, ValueError):
+        _reject("manifest-path")
+    if supplied_manifest != expected_manifest:
+        _reject("manifest-path")
+    try:
+        return load_retained_custody(
+            inputs.retained_root,
+            retained_batch_id=inputs.retained_batch_id,
+            pins=inputs.pins,
+            public_leads_path=inputs.public_leads_path,
+            company_index_path=inputs.company_index_path,
+            source_registry_path=inputs.source_registry_path,
+        )
+    except CustodyError as error:
+        _reject(error.reason)
+
+
 def compile_candidates(
     *, retained_root, retained_manifest_path, retained_batch_id: str,
     public_leads_path, company_index_path, source_registry_path, pins: CustodyPins,
     output_parent=None, output_leaf=None, dry_run: bool = False,
 ) -> CompileResult:
     """Compile and optionally atomically publish one immutable candidate directory."""
-    try:
-        expected_manifest = os.path.abspath(os.path.join(os.fspath(retained_root), "retained-manifest.json"))
-        supplied_manifest = os.path.abspath(os.fspath(retained_manifest_path))
-    except (OSError, TypeError, ValueError):
-        _reject("manifest-path")
-    if supplied_manifest != expected_manifest:
-        _reject("manifest-path")
-    try:
-        custody = load_retained_custody(
-            retained_root,
-            retained_batch_id=retained_batch_id,
-            pins=pins,
-            public_leads_path=public_leads_path,
-            company_index_path=company_index_path,
-            source_registry_path=source_registry_path,
-        )
-    except CustodyError as error:
-        _reject(error.reason)
+    inputs = CandidateInputs(
+        retained_root=retained_root,
+        retained_manifest_path=retained_manifest_path,
+        retained_batch_id=retained_batch_id,
+        public_leads_path=public_leads_path,
+        company_index_path=company_index_path,
+        source_registry_path=source_registry_path,
+        pins=pins,
+    )
+    custody = _load_candidate_inputs(inputs)
     payloads, counts, reasons = _complete_payloads(custody)
     digests = {
         name: hashlib.sha256(payloads[name]).hexdigest()
@@ -475,19 +544,38 @@ def compile_candidates(
     if target.exists() or target.is_symlink():
         _reject("output-exists")
     stage = _write_private_stage(parent, leaf, payloads)
+    renamed = False
     try:
         # Validate exact staged bytes before the single publication commit.
-        verify_candidate_output(stage, result.candidate_sha256, pins)
+        verify_candidate_output(stage, inputs)
         _publish_no_replace(stage, target)
-        parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(parent_fd)
-        finally:
-            os.close(parent_fd)
+        renamed = True
+        _fsync_parent(parent)
     except CandidateError:
         shutil.rmtree(stage, ignore_errors=True)
         raise
     except OSError as error:
+        if renamed:
+            parent_fd = None
+            rollback_ok = False
+            try:
+                parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                _rename_leaf_no_replace(parent_fd, target.name, stage.name)
+                rollback_ok = True
+                try:
+                    os.fsync(parent_fd)
+                except OSError:
+                    # The target is absent in the ordinary cooperating-publisher
+                    # scope even if persisting the rollback cannot be confirmed.
+                    pass
+            except OSError:
+                rollback_ok = False
+            finally:
+                _close(parent_fd)
+            if rollback_ok:
+                shutil.rmtree(stage, ignore_errors=True)
+                _reject("publish")
+            _reject("indeterminate")
         shutil.rmtree(stage, ignore_errors=True)
         if error.errno == errno.EEXIST:
             _reject("output-exists")
@@ -596,17 +684,22 @@ def _validate_publication(row: object) -> dict:
         _reject("candidate-identity")
     if row["title"] != row["description"] or _UNSAFE_RE.search(row["description"]):
         _reject("private-content")
+    if (
+        row["title"][0] in ECMASCRIPT_TRIM_CHARACTERS
+        or row["title"][-1] in ECMASCRIPT_TRIM_CHARACTERS
+    ):
+        _reject("publication-schema")
     return row
 
 
-def _verify_candidate_output(root, expected_candidate_sha256: str, pins: CustodyPins) -> dict:
+def _verify_candidate_output(root, inputs: CandidateInputs) -> dict:
     """Independently reopen and verify an immutable candidate directory."""
-    if not isinstance(pins, CustodyPins):
-        _reject("input-pins")
+    custody = _load_candidate_inputs(inputs)
+    expected_payloads, expected_counts, expected_reasons = _complete_payloads(custody)
     payloads = _read_output(root)
+    if payloads != expected_payloads:
+        _reject("authority-mismatch")
     candidate_digest = hashlib.sha256(payloads["candidate.json"]).hexdigest()
-    if candidate_digest != expected_candidate_sha256:
-        _reject("candidate-digest")
 
     try:
         checksum_lines = payloads["SHA256SUMS"].decode("ascii", "strict").splitlines()
@@ -633,10 +726,10 @@ def _verify_candidate_output(root, expected_candidate_sha256: str, pins: Custody
     ):
         _reject("candidate-schema")
     expected_pins = {
-        "retained_manifest_sha256": pins.retained_manifest_sha256,
-        "public_leads_sha256": pins.public_leads_sha256,
-        "company_index_sha256": pins.company_index_sha256,
-        "source_registry_sha256": pins.source_registry_sha256,
+        "retained_manifest_sha256": inputs.pins.retained_manifest_sha256,
+        "public_leads_sha256": inputs.pins.public_leads_sha256,
+        "company_index_sha256": inputs.pins.company_index_sha256,
+        "source_registry_sha256": inputs.pins.source_registry_sha256,
     }
     if manifest["input_authority_digests"] != expected_pins:
         _reject("input-pins")
@@ -707,6 +800,8 @@ def _verify_candidate_output(root, expected_candidate_sha256: str, pins: Custody
             _reject("source-rebinding")
     for publication_id, publication in publication_by_id.items():
         linked = [registry_by_id[row["source_id"]] for row in links if row["candidate_id"] == publication_id]
+        if not (1 <= len(linked) <= MAX_SOURCES_PER_PUBLICATION):
+            _reject("source-bounds")
         if publication["source_eligibility"] not in {
             classify_source_eligibility(source, publication["company_id"], source["url"])
             for source in linked
@@ -720,7 +815,9 @@ def _verify_candidate_output(root, expected_candidate_sha256: str, pins: Custody
     if exclusions["reason_counts"] != actual_reasons:
         _reject("exclusion-counts")
     counts = {
-        "input_records": len(publications) + len(exclusions["records"]),
+        # Input cardinality is authority-derived; deduplicated accepted rows cannot
+        # be reconstructed from the public projection alone.
+        "input_records": expected_counts["input_records"],
         "publications": len(publications),
         "publication_sources": len(links),
         "registry_sources": len(registry),
@@ -755,13 +852,15 @@ def _verify_candidate_output(root, expected_candidate_sha256: str, pins: Custody
     for name in ("operator-publications.jsonl", "operator-publication-sources.jsonl", "source-registry.jsonl"):
         if any(token in payloads[name] for token in forbidden_tokens):
             _reject("private-content")
+    if counts != expected_counts or actual_reasons != expected_reasons:
+        _reject("authority-mismatch")
     return {"candidate_sha256": candidate_digest, "counts": counts, "reason_counts": actual_reasons}
 
 
-def verify_candidate_output(root, expected_candidate_sha256: str, pins: CustodyPins) -> dict:
+def verify_candidate_output(root, inputs: CandidateInputs) -> dict:
     """Total public wrapper that exposes only stable, content-free failures."""
     try:
-        return _verify_candidate_output(root, expected_candidate_sha256, pins)
+        return _verify_candidate_output(root, inputs)
     except CandidateError:
         raise
     except (OSError, TypeError, ValueError, KeyError, UnicodeError):
