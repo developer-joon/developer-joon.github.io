@@ -7,11 +7,18 @@ import hashlib
 import os
 from pathlib import Path
 import secrets
+import stat
 from types import MappingProxyType
 from typing import NoReturn
 
-from .candidates import _publish_no_replace, _safe_leaf, _safe_parent
-from .custody import _close
+from .candidates import (
+    MAX_FILE_BYTES as _CANDIDATE_MAX_FILE_BYTES,
+    MAX_OUTPUT_BYTES as _CANDIDATE_MAX_OUTPUT_BYTES,
+    _publish_no_replace,
+    _safe_leaf,
+    _safe_parent,
+)
+from .custody import _close, _open_root, _same_stat
 from .schema import canonical_json_bytes, parse_jsonl_bytes
 from .review import (
     _REVIEW_INVENTORY,
@@ -38,6 +45,10 @@ _AUTHORITY_TRANSITIONS = MappingProxyType({
 _MAX_SOURCES_PER_PUBLICATION = 8
 _MAX_REVIEW_DECISIONS = 1000
 _MAX_CANDIDATE_SOURCE_ROWS = 8000
+_IMPORT_MAX_FILE_BYTES = _CANDIDATE_MAX_FILE_BYTES
+_IMPORT_MAX_AGGREGATE_BYTES = _CANDIDATE_MAX_OUTPUT_BYTES
+_IMPORT_MAX_ENTRIES = len(_IMPORT_INVENTORY)
+_IMPORT_MAX_DEPTH = 1
 _FORBIDDEN_PUBLIC_TOKENS = (
     b'"quote"', b'"body"', b'"private_origin"', b'"eligibility_note"', b'"business_number"',
     b'"representative"', b'"open_date"', b"file://", b"/home/", b"/Users/",
@@ -213,14 +224,87 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
 
 
 def _read_import(root):
-    # The review directory reader is generic: exact flat inventory, no links or
-    # hardlinks, and bounded stable reads.
+    """Return bytes from the exact immutable, bounded Task 5 import tree."""
+    root_fd = None
     try:
-        return _read_dir(root, _IMPORT_INVENTORY)
-    except Exception as error:
-        if hasattr(error, "reason"):
+        root_fd = _open_root(root)
+        expected = frozenset(_IMPORT_INVENTORY)
+        if (
+            len(expected) != _IMPORT_MAX_ENTRIES
+            or _IMPORT_MAX_DEPTH != 1
+            or any("/" in name or name in {"", ".", ".."} for name in expected)
+        ):
             _reject("output-inventory")
+
+        # Reconcile the complete flat tree and all byte ceilings before any
+        # payload allocation. Consuming one entry past the cap fails closed.
+        preflight = {}
+        aggregate = 0
+        with os.scandir(root_fd) as entries:
+            for entry in entries:
+                if len(preflight) == _IMPORT_MAX_ENTRIES:
+                    _reject("output-inventory")
+                name = entry.name
+                if name not in expected or name in preflight:
+                    _reject("output-inventory")
+                info = entry.stat(follow_symlinks=False)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_nlink != 1
+                    or info.st_size < 0
+                    or info.st_size > _IMPORT_MAX_FILE_BYTES
+                ):
+                    _reject("output-inventory")
+                aggregate += info.st_size
+                if aggregate > _IMPORT_MAX_AGGREGATE_BYTES:
+                    _reject("output-inventory")
+                preflight[name] = info
+        if frozenset(preflight) != expected:
+            _reject("output-inventory")
+
+        payloads = {}
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        for name in _IMPORT_INVENTORY:
+            fd = None
+            try:
+                fd = os.open(name, flags, dir_fd=root_fd)
+                before = os.fstat(fd)
+                named = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                if (
+                    not _same_stat(preflight[name], before)
+                    or not _same_stat(before, named)
+                    or not stat.S_ISREG(before.st_mode)
+                    or before.st_nlink != 1
+                ):
+                    _reject("output-inventory")
+                chunks = []
+                remaining = _IMPORT_MAX_FILE_BYTES + 1
+                while remaining:
+                    chunk = os.read(fd, min(65536, remaining))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+                data = b"".join(chunks)
+                after = os.fstat(fd)
+                named_after = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                if (
+                    len(data) != before.st_size
+                    or len(data) > _IMPORT_MAX_FILE_BYTES
+                    or not _same_stat(before, after)
+                    or not _same_stat(before, named_after)
+                ):
+                    _reject("output-inventory")
+                payloads[name] = data
+            finally:
+                _close(fd)
+        return payloads
+    except ImportError:
         raise
+    except (OSError, TypeError, ValueError):
+        _reject("output-inventory")
+    finally:
+        _close(root_fd)
 
 
 def _publish(payloads, output_parent, output_leaf, post_verify):

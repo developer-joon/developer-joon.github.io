@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import NoReturn
 import uuid
 
-from .import_bundle import IMPORT_CONTRACT_SHA256, IMPORT_INVENTORY, SCHEMA_VERSION
+from .import_bundle import (
+    ImportError as _Task5ImportError,
+    _IMPORT_CONTRACT_SHA256 as _TASK5_IMPORT_CONTRACT_SHA256,
+    _IMPORT_INVENTORY as _TASK5_IMPORT_INVENTORY,
+    _IMPORT_SCHEMA_VERSION as _TASK5_IMPORT_SCHEMA_VERSION,
+    _read_import as _read_task5_import,
+)
 from .schema import canonical_json_bytes, parse_jsonl_bytes
 
 
@@ -21,6 +27,11 @@ _ARTIFACTS = (
 _KEYS = (
     "import_batch", "reviewed_items", "operator_publications",
     "operator_publication_sources",
+)
+_TASK5_POLICY = (
+    tuple(_TASK5_IMPORT_INVENTORY),
+    _TASK5_IMPORT_SCHEMA_VERSION,
+    _TASK5_IMPORT_CONTRACT_SHA256,
 )
 
 
@@ -40,12 +51,10 @@ def _canonical_line(value: object) -> bytes:
 
 def _read_exact_bundle(root: Path) -> tuple[dict[str, bytes], dict[str, object]]:
     try:
-        if root.is_symlink() or not root.is_dir():
+        inventory, schema_version, contract_sha256 = _TASK5_POLICY
+        raw = _read_task5_import(root)
+        if frozenset(raw) != frozenset(inventory):
             _reject("artifact-inventory")
-        names = {entry.name for entry in root.iterdir() if entry.is_file() and not entry.is_symlink()}
-        if names != set(IMPORT_INVENTORY):
-            _reject("artifact-inventory")
-        raw = {name: (root / name).read_bytes() for name in IMPORT_INVENTORY}
         expected_sums = b"".join(
             f"{hashlib.sha256(raw[name]).hexdigest()}  {name}\n".encode("ascii")
             for name in sorted(_ARTIFACTS, key=lambda value: value.encode("utf-8"))
@@ -63,9 +72,11 @@ def _read_exact_bundle(root: Path) -> tuple[dict[str, bytes], dict[str, object]]
             rows[key] = parsed
     except ApplyEnvelopeError:
         raise
+    except _Task5ImportError:
+        _reject("artifact-inventory")
     except (OSError, UnicodeError, ValueError, TypeError, json.JSONDecodeError):
         _reject("artifact-invalid")
-    if batch.get("schema_version") != SCHEMA_VERSION or batch.get("import_contract_sha256") != IMPORT_CONTRACT_SHA256:
+    if batch.get("schema_version") != schema_version or batch.get("import_contract_sha256") != contract_sha256:
         _reject("artifact-contract")
     return raw, rows
 
