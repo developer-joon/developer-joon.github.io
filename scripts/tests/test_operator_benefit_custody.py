@@ -29,6 +29,7 @@ HTTPS_AUTHORITY_CASES = (
     ("port-overflow", "official.example.test:65536", False),
     ("port-long-overflow", "official.example.test:999999", False),
     ("port-nonnumeric", "official.example.test:notaport", False),
+    ("port-leading-space", "official.example.test: 443", False),
     ("port-plus", "official.example.test:+443", False),
     ("port-minus", "official.example.test:-1", False),
     ("port-mixed", "official.example.test:44x", False),
