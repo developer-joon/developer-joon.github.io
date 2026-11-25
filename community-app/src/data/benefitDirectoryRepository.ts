@@ -300,9 +300,24 @@ function isUnicodeScalarSequence(value: string) {
   return true
 }
 
+function hasBoundedUnicodeScalars(value: string, maxScalars: number) {
+  let scalars = 0
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false
+      index += 1
+    } else if (code >= 0xdc00 && code <= 0xdfff) return false
+    scalars += 1
+    if (scalars > maxScalars) return false
+  }
+  return scalars > 0
+}
+
 function boundedOperatorText(value: unknown, maxScalars: number, maxBytes: number): value is string {
-  return typeof value === 'string' && value.trim() === value && isUnicodeScalarSequence(value)
-    && codePointLength(value) >= 1 && codePointLength(value) <= maxScalars && byteLength(value) <= maxBytes
+  return typeof value === 'string' && hasBoundedUnicodeScalars(value, maxScalars)
+    && value.trim() === value && byteLength(value) <= maxBytes
 }
 function nullableOperatorText(value: unknown, maxScalars: number, maxBytes: number): value is string | null {
   return value === null || boundedOperatorText(value, maxScalars, maxBytes)

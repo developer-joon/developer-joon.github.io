@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getAnonymousSupabaseClient = vi.hoisted(() => vi.fn())
 vi.mock('../lib/supabase', () => ({ getAnonymousSupabaseClient }))
@@ -96,6 +96,10 @@ function rpcClient(response: Response | Promise<Response>) {
 }
 
 beforeEach(() => vi.clearAllMocks())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 describe('benefit directory repository', () => {
   it('decodes production-shaped v3 search and detail payloads', () => {
@@ -105,6 +109,24 @@ describe('benefit directory repository', () => {
     expect(decodeBenefitCompanyDetailV3(detailV3, company.company_id)).toMatchObject({
       operatorPublications: [{ publicationId: operatorPublication.publication_id, sources: [{ sourceId: operatorSource.source_id }] }],
     })
+  })
+
+  it('rejects oversized operator text before Array.from can allocate from it', () => {
+    const oversized = '가'.repeat(2_000_000)
+    const originalArrayFrom = Array.from
+    const arrayFrom = vi.spyOn(Array, 'from').mockImplementation(value => {
+      if (value === oversized) throw new Error('allocation guard touched oversized text')
+      return originalArrayFrom(value)
+    })
+
+    try {
+      expect(() => decodeBenefitCompanyDetailV3({
+        ...detailV3,
+        operator_publications: [{ ...operatorPublication, title: oversized }],
+      }, company.company_id)).toThrow('invalid operator publication')
+    } finally {
+      arrayFrom.mockRestore()
+    }
   })
 
   it('enforces v3 operator timestamp future skew at the exact boundary without changing v2', () => {
@@ -122,7 +144,6 @@ describe('benefit directory repository', () => {
     expect(() => decodeBenefitCompanyDetailV2({ ...detailV2, claims: [{
       ...publicClaim, submitted_at: '9999-01-01T00:00:00Z', last_confirmation_at: '9999-01-02T00:00:00Z',
     }] }, company.company_id)).not.toThrow()
-    vi.useRealTimers()
   })
 
   it.each([
@@ -148,7 +169,6 @@ describe('benefit directory repository', () => {
     for (const limitation_codes of [[], ['currentness_unknown'], ['historical']]) {
       expect(() => decodeBenefitCompanyDetailV3({ ...detailV3, operator_publications: [{ ...operatorPublication, limitation_codes }] }, company.company_id)).not.toThrow()
     }
-    vi.useRealTimers()
   })
 
   it('rejects duplicate operator publication IDs even when comparator order is ascending', () => {
