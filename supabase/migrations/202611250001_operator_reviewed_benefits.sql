@@ -74,13 +74,23 @@ create table public.benefit_operator_review_batches (
   batch_id uuid primary key,
   import_schema_version text not null check(import_schema_version='operator-benefit-import-v1'),
   import_contract_version text not null check(import_contract_version='operator-benefit-public-import-v1'),
-  import_contract_sha256 text not null check(import_contract_sha256~'^[0-9a-f]{64}$'),
+  import_contract_sha256 text not null check(import_contract_sha256='185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69'),
   candidate_inventory_sha256 text not null check(candidate_inventory_sha256~'^[0-9a-f]{64}$'),
   candidate_manifest_sha256 text not null check(candidate_manifest_sha256~'^[0-9a-f]{64}$'),
   source_registry_input_sha256 text not null check(source_registry_input_sha256~'^[0-9a-f]{64}$'),
   decision_input_sha256 text not null check(decision_input_sha256~'^[0-9a-f]{64}$'),
   reviewer_receipt_sha256 text not null check(reviewer_receipt_sha256~'^[0-9a-f]{64}$'),
   review_inventory_sha256 text not null check(review_inventory_sha256~'^[0-9a-f]{64}$'),
+  producer_id text not null default 'legacy-task6',
+  reviewer_id text not null default 'legacy-task6-reviewer',
+  approved_ids jsonb not null default '[]'::jsonb,
+  decision_bindings jsonb not null default '[]'::jsonb,
+  rejected_decisions jsonb not null default '[]'::jsonb,
+  counts jsonb not null default '{}'::jsonb,
+  import_batch_sha256 text not null default repeat('0',64) check(import_batch_sha256~'^[0-9a-f]{64}$'),
+  reviewed_items_sha256 text not null default repeat('0',64) check(reviewed_items_sha256~'^[0-9a-f]{64}$'),
+  operator_publications_sha256 text not null default repeat('0',64) check(operator_publications_sha256~'^[0-9a-f]{64}$'),
+  operator_publication_sources_sha256 text not null default repeat('0',64) check(operator_publication_sources_sha256~'^[0-9a-f]{64}$'),
   reviewed_at timestamptz not null check(pg_catalog.isfinite(reviewed_at)),
   created_at timestamptz not null default pg_catalog.clock_timestamp() check(pg_catalog.isfinite(created_at)),
   unique(import_contract_sha256,candidate_inventory_sha256,reviewer_receipt_sha256)
@@ -165,6 +175,8 @@ create table public.benefit_operator_publication_sources (
   publication_id uuid not null references public.benefit_operator_publications(publication_id) on delete restrict,
   source_id text not null,
   source_kind text not null,
+  ownership_scope text not null default 'legacy-task6',
+  rights_status text not null default 'legacy-task6',
   title text not null,
   url text not null,
   observed_at timestamptz,
@@ -174,6 +186,8 @@ create table public.benefit_operator_publication_sources (
   primary key(publication_id,source_id),
   constraint benefit_operator_sources_id_check check(pg_catalog.char_length(source_id) between 1 and 200 and pg_catalog.octet_length(source_id)<=800 and source_id=pg_catalog.btrim(source_id)),
   constraint benefit_operator_sources_kind_check check(source_kind in ('company_owned','public_agency','third_party_public')),
+  constraint benefit_operator_sources_ownership_check check(char_length(ownership_scope) between 1 and 200 and octet_length(ownership_scope)<=800 and ownership_scope=btrim(ownership_scope)),
+  constraint benefit_operator_sources_rights_check check(char_length(rights_status) between 1 and 200 and octet_length(rights_status)<=800 and rights_status=btrim(rights_status)),
   constraint benefit_operator_sources_title_check check(pg_catalog.char_length(title) between 1 and 300 and pg_catalog.octet_length(title)<=1200 and title=pg_catalog.btrim(title)),
   constraint benefit_operator_sources_url_check check(private.is_operator_public_https_url(url)),
   constraint benefit_operator_sources_chronology_check check(pg_catalog.isfinite(checked_at) and (observed_at is null or (pg_catalog.isfinite(observed_at) and observed_at<=checked_at))),
@@ -538,314 +552,464 @@ create trigger benefit_operator_events_binding before insert on public.benefit_o
 create constraint trigger z_benefit_operator_events_final_state after insert on public.benefit_operator_publication_events deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_final_state();
 
 -- A bounded immutable receipt is the idempotency authority for the service-only
--- apply RPC.  It intentionally retains no source payload or private review data.
+-- apply RPC. It retains only public aggregate identifiers and fixed authority pins.
 create table public.benefit_operator_apply_receipts (
-  request_id uuid primary key,
+  request_key text primary key check(char_length(request_key) between 1 and 200 and octet_length(request_key)<=800),
   request_sha256 text not null check(request_sha256~'^[0-9a-f]{64}$'),
-  batch_id uuid,
+  import_batch_sha256 text not null check(import_batch_sha256~'^[0-9a-f]{64}$'),
+  reviewed_items_sha256 text not null check(reviewed_items_sha256~'^[0-9a-f]{64}$'),
+  operator_publications_sha256 text not null check(operator_publications_sha256~'^[0-9a-f]{64}$'),
+  operator_publication_sources_sha256 text not null check(operator_publication_sources_sha256~'^[0-9a-f]{64}$'),
+  batch_id uuid not null,
   action text not null check(action in ('approve','replace','withdraw')),
   reviewed_item_count integer not null check(reviewed_item_count between 0 and 1000),
   publication_count integer not null check(publication_count between 0 and 1000),
   source_count integer not null check(source_count between 0 and 8000),
-  result jsonb not null check(pg_catalog.octet_length(result::text)<=4096),
-  created_at timestamptz not null default pg_catalog.clock_timestamp()
+  result jsonb not null check(octet_length(result::text)<=4096),
+  created_at timestamptz not null default clock_timestamp()
 );
 create trigger benefit_operator_apply_receipts_append_only before update or delete on public.benefit_operator_apply_receipts
 for each row execute function private.reject_benefit_operator_ledger_change();
 create trigger benefit_operator_apply_receipts_no_truncate before truncate on public.benefit_operator_apply_receipts
 for each statement execute function private.reject_benefit_operator_ledger_change();
 
-create function public.apply_operator_benefit_import_v1(p_request jsonb,p_request_sha256 text)
-returns jsonb
-language plpgsql
-security definer
-set search_path=''
-as $$
-declare
-  v_request_id uuid;
-  v_action text;
-  v_batch jsonb;
-  v_items jsonb;
-  v_publications jsonb;
-  v_sources jsonb;
-  v_row jsonb;
-  v_source jsonb;
-  v_existing public.benefit_operator_apply_receipts%rowtype;
-  v_batch_id uuid;
-  v_item_id uuid;
-  v_publication_id uuid;
-  v_predecessor_id uuid;
-  v_revision integer;
-  v_source_count integer;
-  v_item_count integer;
-  v_publication_count integer;
-  v_result jsonb;
-  v_digest text;
-  v_reviewed_at timestamptz;
-  v_now timestamptz:=pg_catalog.transaction_timestamp();
-  v_keys text[];
+create function private.operator_apply_json_children(p_value json)
+returns table(child_key text,child_value json)
+language plpgsql immutable set search_path='' as $$
 begin
-  -- SECURITY DEFINER removes caller-controlled name resolution.  Authorization
-  -- is the database/JWT posture, never an actor identifier in the payload.
-  if session_user not in ('postgres','supabase_admin')
-     and pg_catalog.current_setting('request.jwt.claim.role',true) is distinct from 'service_role' then
-    raise exception 'operator apply is service only' using errcode='42501';
+  if pg_catalog.json_typeof(p_value)='object' then
+    return query select e.key,e.value from pg_catalog.json_each(p_value) e;
+  elsif pg_catalog.json_typeof(p_value)='array' then
+    return query select null::text,e.value from pg_catalog.json_array_elements(p_value) e;
   end if;
-  if p_request is null or pg_catalog.jsonb_typeof(p_request)<>'object'
-     or pg_catalog.octet_length(p_request::text)>1048576
-     or p_request_sha256 is null or p_request_sha256!~'^[0-9a-f]{64}$' then
+end $$;
+
+create function private.validate_operator_apply_raw_json(p_raw text)
+returns jsonb language plpgsql immutable set search_path='' as $$
+declare v_json json; v_result jsonb; v_nodes bigint; v_keys bigint;
+begin
+  if p_raw is null then raise exception 'operator apply payload invalid' using errcode='22023'; end if;
+  if pg_catalog.octet_length(p_raw)>1048576 then
+    raise exception 'operator apply payload too large' using errcode='22023';
+  end if;
+  begin v_json:=p_raw::json; exception when others then
     raise exception 'operator apply payload invalid' using errcode='22023';
-  end if;
-  select pg_catalog.array_agg(key order by key) into v_keys from pg_catalog.jsonb_object_keys(p_request) key;
-  if v_keys is distinct from array['action','batch','items','publications','request_id','schema_version','sources']::text[] then
+  end;
+  if pg_catalog.json_typeof(v_json)<>'object' then
     raise exception 'operator apply payload shape invalid' using errcode='22023';
   end if;
-  if p_request->>'schema_version'<>'operator-benefit-apply-v1'
-     or pg_catalog.jsonb_typeof(p_request->'items')<>'array'
-     or pg_catalog.jsonb_typeof(p_request->'publications')<>'array'
-     or pg_catalog.jsonb_typeof(p_request->'sources')<>'array' then
-    raise exception 'operator apply payload invalid' using errcode='22023';
+  with recursive walk(path,value,depth) as (
+    select array[1]::integer[],v_json,0
+    union all
+    select w.path||c.ordinality::integer,c.child_value,w.depth+1
+    from walk w cross join lateral private.operator_apply_json_children(w.value) with ordinality c(child_key,child_value,ordinality)
+    where w.depth<13
+  )
+  select count(*),coalesce(sum(case when json_typeof(value)='object' then (select count(*) from json_each(value)) else 0 end),0)
+    into v_nodes,v_keys from walk;
+  if v_nodes>50000 or v_keys>50000 then raise exception 'operator apply structural bounds exceeded' using errcode='22023'; end if;
+  if exists(with recursive walk(path,value,depth) as (
+      select array[1]::integer[],v_json,0 union all
+      select w.path||c.ordinality::integer,c.child_value,w.depth+1
+      from walk w cross join lateral private.operator_apply_json_children(w.value) with ordinality c(child_key,child_value,ordinality)
+      where w.depth<13)
+    select 1 from walk where depth=13 and json_typeof(value) in ('object','array')) then
+    raise exception 'operator apply structural bounds exceeded' using errcode='22023';
   end if;
-  begin
-    v_request_id:=(p_request->>'request_id')::uuid;
-  exception when others then raise exception 'operator apply payload invalid' using errcode='22023'; end;
-  v_action:=p_request->>'action';
-  if v_action not in ('approve','replace','withdraw') then
-    raise exception 'operator apply payload invalid' using errcode='22023';
+  if exists(with recursive walk(path,value,depth) as (
+      select array[1]::integer[],v_json,0 union all
+      select w.path||c.ordinality::integer,c.child_value,w.depth+1
+      from walk w cross join lateral private.operator_apply_json_children(w.value) with ordinality c(child_key,child_value,ordinality)
+      where w.depth<13)
+    select 1 from walk w cross join lateral json_each(w.value) e
+    where json_typeof(w.value)='object' group by w.path,e.key having count(*)>1) then
+    raise exception 'operator apply duplicate JSON key' using errcode='22023';
   end if;
-  v_digest:=pg_catalog.encode(extensions.digest(pg_catalog.convert_to(p_request::text,'utf8'),'sha256'),'hex');
-  if v_digest<>p_request_sha256 then
-    raise exception 'operator apply request digest mismatch' using errcode='22023';
+  if exists(with recursive walk(path,value,depth) as (
+      select array[1]::integer[],v_json,0 union all
+      select w.path||c.ordinality::integer,c.child_value,w.depth+1
+      from walk w cross join lateral private.operator_apply_json_children(w.value) with ordinality c(child_key,child_value,ordinality)
+      where w.depth<13)
+    select 1 from walk where (json_typeof(value)='array' and json_array_length(value)>8000)
+      or (json_typeof(value)='string' and (char_length(value#>>'{}')>20000 or octet_length(value#>>'{}')>80000))) then
+    raise exception 'operator apply structural bounds exceeded' using errcode='22023';
   end if;
-
-  -- Request lock resolves exact replay before any domain write.
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('benefit-operator-apply-request:'||v_request_id::text,0));
-  select * into v_existing from public.benefit_operator_apply_receipts where request_id=v_request_id;
-  if found then
-    if v_existing.request_sha256<>p_request_sha256 then
-      raise exception 'operator apply request identity conflict' using errcode='23505';
-    end if;
-    return v_existing.result||pg_catalog.jsonb_build_object('status','replayed');
-  end if;
-
-  v_batch:=p_request->'batch'; v_items:=p_request->'items';
-  v_publications:=p_request->'publications'; v_sources:=p_request->'sources';
-  v_item_count:=pg_catalog.jsonb_array_length(v_items);
-  v_publication_count:=pg_catalog.jsonb_array_length(v_publications);
-  v_source_count:=pg_catalog.jsonb_array_length(v_sources);
-  if v_item_count>1000 or v_publication_count not between 1 and 1000 or v_source_count>8000 then
-    raise exception 'operator apply collection bounds exceeded' using errcode='22023';
-  end if;
-  if (select pg_catalog.count(*) from (select value->>'reviewed_item_id' from pg_catalog.jsonb_array_elements(v_items) group by 1 having pg_catalog.count(*)>1)d)>0
-     or (select pg_catalog.count(*) from (select value->>'publication_id' from pg_catalog.jsonb_array_elements(v_publications) group by 1 having pg_catalog.count(*)>1)d)>0
-     or (select pg_catalog.count(*) from (select value->>'publication_id',value->>'source_id' from pg_catalog.jsonb_array_elements(v_sources) group by 1,2 having pg_catalog.count(*)>1)d)>0 then
-    raise exception 'operator apply duplicate logical id' using errcode='22023';
-  end if;
-
-  if v_action='approve' then
-    if pg_catalog.jsonb_typeof(v_batch)<>'object' or v_item_count<1 or v_source_count<1 then
-      raise exception 'operator apply payload invalid' using errcode='22023';
-    end if;
-    select pg_catalog.array_agg(key order by key) into v_keys from pg_catalog.jsonb_object_keys(v_batch) key;
-    if v_keys is distinct from array['batch_id','candidate_inventory_sha256','candidate_manifest_sha256','counts','decision_input_sha256','import_contract_sha256','import_contract_version','import_schema_version','items_sha256','publications_sha256','review_inventory_sha256','reviewed_at','reviewer_receipt_sha256','source_registry_input_sha256','sources_sha256']::text[] then
-      raise exception 'operator apply batch shape invalid' using errcode='22023';
-    end if;
-    begin v_batch_id:=(v_batch->>'batch_id')::uuid; v_reviewed_at:=(v_batch->>'reviewed_at')::timestamptz;
-    exception when others then raise exception 'operator apply payload invalid' using errcode='22023'; end;
-    if v_batch->'counts' is distinct from pg_catalog.jsonb_build_object('approved',v_item_count,'publications',v_publication_count,'rejected',0,'sources',v_source_count)
-       or v_batch->>'items_sha256'<>pg_catalog.encode(extensions.digest(pg_catalog.convert_to(v_items::text,'utf8'),'sha256'),'hex')
-       or v_batch->>'publications_sha256'<>pg_catalog.encode(extensions.digest(pg_catalog.convert_to(v_publications::text,'utf8'),'sha256'),'hex')
-       or v_batch->>'sources_sha256'<>pg_catalog.encode(extensions.digest(pg_catalog.convert_to(v_sources::text,'utf8'),'sha256'),'hex') then
-      raise exception 'operator apply count mismatch' using errcode='22023';
-    end if;
-  else
-    if v_batch<>'null'::jsonb or v_item_count<>0
-       or (v_action='withdraw' and v_source_count<>0) then
-      raise exception 'operator apply payload invalid' using errcode='22023';
-    end if;
-  end if;
-
-  -- Exact element shape, duplicate identities, and independent bindings are all
-  -- checked before the first durable write.
-  for v_row in select value from pg_catalog.jsonb_array_elements(v_items) loop
-    select pg_catalog.array_agg(key order by key) into v_keys from pg_catalog.jsonb_object_keys(v_row) key;
-    if v_keys is distinct from array['authority','candidate_id','category_id','company_id','currentness','decision_digest','limitation_codes','reviewed_candidate_digest','reviewed_item_id','source_binding_digest']::text[] then
-      raise exception 'operator apply item shape invalid' using errcode='22023';
-    end if;
-  end loop;
-  if (select pg_catalog.count(*) from (select value->>'reviewed_item_id' from pg_catalog.jsonb_array_elements(v_items) group by 1 having pg_catalog.count(*)>1)d)>0 then
-    raise exception 'operator apply duplicate logical id' using errcode='22023';
-  end if;
-  for v_row in select value from pg_catalog.jsonb_array_elements(v_publications) loop
-    select pg_catalog.array_agg(key order by key) into v_keys from pg_catalog.jsonb_object_keys(v_row) key;
-    if (v_action='withdraw' and v_keys is distinct from array['publication_id','reviewed_item_id','revision']::text[])
-       or (v_action<>'withdraw' and v_keys is distinct from array['authority','candidate_id','category_id','company_id','condition_text','currentness','description','eligibility_text','limitation_codes','observed_at','predecessor_publication_id','publication_id','reviewed_at','reviewed_item_id','revision','title']::text[]) then
-      raise exception 'operator apply publication shape invalid' using errcode='22023';
-    end if;
-  end loop;
-  if (select pg_catalog.count(*) from (select value->>'publication_id' from pg_catalog.jsonb_array_elements(v_publications) group by 1 having pg_catalog.count(*)>1)d)>0 then
-    raise exception 'operator apply duplicate logical id' using errcode='22023';
-  end if;
-  for v_source in select value from pg_catalog.jsonb_array_elements(v_sources) loop
-    select pg_catalog.array_agg(key order by key) into v_keys from pg_catalog.jsonb_object_keys(v_source) key;
-    if v_keys is distinct from array['checked_at','observed_at','publication_id','source_id','source_kind','source_record_digest','title','url']::text[] then
-      raise exception 'operator apply source shape invalid' using errcode='22023';
-    end if;
-  end loop;
-  if (select pg_catalog.count(*) from (select value->>'publication_id',value->>'source_id' from pg_catalog.jsonb_array_elements(v_sources) group by 1,2 having pg_catalog.count(*)>1)d)>0 then
-    raise exception 'operator apply duplicate logical id' using errcode='22023';
-  end if;
-
-  -- Canonical sorted lineage locks make opposite input order deadlock-free.
-  for v_item_id in
-    select distinct (value->>'reviewed_item_id')::uuid from pg_catalog.jsonb_array_elements(v_publications)
-    order by 1
-  loop
-    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('benefit-operator-publication-lineage:'||v_item_id::text,0));
-  end loop;
-
-  if v_action='approve' then
-    if exists(select 1 from pg_catalog.jsonb_array_elements(v_publications) p
-      where exists(select 1 from public.benefit_operator_publications x
-        where x.reviewed_item_id=(p->>'reviewed_item_id')::uuid)) then
-      raise exception 'operator apply lineage conflict' using errcode='23505';
-    end if;
-    insert into public.benefit_operator_review_batches(batch_id,import_schema_version,import_contract_version,
-      import_contract_sha256,candidate_inventory_sha256,candidate_manifest_sha256,source_registry_input_sha256,
-      decision_input_sha256,reviewer_receipt_sha256,review_inventory_sha256,reviewed_at)
-    values(v_batch_id,v_batch->>'import_schema_version',v_batch->>'import_contract_version',v_batch->>'import_contract_sha256',
-      v_batch->>'candidate_inventory_sha256',v_batch->>'candidate_manifest_sha256',v_batch->>'source_registry_input_sha256',
-      v_batch->>'decision_input_sha256',v_batch->>'reviewer_receipt_sha256',v_batch->>'review_inventory_sha256',v_reviewed_at);
-    insert into public.benefit_operator_reviewed_items(reviewed_item_id,batch_id,candidate_id,company_id,category_id,
-      authority,currentness,limitation_codes,reviewed_candidate_digest,source_binding_digest,decision_digest)
-    select (x->>'reviewed_item_id')::uuid,v_batch_id,x->>'candidate_id',x->>'company_id',x->>'category_id',x->>'authority',
-      x->>'currentness',array(select jsonb_array_elements_text(x->'limitation_codes')),x->>'reviewed_candidate_digest',
-      x->>'source_binding_digest',x->>'decision_digest' from jsonb_array_elements(v_items)x;
-  end if;
-
-  if v_action in ('approve','replace') then
-    for v_row in select value from pg_catalog.jsonb_array_elements(v_publications) loop
-      v_publication_id:=(v_row->>'publication_id')::uuid; v_item_id:=(v_row->>'reviewed_item_id')::uuid;
-      v_revision:=(v_row->>'revision')::integer; v_predecessor_id:=(v_row->>'predecessor_publication_id')::uuid;
-      if v_action='replace' then
-        if v_revision<=1 or not exists(select 1 from public.benefit_operator_publications
-          where publication_id=v_predecessor_id and reviewed_item_id=v_item_id and revision=v_revision-1 and status='active') then
-          raise exception 'operator apply lineage conflict' using errcode='23505';
-        end if;
-        update public.benefit_operator_publications set status='superseded' where publication_id=v_predecessor_id;
-      end if;
-      insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,
-        authority,title,description,eligibility_text,condition_text,currentness,limitation_codes,revision,status,
-        predecessor_publication_id,observed_at,reviewed_at)
-      values(v_publication_id,v_item_id,v_row->>'company_id',v_row->>'candidate_id',v_row->>'category_id',v_row->>'authority',
-        v_row->>'title',v_row->>'description',v_row->>'eligibility_text',v_row->>'condition_text',v_row->>'currentness',
-        array(select jsonb_array_elements_text(v_row->'limitation_codes')),v_revision,'active',v_predecessor_id,
-        (v_row->>'observed_at')::timestamptz,(v_row->>'reviewed_at')::timestamptz);
-      insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,observed_at,checked_at,source_record_digest)
-      select (s->>'publication_id')::uuid,s->>'source_id',s->>'source_kind',s->>'title',s->>'url',
-        (s->>'observed_at')::timestamptz,(s->>'checked_at')::timestamptz,s->>'source_record_digest'
-      from jsonb_array_elements(v_sources)s where (s->>'publication_id')::uuid=v_publication_id;
-      select count(*) into v_source_count from jsonb_array_elements(v_sources)s where (s->>'publication_id')::uuid=v_publication_id;
-      if v_source_count not between 1 and 8 then raise exception 'operator apply source count mismatch' using errcode='22023'; end if;
-      v_digest:=encode(extensions.digest(convert_to(v_row::text,'utf8'),'sha256'),'hex');
-      insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,
-        from_status,to_status,predecessor_publication_id,source_count,publication_digest,occurred_at)
-      values(extensions.gen_random_uuid(),v_publication_id,v_revision,case when v_revision=1 then 'approved' else 'replaced' end,
-        null,'active',v_predecessor_id,v_source_count,v_digest,greatest(v_now,(v_row->>'reviewed_at')::timestamptz));
-    end loop;
-  else
-    for v_row in select value from pg_catalog.jsonb_array_elements(v_publications) loop
-      v_publication_id:=(v_row->>'publication_id')::uuid; v_item_id:=(v_row->>'reviewed_item_id')::uuid;
-      v_revision:=(v_row->>'revision')::integer;
-      if not exists(select 1 from public.benefit_operator_publications where publication_id=v_publication_id
-        and reviewed_item_id=v_item_id and revision=v_revision and status='active') then
-        raise exception 'operator apply lineage conflict' using errcode='23505';
-      end if;
-      update public.benefit_operator_publications set status='withdrawn' where publication_id=v_publication_id;
-      select encode(extensions.digest(convert_to(to_jsonb(p)::text,'utf8'),'sha256'),'hex') into v_digest
-        from public.benefit_operator_publications p where p.publication_id=v_publication_id;
-      insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,
-        from_status,to_status,predecessor_publication_id,source_count,publication_digest,occurred_at)
-      values(extensions.gen_random_uuid(),v_publication_id,v_revision,'withdrawn','active','withdrawn',null,null,v_digest,v_now);
-    end loop;
-  end if;
-
-  -- Force the deferred authority matrix now, then compare every request-owned row
-  -- in both directions before issuing an idempotency receipt.
-  set constraints all immediate;
-  set constraints all deferred;
-  if v_action<>'withdraw' and (
-    (v_action='approve' and (
-      not exists(select 1 from public.benefit_operator_review_batches b where b.batch_id=v_batch_id
-        and b.import_schema_version=v_batch->>'import_schema_version'
-        and b.import_contract_version=v_batch->>'import_contract_version'
-        and b.import_contract_sha256=v_batch->>'import_contract_sha256'
-        and b.candidate_inventory_sha256=v_batch->>'candidate_inventory_sha256'
-        and b.candidate_manifest_sha256=v_batch->>'candidate_manifest_sha256'
-        and b.source_registry_input_sha256=v_batch->>'source_registry_input_sha256'
-        and b.decision_input_sha256=v_batch->>'decision_input_sha256'
-        and b.reviewer_receipt_sha256=v_batch->>'reviewer_receipt_sha256'
-        and b.review_inventory_sha256=v_batch->>'review_inventory_sha256'
-        and b.reviewed_at=(v_batch->>'reviewed_at')::timestamptz)
-      or exists(select 1 from jsonb_array_elements(v_items)x left join public.benefit_operator_reviewed_items i
-        on i.reviewed_item_id=(x->>'reviewed_item_id')::uuid where i.reviewed_item_id is null
-         or i.batch_id<>v_batch_id or i.candidate_id<>x->>'candidate_id' or i.company_id<>x->>'company_id'
-         or i.category_id<>x->>'category_id' or i.authority<>x->>'authority' or i.currentness<>x->>'currentness'
-         or to_jsonb(i.limitation_codes)<>x->'limitation_codes' or i.reviewed_candidate_digest<>x->>'reviewed_candidate_digest'
-         or i.source_binding_digest<>x->>'source_binding_digest' or i.decision_digest<>x->>'decision_digest')
-      or exists(select 1 from public.benefit_operator_reviewed_items i where i.batch_id=v_batch_id
-        and not exists(select 1 from jsonb_array_elements(v_items)x where (x->>'reviewed_item_id')::uuid=i.reviewed_item_id))
-    ))
-    or exists(select 1 from jsonb_array_elements(v_publications)x left join public.benefit_operator_publications p
-      on p.publication_id=(x->>'publication_id')::uuid where p.publication_id is null
-       or p.reviewed_item_id<>(x->>'reviewed_item_id')::uuid or p.company_id<>x->>'company_id' or p.candidate_id<>x->>'candidate_id'
-       or p.category_id<>x->>'category_id' or p.authority<>x->>'authority' or p.title<>x->>'title'
-       or p.description<>x->>'description' or p.eligibility_text is distinct from x->>'eligibility_text'
-       or p.condition_text is distinct from x->>'condition_text' or p.currentness<>x->>'currentness'
-       or to_jsonb(p.limitation_codes)<>x->'limitation_codes' or p.revision<>(x->>'revision')::integer
-       or p.predecessor_publication_id is distinct from (x->>'predecessor_publication_id')::uuid)
-    or exists(select 1 from jsonb_array_elements(v_sources)x left join public.benefit_operator_publication_sources s
-      on s.publication_id=(x->>'publication_id')::uuid and s.source_id=x->>'source_id' where s.publication_id is null
-       or s.source_kind<>x->>'source_kind' or s.title<>x->>'title' or s.url<>x->>'url'
-       or s.source_record_digest<>x->>'source_record_digest')
-    or exists(select 1 from public.benefit_operator_publication_sources s join jsonb_array_elements(v_publications)p
-      on s.publication_id=(p->>'publication_id')::uuid where not exists(select 1 from jsonb_array_elements(v_sources)x
-      where (x->>'publication_id')::uuid=s.publication_id and x->>'source_id'=s.source_id))
-  ) then raise exception 'operator apply persisted comparison failed' using errcode='23514'; end if;
-
-  if pg_catalog.current_setting('benefit_operator.test_fail_after_write',true)='on'
-     and session_user='postgres' then
-    raise exception 'operator apply injected late failure' using errcode='XX000';
-  end if;
-  v_result:=pg_catalog.jsonb_build_object('request_id',v_request_id,'request_sha256',p_request_sha256,
-    'batch_id',v_batch_id,'action',v_action,'reviewed_item_count',v_item_count,
-    'publication_count',v_publication_count,'source_count',pg_catalog.jsonb_array_length(v_sources),'status','applied');
-  insert into public.benefit_operator_apply_receipts(request_id,request_sha256,batch_id,action,reviewed_item_count,
-    publication_count,source_count,result)
-  values(v_request_id,p_request_sha256,v_batch_id,v_action,v_item_count,v_publication_count,
-    pg_catalog.jsonb_array_length(v_sources),v_result);
+  v_result:=v_json::jsonb;
   return v_result;
+end $$;
+
+create function private.operator_apply_exact_keys(p_value jsonb,p_keys text[])
+returns boolean language sql immutable set search_path='' as $$
+ select pg_catalog.jsonb_typeof(p_value)='object' and
+   coalesce((select array_agg(key order by key collate "C") from jsonb_object_keys(p_value) key),'{}'::text[])=p_keys
+$$;
+
+create function private.operator_apply_canonical_json(p_value jsonb)
+returns text language plpgsql immutable set search_path='' as $$
+declare v_type text:=pg_catalog.jsonb_typeof(p_value); v_result text;
+begin
+ if v_type='object' then
+  select '{'||coalesce(string_agg(to_jsonb(key)::text||':'||private.operator_apply_canonical_json(value),',' order by key collate "C"),'')||'}'
+    into v_result from jsonb_each(p_value);
+  return v_result;
+ elsif v_type='array' then
+  select '['||coalesce(string_agg(private.operator_apply_canonical_json(value),',' order by ordinality),'')||']'
+    into v_result from jsonb_array_elements(p_value) with ordinality;
+  return v_result;
+ else return p_value::text;
+ end if;
+end $$;
+
+create function public.apply_operator_benefit_import_v1(
+ p_request_key text,p_envelope text,p_import_batch_sha256 text,p_reviewed_items_sha256 text,
+ p_operator_publications_sha256 text,p_operator_publication_sources_sha256 text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+ v jsonb; v_bundle jsonb; v_batch jsonb; v_items jsonb; v_pubs jsonb; v_sources jsonb; v_transitions jsonb;
+ v_action text; v_batch_id uuid; v_fingerprint text; v_existing public.benefit_operator_apply_receipts%rowtype;
+ v_row jsonb; v_other jsonb; v_transition jsonb; v_item_id uuid; v_pub_id uuid; v_pred uuid; v_revision integer;
+ v_reviewed_at timestamptz; v_now timestamptz:=transaction_timestamp(); v_result jsonb; v_digest text;
+ v_item_count integer; v_pub_count integer; v_source_count integer; v_event_type text;
+ v_before bigint[]; v_after bigint[];
+ c_batch constant text[]:=array['approved_ids','candidate_inventory_sha256','candidate_manifest_sha256','counts','decision_bindings','decision_input_sha256','import_contract_sha256','import_contract_version','producer_id','rejected_decisions','review_inventory_sha256','reviewed_at','reviewer_id','reviewer_receipt_sha256','schema_version','source_registry_input_sha256'];
+ c_item constant text[]:=array['candidate_id','candidate_inventory_sha256','category','currentness','decision_digest','decision_input_sha256','final_authority','import_schema_version','limitation_codes','producer_id','review_inventory_sha256','reviewed_at','reviewed_candidate_digest','reviewer_id','reviewer_receipt_sha256','source_binding_digest','source_registry_input_sha256'];
+ c_pub constant text[]:=array['authority','candidate_id','candidate_inventory_sha256','category_id','company_id','condition_text','currentness','decision_digest','decision_input_sha256','description','eligibility_text','import_schema_version','limitation_codes','producer_id','review_inventory_sha256','reviewed_at','reviewed_candidate_digest','reviewer_id','reviewer_receipt_sha256','source_binding_digest','source_registry_input_sha256','title'];
+ c_source constant text[]:=array['candidate_id','candidate_inventory_sha256','checked_at','company_id','decision_digest','decision_input_sha256','import_schema_version','ownership_scope','producer_id','record_digest','review_inventory_sha256','reviewed_at','reviewed_candidate_digest','reviewer_id','reviewer_receipt_sha256','rights_status','source_binding_digest','source_id','source_kind','source_registry_input_sha256','url'];
+ c_common constant text[]:=array['candidate_inventory_sha256','source_registry_input_sha256','decision_input_sha256','reviewer_receipt_sha256','review_inventory_sha256','producer_id','reviewer_id','reviewed_at'];
+begin
+ if not ((session_user='postgres' and coalesce(current_setting('role',true),'none') in ('none','postgres'))
+         or current_setting('role',true)='service_role') then
+  raise exception 'operator apply is service only' using errcode='42501';
+ end if;
+ if p_request_key is null or p_request_key!~'^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$' or octet_length(p_request_key)>800
+    or p_import_batch_sha256!~'^[0-9a-f]{64}$' or p_reviewed_items_sha256!~'^[0-9a-f]{64}$'
+    or p_operator_publications_sha256!~'^[0-9a-f]{64}$' or p_operator_publication_sources_sha256!~'^[0-9a-f]{64}$' then
+  raise exception 'operator apply authority pins invalid' using errcode='22023';
+ end if;
+ v:=private.validate_operator_apply_raw_json(p_envelope);
+ if not private.operator_apply_exact_keys(v,array['action','batch_id','bundle','schema_version','transitions'])
+    or v->>'schema_version'<>'operator-benefit-apply-envelope-v1'
+    or not private.operator_apply_exact_keys(v->'bundle',array['import_batch','operator_publication_sources','operator_publications','reviewed_items'])
+    or jsonb_typeof(v->'transitions')<>'array' then
+  raise exception 'operator apply payload shape invalid' using errcode='22023';
+ end if;
+ v_action:=v->>'action'; if v_action not in ('approve','replace','withdraw') then raise exception 'operator apply payload shape invalid' using errcode='22023'; end if;
+ begin v_batch_id:=(v->>'batch_id')::uuid; exception when others then raise exception 'operator apply payload invalid' using errcode='22023'; end;
+ v_bundle:=v->'bundle'; v_batch:=v_bundle->'import_batch'; v_items:=v_bundle->'reviewed_items';
+ v_pubs:=v_bundle->'operator_publications'; v_sources:=v_bundle->'operator_publication_sources'; v_transitions:=v->'transitions';
+ if not private.operator_apply_exact_keys(v_batch,c_batch) or jsonb_typeof(v_items)<>'array' or jsonb_typeof(v_pubs)<>'array' or jsonb_typeof(v_sources)<>'array' then
+  raise exception 'operator apply payload shape invalid' using errcode='22023';
+ end if;
+ v_item_count:=jsonb_array_length(v_items); v_pub_count:=jsonb_array_length(v_pubs); v_source_count:=jsonb_array_length(v_sources);
+ if v_item_count not between 1 and 1000 or v_pub_count<>v_item_count or jsonb_array_length(v_transitions)<>v_item_count
+    or v_source_count not between v_item_count and 8000 then raise exception 'operator apply collection bounds exceeded' using errcode='22023'; end if;
+ -- Recompute exact Task 5 canonical artifact bytes. JSONL always ends in LF.
+ if encode(extensions.digest(convert_to(private.operator_apply_canonical_json(v_batch)||chr(10),'utf8'),'sha256'),'hex')<>p_import_batch_sha256
+    or encode(extensions.digest(convert_to((select string_agg(private.operator_apply_canonical_json(value)||chr(10),'' order by ordinality) from jsonb_array_elements(v_items) with ordinality),'utf8'),'sha256'),'hex')<>p_reviewed_items_sha256
+    or encode(extensions.digest(convert_to((select string_agg(private.operator_apply_canonical_json(value)||chr(10),'' order by ordinality) from jsonb_array_elements(v_pubs) with ordinality),'utf8'),'sha256'),'hex')<>p_operator_publications_sha256
+    or encode(extensions.digest(convert_to((select string_agg(private.operator_apply_canonical_json(value)||chr(10),'' order by ordinality) from jsonb_array_elements(v_sources) with ordinality),'utf8'),'sha256'),'hex')<>p_operator_publication_sources_sha256 then
+  raise exception 'operator apply authority digest mismatch' using errcode='22023';
+ end if;
+ if v_batch->>'schema_version'<>'operator-benefit-import-v1'
+    or v_batch->>'import_contract_version'<>'operator-benefit-public-import-v1'
+    or v_batch->>'import_contract_sha256'<>'185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69'
+    or v_batch->>'producer_id'=v_batch->>'reviewer_id'
+    or v_batch->>'producer_id'!~'^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$'
+    or v_batch->>'reviewer_id'!~'^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$'
+    or v_batch->>'candidate_inventory_sha256'!~'^[0-9a-f]{64}$'
+    or v_batch->>'candidate_manifest_sha256'!~'^[0-9a-f]{64}$'
+    or v_batch->>'source_registry_input_sha256'!~'^[0-9a-f]{64}$'
+    or v_batch->>'decision_input_sha256'!~'^[0-9a-f]{64}$'
+    or v_batch->>'reviewer_receipt_sha256'!~'^[0-9a-f]{64}$'
+    or v_batch->>'review_inventory_sha256'!~'^[0-9a-f]{64}$'
+    or jsonb_typeof(v_batch->'approved_ids')<>'array' or jsonb_typeof(v_batch->'decision_bindings')<>'array'
+    or jsonb_typeof(v_batch->'rejected_decisions')<>'array' or jsonb_typeof(v_batch->'counts')<>'object' then
+  raise exception 'operator apply authority binding invalid' using errcode='22023';
+ end if;
+ begin v_reviewed_at:=(v_batch->>'reviewed_at')::timestamptz; exception when others then raise exception 'operator apply payload invalid' using errcode='22023'; end;
+ if not isfinite(v_reviewed_at) or v_reviewed_at>v_now+interval '300 seconds'
+    or v_batch->'counts' is distinct from jsonb_build_object('approved',v_item_count,'publications',v_pub_count,
+      'rejected',jsonb_array_length(v_batch->'rejected_decisions'),'sources',v_source_count)
+    or v_batch->'approved_ids' is distinct from (select jsonb_agg(value->>'candidate_id' order by ordinality) from jsonb_array_elements(v_items) with ordinality)
+    or v_batch->'approved_ids' is distinct from (select jsonb_agg(value->>'candidate_id' order by ordinality) from jsonb_array_elements(v_pubs) with ordinality)
+    or jsonb_array_length(v_batch->'decision_bindings')<>v_item_count+jsonb_array_length(v_batch->'rejected_decisions') then
+  raise exception 'operator apply authority binding invalid' using errcode='22023';
+ end if;
+ for v_row in select value from jsonb_array_elements(v_items) loop
+  if not private.operator_apply_exact_keys(v_row,c_item) then raise exception 'operator apply item shape invalid' using errcode='22023'; end if;
+  if char_length(v_row->>'candidate_id') not between 1 and 200 or octet_length(v_row->>'candidate_id')>800
+     or v_row->>'category' not in ('leave','family','health','growth','housing','commute','remote','retirement','meals','inclusion')
+     or v_row->>'final_authority' not in ('official_source_reviewed','operator_reviewed')
+     or not private.valid_operator_limitation_codes(array(select jsonb_array_elements_text(v_row->'limitation_codes')),v_row->>'currentness')
+     or v_row->>'reviewed_candidate_digest'!~'^[0-9a-f]{64}$' or v_row->>'source_binding_digest'!~'^[0-9a-f]{64}$'
+     or v_row->>'decision_digest'!~'^[0-9a-f]{64}$' then raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
+  if v_row->>'import_schema_version'<>v_batch->>'schema_version'
+     or exists(select 1 from unnest(c_common) k where v_row->k is distinct from v_batch->k)
+     or not exists(select 1 from jsonb_array_elements(v_batch->'decision_bindings') d where d->>'candidate_id'=v_row->>'candidate_id' and d->>'decision'='approved'
+       and d->>'reviewed_candidate_digest'=v_row->>'reviewed_candidate_digest' and d->>'source_binding_digest'=v_row->>'source_binding_digest' and d->>'decision_digest'=v_row->>'decision_digest') then
+   raise exception 'operator apply authority binding invalid' using errcode='22023';
+  end if;
+ end loop;
+ for v_row in select value from jsonb_array_elements(v_pubs) loop
+  if not private.operator_apply_exact_keys(v_row,c_pub) then raise exception 'operator apply publication shape invalid' using errcode='22023'; end if;
+  if char_length(v_row->>'company_id') not between 1 and 200 or octet_length(v_row->>'company_id')>800
+     or char_length(v_row->>'title') not between 1 and 200 or octet_length(v_row->>'title')>800 or v_row->>'title'<>btrim(v_row->>'title')
+     or char_length(v_row->>'description') not between 1 and 5000 or octet_length(v_row->>'description')>20000 or v_row->>'description'<>btrim(v_row->>'description')
+     or (v_row->'eligibility_text'<>'null'::jsonb and (char_length(v_row->>'eligibility_text') not between 1 and 2000 or octet_length(v_row->>'eligibility_text')>8000 or v_row->>'eligibility_text'<>btrim(v_row->>'eligibility_text')))
+     or (v_row->'condition_text'<>'null'::jsonb and (char_length(v_row->>'condition_text') not between 1 and 2000 or octet_length(v_row->>'condition_text')>8000 or v_row->>'condition_text'<>btrim(v_row->>'condition_text')))
+     or not private.valid_operator_limitation_codes(array(select jsonb_array_elements_text(v_row->'limitation_codes')),v_row->>'currentness') then
+    raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
+  if v_row->>'import_schema_version'<>v_batch->>'schema_version'
+     or exists(select 1 from unnest(c_common) k where v_row->k is distinct from v_batch->k)
+     or not exists(select 1 from jsonb_array_elements(v_items) i where i->>'candidate_id'=v_row->>'candidate_id'
+       and i->>'category'=v_row->>'category_id' and i->>'final_authority'=v_row->>'authority'
+       and i->>'currentness'=v_row->>'currentness' and i->'limitation_codes'=v_row->'limitation_codes'
+       and i->>'reviewed_candidate_digest'=v_row->>'reviewed_candidate_digest' and i->>'source_binding_digest'=v_row->>'source_binding_digest' and i->>'decision_digest'=v_row->>'decision_digest') then
+   raise exception 'operator apply authority binding invalid' using errcode='22023';
+  end if;
+ end loop;
+ for v_row in select value from jsonb_array_elements(v_sources) loop
+  if not private.operator_apply_exact_keys(v_row,c_source) then raise exception 'operator apply source shape invalid' using errcode='22023'; end if;
+  if char_length(v_row->>'source_id') not between 1 and 200 or octet_length(v_row->>'source_id')>800 or v_row->>'source_id'<>btrim(v_row->>'source_id')
+     or v_row->>'source_kind' not in ('company_owned','public_agency','third_party_public')
+     or char_length(v_row->>'ownership_scope') not between 1 and 200 or char_length(v_row->>'rights_status') not between 1 and 200
+     or not private.is_operator_public_https_url(v_row->>'url') or v_row->>'record_digest'!~'^[0-9a-f]{64}$' then
+    raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
+  if v_row->>'import_schema_version'<>v_batch->>'schema_version'
+     or exists(select 1 from unnest(c_common) k where v_row->k is distinct from v_batch->k)
+     or not exists(select 1 from jsonb_array_elements(v_pubs) p where p->>'candidate_id'=v_row->>'candidate_id'
+       and p->>'company_id'=v_row->>'company_id' and p->>'source_binding_digest'=v_row->>'source_binding_digest') then
+   raise exception 'operator apply authority binding invalid' using errcode='22023';
+  end if;
+  begin if (v_row->>'checked_at')::timestamptz>v_reviewed_at then raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
+  exception when invalid_text_representation or datetime_field_overflow then raise exception 'operator apply payload invalid' using errcode='22023'; end;
+ end loop;
+ for v_row in select value from jsonb_array_elements(v_batch->'decision_bindings') loop
+  if not private.operator_apply_exact_keys(v_row,array['candidate_id','decision','decision_digest','reviewed_candidate_digest','source_binding_digest'])
+     or v_row->>'decision' not in ('approved','rejected') or v_row->>'decision_digest'!~'^[0-9a-f]{64}$'
+     or v_row->>'reviewed_candidate_digest'!~'^[0-9a-f]{64}$' or v_row->>'source_binding_digest'!~'^[0-9a-f]{64}$' then
+   raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
+ end loop;
+ for v_row in select value from jsonb_array_elements(v_batch->'rejected_decisions') loop
+  if not private.operator_apply_exact_keys(v_row,array['candidate_id','decision_digest']) or v_row->>'decision_digest'!~'^[0-9a-f]{64}$' then
+   raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
+ end loop;
+ if not private.operator_apply_exact_keys(v_batch->'counts',array['approved','publications','rejected','sources']) then
+  raise exception 'operator apply authority binding invalid' using errcode='22023'; end if;
+ if exists(select 1 from jsonb_array_elements(v_pubs) p where
+      (select count(*) from jsonb_array_elements(v_sources) s where s->>'candidate_id'=p->>'candidate_id') not between 1 and 8)
+    or exists(select 1 from jsonb_array_elements(v_items) group by value->>'candidate_id' having count(*)>1)
+    or exists(select 1 from jsonb_array_elements(v_sources) group by value->>'candidate_id',value->>'source_id' having count(*)>1)
+    or exists(select 1 from jsonb_array_elements(v_batch->'decision_bindings') group by value->>'candidate_id' having count(*)>1)
+    or exists(select 1 from jsonb_array_elements(v_batch->'rejected_decisions') r where not exists(
+      select 1 from jsonb_array_elements(v_batch->'decision_bindings') d where d->>'candidate_id'=r->>'candidate_id' and d->>'decision'='rejected' and d->>'decision_digest'=r->>'decision_digest')) then
+  raise exception 'operator apply authority binding invalid' using errcode='22023';
+ end if;
+ for v_transition in select value from jsonb_array_elements(v_transitions) loop
+  if not private.operator_apply_exact_keys(v_transition,array['candidate_id','predecessor_publication_id','publication_id','reviewed_item_id','revision'])
+     or not exists(select 1 from jsonb_array_elements(v_items) i where i->>'candidate_id'=v_transition->>'candidate_id') then
+    raise exception 'operator apply transition shape invalid' using errcode='22023';
+  end if;
+  begin v_item_id:=(v_transition->>'reviewed_item_id')::uuid; v_pub_id:=(v_transition->>'publication_id')::uuid;
+    v_pred:=(v_transition->>'predecessor_publication_id')::uuid; v_revision:=(v_transition->>'revision')::integer;
+  exception when others then raise exception 'operator apply payload invalid' using errcode='22023'; end;
+  if v_revision not between 1 and 10000 or (v_action='approve' and (v_revision<>1 or v_pred is not null))
+     or (v_action in ('replace','withdraw') and (v_revision<1)) then raise exception 'operator apply transition invalid' using errcode='22023'; end if;
+ end loop;
+ if exists(select 1 from jsonb_array_elements(v_transitions) group by value->>'candidate_id' having count(*)>1)
+    or (select jsonb_agg(value->>'candidate_id' order by ordinality) from jsonb_array_elements(v_transitions) with ordinality) is distinct from v_batch->'approved_ids' then
+  raise exception 'operator apply transition invalid' using errcode='22023';
+ end if;
+ v_fingerprint:=encode(extensions.digest(convert_to(jsonb_build_array('operator-benefit-apply-request-v1',p_request_key,p_envelope,
+   p_import_batch_sha256,p_reviewed_items_sha256,p_operator_publications_sha256,p_operator_publication_sources_sha256)::text,'utf8'),'sha256'),'hex');
+ -- Lock classes: request -> batch -> immutable import digest -> sorted reviewed-item lineages. No authority read precedes these locks.
+ perform pg_advisory_xact_lock(hashtextextended('benefit-operator-apply-request:'||p_request_key,0));
+ perform pg_advisory_xact_lock(hashtextextended('benefit-operator-apply-batch:'||v_batch_id::text,0));
+ perform pg_advisory_xact_lock(hashtextextended('benefit-operator-apply-import:'||p_import_batch_sha256,0));
+ for v_item_id in select distinct (value->>'reviewed_item_id')::uuid from jsonb_array_elements(v_transitions) order by 1 loop
+  perform pg_advisory_xact_lock(hashtextextended('benefit-operator-publication-lineage:'||v_item_id::text,0));
+ end loop;
+ select * into v_existing from public.benefit_operator_apply_receipts where request_key=p_request_key;
+ if found then
+  if v_existing.request_sha256<>v_fingerprint then raise exception 'operator apply request identity conflict' using errcode='23505'; end if;
+  return v_existing.result||jsonb_build_object('status','replayed');
+ end if;
+ select array[(select count(*) from public.benefit_operator_review_batches),(select count(*) from public.benefit_operator_reviewed_items),
+  (select count(*) from public.benefit_operator_publications),(select count(*) from public.benefit_operator_publication_sources),
+  (select count(*) from public.benefit_operator_publication_events)] into v_before;
+ if v_action='approve' then
+  if exists(select 1 from jsonb_array_elements(v_transitions) t join public.benefit_operator_reviewed_items i on i.reviewed_item_id=(t->>'reviewed_item_id')::uuid)
+     or exists(select 1 from public.benefit_operator_review_batches where batch_id=v_batch_id) then raise exception 'operator apply lineage conflict' using errcode='23505'; end if;
+  insert into public.benefit_operator_review_batches(batch_id,import_schema_version,import_contract_version,import_contract_sha256,
+   candidate_inventory_sha256,candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
+   review_inventory_sha256,producer_id,reviewer_id,approved_ids,decision_bindings,rejected_decisions,counts,
+   import_batch_sha256,reviewed_items_sha256,operator_publications_sha256,operator_publication_sources_sha256,reviewed_at)
+  values(v_batch_id,v_batch->>'schema_version',v_batch->>'import_contract_version',v_batch->>'import_contract_sha256',
+   v_batch->>'candidate_inventory_sha256',v_batch->>'candidate_manifest_sha256',v_batch->>'source_registry_input_sha256',
+   v_batch->>'decision_input_sha256',v_batch->>'reviewer_receipt_sha256',v_batch->>'review_inventory_sha256',
+   v_batch->>'producer_id',v_batch->>'reviewer_id',v_batch->'approved_ids',v_batch->'decision_bindings',v_batch->'rejected_decisions',v_batch->'counts',
+   p_import_batch_sha256,p_reviewed_items_sha256,p_operator_publications_sha256,p_operator_publication_sources_sha256,v_reviewed_at);
+  insert into public.benefit_operator_reviewed_items(reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,
+    limitation_codes,reviewed_candidate_digest,source_binding_digest,decision_digest)
+  select (t->>'reviewed_item_id')::uuid,v_batch_id,i->>'candidate_id',p->>'company_id',i->>'category',i->>'final_authority',i->>'currentness',
+    array(select jsonb_array_elements_text(i->'limitation_codes')),i->>'reviewed_candidate_digest',i->>'source_binding_digest',i->>'decision_digest'
+  from jsonb_array_elements(v_items) i join jsonb_array_elements(v_pubs) p on p->>'candidate_id'=i->>'candidate_id'
+   join jsonb_array_elements(v_transitions) t on t->>'candidate_id'=i->>'candidate_id';
+ else
+  if exists(select 1 from jsonb_array_elements(v_transitions) t join jsonb_array_elements(v_items) i on i->>'candidate_id'=t->>'candidate_id'
+    join jsonb_array_elements(v_pubs) p on p->>'candidate_id'=t->>'candidate_id'
+    left join public.benefit_operator_reviewed_items x on x.reviewed_item_id=(t->>'reviewed_item_id')::uuid
+    where x.reviewed_item_id is null or x.batch_id<>v_batch_id or x.candidate_id<>i->>'candidate_id' or x.company_id<>p->>'company_id'
+      or x.category_id<>i->>'category' or x.authority<>i->>'final_authority' or x.currentness<>i->>'currentness'
+      or to_jsonb(x.limitation_codes)<>i->'limitation_codes' or x.reviewed_candidate_digest<>i->>'reviewed_candidate_digest'
+      or x.source_binding_digest<>i->>'source_binding_digest' or x.decision_digest<>i->>'decision_digest') then
+   raise exception 'operator apply authority binding conflict' using errcode='23505';
+  end if;
+ end if;
+ if v_action in ('approve','replace') then
+  for v_transition in select value from jsonb_array_elements(v_transitions) loop
+   v_item_id:=(v_transition->>'reviewed_item_id')::uuid; v_pub_id:=(v_transition->>'publication_id')::uuid;
+   v_pred:=(v_transition->>'predecessor_publication_id')::uuid; v_revision:=(v_transition->>'revision')::integer;
+   select value into v_row from jsonb_array_elements(v_pubs) where value->>'candidate_id'=v_transition->>'candidate_id';
+   if v_action='replace' then
+    if v_pred is null or not exists(select 1 from public.benefit_operator_publications where publication_id=v_pred and reviewed_item_id=v_item_id and revision=v_revision-1 and status='active') then
+     raise exception 'operator apply lineage conflict' using errcode='23505'; end if;
+    update public.benefit_operator_publications set status='superseded' where publication_id=v_pred;
+   end if;
+   insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,
+    description,eligibility_text,condition_text,currentness,limitation_codes,revision,status,predecessor_publication_id,observed_at,reviewed_at)
+   values(v_pub_id,v_item_id,v_row->>'company_id',v_row->>'candidate_id',v_row->>'category_id',v_row->>'authority',v_row->>'title',
+    v_row->>'description',v_row->>'eligibility_text',v_row->>'condition_text',v_row->>'currentness',
+    array(select jsonb_array_elements_text(v_row->'limitation_codes')),v_revision,'active',v_pred,null,v_reviewed_at);
+   insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,ownership_scope,rights_status,title,url,observed_at,checked_at,source_record_digest)
+   select v_pub_id,s->>'source_id',s->>'source_kind',s->>'ownership_scope',s->>'rights_status',v_row->>'title',s->>'url',null,
+     (s->>'checked_at')::timestamptz,s->>'record_digest' from jsonb_array_elements(v_sources) s where s->>'candidate_id'=v_row->>'candidate_id';
+   select count(*) into v_source_count from jsonb_array_elements(v_sources) s where s->>'candidate_id'=v_row->>'candidate_id';
+   v_event_type:=case when v_revision=1 then 'approved' else 'replaced' end;
+   v_digest:=encode(extensions.digest(convert_to(private.operator_apply_canonical_json(v_row),'utf8'),'sha256'),'hex');
+   insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,from_status,to_status,
+     predecessor_publication_id,source_count,publication_digest,occurred_at)
+   values(extensions.gen_random_uuid(),v_pub_id,v_revision,v_event_type,null,'active',v_pred,v_source_count,v_digest,greatest(v_now,v_reviewed_at));
+  end loop;
+ else
+  for v_transition in select value from jsonb_array_elements(v_transitions) loop
+   v_item_id:=(v_transition->>'reviewed_item_id')::uuid; v_pub_id:=(v_transition->>'publication_id')::uuid; v_revision:=(v_transition->>'revision')::integer;
+   select value into v_row from jsonb_array_elements(v_pubs) where value->>'candidate_id'=v_transition->>'candidate_id';
+   if not exists(select 1 from public.benefit_operator_publications p where p.publication_id=v_pub_id and p.reviewed_item_id=v_item_id
+      and p.revision=v_revision and p.status='active' and p.company_id=v_row->>'company_id' and p.candidate_id=v_row->>'candidate_id'
+      and p.title=v_row->>'title' and p.description=v_row->>'description' and p.currentness=v_row->>'currentness') then
+    raise exception 'operator apply lineage conflict' using errcode='23505'; end if;
+   update public.benefit_operator_publications set status='withdrawn' where publication_id=v_pub_id;
+   v_digest:=encode(extensions.digest(convert_to(private.operator_apply_canonical_json(v_row),'utf8'),'sha256'),'hex');
+   insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,from_status,to_status,
+     predecessor_publication_id,source_count,publication_digest,occurred_at)
+   values(extensions.gen_random_uuid(),v_pub_id,v_revision,'withdrawn','active','withdrawn',null,null,v_digest,v_now);
+  end loop;
+ end if;
+ set constraints all immediate; set constraints all deferred;
+ -- Complete bidirectional equality over the request-owned projection.
+ if (v_action='approve' and (
+    not exists(select 1 from public.benefit_operator_review_batches b where b.batch_id=v_batch_id
+      and b.import_schema_version=v_batch->>'schema_version' and b.import_contract_version=v_batch->>'import_contract_version'
+      and b.import_contract_sha256=v_batch->>'import_contract_sha256' and b.candidate_inventory_sha256=v_batch->>'candidate_inventory_sha256'
+      and b.candidate_manifest_sha256=v_batch->>'candidate_manifest_sha256' and b.source_registry_input_sha256=v_batch->>'source_registry_input_sha256'
+      and b.decision_input_sha256=v_batch->>'decision_input_sha256' and b.reviewer_receipt_sha256=v_batch->>'reviewer_receipt_sha256'
+      and b.review_inventory_sha256=v_batch->>'review_inventory_sha256' and b.producer_id=v_batch->>'producer_id'
+      and b.reviewer_id=v_batch->>'reviewer_id' and b.approved_ids=v_batch->'approved_ids'
+      and b.decision_bindings=v_batch->'decision_bindings' and b.rejected_decisions=v_batch->'rejected_decisions'
+      and b.counts=v_batch->'counts' and b.import_batch_sha256=p_import_batch_sha256 and b.reviewed_items_sha256=p_reviewed_items_sha256
+      and b.operator_publications_sha256=p_operator_publications_sha256
+      and b.operator_publication_sources_sha256=p_operator_publication_sources_sha256 and b.reviewed_at=v_reviewed_at)
+    or exists(select 1 from jsonb_array_elements(v_items) i join jsonb_array_elements(v_pubs) p on p->>'candidate_id'=i->>'candidate_id'
+      join jsonb_array_elements(v_transitions) t on t->>'candidate_id'=i->>'candidate_id'
+      left join public.benefit_operator_reviewed_items x on x.reviewed_item_id=(t->>'reviewed_item_id')::uuid
+      where x.reviewed_item_id is null or x.batch_id<>v_batch_id or x.candidate_id<>i->>'candidate_id' or x.company_id<>p->>'company_id'
+       or x.category_id<>i->>'category' or x.authority<>i->>'final_authority' or x.currentness<>i->>'currentness'
+       or to_jsonb(x.limitation_codes)<>i->'limitation_codes' or x.reviewed_candidate_digest<>i->>'reviewed_candidate_digest'
+       or x.source_binding_digest<>i->>'source_binding_digest' or x.decision_digest<>i->>'decision_digest')
+    or exists(select 1 from public.benefit_operator_reviewed_items x where x.batch_id=v_batch_id and not exists(
+      select 1 from jsonb_array_elements(v_transitions) t where (t->>'reviewed_item_id')::uuid=x.reviewed_item_id))))
+  or exists(select 1 from jsonb_array_elements(v_transitions) t join jsonb_array_elements(v_pubs) x on x->>'candidate_id'=t->>'candidate_id'
+   left join public.benefit_operator_publications p on p.publication_id=(t->>'publication_id')::uuid
+   where p.publication_id is null or p.reviewed_item_id<>(t->>'reviewed_item_id')::uuid or p.company_id<>x->>'company_id'
+    or p.candidate_id<>x->>'candidate_id' or p.category_id<>x->>'category_id' or p.authority<>x->>'authority'
+    or p.title<>x->>'title' or p.description<>x->>'description' or p.eligibility_text is distinct from x->>'eligibility_text'
+    or p.condition_text is distinct from x->>'condition_text' or p.currentness<>x->>'currentness'
+    or to_jsonb(p.limitation_codes)<>x->'limitation_codes' or p.revision<>(t->>'revision')::integer
+    or p.predecessor_publication_id is distinct from (t->>'predecessor_publication_id')::uuid
+    or p.observed_at is not null or p.reviewed_at<>v_reviewed_at
+    or p.status<>case when v_action='withdraw' then 'withdrawn' else 'active' end)
+  or (v_action<>'withdraw' and exists(select 1 from jsonb_array_elements(v_transitions) t join public.benefit_operator_publication_sources s
+      on s.publication_id=(t->>'publication_id')::uuid where not exists(select 1 from jsonb_array_elements(v_sources) x
+       join jsonb_array_elements(v_pubs) p on p->>'candidate_id'=x->>'candidate_id'
+       where x->>'candidate_id'=t->>'candidate_id' and x->>'source_id'=s.source_id and x->>'source_kind'=s.source_kind
+        and x->>'ownership_scope'=s.ownership_scope and x->>'rights_status'=s.rights_status and p->>'title'=s.title
+        and x->>'url'=s.url and s.observed_at is null and (x->>'checked_at')::timestamptz=s.checked_at and x->>'record_digest'=s.source_record_digest)))
+  or (v_action<>'withdraw' and exists(select 1 from jsonb_array_elements(v_sources) x join jsonb_array_elements(v_transitions) t on t->>'candidate_id'=x->>'candidate_id'
+      left join public.benefit_operator_publication_sources s on s.publication_id=(t->>'publication_id')::uuid and s.source_id=x->>'source_id' where s.publication_id is null))
+  or exists(select 1 from jsonb_array_elements(v_transitions) t where
+      (select count(*) from public.benefit_operator_publication_events e where e.publication_id=(t->>'publication_id')::uuid
+       and e.event_type=case when v_action='withdraw' then 'withdrawn' when (t->>'revision')::integer=1 then 'approved' else 'replaced' end
+       and e.publication_revision=(t->>'revision')::integer
+       and e.from_status is not distinct from case when v_action='withdraw' then 'active' else null end
+       and e.to_status=case when v_action='withdraw' then 'withdrawn' else 'active' end
+       and e.predecessor_publication_id is not distinct from case when v_action='withdraw' then null else (t->>'predecessor_publication_id')::uuid end
+       and e.source_count is not distinct from case when v_action='withdraw' then null else
+         (select count(*)::smallint from jsonb_array_elements(v_sources) s where s->>'candidate_id'=t->>'candidate_id') end
+       and e.publication_digest=encode(extensions.digest(convert_to(private.operator_apply_canonical_json(
+         (select value from jsonb_array_elements(v_pubs) p where p->>'candidate_id'=t->>'candidate_id')),'utf8'),'sha256'),'hex')
+       and e.occurred_at=case when v_action='withdraw' then v_now else greatest(v_now,v_reviewed_at) end)<>1) then
+  raise exception 'operator apply persisted comparison failed' using errcode='23514';
+ end if;
+ select array[(select count(*) from public.benefit_operator_review_batches),(select count(*) from public.benefit_operator_reviewed_items),
+  (select count(*) from public.benefit_operator_publications),(select count(*) from public.benefit_operator_publication_sources),
+  (select count(*) from public.benefit_operator_publication_events)] into v_after;
+ if v_action='approve' and v_after is distinct from array[v_before[1]+1,v_before[2]+v_item_count,
+      v_before[3]+v_pub_count,v_before[4]+v_source_count,v_before[5]+v_pub_count]::bigint[]
+    or v_action='replace' and v_after is distinct from array[v_before[1],v_before[2],
+      v_before[3]+v_pub_count,v_before[4]+v_source_count,v_before[5]+v_pub_count]::bigint[]
+    or v_action='withdraw' and v_after is distinct from array[v_before[1],v_before[2],v_before[3],v_before[4],
+      v_before[5]+v_pub_count]::bigint[] then
+  raise exception 'operator apply persisted comparison failed' using errcode='23514';
+ end if;
+ v_result:=jsonb_build_object('request_key',p_request_key,'request_sha256',v_fingerprint,'batch_id',v_batch_id,
+  'action',v_action,'reviewed_item_count',v_item_count,'publication_count',v_pub_count,'source_count',v_source_count,'status','applied');
+ insert into public.benefit_operator_apply_receipts(request_key,request_sha256,import_batch_sha256,reviewed_items_sha256,
+  operator_publications_sha256,operator_publication_sources_sha256,batch_id,action,reviewed_item_count,publication_count,source_count,result)
+ values(p_request_key,v_fingerprint,p_import_batch_sha256,p_reviewed_items_sha256,p_operator_publications_sha256,
+  p_operator_publication_sources_sha256,v_batch_id,v_action,v_item_count,v_pub_count,v_source_count,v_result);
+ if not exists(select 1 from public.benefit_operator_apply_receipts r where r.request_key=p_request_key
+   and r.request_sha256=v_fingerprint and r.import_batch_sha256=p_import_batch_sha256
+   and r.reviewed_items_sha256=p_reviewed_items_sha256 and r.operator_publications_sha256=p_operator_publications_sha256
+   and r.operator_publication_sources_sha256=p_operator_publication_sources_sha256 and r.batch_id=v_batch_id
+   and r.action=v_action and r.reviewed_item_count=v_item_count and r.publication_count=v_pub_count
+   and r.source_count=v_source_count and r.result=v_result) then
+  raise exception 'operator apply persisted comparison failed' using errcode='23514';
+ end if;
+ return v_result;
 exception
-  when invalid_text_representation or datetime_field_overflow or numeric_value_out_of_range
-    or check_violation or foreign_key_violation or not_null_violation or string_data_right_truncation then
-    raise exception 'operator apply payload invalid' using errcode='22023';
-  when unique_violation then
-    if sqlerrm in ('operator apply request identity conflict','operator apply lineage conflict') then raise; end if;
-    raise exception 'operator apply conflict' using errcode='23505';
-  when others then
-    if sqlerrm in ('operator apply request digest mismatch','operator apply request identity conflict',
-      'operator apply payload shape invalid','operator apply payload invalid','operator apply collection bounds exceeded',
-      'operator apply duplicate logical id','operator apply batch shape invalid','operator apply count mismatch',
-      'operator apply item shape invalid','operator apply publication shape invalid','operator apply source shape invalid',
-      'operator apply lineage conflict','operator apply source count mismatch','operator apply persisted comparison failed',
-      'operator apply injected late failure','operator apply is service only') then raise; end if;
-    raise exception 'operator apply failed' using errcode='XX000';
+ when unique_violation then
+  if sqlerrm in ('operator apply request identity conflict','operator apply lineage conflict','operator apply authority binding conflict') then raise; end if;
+  raise exception 'operator apply conflict' using errcode='23505';
+ when invalid_text_representation or datetime_field_overflow or numeric_value_out_of_range or check_violation
+   or foreign_key_violation or not_null_violation or string_data_right_truncation then
+  if sqlerrm in ('operator apply persisted comparison failed') then raise; end if;
+  raise exception 'operator apply payload invalid' using errcode='22023';
+ when others then
+  if sqlerrm in ('operator apply payload invalid','operator apply payload too large','operator apply payload shape invalid',
+   'operator apply duplicate JSON key','operator apply structural bounds exceeded','operator apply authority pins invalid',
+   'operator apply authority digest mismatch','operator apply authority binding invalid','operator apply collection bounds exceeded',
+   'operator apply item shape invalid','operator apply publication shape invalid','operator apply source shape invalid',
+   'operator apply transition shape invalid','operator apply transition invalid','operator apply request identity conflict',
+   'operator apply lineage conflict','operator apply authority binding conflict','operator apply persisted comparison failed',
+   'operator apply is service only') then raise; end if;
+  raise exception 'operator apply failed' using errcode='XX000';
 end $$;
 
 alter table public.benefit_operator_apply_receipts enable row level security;
 revoke all on table public.benefit_operator_apply_receipts from public,anon,authenticated,service_role;
-revoke all on function public.apply_operator_benefit_import_v1(jsonb,text) from public,anon,authenticated;
-grant execute on function public.apply_operator_benefit_import_v1(jsonb,text) to service_role;
+revoke all on function public.apply_operator_benefit_import_v1(text,text,text,text,text,text) from public,anon,authenticated;
+grant execute on function public.apply_operator_benefit_import_v1(text,text,text,text,text,text) to service_role;
 
 alter table public.benefit_operator_review_batches enable row level security;
 alter table public.benefit_operator_reviewed_items enable row level security;
@@ -853,13 +1017,15 @@ alter table public.benefit_operator_publications enable row level security;
 alter table public.benefit_operator_publication_sources enable row level security;
 alter table public.benefit_operator_publication_events enable row level security;
 revoke all on table public.benefit_operator_review_batches,public.benefit_operator_reviewed_items,
-  public.benefit_operator_publications,public.benefit_operator_publication_sources,
-  public.benefit_operator_publication_events from public,anon,authenticated,service_role;
+ public.benefit_operator_publications,public.benefit_operator_publication_sources,
+ public.benefit_operator_publication_events from public,anon,authenticated,service_role;
 revoke all on function private.valid_operator_limitation_codes(text[],text),private.is_operator_public_https_url(text),
  private.reject_benefit_operator_ledger_change(),private.reject_benefit_operator_reviewed_item_change(),private.reject_benefit_operator_publication_change(),
  private.validate_benefit_operator_authority_timestamps(),private.enforce_benefit_operator_publication_review_binding(),
  private.validate_benefit_operator_publication_source_url(),private.enforce_benefit_operator_publication_source(),
- private.enforce_benefit_operator_publication_event(),private.enforce_benefit_operator_publication_final_state()
+ private.enforce_benefit_operator_publication_event(),private.enforce_benefit_operator_publication_final_state(),
+ private.operator_apply_json_children(json),private.validate_operator_apply_raw_json(text),
+ private.operator_apply_exact_keys(jsonb,text[]),private.operator_apply_canonical_json(jsonb)
  from public,anon,authenticated,service_role;
 
 commit;

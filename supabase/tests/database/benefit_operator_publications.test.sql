@@ -17,7 +17,7 @@ insert into public.benefit_operator_review_batches(
   candidate_inventory_sha256,candidate_manifest_sha256,source_registry_input_sha256,
   decision_input_sha256,reviewer_receipt_sha256,review_inventory_sha256,reviewed_at
 ) values (
-  '61000000-0000-0000-0000-000000000001','operator-benefit-import-v1','operator-benefit-public-import-v1',repeat('1',64),
+  '61000000-0000-0000-0000-000000000001','operator-benefit-import-v1','operator-benefit-public-import-v1','185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69',
   repeat('2',64),repeat('3',64),repeat('4',64),repeat('5',64),repeat('6',64),repeat('7',64),'2026-11-24T00:00:00Z'
 );
 
@@ -523,7 +523,7 @@ begin
     batch_id,import_schema_version,import_contract_version,import_contract_sha256,candidate_inventory_sha256,
     candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
     review_inventory_sha256,reviewed_at,created_at)
-  values (v_batch,'operator-benefit-import-v1','operator-benefit-public-import-v1',repeat('a',64),repeat('b',64),
+  values (v_batch,'operator-benefit-import-v1','operator-benefit-public-import-v1','185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69',repeat('b',64),
     repeat('c',64),repeat('d',64),repeat('e',64),repeat('f',64),repeat('0',64),transaction_timestamp()+interval '300 seconds',transaction_timestamp()+interval '300 seconds');
   insert into public.benefit_operator_reviewed_items(
     reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,
@@ -566,7 +566,7 @@ begin
         candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
         review_inventory_sha256,reviewed_at)
       values ('61000000-0000-0000-0000-000000000003','operator-benefit-import-v1','operator-benefit-public-import-v1',
-        repeat('0',64),repeat('1',64),repeat('2',64),repeat('3',64),repeat('4',64),repeat('5',64),repeat('6',64),
+        '185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69',repeat('1',64),repeat('2',64),repeat('3',64),repeat('4',64),repeat('5',64),repeat('6',64),
         v_reviewed_at);
     elsif p_case='B' then
       v_source_id:='SRC-TIMESTAMP-SENTINEL';
@@ -624,7 +624,7 @@ begin
         batch_id,import_schema_version,import_contract_version,import_contract_sha256,candidate_inventory_sha256,
         candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
         review_inventory_sha256,reviewed_at,created_at)
-      values ('61000000-0000-0000-0000-000000000004',v_marker,'operator-benefit-public-import-v1',repeat('0',64),
+      values ('61000000-0000-0000-0000-000000000004',v_marker,'operator-benefit-public-import-v1','185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69',
         repeat('1',64),repeat('2',64),repeat('3',64),repeat('4',64),repeat('5',64),repeat('6',64),
         transaction_timestamp(),v_created_at);
     elsif p_case='I' then
@@ -641,7 +641,7 @@ begin
         batch_id,import_schema_version,import_contract_version,import_contract_sha256,candidate_inventory_sha256,
         candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
         review_inventory_sha256,reviewed_at,created_at)
-      values ('61000000-0000-0000-0000-000000000005',v_marker,'operator-benefit-public-import-v1',repeat('0',64),
+      values ('61000000-0000-0000-0000-000000000005',v_marker,'operator-benefit-public-import-v1','185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69',
         repeat('1',64),repeat('2',64),repeat('3',64),repeat('4',64),repeat('5',64),repeat('6',64),
         transaction_timestamp(),transaction_timestamp()-interval '1 second');
     end if;
