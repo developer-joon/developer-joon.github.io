@@ -111,8 +111,8 @@ select is((select count(*) from pg_constraint c
    and pg_catalog.array_length(c.conkey,1)=6 and pg_catalog.array_length(c.confkey,1)=6),1::bigint,
  'publication review authority uses the exact composite foreign key with ON DELETE RESTRICT');
 select is((select count(*) from pg_proc
- where pronamespace='public'::regnamespace and proname like '%operator%'),0::bigint,
- 'Task 6 exposes no Task 7 operator RPC');
+ where pronamespace='public'::regnamespace and proname='apply_operator_benefit_import_v1'),1::bigint,
+ 'Task 7 exposes exactly one versioned operator apply RPC');
 
 select throws_ok($$insert into public.benefit_operator_reviewed_items(reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,reviewed_candidate_digest,source_binding_digest,decision_digest)
  values ('62000000-0000-0000-0000-000000000010','61000000-0000-0000-0000-000000000001','BAD-AUTHORITY','KR-BIZ-9910000001','health','official_verified','unknown',array['currentness_unknown'],repeat('1',64),repeat('2',64),repeat('3',64))$$,'23514',null,'invalid authority is rejected');
