@@ -1,0 +1,493 @@
+"""Independent, digest-bound review receipts for operator benefits.
+
+Digest domains are versioned and length-unambiguous through canonical JSON:
+* source binding: ``operator-benefit-source-binding-v1\0`` + canonical JSON
+* reviewed candidate: ``operator-benefit-reviewed-candidate-v1\0`` + canonical JSON
+* inventory: ``operator-benefit-inventory-v1\0`` + canonical JSON descriptors
+* per-decision: ``operator-benefit-decision-v1\0`` + canonical decision JSON
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+from typing import NoReturn
+
+from .candidates import (
+    COMPILER_CONTRACT_SHA256,
+    COMPILER_CONTRACT_VERSION,
+    INVENTORY as CANDIDATE_INVENTORY,
+    MAX_FILE_BYTES,
+    SCHEMA_VERSION as CANDIDATE_SCHEMA_VERSION,
+    CandidateInputs,
+    _publish_no_replace,
+    _read_output,
+    _safe_leaf,
+    _safe_parent,
+    verify_candidate_output,
+)
+from .custody import _close, _open_root
+from .schema import canonical_json_bytes, parse_jsonl_bytes
+
+SCHEMA_VERSION = "operator-benefit-review-v1"
+REVIEWER_CONTRACT_VERSION = "operator-benefit-independent-review-v1"
+REVIEW_INVENTORY = ("reviewed-decisions.jsonl", "reviewer-receipt.json", "SHA256SUMS")
+DECISION_FIELDS = frozenset({
+    "candidate_id", "decision", "reason_codes", "entailment", "exact_entity_scope",
+    "category", "currentness", "limitation_codes", "paraphrase_safe",
+    "source_binding_digest", "reviewed_candidate_digest",
+})
+REASON_CODES = (
+    "insufficient_entailment", "entity_scope_mismatch", "unsafe_paraphrase",
+    "category_mismatch", "currentness_unresolved", "other_review_failure",
+)
+LIMITATION_CODES = ("historical", "currentness_unknown")
+CURRENTNESS_MATRIX = {
+    "current": [], "historical": ["historical"], "unknown": ["currentness_unknown"],
+}
+MAX_DECISION_BYTES = 4 * 1024 * 1024
+MAX_DECISIONS = 1000
+_IDENTIFIER = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+CONTRACT = {
+    "schema_version": SCHEMA_VERSION,
+    "decision_fields": sorted(DECISION_FIELDS),
+    "reason_codes": list(REASON_CODES),
+    "limitation_codes": list(LIMITATION_CODES),
+    "currentness_matrix": CURRENTNESS_MATRIX,
+    "digest_domains": {
+        "source_binding": "operator-benefit-source-binding-v1",
+        "reviewed_candidate": "operator-benefit-reviewed-candidate-v1",
+        "inventory": "operator-benefit-inventory-v1",
+        "decision": "operator-benefit-decision-v1",
+    },
+}
+REVIEWER_CONTRACT_SHA256 = hashlib.sha256(canonical_json_bytes(CONTRACT)).hexdigest()
+
+
+class ReviewError(ValueError):
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(f"review:{reason}")
+
+
+def _reject(reason: str) -> NoReturn:
+    raise ReviewError(reason) from None
+
+
+def _digest(domain: bytes, value: object) -> str:
+    return hashlib.sha256(domain + b"\0" + canonical_json_bytes(value)).hexdigest()
+
+
+def _parse_time(value: object) -> datetime:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value):
+        _reject("timestamp")
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        _reject("timestamp")
+    if parsed.strftime("%Y-%m-%dT%H:%M:%SZ") != value:
+        _reject("timestamp")
+    return parsed
+
+
+def _identity(value: object) -> str:
+    if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+        _reject("identity")
+    return value
+
+
+def _read_regular(path, *, maximum: int) -> bytes:
+    """Open one caller path through its parent descriptor, without following links."""
+    parent_fd = fd = None
+    try:
+        raw = os.path.abspath(os.fspath(path))
+        parent, name = os.path.split(raw)
+        if not name or name in {".", ".."}:
+            _reject("input-file")
+        parent_fd = _open_root(parent)
+        fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), dir_fd=parent_fd)
+        before = os.fstat(fd)
+        named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > maximum
+                or (before.st_dev, before.st_ino) != (named.st_dev, named.st_ino)):
+            _reject("input-file")
+        chunks, remaining = [], maximum + 1
+        while remaining:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        after = os.fstat(fd)
+        named_after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (len(data) != before.st_size or len(data) > maximum or after.st_size != before.st_size
+                or after.st_mtime_ns != before.st_mtime_ns or after.st_ctime_ns != before.st_ctime_ns
+                or (after.st_dev, after.st_ino) != (named_after.st_dev, named_after.st_ino)):
+            _reject("input-file")
+        return data
+    except ReviewError:
+        raise
+    except (OSError, TypeError, ValueError):
+        _reject("input-file")
+    finally:
+        _close(fd)
+        _close(parent_fd)
+
+
+def _rows(candidate_dir, inputs: CandidateInputs):
+    verified = verify_candidate_output(candidate_dir, inputs)
+    payloads = _read_output(candidate_dir)
+    try:
+        publications = parse_jsonl_bytes(payloads["operator-publications.jsonl"], max_rows=MAX_DECISIONS)
+        links = parse_jsonl_bytes(payloads["operator-publication-sources.jsonl"], max_rows=8000)
+        registry = parse_jsonl_bytes(payloads["source-registry.jsonl"], max_rows=8000)
+        manifest = json.loads(payloads["candidate.json"], object_pairs_hook=_unique_pairs)
+    except (ValueError, UnicodeError, json.JSONDecodeError):
+        _reject("candidate-invalid")
+    by_source = {row["source_binding_id"]: row for row in registry}
+    links_by_candidate = {}
+    for link in links:
+        links_by_candidate.setdefault(link["candidate_id"], []).append(by_source[link["source_id"]])
+    descriptors = []
+    for name in CANDIDATE_INVENTORY:
+        raw = payloads[name]
+        row_count = None
+        for artifact in manifest.get("artifacts", []):
+            if artifact.get("filename") == name:
+                row_count = artifact.get("row_count")
+        if name == "candidate.json":
+            row_count = 1
+        elif name == "SHA256SUMS":
+            row_count = len(raw.splitlines())
+        descriptors.append({"filename": name, "byte_count": len(raw), "row_count": row_count,
+                            "sha256": hashlib.sha256(raw).hexdigest()})
+    inventory_digest = _digest(b"operator-benefit-inventory-v1", descriptors)
+    return verified, payloads, publications, links_by_candidate, descriptors, inventory_digest
+
+
+def _unique_pairs(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate key")
+        value[key] = item
+    return value
+
+
+def _expected_bindings(candidate_dir, inputs: CandidateInputs):
+    verified, payloads, publications, links_by_candidate, descriptors, inventory_digest = _rows(candidate_dir, inputs)
+    result = []
+    for publication in publications:
+        sources = links_by_candidate[publication["candidate_id"]]
+        source_value = {
+            "source_registry_input_sha256": inputs.pins.source_registry_sha256,
+            "sources": [{"source_id": row["source_binding_id"], "record_digest": row["record_digest"]}
+                        for row in sorted(sources, key=lambda row: row["source_binding_id"].encode("ascii"))],
+        }
+        candidate_value = {
+            "publication": publication,
+            "source_rows": [
+                {"candidate_id": publication["candidate_id"], "source_id": row["source_binding_id"]}
+                for row in sorted(sources, key=lambda row: row["source_binding_id"].encode("ascii"))
+            ],
+            "authority": {
+                "source_eligibility": publication["source_eligibility"],
+                "currentness": publication["currentness"],
+                "limitation_codes": publication["limitation_codes"],
+            },
+        }
+        result.append((publication,
+                       _digest(b"operator-benefit-source-binding-v1", source_value),
+                       _digest(b"operator-benefit-reviewed-candidate-v1", candidate_value)))
+    return verified, payloads, descriptors, inventory_digest, result
+
+
+def build_decision_template(candidate_dir, candidate_inputs: CandidateInputs) -> list[dict]:
+    """Return binding-complete rows; the independent reviewer supplies judgments."""
+    _, _, _, _, bindings = _expected_bindings(candidate_dir, candidate_inputs)
+    return [{
+        "candidate_id": publication["candidate_id"],
+        "decision": "rejected",
+        "reason_codes": ["other_review_failure"],
+        "entailment": False,
+        "exact_entity_scope": False,
+        "category": publication["category_id"],
+        "currentness": publication["currentness"],
+        "limitation_codes": publication["limitation_codes"],
+        "paraphrase_safe": False,
+        "source_binding_digest": source_digest,
+        "reviewed_candidate_digest": candidate_digest,
+    } for publication, source_digest, candidate_digest in bindings]
+
+
+def _load_decisions(path, pin: str) -> tuple[bytes, list[dict]]:
+    if not isinstance(pin, str) or not _SHA256.fullmatch(pin):
+        _reject("decision-pin")
+    raw = _read_regular(path, maximum=MAX_DECISION_BYTES)
+    if hashlib.sha256(raw).hexdigest() != pin:
+        _reject("decision-pin")
+    try:
+        rows = parse_jsonl_bytes(raw, max_rows=MAX_DECISIONS)
+    except ValueError:
+        _reject("decision-json")
+    return raw, rows
+
+
+def _validate_decisions(rows, bindings):
+    expected = {publication["candidate_id"]: (publication, source, candidate)
+                for publication, source, candidate in bindings}
+    seen, validated = set(), []
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != DECISION_FIELDS:
+            _reject("decision-schema")
+        candidate_id = row["candidate_id"]
+        if candidate_id in seen:
+            _reject("duplicate-id")
+        seen.add(candidate_id)
+        if candidate_id not in expected:
+            _reject("unknown-candidate")
+        publication, source_digest, candidate_digest = expected[candidate_id]
+        if row["source_binding_digest"] != source_digest or row["reviewed_candidate_digest"] != candidate_digest:
+            _reject("decision-binding")
+        if row["category"] != publication["category_id"]:
+            _reject("decision-binding")
+        if row["currentness"] not in CURRENTNESS_MATRIX or row["limitation_codes"] != CURRENTNESS_MATRIX[row["currentness"]]:
+            _reject("currentness")
+        if row["currentness"] != publication["currentness"]:
+            _reject("currentness")
+        reasons = row["reason_codes"]
+        if (not isinstance(reasons, list) or len(reasons) > len(REASON_CODES)
+                or reasons != sorted(set(reasons), key=REASON_CODES.index)
+                or any(reason not in REASON_CODES for reason in reasons)):
+            _reject("reason-codes")
+        if row["decision"] not in {"approved", "rejected"} or any(
+            not isinstance(row[key], bool) for key in ("entailment", "exact_entity_scope", "paraphrase_safe")
+        ):
+            _reject("decision-schema")
+        if row["decision"] == "approved":
+            if reasons or not all(row[key] for key in ("entailment", "exact_entity_scope", "paraphrase_safe")):
+                _reject("approval-policy")
+        elif not reasons:
+            _reject("rejection-policy")
+        validated.append(row)
+    if seen != set(expected):
+        _reject("decision-coverage")
+    expected_order = [publication["candidate_id"] for publication, _, _ in bindings]
+    if [row["candidate_id"] for row in validated] != expected_order:
+        _reject("decision-order")
+    return validated
+
+
+def _latest_checked(payloads: dict[str, bytes]) -> datetime:
+    try:
+        rows = parse_jsonl_bytes(payloads["source-registry.jsonl"], max_rows=8000)
+        return max((_parse_time(row["checked_at"]) for row in rows), default=datetime.min.replace(tzinfo=timezone.utc))
+    except (ValueError, KeyError):
+        _reject("candidate-invalid")
+
+
+def _expected(candidate_dir, inputs, decision_path, decision_sha256, producer_id, reviewer_id, reviewed_at):
+    producer_id, reviewer_id = _identity(producer_id), _identity(reviewer_id)
+    if producer_id == reviewer_id:
+        _reject("identity-separation")
+    review_time = _parse_time(reviewed_at)
+    verified, candidate_payloads, descriptors, inventory_digest, bindings = _expected_bindings(candidate_dir, inputs)
+    if review_time < _latest_checked(candidate_payloads):
+        _reject("chronology")
+    _, rows = _load_decisions(decision_path, decision_sha256)
+    rows = _validate_decisions(rows, bindings)
+    decisions_raw = b"".join(canonical_json_bytes(row) + b"\n" for row in rows)
+    decision_digests = [{"candidate_id": row["candidate_id"],
+                         "decision_sha256": _digest(b"operator-benefit-decision-v1", row)} for row in rows]
+    approved = [row["candidate_id"] for row in rows if row["decision"] == "approved"]
+    rejected = [row["candidate_id"] for row in rows if row["decision"] == "rejected"]
+    receipt = {
+        "schema_version": SCHEMA_VERSION,
+        "reviewer_contract_version": REVIEWER_CONTRACT_VERSION,
+        "reviewer_contract_sha256": REVIEWER_CONTRACT_SHA256,
+        "candidate_compiler_contract_version": COMPILER_CONTRACT_VERSION,
+        "candidate_compiler_contract_sha256": COMPILER_CONTRACT_SHA256,
+        "candidate_schema_version": CANDIDATE_SCHEMA_VERSION,
+        "candidate_inventory_sha256": inventory_digest,
+        "candidate_artifacts": descriptors,
+        "candidate_manifest_sha256": verified["candidate_sha256"],
+        "input_authority_digests": {
+            "retained_manifest_sha256": inputs.pins.retained_manifest_sha256,
+            "public_leads_sha256": inputs.pins.public_leads_sha256,
+            "company_index_sha256": inputs.pins.company_index_sha256,
+            "source_registry_sha256": inputs.pins.source_registry_sha256,
+        },
+        "decision_input_sha256": decision_sha256,
+        "approved_ids": approved,
+        "rejected_ids": rejected,
+        "decision_digests": decision_digests,
+        "producer_id": producer_id,
+        "reviewer_id": reviewer_id,
+        "reviewed_at": reviewed_at,
+        "counts": {"approved": len(approved), "candidates": len(rows), "rejected": len(rejected)},
+    }
+    receipt_raw = canonical_json_bytes(receipt) + b"\n"
+    payloads = {"reviewed-decisions.jsonl": decisions_raw, "reviewer-receipt.json": receipt_raw}
+    payloads["SHA256SUMS"] = b"".join(
+        f"{hashlib.sha256(payloads[name]).hexdigest()}  {name}\n".encode("ascii")
+        for name in sorted(payloads, key=lambda item: item.encode("utf-8"))
+    )
+    return payloads, receipt
+
+
+def _read_dir(root, inventory):
+    root_fd = None
+    try:
+        root_fd = _open_root(root)
+        with os.scandir(root_fd) as entries:
+            names = {entry.name for entry in entries}
+        if names != set(inventory):
+            _reject("output-inventory")
+        payloads = {}
+        for name in inventory:
+            fd = None
+            try:
+                fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), dir_fd=root_fd)
+                info = os.fstat(fd)
+                named = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_FILE_BYTES or (info.st_dev, info.st_ino) != (named.st_dev, named.st_ino):
+                    _reject("output-inventory")
+                data = b""
+                while len(data) <= MAX_FILE_BYTES:
+                    chunk = os.read(fd, min(65536, MAX_FILE_BYTES + 1 - len(data)))
+                    if not chunk:
+                        break
+                    data += chunk
+                after = os.fstat(fd)
+                named_after = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                if (len(data) != info.st_size or after.st_mtime_ns != info.st_mtime_ns
+                        or after.st_ctime_ns != info.st_ctime_ns
+                        or (after.st_dev, after.st_ino) != (named_after.st_dev, named_after.st_ino)):
+                    _reject("output-inventory")
+                payloads[name] = data
+            finally:
+                _close(fd)
+        return payloads
+    except ReviewError:
+        raise
+    except (OSError, TypeError, ValueError):
+        _reject("output-inventory")
+    finally:
+        _close(root_fd)
+
+
+def _remove_stage(parent: Path, stage: Path, inventory) -> None:
+    if not stage.exists():
+        return
+    for name in inventory:
+        member = stage / name
+        if member.exists():
+            member.unlink()
+    stage.rmdir()
+    parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
+def _publish(payloads, output_parent, output_leaf):
+    parent, leaf = _safe_parent(output_parent), _safe_leaf(output_leaf)
+    target = parent / leaf
+    if target.exists() or target.is_symlink():
+        _reject("output-exists")
+    stage = parent / f".{leaf}.stage-{os.getpid()}-{secrets.token_hex(8)}"
+    renamed = False
+    try:
+        os.mkdir(stage, 0o700)
+        for name in REVIEW_INVENTORY:
+            fd = os.open(stage / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                view, written = memoryview(payloads[name]), 0
+                while written < len(view):
+                    written += os.write(fd, view[written:])
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        directory_fd = os.open(stage, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        if _read_dir(stage, REVIEW_INVENTORY) != payloads:
+            _reject("staging")
+        _publish_no_replace(stage, target)
+        renamed = True
+        parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(parent_fd)
+        finally:
+            os.close(parent_fd)
+    except BaseException as error:
+        try:
+            if renamed:
+                os.rename(target, stage)
+                parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(parent_fd)
+                finally:
+                    os.close(parent_fd)
+            _remove_stage(parent, stage, REVIEW_INVENTORY)
+        except BaseException:
+            _reject("indeterminate")
+        if isinstance(error, ReviewError):
+            raise
+        if isinstance(error, OSError):
+            if error.errno == errno.EEXIST:
+                _reject("output-exists")
+            _reject("publish")
+        raise
+
+
+@dataclass(frozen=True)
+class ReviewResult:
+    receipt_sha256: str
+    candidate_inventory_sha256: str
+    counts: dict[str, int]
+
+
+def preview_review(*, candidate_dir, candidate_inputs, decision_path, decision_sha256,
+                   producer_id, reviewer_id, reviewed_at) -> ReviewResult:
+    """Recompute a review in memory without creating filesystem state."""
+    payloads, receipt = _expected(candidate_dir, candidate_inputs, decision_path, decision_sha256,
+                                  producer_id, reviewer_id, reviewed_at)
+    return ReviewResult(hashlib.sha256(payloads["reviewer-receipt.json"]).hexdigest(),
+                        receipt["candidate_inventory_sha256"], receipt["counts"])
+
+
+def create_review(*, candidate_dir, candidate_inputs, decision_path, decision_sha256,
+                  producer_id, reviewer_id, reviewed_at, output_parent, output_leaf) -> ReviewResult:
+    payloads, receipt = _expected(candidate_dir, candidate_inputs, decision_path, decision_sha256,
+                                  producer_id, reviewer_id, reviewed_at)
+    _publish(payloads, output_parent, output_leaf)
+    verify_review_output(candidate_dir=candidate_dir, candidate_inputs=candidate_inputs,
+                         decision_path=decision_path, decision_sha256=decision_sha256,
+                         producer_id=producer_id, reviewer_id=reviewer_id, reviewed_at=reviewed_at,
+                         receipt_dir=Path(output_parent) / output_leaf)
+    return ReviewResult(hashlib.sha256(payloads["reviewer-receipt.json"]).hexdigest(),
+                        receipt["candidate_inventory_sha256"], receipt["counts"])
+
+
+def verify_review_output(*, candidate_dir, candidate_inputs, decision_path, decision_sha256,
+                         producer_id, reviewer_id, reviewed_at, receipt_dir) -> ReviewResult:
+    expected, receipt = _expected(candidate_dir, candidate_inputs, decision_path, decision_sha256,
+                                  producer_id, reviewer_id, reviewed_at)
+    actual = _read_dir(receipt_dir, REVIEW_INVENTORY)
+    if actual != expected:
+        _reject("authority-mismatch")
+    return ReviewResult(hashlib.sha256(actual["reviewer-receipt.json"]).hexdigest(),
+                        receipt["candidate_inventory_sha256"], receipt["counts"])
