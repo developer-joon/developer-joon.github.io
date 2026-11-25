@@ -2,6 +2,7 @@
 
 from .custody import (
     CustodyError,
+    CustodyPins,
     CustodyResult,
     RetainedObservation,
     SourceRecord,
@@ -10,6 +11,7 @@ from .custody import (
 
 __all__ = [
     "CustodyError",
+    "CustodyPins",
     "CustodyResult",
     "RetainedObservation",
     "SourceRecord",

@@ -168,10 +168,9 @@ def require_https_url(value: object) -> str:
     return value
 
 
-def expected_source_binding_id(company_id: str, url: str, statement_digest: str) -> str:
-    material = canonical_json_bytes(
-        {"company_id": company_id, "statement_digest": statement_digest, "url": url}
-    )
+def expected_source_binding_id(company_id: str, url: str) -> str:
+    """Return a source-level binding independent of any proposition text."""
+    material = canonical_json_bytes({"company_id": company_id, "url": url})
     return "SRC-" + hashlib.sha256(material).hexdigest()[:32].upper()
 
 
@@ -196,17 +195,18 @@ def validate_source_record(record: object) -> dict:
     return record
 
 
-def classify_source_authority(record: dict, company_id: str, url: str) -> str | None:
-    """Return a public authority only for an exact, rights-permitted binding."""
+def classify_source_eligibility(record: dict, company_id: str, url: str) -> str | None:
+    """Return pending source eligibility, never an approval decision."""
     if record.get("company_id") != company_id or record.get("url") != url:
         return None
     if record.get("rights_status") not in {"paraphrase_allowed", "quote_allowed"}:
         return None
-    scope = record.get("ownership_scope")
-    if scope in {"exact_entity", "public_agency_exact_record"}:
-        if record.get("source_kind") not in {"company_owned", "public_agency"}:
-            return None
-        return "official_source_reviewed"
-    if scope == "third_party" and record.get("source_kind") == "third_party_public":
-        return "operator_reviewed"
+    pair = (record.get("source_kind"), record.get("ownership_scope"))
+    if pair in {
+        ("company_owned", "exact_entity"),
+        ("public_agency", "public_agency_exact_record"),
+    }:
+        return "official_source_candidate"
+    if pair == ("third_party_public", "third_party"):
+        return "operator_review_candidate"
     return None
