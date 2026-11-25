@@ -226,6 +226,9 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
 def _read_import(root):
     """Return bytes from the exact immutable, bounded Task 5 import tree."""
     root_fd = None
+    descriptors = {}
+    payloads = {}
+    failed = False
     try:
         root_fd = _open_root(root)
         expected = frozenset(_IMPORT_INVENTORY)
@@ -262,7 +265,7 @@ def _read_import(root):
         if frozenset(preflight) != expected:
             _reject("output-inventory")
 
-        payloads = {}
+        identities = {}
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         for name in _IMPORT_INVENTORY:
             fd = None
@@ -296,15 +299,60 @@ def _read_import(root):
                 ):
                     _reject("output-inventory")
                 payloads[name] = data
+                identities[name] = before
+                descriptors[name] = fd
+                fd = None
             finally:
                 _close(fd)
-        return payloads
+
+        # Inventory again only after every expected payload has been read. Keep
+        # each byte-bearing descriptor pinned so this scan cannot bless a path
+        # replacement that was not the source of the returned bytes.
+        postflight = {}
+        aggregate = 0
+        with os.scandir(root_fd) as entries:
+            for entry in entries:
+                if len(postflight) == _IMPORT_MAX_ENTRIES:
+                    _reject("output-inventory")
+                name = entry.name
+                if name not in expected or name in postflight:
+                    _reject("output-inventory")
+                info = entry.stat(follow_symlinks=False)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_nlink != 1
+                    or info.st_size < 0
+                    or info.st_size > _IMPORT_MAX_FILE_BYTES
+                ):
+                    _reject("output-inventory")
+                aggregate += info.st_size
+                if aggregate > _IMPORT_MAX_AGGREGATE_BYTES:
+                    _reject("output-inventory")
+                postflight[name] = info
+        if frozenset(postflight) != expected:
+            _reject("output-inventory")
+
+        for name in _IMPORT_INVENTORY:
+            identity = identities[name]
+            pinned = os.fstat(descriptors[name])
+            named = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+            if (
+                not _same_stat(identity, pinned)
+                or not _same_stat(identity, named)
+                or not _same_stat(identity, postflight[name])
+            ):
+                _reject("output-inventory")
     except ImportError:
         raise
     except (OSError, TypeError, ValueError):
-        _reject("output-inventory")
+        failed = True
     finally:
+        for descriptor in descriptors.values():
+            _close(descriptor)
         _close(root_fd)
+    if failed:
+        _reject("output-inventory")
+    return payloads
 
 
 def _publish(payloads, output_parent, output_leaf, post_verify):

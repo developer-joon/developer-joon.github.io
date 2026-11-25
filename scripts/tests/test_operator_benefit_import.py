@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import traceback
 import unittest
 from unittest import mock
 
@@ -112,6 +113,97 @@ class ImportCase(unittest.TestCase):
 
     def rows_from(self, name):
         return [json.loads(line) for line in (self.import_parent / "bundle" / name).read_text().splitlines()]
+
+    def assert_final_read_inventory_race_rejected(self, mutate):
+        self.create()
+        root = self.import_parent / "bundle"
+        final_inode = (root / IMPORT_INVENTORY[-1]).stat().st_ino
+        real_read = os.read
+        mutated = False
+
+        def racing_read(fd, size):
+            nonlocal mutated
+            chunk = real_read(fd, size)
+            if not mutated and os.fstat(fd).st_ino == final_inode:
+                mutate(root)
+                mutated = True
+            return chunk
+
+        before_fds = {entry.name for entry in Path("/proc/self/fd").iterdir()}
+        with mock.patch.object(import_module.os, "read", side_effect=racing_read):
+            with self.assertRaises(ImportError) as caught:
+                import_module._read_import(root)
+        after_fds = {entry.name for entry in Path("/proc/self/fd").iterdir()}
+        self.assertEqual(after_fds, before_fds)
+        self.assertTrue(mutated)
+        self.assertEqual(caught.exception.reason, "output-inventory")
+        self.assertEqual(str(caught.exception), "import:output-inventory")
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertIsNone(caught.exception.__context__)
+        self.assertNotIn(str(root), str(caught.exception))
+
+    def test_final_read_extra_regular_entry_rejects(self):
+        self.assert_final_read_inventory_race_rejected(
+            lambda root: (root / "undeclared-private-entry").write_bytes(b"private bytes")
+        )
+
+    def test_final_read_extra_directory_entry_rejects(self):
+        self.assert_final_read_inventory_race_rejected(
+            lambda root: (root / "undeclared-private-directory").mkdir()
+        )
+
+    def test_final_read_removal_of_prior_member_rejects(self):
+        self.assert_final_read_inventory_race_rejected(
+            lambda root: (root / IMPORT_INVENTORY[0]).unlink()
+        )
+
+    def test_final_read_replacement_of_prior_member_rejects(self):
+        target = self.import_parent / "bundle" / IMPORT_INVENTORY[0]
+        replacement = Path(self.temp.name) / "private-replacement"
+
+        def replace(root):
+            replacement.write_bytes(target.read_bytes())
+            os.replace(replacement, root / IMPORT_INVENTORY[0])
+
+        self.assert_final_read_inventory_race_rejected(replace)
+
+    def test_read_oserror_is_content_free_without_exception_chain(self):
+        self.create()
+        private = "PRIVATE-BYTES /private/raw/path"
+        with mock.patch.object(import_module.os, "read", side_effect=OSError(private)):
+            with self.assertRaises(ImportError) as caught:
+                import_module._read_import(self.import_parent / "bundle")
+        self.assertEqual(caught.exception.reason, "output-inventory")
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertIsNone(caught.exception.__context__)
+        self.assertNotIn(private, "".join(traceback.format_exception(caught.exception)))
+
+    def test_read_closes_retained_descriptors_after_success(self):
+        self.create()
+        before = {entry.name for entry in Path("/proc/self/fd").iterdir()}
+        import_module._read_import(self.import_parent / "bundle")
+        after = {entry.name for entry in Path("/proc/self/fd").iterdir()}
+        self.assertEqual(after, before)
+
+    def test_read_closes_retained_descriptors_on_interrupt(self):
+        self.create()
+        root = self.import_parent / "bundle"
+        final_inode = (root / IMPORT_INVENTORY[-1]).stat().st_ino
+        real_read = os.read
+        forced = KeyboardInterrupt()
+
+        def interrupting_read(fd, size):
+            if os.fstat(fd).st_ino == final_inode:
+                raise forced
+            return real_read(fd, size)
+
+        before = {entry.name for entry in Path("/proc/self/fd").iterdir()}
+        with mock.patch.object(import_module.os, "read", side_effect=interrupting_read):
+            with self.assertRaises(KeyboardInterrupt) as caught:
+                import_module._read_import(root)
+        after = {entry.name for entry in Path("/proc/self/fd").iterdir()}
+        self.assertIs(caught.exception, forced)
+        self.assertEqual(after, before)
 
     def test_emits_public_only_approved_rows_with_full_lineage(self):
         result = self.create()
