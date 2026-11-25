@@ -57,6 +57,21 @@ export interface BenefitDirectoryPage {
   total: number
 }
 
+/** Repository search wiring remains on the deployed v1 RPC until the v3 decoder is implemented. */
+export interface BenefitDirectorySearchItemV3 extends BenefitDirectorySearchItem {
+  officialSourceReviewedCount: number
+  operatorReviewedCount: number
+  totalPublicBenefitCount: number
+  publicBenefitCategories: BenefitDirectoryCategory[]
+}
+
+export interface BenefitDirectoryPageV3 {
+  items: BenefitDirectorySearchItemV3[]
+  hasMore: boolean
+  nextCursor: string | null
+  total: number
+}
+
 export interface BenefitDirectoryPublicationV1 {
   publicationId: string
   categoryId: BenefitDirectoryCategory
@@ -104,6 +119,47 @@ export interface BenefitCompanyDetailV2 extends BenefitCompanyDetailV1 {
   claims: BenefitDirectoryPublicClaim[]
 }
 
+export const BENEFIT_DIRECTORY_OPERATOR_AUTHORITIES = ['official_source_reviewed', 'operator_reviewed'] as const
+export type BenefitDirectoryOperatorAuthority = (typeof BENEFIT_DIRECTORY_OPERATOR_AUTHORITIES)[number]
+
+export const BENEFIT_DIRECTORY_OPERATOR_SOURCE_KINDS = ['company_owned', 'public_agency', 'third_party_public'] as const
+export type BenefitDirectoryOperatorSourceKind = (typeof BENEFIT_DIRECTORY_OPERATOR_SOURCE_KINDS)[number]
+
+export const BENEFIT_DIRECTORY_OPERATOR_LIMITATION_CODES = [
+  'currentness_unknown', 'historical', 'bounded_scope', 'group_scope',
+  'conflict_disclosed', 'source_unavailable',
+] as const
+export type BenefitDirectoryOperatorLimitationCode = (typeof BENEFIT_DIRECTORY_OPERATOR_LIMITATION_CODES)[number]
+
+export interface BenefitDirectoryOperatorSourceV3 {
+  sourceId: string
+  sourceKind: BenefitDirectoryOperatorSourceKind
+  title: string
+  url: string
+  observedAt: string | null
+  checkedAt: string
+}
+
+export interface BenefitDirectoryOperatorPublicationV3 {
+  publicationId: string
+  categoryId: BenefitDirectoryCategory
+  title: string
+  description: string
+  eligibilityText: string | null
+  conditionText: string | null
+  authority: BenefitDirectoryOperatorAuthority
+  revision: number
+  observedAt: string | null
+  reviewedAt: string
+  limitationCodes: BenefitDirectoryOperatorLimitationCode[]
+  sources: BenefitDirectoryOperatorSourceV3[]
+}
+
+export interface BenefitCompanyDetailV3 extends BenefitCompanyDetailV2 {
+  operatorPublications: BenefitDirectoryOperatorPublicationV3[]
+}
+
+/** Repository wiring remains on the deployed v2 RPC until the v3 decoder is implemented. */
 export type BenefitCompanyDetail = BenefitCompanyDetailV2
 
 export type BenefitDirectoryErrorCode =
