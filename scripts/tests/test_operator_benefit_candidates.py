@@ -493,9 +493,27 @@ class CandidateCompilerCase(unittest.TestCase):
             "--output-parent", str(self.fixture.parent), "--output-leaf", "race",
         ]
         cwd = Path(__file__).parents[2]
-        processes = [subprocess.Popen(arguments, cwd=cwd, text=True, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE) for _ in range(2)]
-        results = [process.communicate(timeout=30) + (process.returncode,) for process in processes]
+        processes = []
+        try:
+            for _ in range(2):
+                processes.append(subprocess.Popen(
+                    arguments, cwd=cwd, text=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ))
+            results = [process.communicate(timeout=30) + (process.returncode,)
+                       for process in processes]
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=5)
+                for pipe in (process.stdout, process.stderr):
+                    if pipe is not None:
+                        pipe.close()
         self.assertEqual(sorted(result[2] for result in results), [0, 1])
         self.assertTrue((self.fixture.parent / "race").is_dir())
         self.assertFalse(any(path.name.startswith(".race.stage-") for path in self.fixture.parent.iterdir()))
@@ -522,9 +540,25 @@ class CandidateCompilerCase(unittest.TestCase):
         with mock.patch.object(candidates, "_fsync_parent", side_effect=fail_first_commit_sync):
             with self.assertRaisesRegex(CandidateError, "^candidate:publish$"):
                 self.fixture.compile()
+        self.assertEqual(calls, 2)
         self.assertFalse((self.fixture.parent / "candidate").exists())
         self.assertFalse(any(path.name.startswith(".candidate.stage-")
                              for path in self.fixture.parent.iterdir()))
+
+    def test_post_rename_parent_and_rollback_fsync_failures_are_indeterminate(self):
+        import errno
+        import scripts.operator_benefits.candidates as candidates
+
+        with mock.patch.object(
+            candidates, "_fsync_parent", side_effect=[
+                OSError(errno.EIO, "synthetic commit sync"),
+                OSError(errno.EIO, "synthetic rollback sync"),
+            ],
+        ):
+            with self.assertRaisesRegex(CandidateError, "^candidate:indeterminate$"):
+                self.fixture.compile()
+        self.assertTrue(any(path.name.startswith(".candidate.stage-")
+                            for path in self.fixture.parent.iterdir()))
 
     def test_failed_post_rename_rollback_is_indeterminate(self):
         import scripts.operator_benefits.candidates as candidates
@@ -535,6 +569,16 @@ class CandidateCompilerCase(unittest.TestCase):
         ):
             with self.assertRaisesRegex(CandidateError, "^candidate:indeterminate$"):
                 self.fixture.compile()
+        self.assertTrue((self.fixture.parent / "candidate").is_dir())
+
+    def test_keyboard_interrupt_during_stage_write_cleans_stage_and_reraises(self):
+        import scripts.operator_benefits.candidates as candidates
+
+        with mock.patch.object(candidates.os, "write", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertEqual(list(self.fixture.parent.iterdir()), [])
 
     def test_post_commit_cleanup_failure_cannot_reverse_success(self):
         with mock.patch("scripts.operator_benefits.candidates.shutil.rmtree",
@@ -747,6 +791,59 @@ class CandidateCompilerCase(unittest.TestCase):
             self.assertEqual(verified["counts"], expected_counts)
             self.assertEqual(verified["reason_counts"], {})
             self.assertEqual(verified["candidate_sha256"], dry_summary["digests"]["candidate.json"])
+
+    def test_cli_dry_run_does_not_write_bytecode_in_clean_module_tree(self):
+        import subprocess
+
+        repository_root = Path(__file__).parents[2]
+        fixture_root = Path(__file__).parents[1] / "fixtures" / "operator-benefits-candidates"
+        retained = fixture_root / "retained"
+        paths = {
+            "manifest": retained / "retained-manifest.json",
+            "public": fixture_root / "public-leads.jsonl",
+            "companies": fixture_root / "company-index.json",
+            "registry": fixture_root / "source-registry.jsonl",
+        }
+        pins = CustodyPins(*(digest(paths[name].read_bytes()) for name in
+                            ("manifest", "public", "companies", "registry")))
+
+        def snapshot(root):
+            return [
+                (str(path.relative_to(root)), path.stat(follow_symlinks=False).st_mode,
+                 path.read_bytes() if path.is_file() else None)
+                for path in sorted(root.rglob("*"))
+            ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            temporary_root = Path(tmp)
+            module_tree = temporary_root / "module-tree"
+            module_tree.mkdir()
+            shutil.copy2(repository_root / "scripts" / "compile-operator-benefit-candidates.py",
+                         module_tree / "compile-operator-benefit-candidates.py")
+            shutil.copytree(repository_root / "scripts" / "operator_benefits",
+                            module_tree / "operator_benefits",
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            before = snapshot(temporary_root)
+            environment = dict(os.environ, TMPDIR=str(temporary_root))
+            environment.pop("PYTHONDONTWRITEBYTECODE", None)
+            command = [
+                "python3", "compile-operator-benefit-candidates.py",
+                "--retained-root", str(retained),
+                "--retained-manifest", str(paths["manifest"]),
+                "--retained-batch-id", "synthetic-candidate-fixture",
+                "--public-leads", str(paths["public"]),
+                "--company-index", str(paths["companies"]),
+                "--source-registry", str(paths["registry"]),
+                "--retained-manifest-sha256", pins.retained_manifest_sha256,
+                "--public-leads-sha256", pins.public_leads_sha256,
+                "--company-index-sha256", pins.company_index_sha256,
+                "--source-registry-sha256", pins.source_registry_sha256,
+                "--dry-run",
+            ]
+            completed = subprocess.run(command, cwd=module_tree, env=environment, text=True,
+                                       capture_output=True, check=False)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(snapshot(temporary_root), before)
 
 
 if __name__ == "__main__":

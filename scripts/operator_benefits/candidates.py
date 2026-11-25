@@ -479,6 +479,9 @@ def _write_private_stage(parent: Path, leaf: str, payloads: dict[str, bytes]) ->
     except (OSError, ValueError):
         shutil.rmtree(stage, ignore_errors=True)
         _reject("staging")
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
 
 
 def _load_candidate_inputs(inputs: CandidateInputs):
@@ -557,25 +560,19 @@ def compile_candidates(
     except OSError as error:
         if renamed:
             parent_fd = None
-            rollback_ok = False
             try:
                 parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
                 _rename_leaf_no_replace(parent_fd, target.name, stage.name)
-                rollback_ok = True
-                try:
-                    os.fsync(parent_fd)
-                except OSError:
-                    # The target is absent in the ordinary cooperating-publisher
-                    # scope even if persisting the rollback cannot be confirmed.
-                    pass
             except OSError:
-                rollback_ok = False
+                _reject("indeterminate")
             finally:
                 _close(parent_fd)
-            if rollback_ok:
-                shutil.rmtree(stage, ignore_errors=True)
-                _reject("publish")
-            _reject("indeterminate")
+            try:
+                _fsync_parent(parent)
+            except OSError:
+                _reject("indeterminate")
+            shutil.rmtree(stage, ignore_errors=True)
+            _reject("publish")
         shutil.rmtree(stage, ignore_errors=True)
         if error.errno == errno.EEXIST:
             _reject("output-exists")

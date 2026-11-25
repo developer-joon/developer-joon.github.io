@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import sys
 
+sys.dont_write_bytecode = True
+
 from operator_benefits.candidates import CandidateError, compile_candidates
 from operator_benefits.custody import CustodyError, CustodyPins
 
