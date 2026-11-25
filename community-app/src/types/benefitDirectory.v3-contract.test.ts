@@ -59,10 +59,6 @@ const nullableOperatorV3Timestamp = { ...nullable, type: ['string', 'null'], rul
 const expectedContract = {
   version: 3,
   shared: {
-    operator_v3_string: {
-      encoding: 'utf-8', unit: 'unicode_scalar', trimmed: true, normalization: 'none',
-      bounds_rule: 'both scalar count and UTF-8 byte count must pass',
-    },
     legacy_opaque_cursor_v1: {
       type: 'string', opaque: true, length_unit: 'javascript_array_from_elements',
       min_elements: 1, max_elements: 500, max_utf8_bytes: 2000,
@@ -82,8 +78,6 @@ const expectedContract = {
     trust_labels: ['공식 확인', '사용자 제보'],
     public_claim_statuses: ['submitted', 'community_confirmed', 'disputed'],
     nonnegative_safe_integer: { finite: true, integer: true, minimum: 0, maximum: 9007199254740991 },
-    arrays: { dense: true },
-    object_fields: { required: true, nullable: 'only when the field contract explicitly sets nullable=true' },
     company_id: {
       type: 'string',
       patterns: ['^KR-CRN-[0-9]{13}$', '^KR-BIZ-[0-9]{10}$', '^KR-CAN-[0-9a-f]{32}$'],
@@ -286,7 +280,10 @@ const expectedContract = {
         reviewed_at: operatorV3Timestamp,
         limitation_codes: {
           ...required, type: 'array', dense: true, min_items: 0, max_items: 8,
-          enum: ['currentness_unknown', 'historical', 'bounded_scope', 'group_scope', 'conflict_disclosed', 'source_unavailable'],
+          item_enum: ['currentness_unknown', 'historical', 'bounded_scope', 'group_scope', 'conflict_disclosed', 'source_unavailable'],
+          item_semantics: {
+            historical: 'emitted when the upstream reviewed authority classifies the proposition or evidence as historical',
+          },
           sorted: 'ascending code-unit order', unique: true,
         },
         sources: {
@@ -296,9 +293,13 @@ const expectedContract = {
       },
       invariants: [
         'observed_at <= reviewed_at when publication observed_at is nonnull',
-        'historical publication requires limitation_codes to contain exact code historical',
-        'currentness_unknown does not satisfy the historical limitation requirement',
       ],
+      currentness_limitation_scope: {
+        binding_owner: 'upstream candidate/review/import/database boundaries',
+        public_decoder_validation: 'limitation_codes item enum, order, and uniqueness only',
+        public_decoder_historical_inference: 'MUST NOT infer historical status from age or observed_at',
+        generic_freshness_cutoff: 'forbidden',
+      },
     },
     source: {
       exact_keys: ['source_id', 'source_kind', 'title', 'url', 'observed_at', 'checked_at'],
@@ -346,6 +347,32 @@ describe('benefit directory v3 public contract', () => {
 
     expectExactContract(contract, expectedContract)
     expect(JSON.stringify(contract)).not.toContain('task_2')
+    expect(contract.shared).not.toHaveProperty('arrays')
+    expect(contract.shared).not.toHaveProperty('object_fields')
+    expect(contract.shared).not.toHaveProperty('operator_v3_string')
+  })
+
+  it('keeps historical metadata binding upstream and currentness inference out of the public decoder', () => {
+    const contract = readContract()
+    const publication = contract.detail.operator_publication
+
+    expect(publication.fields.limitation_codes).toEqual({
+      ...required, type: 'array', dense: true, min_items: 0, max_items: 8,
+      item_enum: ['currentness_unknown', 'historical', 'bounded_scope', 'group_scope', 'conflict_disclosed', 'source_unavailable'],
+      item_semantics: {
+        historical: 'emitted when the upstream reviewed authority classifies the proposition or evidence as historical',
+      },
+      sorted: 'ascending code-unit order', unique: true,
+    })
+    expect(publication.invariants).toEqual([
+      'observed_at <= reviewed_at when publication observed_at is nonnull',
+    ])
+    expect(publication.currentness_limitation_scope).toEqual({
+      binding_owner: 'upstream candidate/review/import/database boundaries',
+      public_decoder_validation: 'limitation_codes item enum, order, and uniqueness only',
+      public_decoder_historical_inference: 'MUST NOT infer historical status from age or observed_at',
+      generic_freshness_cutoff: 'forbidden',
+    })
   })
 
   it('exposes exact required v3 projections without widening preserved aliases', () => {

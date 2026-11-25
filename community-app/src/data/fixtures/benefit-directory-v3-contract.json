@@ -53,13 +53,6 @@
       "minimum": 0,
       "maximum": 9007199254740991
     },
-    "arrays": {
-      "dense": true
-    },
-    "object_fields": {
-      "required": true,
-      "nullable": "only when the field contract explicitly sets nullable=true"
-    },
     "company_id": {
       "type": "string",
       "patterns": [
@@ -79,13 +72,6 @@
       "format": "YYYY-MM-DD",
       "valid_calendar": true,
       "year_minimum": 2000
-    },
-    "operator_v3_string": {
-      "encoding": "utf-8",
-      "unit": "unicode_scalar",
-      "trimmed": true,
-      "normalization": "none",
-      "bounds_rule": "both scalar count and UTF-8 byte count must pass"
     },
     "legacy_opaque_cursor_v1": {
       "type": "string",
@@ -789,7 +775,7 @@
           "dense": true,
           "min_items": 0,
           "max_items": 8,
-          "enum": [
+          "item_enum": [
             "currentness_unknown",
             "historical",
             "bounded_scope",
@@ -797,6 +783,9 @@
             "conflict_disclosed",
             "source_unavailable"
           ],
+          "item_semantics": {
+            "historical": "emitted when the upstream reviewed authority classifies the proposition or evidence as historical"
+          },
           "sorted": "ascending code-unit order",
           "unique": true
         },
@@ -813,10 +802,14 @@
         }
       },
       "invariants": [
-        "observed_at <= reviewed_at when publication observed_at is nonnull",
-        "historical publication requires limitation_codes to contain exact code historical",
-        "currentness_unknown does not satisfy the historical limitation requirement"
-      ]
+        "observed_at <= reviewed_at when publication observed_at is nonnull"
+      ],
+      "currentness_limitation_scope": {
+        "binding_owner": "upstream candidate/review/import/database boundaries",
+        "public_decoder_validation": "limitation_codes item enum, order, and uniqueness only",
+        "public_decoder_historical_inference": "MUST NOT infer historical status from age or observed_at",
+        "generic_freshness_cutoff": "forbidden"
+      }
     },
     "source": {
       "exact_keys": [
