@@ -19,7 +19,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import shutil
 import stat
 from typing import NoReturn
 import uuid
@@ -456,6 +455,67 @@ def _fsync_parent(parent: Path) -> None:
         os.close(parent_fd)
 
 
+def _remove_owned_stage(parent: Path, stage: Path) -> None:
+    """Durably remove one generated flat stage through its parent descriptor."""
+    parent_fd = None
+    stage_fd = None
+    try:
+        parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            stage_info = os.stat(stage.name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            os.fsync(parent_fd)
+            return
+        if not stat.S_ISDIR(stage_info.st_mode):
+            raise OSError(errno.ENOTDIR, "stage is not a directory")
+        stage_fd = os.open(
+            stage.name,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=parent_fd,
+        )
+        opened_info = os.fstat(stage_fd)
+        if (opened_info.st_dev, opened_info.st_ino) != (stage_info.st_dev, stage_info.st_ino):
+            raise OSError(errno.ESTALE, "stage changed during cleanup")
+        names = set()
+        with os.scandir(stage_fd) as iterator:
+            for entry in iterator:
+                if entry.name in names or entry.name not in INVENTORY:
+                    raise OSError(errno.ENOTEMPTY, "unexpected stage member")
+                info = entry.stat(follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode):
+                    raise OSError(errno.EINVAL, "stage member is not a regular file")
+                names.add(entry.name)
+        for name in INVENTORY:
+            if name in names:
+                os.unlink(name, dir_fd=stage_fd)
+        os.fsync(stage_fd)
+        os.close(stage_fd)
+        stage_fd = None
+        os.rmdir(stage.name, dir_fd=parent_fd)
+        os.fsync(parent_fd)
+        try:
+            os.stat(stage.name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        raise OSError(errno.EEXIST, "stage removal not confirmed")
+    finally:
+        _close(stage_fd)
+        _close(parent_fd)
+
+
+def _leaf_has_identity(parent: Path, leaf: str, identity: tuple[int, int]) -> bool:
+    parent_fd = None
+    try:
+        parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            info = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        return stat.S_ISDIR(info.st_mode) and (info.st_dev, info.st_ino) == identity
+    finally:
+        _close(parent_fd)
+
+
 def _write_private_stage(parent: Path, leaf: str, payloads: dict[str, bytes]) -> Path:
     stage = parent / f".{leaf}.stage-{os.getpid()}-{secrets.token_hex(8)}"
     try:
@@ -477,10 +537,16 @@ def _write_private_stage(parent: Path, leaf: str, payloads: dict[str, bytes]) ->
             os.close(directory_fd)
         return stage
     except (OSError, ValueError):
-        shutil.rmtree(stage, ignore_errors=True)
+        try:
+            _remove_owned_stage(parent, stage)
+        except BaseException:
+            _reject("indeterminate")
         _reject("staging")
     except BaseException:
-        shutil.rmtree(stage, ignore_errors=True)
+        try:
+            _remove_owned_stage(parent, stage)
+        except BaseException:
+            _reject("indeterminate")
         raise
 
 
@@ -547,6 +613,8 @@ def compile_candidates(
     if target.exists() or target.is_symlink():
         _reject("output-exists")
     stage = _write_private_stage(parent, leaf, payloads)
+    stage_info = os.stat(stage, follow_symlinks=False)
+    stage_identity = (stage_info.st_dev, stage_info.st_ino)
     renamed = False
     try:
         # Validate exact staged bytes before the single publication commit.
@@ -554,29 +622,36 @@ def compile_candidates(
         _publish_no_replace(stage, target)
         renamed = True
         _fsync_parent(parent)
-    except CandidateError:
-        shutil.rmtree(stage, ignore_errors=True)
-        raise
-    except OSError as error:
+    except BaseException as error:
+        if not renamed:
+            try:
+                renamed = _leaf_has_identity(parent, target.name, stage_identity)
+            except BaseException:
+                _reject("indeterminate")
         if renamed:
             parent_fd = None
             try:
                 parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
                 _rename_leaf_no_replace(parent_fd, target.name, stage.name)
-            except OSError:
+            except BaseException:
                 _reject("indeterminate")
             finally:
                 _close(parent_fd)
             try:
                 _fsync_parent(parent)
-            except OSError:
+            except BaseException:
                 _reject("indeterminate")
-            shutil.rmtree(stage, ignore_errors=True)
+        try:
+            _remove_owned_stage(parent, stage)
+        except BaseException:
+            _reject("indeterminate")
+        if isinstance(error, CandidateError):
+            raise
+        if isinstance(error, OSError):
+            if not renamed and error.errno == errno.EEXIST:
+                _reject("output-exists")
             _reject("publish")
-        shutil.rmtree(stage, ignore_errors=True)
-        if error.errno == errno.EEXIST:
-            _reject("output-exists")
-        _reject("publish")
+        raise
     return result
 
 

@@ -526,6 +526,43 @@ class CandidateCompilerCase(unittest.TestCase):
         self.assertFalse((self.fixture.parent / "candidate").exists())
         self.assertEqual(list(self.fixture.parent.iterdir()), [])
 
+    def test_keyboard_interrupt_before_rename_cleans_stage_and_reraises(self):
+        import scripts.operator_benefits.candidates as candidates
+
+        with mock.patch.object(candidates, "_publish_no_replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertEqual(list(self.fixture.parent.iterdir()), [])
+
+    def test_keyboard_interrupt_after_rename_rolls_back_cleans_and_reraises(self):
+        import scripts.operator_benefits.candidates as candidates
+
+        publish = candidates._publish_no_replace
+
+        def interrupt_after_rename(source, target):
+            publish(source, target)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(candidates, "_publish_no_replace", side_effect=interrupt_after_rename):
+            with self.assertRaises(KeyboardInterrupt):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertEqual(list(self.fixture.parent.iterdir()), [])
+
+    def test_publish_cleanup_failure_is_indeterminate(self):
+        import scripts.operator_benefits.candidates as candidates
+
+        with (
+            mock.patch.object(candidates, "_publish_no_replace", side_effect=OSError("synthetic")),
+            mock.patch.object(candidates.os, "unlink", side_effect=OSError("cleanup failed")),
+        ):
+            with self.assertRaisesRegex(CandidateError, "^candidate:indeterminate$"):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertTrue(any(path.name.startswith(".candidate.stage-")
+                            for path in self.fixture.parent.iterdir()))
+
     def test_post_rename_parent_fsync_failure_rolls_back_target_and_stage(self):
         import scripts.operator_benefits.candidates as candidates
         calls = 0
@@ -581,7 +618,7 @@ class CandidateCompilerCase(unittest.TestCase):
         self.assertEqual(list(self.fixture.parent.iterdir()), [])
 
     def test_post_commit_cleanup_failure_cannot_reverse_success(self):
-        with mock.patch("scripts.operator_benefits.candidates.shutil.rmtree",
+        with mock.patch("scripts.operator_benefits.candidates._remove_owned_stage",
                         side_effect=OSError("must not run after commit")) as cleanup:
             result = self.fixture.compile()
         self.assertTrue((self.fixture.parent / "candidate").is_dir())
