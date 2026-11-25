@@ -274,14 +274,24 @@ select throws_ok($matrix$do $do$ begin
  set constraints all immediate;
 end $do$$matrix$,'23514','operator publication source kind does not match authority','operator-reviewed authority rejects company-owned sources at the deferred boundary');
 
-select throws_ok($matrix$do $do$ begin
+select lives_ok($matrix$do $do$ begin
+ begin
+  set constraints all deferred;
  insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
  values ('63000000-0000-0000-0000-000000000032','62000000-0000-0000-0000-000000000002','KR-BIZ-9910000002','CANDIDATE-TWO','leave','official_source_reviewed','mixed mismatch','valid','current','{}',1,'active','2026-11-24');
  insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest) values
  ('63000000-0000-0000-0000-000000000032','SRC-COMPANY','company_owned','company','https://company.example/benefits','2026-11-23',repeat('1',64)),
  ('63000000-0000-0000-0000-000000000032','SRC-MIXED','third_party_public','third party','https://thirdparty.example/article','2026-11-23',repeat('2',64));
+ insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,from_status,to_status,
+  predecessor_publication_id,source_count,publication_digest,occurred_at)
+ values ('64000000-0000-0000-0000-000000000032','63000000-0000-0000-0000-000000000032',1,'approved',null,'active',
+  null,2,repeat('3',64),'2026-11-24T00:00:01Z');
  set constraints all immediate;
-end $do$$matrix$,'23514','operator publication source kind does not match authority','a mixed multi-source set cannot bypass the authority matrix');
+ raise exception 'mixed-source rollback' using errcode='P0002';
+ exception when sqlstate 'P0002' then null;
+ end;
+ set constraints all deferred;
+end $do$$matrix$,'official authority retains an official source while preserving additional Task 5 sources');
 
 select throws_ok($seal$do $do$ begin
  insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)

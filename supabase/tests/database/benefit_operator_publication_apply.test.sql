@@ -38,7 +38,7 @@ begin
   'limitation_codes',jsonb_build_array('currentness_unknown'),'authority','operator_reviewed');
  source:=common||jsonb_build_object('candidate_id',candidate,'source_id','APPLY-SOURCE-1',
   'company_id','KR-BIZ-9971000001','url','https://example.com/apply/1',
-  'source_kind','third_party_public','ownership_scope','third_party','rights_status','public_reference',
+  'source_kind','third_party_public','ownership_scope','third_party','rights_status','paraphrase_allowed',
   'record_digest',repeat('4',64),'checked_at','2026-11-24T12:00:00Z');
  batch:=jsonb_build_object('schema_version','operator-benefit-import-v1',
   'import_contract_version','operator-benefit-public-import-v1',
@@ -66,9 +66,33 @@ declare j jsonb:=p_envelope::jsonb; b jsonb:=j->'bundle'; begin
   pg_temp.json_sha(b->'import_batch'),pg_temp.jsonl_sha(b->'reviewed_items'),
   pg_temp.jsonl_sha(b->'operator_publications'),pg_temp.jsonl_sha(b->'operator_publication_sources'));
 end $$;
+create function pg_temp.rewrite_authority(p_envelope text,p_field text,p_value jsonb) returns text
+language plpgsql as $$
+declare p jsonb:=p_envelope::jsonb; section text; i integer;
+begin
+ p:=jsonb_set(p,array['bundle','import_batch',p_field],p_value);
+ foreach section in array array['reviewed_items','operator_publications','operator_publication_sources'] loop
+  for i in 0..jsonb_array_length(p->'bundle'->section)-1 loop
+   p:=jsonb_set(p,array['bundle',section,i::text,p_field],p_value);
+  end loop;
+ end loop;
+ return p::text;
+end $$;
+create function pg_temp.assert_no_apply_rows(p_batch uuid,p_item uuid,p_publication uuid,p_request text)
+returns boolean language sql stable as $$
+ select (select count(*) from public.benefit_operator_apply_receipts where request_key=p_request)=0
+   and (select count(*) from public.benefit_operator_review_batches where batch_id=p_batch)=0
+   and (select count(*) from public.benefit_operator_reviewed_items where reviewed_item_id=p_item)=0
+   and (select count(*) from public.benefit_operator_publications where publication_id=p_publication)=0
+   and (select count(*) from public.benefit_operator_publication_sources where publication_id=p_publication)=0
+   and (select count(*) from public.benefit_operator_publication_events where publication_id=p_publication)=0
+$$;
 
 select has_function('public','apply_operator_benefit_import_v1',array['text','text','text','text','text','text'],'raw bounded apply RPC exists');
 select function_returns('public','apply_operator_benefit_import_v1',array['text','text','text','text','text','text'],'jsonb','apply RPC returns bounded JSON');
+select ok(position('select array[(select count(*) from public.benefit_operator_review_batches)' in
+ pg_get_functiondef('public.apply_operator_benefit_import_v1(text,text,text,text,text,text)'::regprocedure))=0,
+ 'apply verification uses request-owned readback rather than concurrency-unsafe global counts');
 select ok(not has_function_privilege('public','public.apply_operator_benefit_import_v1(text,text,text,text,text,text)','EXECUTE')
  and not has_function_privilege('anon','public.apply_operator_benefit_import_v1(text,text,text,text,text,text)','EXECUTE')
  and not has_function_privilege('authenticated','public.apply_operator_benefit_import_v1(text,text,text,text,text,text)','EXECUTE'),
@@ -128,9 +152,21 @@ select throws_ok($$select pg_temp.apply('binding-2',jsonb_set(pg_temp.envelope()
 select throws_ok($$select pg_temp.apply('binding-3',jsonb_set(pg_temp.envelope()::jsonb,'{bundle,operator_publication_sources,0,source_binding_digest}',to_jsonb(repeat('9',64)))::text)$$,
  '22023','operator apply authority binding invalid','changed source binding rejects');
 
+-- Transition requests may change only lifecycle metadata. Rewriting every
+-- internally repeated authority field and recomputing all four artifact pins
+-- must still conflict with the immutable stored batch.
+select throws_ok($$select pg_temp.apply('replace-forged-authority',
+ pg_temp.rewrite_authority(pg_temp.envelope('replace',2,2,'73000000-0000-0000-0000-000000000002'),
+ 'producer_id','"producer-forged"'))$$,
+ '23505','operator apply authority binding conflict','replace cannot invent a self-consistent producer authority');
+
 insert into apply_results select pg_temp.apply('replace-1',pg_temp.envelope('replace',2,2,'73000000-0000-0000-0000-000000000002'));
 select is((select status from public.benefit_operator_publications where publication_id='73000000-0000-0000-0000-000000000001'),'superseded','replace supersedes predecessor');
 select is((select status from public.benefit_operator_publications where publication_id='73000000-0000-0000-0000-000000000002'),'active','replace creates adjacent active revision');
+select throws_ok($$select pg_temp.apply('withdraw-forged-source',jsonb_set(pg_temp.envelope('withdraw',3,2,
+ '73000000-0000-0000-0000-000000000002')::jsonb,'{bundle,operator_publication_sources,0,url}',
+ '"https://example.com/apply/forged"')::text)$$,
+ '23505','operator apply authority binding conflict','withdraw requires the exact stored source set and fields');
 insert into apply_results select pg_temp.apply('withdraw-1',pg_temp.envelope('withdraw',3,2,'73000000-0000-0000-0000-000000000002'));
 select is((select status from public.benefit_operator_publications where publication_id='73000000-0000-0000-0000-000000000002'),'withdrawn','withdraw creates exact terminal state');
 select is((select count(*) from public.benefit_operator_publication_events where publication_id='73000000-0000-0000-0000-000000000002'),2::bigint,'withdraw adds exactly one derived event');
@@ -146,8 +182,8 @@ select ('74000000-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid,'72000000-0000-0
  'unknown',array['currentness_unknown'],n,case when n=9999 then 'active' else 'superseded' end,
  case when n=3 then '73000000-0000-0000-0000-000000000002'::uuid else ('74000000-0000-0000-0000-'||lpad((n-1)::text,12,'0'))::uuid end,
  '2026-11-25T00:00:00Z' from generate_series(3,9999)n;
-insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
-select ('74000000-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid,'APPLY-SOURCE-1','third_party_public','Approved benefit',
+insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,ownership_scope,rights_status,title,url,checked_at,source_record_digest)
+select ('74000000-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid,'APPLY-SOURCE-1','third_party_public','third_party','paraphrase_allowed','Approved benefit',
  'https://example.com/apply/1','2026-11-24T12:00:00Z',repeat('4',64) from generate_series(3,9999)n;
 insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,from_status,to_status,
  predecessor_publication_id,source_count,publication_digest,occurred_at)
@@ -186,6 +222,80 @@ create function pg_temp.late_envelope() returns text language plpgsql as $$decla
  p:=jsonb_set(p,'{bundle,operator_publication_sources,0,candidate_inventory_sha256}',to_jsonb(repeat('8',64)));
  return p::text;
 end$$;
+
+-- All caller-controlled validation completes before the first domain write.
+-- A write sentinel must remain unreachable for malformed company bindings.
+create function pg_temp.reject_any_batch_write() returns trigger language plpgsql as $$begin
+ raise exception 'preflight write sentinel reached' using errcode='XX998';
+end$$;
+create trigger test_preflight_write_sentinel before insert on public.benefit_operator_review_batches
+for each row execute function pg_temp.reject_any_batch_write();
+create function pg_temp.preflight_outcome(p_key text,p_envelope text) returns text language plpgsql as $$begin
+ perform pg_temp.apply(p_key,p_envelope); return 'ok';
+exception when others then return sqlstate||':'||sqlerrm; end$$;
+select is(pg_temp.preflight_outcome('preflight-company',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{bundle,operator_publications,0,company_id}','"KR-BIZ-DOES-NOT-EXIST"')::text),
+ '22023:operator apply authority binding invalid','missing company rejects in preflight before writes');
+select is(pg_temp.preflight_outcome('preflight-id',jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(
+ pg_temp.late_envelope()::jsonb,'{bundle,reviewed_items,0,candidate_id}','"lower candidate"'),
+ '{bundle,operator_publications,0,candidate_id}','"lower candidate"'),
+ '{bundle,operator_publication_sources,0,candidate_id}','"lower candidate"'),
+ '{bundle,import_batch,approved_ids,0}','"lower candidate"'),
+ '{bundle,import_batch,decision_bindings,0,candidate_id}','"lower candidate"')::text),
+ '22023:operator apply authority binding invalid','candidate grammar rejects in preflight');
+select is(pg_temp.preflight_outcome('preflight-uuid',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{transitions,0,publication_id}','"not-a-uuid"')::text),
+ '22023:operator apply transition shape invalid','UUID grammar rejects in preflight');
+select is(pg_temp.preflight_outcome('preflight-digest',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{bundle,operator_publications,0,decision_digest}','"xyz"')::text),
+ '22023:operator apply authority binding invalid','digest grammar rejects in preflight');
+select is(pg_temp.preflight_outcome('preflight-enum',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{bundle,operator_publications,0,authority}','"invented"')::text),
+ '22023:operator apply authority binding invalid','enum rejects in preflight');
+select is(pg_temp.preflight_outcome('preflight-scalar',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{bundle,operator_publications,0,title}',to_jsonb(repeat('x',201)))::text),
+ '22023:operator apply authority binding invalid','scalar character boundary rejects in preflight');
+select is(pg_temp.preflight_outcome('preflight-url',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{bundle,operator_publication_sources,0,url}','"https://localhost/private"')::text),
+ '22023:operator apply authority binding invalid','URL policy rejects in preflight');
+select is(pg_temp.preflight_outcome('preflight-time',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{bundle,operator_publication_sources,0,checked_at}','"2026-11-25T00:00:01Z"')::text),
+ '22023:operator apply authority binding invalid','source chronology rejects in preflight');
+select is(pg_temp.preflight_outcome('preflight-rights',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{bundle,operator_publication_sources,0,rights_status}','"invented"')::text),
+ '22023:operator apply authority binding invalid','source rights enum rejects in preflight');
+select is(pg_temp.preflight_outcome('preflight-cardinality',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{bundle,operator_publication_sources}','[]')::text),
+ '22023:operator apply collection bounds exceeded','collection cardinality rejects in preflight');
+select is(pg_temp.preflight_outcome('preflight-null-transition',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{transitions,0,revision}','null')::text),
+ '22023:operator apply transition shape invalid','null transition scalar rejects before the first write');
+select is(pg_temp.preflight_outcome('preflight-uuid-canonical',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{transitions,0,publication_id}','"73000000-0000-0000-0000-00000000009A"')::text),
+ '22023:operator apply transition shape invalid','transition UUIDs require one canonical spelling before uniqueness checks');
+select is(pg_temp.preflight_outcome('preflight-future-review',pg_temp.rewrite_authority(pg_temp.late_envelope(),
+ 'reviewed_at',to_jsonb(to_char(clock_timestamp()+interval '1 minute','YYYY-MM-DD"T"HH24:MI:SS"Z"')))),
+ '22023:operator apply authority binding invalid','future review timestamp rejects before the first write');
+select is(pg_temp.preflight_outcome('preflight-batch-authority-unique',pg_temp.rewrite_authority(
+ pg_temp.late_envelope(),'candidate_inventory_sha256',to_jsonb(repeat('b',64)))),
+ '23505:operator apply lineage conflict','stored batch authority uniqueness rejects before the first write');
+select is(pg_temp.preflight_outcome('preflight-publication-tuple',jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(
+ pg_temp.late_envelope()::jsonb,'{transitions,0,candidate_id}','"APPLY-CANDIDATE"'),
+ '{bundle,reviewed_items,0,candidate_id}','"APPLY-CANDIDATE"'),
+ '{bundle,operator_publications,0,candidate_id}','"APPLY-CANDIDATE"'),
+ '{bundle,operator_publication_sources,0,candidate_id}','"APPLY-CANDIDATE"'),
+ '{bundle,import_batch,approved_ids,0}','"APPLY-CANDIDATE"'),
+ '{bundle,import_batch,decision_bindings,0,candidate_id}','"APPLY-CANDIDATE"')::text),
+ '23505:operator apply lineage conflict','publication lineage tuple collision rejects before the first write');
+select is(pg_temp.preflight_outcome('preflight-publication-collision',jsonb_set(pg_temp.late_envelope()::jsonb,
+ '{transitions,0,publication_id}','"73000000-0000-0000-0000-000000000001"')::text),
+ '23505:operator apply lineage conflict','publication identity collision rejects before the first write');
+select ok(pg_temp.assert_no_apply_rows('71000000-0000-0000-0000-000000000090','72000000-0000-0000-0000-000000000090',
+ '73000000-0000-0000-0000-000000000090','preflight-company')
+ and not exists(select 1 from public.benefit_operator_apply_receipts where request_key like 'preflight-%'),
+ 'every invalid preflight class leaves all six apply tables empty');
+drop trigger test_preflight_write_sentinel on public.benefit_operator_review_batches;
+
 select throws_ok($$select pg_temp.apply('late-failure',pg_temp.late_envelope())$$,
  'XX000','operator apply failed','test trigger fails after domain writes');
 select is((select array[
