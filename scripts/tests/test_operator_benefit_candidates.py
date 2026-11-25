@@ -638,6 +638,116 @@ class CandidateCompilerCase(unittest.TestCase):
             } for row in publications))
             self.assertEqual(verify_candidate_output(root, inputs)["counts"], result.counts)
 
+    def test_tracked_nonempty_fixture_cli_dry_run_compile_and_independent_verify(self):
+        import subprocess
+
+        repository_root = Path(__file__).parents[2]
+        fixture_root = Path(__file__).parents[1] / "fixtures" / "operator-benefits-candidates"
+        retained = fixture_root / "retained"
+        paths = {
+            "manifest": retained / "retained-manifest.json",
+            "public": fixture_root / "public-leads.jsonl",
+            "companies": fixture_root / "company-index.json",
+            "registry": fixture_root / "source-registry.jsonl",
+        }
+        pins = CustodyPins(*(digest(paths[name].read_bytes()) for name in
+                            ("manifest", "public", "companies", "registry")))
+        inputs = CandidateInputs(
+            retained_root=retained,
+            retained_manifest_path=paths["manifest"],
+            retained_batch_id="synthetic-candidate-fixture",
+            public_leads_path=paths["public"],
+            company_index_path=paths["companies"],
+            source_registry_path=paths["registry"],
+            pins=pins,
+        )
+        expected_counts = {
+            "input_records": 3, "publications": 2, "publication_sources": 3,
+            "registry_sources": 3, "exclusions": 0,
+        }
+        retained_rows = [json.loads(line) for line in
+                         (retained / "observations.jsonl").read_text().splitlines()]
+        forbidden = {
+            *(row["statement"] for row in retained_rows),
+            *(row["quote"] for row in retained_rows if row["quote"] is not None),
+            *(row["source_url"] for row in retained_rows),
+            str(retained),
+            *(str(path) for path in paths.values()),
+        }
+
+        def snapshot(root):
+            return [
+                (
+                    str(path.relative_to(root)),
+                    path.stat(follow_symlinks=False).st_mode,
+                    path.read_bytes() if path.is_file() else None,
+                )
+                for path in sorted(root.rglob("*"))
+            ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            temporary_root = Path(tmp)
+            parent = temporary_root / "private-output"
+            parent.mkdir(mode=0o700)
+            temporary_files = temporary_root / "tmp"
+            temporary_files.mkdir(mode=0o700)
+            output = parent / "candidate"
+            base_command = [
+                "python3", str(repository_root / "scripts" /
+                               "compile-operator-benefit-candidates.py"),
+                "--retained-root", str(retained),
+                "--retained-manifest", str(paths["manifest"]),
+                "--retained-batch-id", "synthetic-candidate-fixture",
+                "--public-leads", str(paths["public"]),
+                "--company-index", str(paths["companies"]),
+                "--source-registry", str(paths["registry"]),
+                "--retained-manifest-sha256", pins.retained_manifest_sha256,
+                "--public-leads-sha256", pins.public_leads_sha256,
+                "--company-index-sha256", pins.company_index_sha256,
+                "--source-registry-sha256", pins.source_registry_sha256,
+                "--output-parent", str(parent),
+                "--output-leaf", output.name,
+            ]
+            environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=str(temporary_files))
+            before_fixture = snapshot(fixture_root)
+            before_temporary = snapshot(temporary_root)
+            dry_run = subprocess.run(
+                [*base_command, "--dry-run"], cwd=repository_root, env=environment,
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
+            self.assertEqual(dry_run.stderr, "")
+            dry_summary = json.loads(dry_run.stdout)
+            self.assertEqual(set(dry_summary), {
+                "counts", "digests", "reason_counts", "schema_version", "status",
+            })
+            self.assertEqual(dry_summary["counts"], expected_counts)
+            self.assertEqual(dry_summary["reason_counts"], {})
+            self.assertEqual(snapshot(fixture_root), before_fixture)
+            self.assertEqual(snapshot(temporary_root), before_temporary)
+            self.assertFalse(output.exists())
+            for secret in forbidden:
+                self.assertNotIn(secret, dry_run.stdout)
+                self.assertNotIn(secret, dry_run.stderr)
+
+            compiled = subprocess.run(
+                base_command, cwd=repository_root, env=environment,
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            self.assertEqual(compiled.stderr, "")
+            self.assertEqual(set(path.name for path in output.iterdir()), INVENTORY)
+            self.assertTrue(all(path.is_file() for path in output.iterdir()))
+            for secret in forbidden:
+                self.assertNotIn(secret, compiled.stdout)
+                self.assertNotIn(secret, compiled.stderr)
+
+            verified = verify_candidate_output(output, inputs)
+            self.assertEqual(set(verified), {"candidate_sha256", "counts", "reason_counts"})
+            self.assertEqual(verified["counts"], expected_counts)
+            self.assertEqual(verified["reason_counts"], {})
+            self.assertEqual(verified["candidate_sha256"], dry_summary["digests"]["candidate.json"])
+
 
 if __name__ == "__main__":
     unittest.main()
