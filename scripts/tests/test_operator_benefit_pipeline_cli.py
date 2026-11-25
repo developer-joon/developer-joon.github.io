@@ -35,6 +35,49 @@ def snapshot(root):
     ]
 
 
+def contract_sha(value):
+    raw = json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True,
+                     separators=(",", ":")).encode("utf-8")
+    return digest(raw)
+
+
+EXPECTED_REVIEW_CONTRACT_SHA = contract_sha({
+    "schema_version": "operator-benefit-review-v1",
+    "decision_fields": sorted({
+        "candidate_id", "decision", "reason_codes", "entailment", "exact_entity_scope",
+        "category", "currentness", "limitation_codes", "paraphrase_safe",
+        "source_binding_digest", "reviewed_candidate_digest",
+    }),
+    "reason_codes": [
+        "insufficient_entailment", "entity_scope_mismatch", "unsafe_paraphrase",
+        "category_mismatch", "currentness_unresolved", "other_review_failure",
+    ],
+    "limitation_codes": ["historical", "currentness_unknown"],
+    "currentness_matrix": {
+        "current": [], "historical": ["historical"], "unknown": ["currentness_unknown"],
+    },
+    "digest_domains": {
+        "source_binding": "operator-benefit-source-binding-v1",
+        "reviewed_candidate": "operator-benefit-reviewed-candidate-v1",
+        "inventory": "operator-benefit-inventory-v1",
+        "decision": "operator-benefit-decision-v1",
+    },
+})
+EXPECTED_IMPORT_CONTRACT_SHA = contract_sha({
+    "schema_version": "operator-benefit-import-v1",
+    "authority_transition": {
+        "official_source_candidate": "official_source_reviewed",
+        "operator_review_candidate": "operator_reviewed",
+    },
+    "inventory": [
+        "import-batch.json", "reviewed-items.jsonl", "operator-publications.jsonl",
+        "operator-publication-sources.jsonl", "SHA256SUMS",
+    ],
+    "approved_only": True,
+    "max_sources_per_publication": 8,
+})
+
+
 class ProductionPipelineCliCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -191,6 +234,8 @@ class ProductionPipelineCliCase(unittest.TestCase):
             producer_id="producer-alpha", reviewer_id="reviewer-beta", reviewed_at=REVIEWED_AT,
             receipt_dir=self.outputs / "receipt",
         )
+        receipt = json.loads((self.outputs / "receipt" / "reviewer-receipt.json").read_bytes())
+        self.assertEqual(receipt["reviewer_contract_sha256"], EXPECTED_REVIEW_CONTRACT_SHA)
         self.assert_sanitized(reviewed)
 
         before_import = snapshot(self.root)
@@ -212,6 +257,8 @@ class ProductionPipelineCliCase(unittest.TestCase):
             producer_id="producer-alpha", reviewer_id="reviewer-beta", reviewed_at=REVIEWED_AT,
             receipt_dir=self.outputs / "receipt", import_dir=self.outputs / "bundle",
         )
+        batch = json.loads((self.outputs / "bundle" / "import-batch.json").read_bytes())
+        self.assertEqual(batch["import_contract_sha256"], EXPECTED_IMPORT_CONTRACT_SHA)
         items = [json.loads(line) for line in
                  (self.outputs / "bundle" / "reviewed-items.jsonl").read_text().splitlines()]
         self.assertEqual([row["final_authority"] for row in items], ["official_source_reviewed"])

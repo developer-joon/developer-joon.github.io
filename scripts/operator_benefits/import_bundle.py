@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 import secrets
+from types import MappingProxyType
 from typing import NoReturn
 
 from .candidates import _publish_no_replace, _safe_leaf, _safe_parent
@@ -15,6 +16,7 @@ from .schema import canonical_json_bytes, parse_jsonl_bytes
 from .review import (
     REVIEW_INVENTORY,
     _digest,
+    _domain,
     _expected as _expected_review,
     _expected_bindings,
     _read_dir,
@@ -29,17 +31,20 @@ IMPORT_INVENTORY = (
     "import-batch.json", "reviewed-items.jsonl", "operator-publications.jsonl",
     "operator-publication-sources.jsonl", "SHA256SUMS",
 )
-CONTRACT = {
+_AUTHORITY_TRANSITIONS = MappingProxyType({
+    "official_source_candidate": "official_source_reviewed",
+    "operator_review_candidate": "operator_reviewed",
+})
+_MAX_SOURCES_PER_PUBLICATION = 8
+IMPORT_CONTRACT_BYTES = canonical_json_bytes({
     "schema_version": SCHEMA_VERSION,
-    "authority_transition": {
-        "official_source_candidate": "official_source_reviewed",
-        "operator_review_candidate": "operator_reviewed",
-    },
+    "authority_transition": dict(_AUTHORITY_TRANSITIONS),
     "inventory": list(IMPORT_INVENTORY),
     "approved_only": True,
-    "max_sources_per_publication": 8,
-}
-IMPORT_CONTRACT_SHA256 = hashlib.sha256(canonical_json_bytes(CONTRACT)).hexdigest()
+    "max_sources_per_publication": _MAX_SOURCES_PER_PUBLICATION,
+})
+_IMPORT_CONTRACT_SHA256 = hashlib.sha256(IMPORT_CONTRACT_BYTES).hexdigest()
+IMPORT_CONTRACT_SHA256 = _IMPORT_CONTRACT_SHA256
 FORBIDDEN = (
     b'"quote"', b'"body"', b'"private_origin"', b'"eligibility_note"', b'"business_number"',
     b'"representative"', b'"open_date"', b"file://", b"/home/", b"/Users/",
@@ -65,7 +70,7 @@ def _review_inventory(receipt_dir):
     descriptors = [{"filename": name, "byte_count": len(payloads[name]),
                     "sha256": hashlib.sha256(payloads[name]).hexdigest()}
                    for name in REVIEW_INVENTORY]
-    return payloads, _digest(b"operator-benefit-inventory-v1", descriptors)
+    return payloads, _digest(_domain("inventory"), descriptors)
 
 
 def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256,
@@ -102,10 +107,9 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
         links_by_id.setdefault(link["candidate_id"], []).append(registry_by_id[link["source_id"]])
     items, publications, sources = [], [], []
     rejected_digests, decision_bindings = [], []
-    authority_map = CONTRACT["authority_transition"]
     for decision in decisions:
         publication, source_binding_digest, reviewed_candidate_digest = binding_by_id[decision["candidate_id"]]
-        decision_digest = _digest(b"operator-benefit-decision-v1", decision)
+        decision_digest = _digest(_domain("decision"), decision)
         decision_bindings.append({
             "candidate_id": decision["candidate_id"], "decision": decision["decision"],
             "reviewed_candidate_digest": reviewed_candidate_digest,
@@ -128,7 +132,7 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
             "reviewed_at": reviewed_at,
             "import_schema_version": SCHEMA_VERSION,
         }
-        final_authority = authority_map[publication["source_eligibility"]]
+        final_authority = _AUTHORITY_TRANSITIONS[publication["source_eligibility"]]
         items.append({
             "candidate_id": decision["candidate_id"], "category": publication["category_id"],
             "currentness": decision["currentness"], "limitation_codes": decision["limitation_codes"],
@@ -142,7 +146,7 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
             "limitation_codes": decision["limitation_codes"], "authority": final_authority, **common,
         })
         linked = sorted(links_by_id[decision["candidate_id"]], key=lambda row: row["source_binding_id"].encode("ascii"))
-        if not (1 <= len(linked) <= 8):
+        if not (1 <= len(linked) <= _MAX_SOURCES_PER_PUBLICATION):
             _reject("source-bounds")
         for source in linked:
             sources.append({
@@ -161,7 +165,7 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
     batch = {
         "schema_version": SCHEMA_VERSION,
         "import_contract_version": IMPORT_CONTRACT_VERSION,
-        "import_contract_sha256": IMPORT_CONTRACT_SHA256,
+        "import_contract_sha256": _IMPORT_CONTRACT_SHA256,
         "candidate_inventory_sha256": candidate_inventory,
         "candidate_manifest_sha256": review_manifest["candidate_manifest_sha256"],
         "source_registry_input_sha256": candidate_inputs.pins.source_registry_sha256,

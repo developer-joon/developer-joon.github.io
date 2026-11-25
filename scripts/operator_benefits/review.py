@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+from types import MappingProxyType
 from typing import NoReturn
 
 from .candidates import (
@@ -49,27 +50,29 @@ REASON_CODES = (
     "category_mismatch", "currentness_unresolved", "other_review_failure",
 )
 LIMITATION_CODES = ("historical", "currentness_unknown")
-CURRENTNESS_MATRIX = {
-    "current": [], "historical": ["historical"], "unknown": ["currentness_unknown"],
-}
+_CURRENTNESS_MATRIX = MappingProxyType({
+    "current": (), "historical": ("historical",), "unknown": ("currentness_unknown",),
+})
+_DIGEST_DOMAINS = MappingProxyType({
+    "source_binding": "operator-benefit-source-binding-v1",
+    "reviewed_candidate": "operator-benefit-reviewed-candidate-v1",
+    "inventory": "operator-benefit-inventory-v1",
+    "decision": "operator-benefit-decision-v1",
+})
 MAX_DECISION_BYTES = 4 * 1024 * 1024
 MAX_DECISIONS = 1000
 _IDENTIFIER = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-CONTRACT = {
+REVIEWER_CONTRACT_BYTES = canonical_json_bytes({
     "schema_version": SCHEMA_VERSION,
     "decision_fields": sorted(DECISION_FIELDS),
     "reason_codes": list(REASON_CODES),
     "limitation_codes": list(LIMITATION_CODES),
-    "currentness_matrix": CURRENTNESS_MATRIX,
-    "digest_domains": {
-        "source_binding": "operator-benefit-source-binding-v1",
-        "reviewed_candidate": "operator-benefit-reviewed-candidate-v1",
-        "inventory": "operator-benefit-inventory-v1",
-        "decision": "operator-benefit-decision-v1",
-    },
-}
-REVIEWER_CONTRACT_SHA256 = hashlib.sha256(canonical_json_bytes(CONTRACT)).hexdigest()
+    "currentness_matrix": {key: list(value) for key, value in _CURRENTNESS_MATRIX.items()},
+    "digest_domains": dict(_DIGEST_DOMAINS),
+})
+_REVIEWER_CONTRACT_SHA256 = hashlib.sha256(REVIEWER_CONTRACT_BYTES).hexdigest()
+REVIEWER_CONTRACT_SHA256 = _REVIEWER_CONTRACT_SHA256
 
 
 class ReviewError(ValueError):
@@ -84,6 +87,10 @@ def _reject(reason: str) -> NoReturn:
 
 def _digest(domain: bytes, value: object) -> str:
     return hashlib.sha256(domain + b"\0" + canonical_json_bytes(value)).hexdigest()
+
+
+def _domain(name: str) -> bytes:
+    return _DIGEST_DOMAINS[name].encode("ascii")
 
 
 def _parse_time(value: object) -> datetime:
@@ -170,7 +177,7 @@ def _rows(candidate_dir, inputs: CandidateInputs):
             row_count = len(raw.splitlines())
         descriptors.append({"filename": name, "byte_count": len(raw), "row_count": row_count,
                             "sha256": hashlib.sha256(raw).hexdigest()})
-    inventory_digest = _digest(b"operator-benefit-inventory-v1", descriptors)
+    inventory_digest = _digest(_domain("inventory"), descriptors)
     return verified, payloads, publications, links_by_candidate, descriptors, inventory_digest
 
 
@@ -206,8 +213,8 @@ def _expected_bindings(candidate_dir, inputs: CandidateInputs):
             },
         }
         result.append((publication,
-                       _digest(b"operator-benefit-source-binding-v1", source_value),
-                       _digest(b"operator-benefit-reviewed-candidate-v1", candidate_value)))
+                       _digest(_domain("source_binding"), source_value),
+                       _digest(_domain("reviewed_candidate"), candidate_value)))
     return verified, payloads, descriptors, inventory_digest, result
 
 
@@ -260,7 +267,8 @@ def _validate_decisions(rows, bindings):
             _reject("decision-binding")
         if row["category"] != publication["category_id"]:
             _reject("decision-binding")
-        if row["currentness"] not in CURRENTNESS_MATRIX or row["limitation_codes"] != CURRENTNESS_MATRIX[row["currentness"]]:
+        limitations = _CURRENTNESS_MATRIX.get(row["currentness"])
+        if limitations is None or row["limitation_codes"] != list(limitations):
             _reject("currentness")
         reasons = row["reason_codes"]
         if (not isinstance(reasons, list) or len(reasons) > len(REASON_CODES)
@@ -305,13 +313,13 @@ def _expected(candidate_dir, inputs, decision_path, decision_sha256, producer_id
     rows = _validate_decisions(rows, bindings)
     decisions_raw = b"".join(canonical_json_bytes(row) + b"\n" for row in rows)
     decision_digests = [{"candidate_id": row["candidate_id"],
-                         "decision_sha256": _digest(b"operator-benefit-decision-v1", row)} for row in rows]
+                         "decision_sha256": _digest(_domain("decision"), row)} for row in rows]
     approved = [row["candidate_id"] for row in rows if row["decision"] == "approved"]
     rejected = [row["candidate_id"] for row in rows if row["decision"] == "rejected"]
     receipt = {
         "schema_version": SCHEMA_VERSION,
         "reviewer_contract_version": REVIEWER_CONTRACT_VERSION,
-        "reviewer_contract_sha256": REVIEWER_CONTRACT_SHA256,
+        "reviewer_contract_sha256": _REVIEWER_CONTRACT_SHA256,
         "candidate_compiler_contract_version": COMPILER_CONTRACT_VERSION,
         "candidate_compiler_contract_sha256": COMPILER_CONTRACT_SHA256,
         "candidate_schema_version": CANDIDATE_SCHEMA_VERSION,

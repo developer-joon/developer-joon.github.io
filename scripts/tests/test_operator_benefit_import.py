@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from scripts.operator_benefits import import_bundle as import_module
 from scripts.operator_benefits.import_bundle import (
     IMPORT_INVENTORY,
     ImportError,
@@ -180,6 +181,56 @@ class ImportCase(unittest.TestCase):
                 self.assertEqual(item["currentness"], currentness)
                 self.assertEqual(item["limitation_codes"], limitations)
         self.write_decisions(self.rows)
+
+    def test_contract_policy_is_canonical_and_public_rebinding_cannot_change_runtime(self):
+        contract = {
+            "schema_version": "operator-benefit-import-v1",
+            "authority_transition": {
+                "official_source_candidate": "official_source_reviewed",
+                "operator_review_candidate": "operator_reviewed",
+            },
+            "inventory": [
+                "import-batch.json", "reviewed-items.jsonl", "operator-publications.jsonl",
+                "operator-publication-sources.jsonl", "SHA256SUMS",
+            ],
+            "approved_only": True,
+            "max_sources_per_publication": 8,
+        }
+        expected_bytes = json.dumps(
+            contract, ensure_ascii=False, allow_nan=False, sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        expected_sha = hashlib.sha256(expected_bytes).hexdigest()
+        self.assertEqual(import_module.IMPORT_CONTRACT_BYTES, expected_bytes)
+        self.assertEqual(import_module.IMPORT_CONTRACT_SHA256, expected_sha)
+        self.assertFalse(hasattr(import_module, "CONTRACT"))
+        with self.assertRaises(TypeError):
+            import_module.IMPORT_CONTRACT_BYTES[0] = 0
+
+        names = ("IMPORT_CONTRACT_BYTES", "IMPORT_CONTRACT_SHA256", "CONTRACT",
+                 "IMPORT_AUTHORITY_TRANSITIONS")
+        missing = object()
+        originals = {name: getattr(import_module, name, missing) for name in names}
+        try:
+            import_module.IMPORT_CONTRACT_BYTES = b"mutated"
+            import_module.IMPORT_CONTRACT_SHA256 = "0" * 64
+            import_module.CONTRACT = {"authority_transition": {
+                "official_source_candidate": "mutated",
+                "operator_review_candidate": "mutated",
+            }}
+            import_module.IMPORT_AUTHORITY_TRANSITIONS = {"official_source_candidate": "mutated"}
+            self.create(output_leaf="immutable-policy")
+            root = self.import_parent / "immutable-policy"
+            batch = json.loads((root / "import-batch.json").read_bytes())
+            item = json.loads((root / "reviewed-items.jsonl").read_text().splitlines()[0])
+            self.assertEqual(batch["import_contract_sha256"], expected_sha)
+            self.assertEqual(item["final_authority"], "official_source_reviewed")
+        finally:
+            for name, value in originals.items():
+                if value is missing:
+                    delattr(import_module, name)
+                else:
+                    setattr(import_module, name, value)
 
     def test_post_publication_verifier_failure_rolls_back_target_and_stage(self):
         forced = ImportError("forced-verifier")

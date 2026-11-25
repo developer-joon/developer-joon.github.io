@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from scripts.operator_benefits import review as review_module
 from scripts.operator_benefits.candidates import CandidateInputs
 from scripts.operator_benefits.review import (
     REVIEW_INVENTORY,
@@ -234,6 +235,62 @@ class ReviewCase(unittest.TestCase):
                     expected = 1 if decision == "approved" else 2
                     self.assertEqual(result.counts[decision], expected)
         self.write_decisions(self.rows)
+
+    def test_contract_policy_is_canonical_and_public_rebinding_cannot_change_runtime(self):
+        contract = {
+            "schema_version": "operator-benefit-review-v1",
+            "decision_fields": sorted({
+                "candidate_id", "decision", "reason_codes", "entailment", "exact_entity_scope",
+                "category", "currentness", "limitation_codes", "paraphrase_safe",
+                "source_binding_digest", "reviewed_candidate_digest",
+            }),
+            "reason_codes": [
+                "insufficient_entailment", "entity_scope_mismatch", "unsafe_paraphrase",
+                "category_mismatch", "currentness_unresolved", "other_review_failure",
+            ],
+            "limitation_codes": ["historical", "currentness_unknown"],
+            "currentness_matrix": {
+                "current": [], "historical": ["historical"],
+                "unknown": ["currentness_unknown"],
+            },
+            "digest_domains": {
+                "source_binding": "operator-benefit-source-binding-v1",
+                "reviewed_candidate": "operator-benefit-reviewed-candidate-v1",
+                "inventory": "operator-benefit-inventory-v1",
+                "decision": "operator-benefit-decision-v1",
+            },
+        }
+        expected_bytes = json.dumps(
+            contract, ensure_ascii=False, allow_nan=False, sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        expected_sha = hashlib.sha256(expected_bytes).hexdigest()
+        self.assertEqual(review_module.REVIEWER_CONTRACT_BYTES, expected_bytes)
+        self.assertEqual(review_module.REVIEWER_CONTRACT_SHA256, expected_sha)
+        self.assertFalse(hasattr(review_module, "CURRENTNESS_MATRIX"))
+        self.assertFalse(hasattr(review_module, "CONTRACT"))
+        with self.assertRaises(TypeError):
+            review_module.REVIEWER_CONTRACT_BYTES[0] = 0
+
+        names = ("REVIEWER_CONTRACT_BYTES", "REVIEWER_CONTRACT_SHA256",
+                 "CURRENTNESS_MATRIX", "CONTRACT")
+        missing = object()
+        originals = {name: getattr(review_module, name, missing) for name in names}
+        try:
+            review_module.REVIEWER_CONTRACT_BYTES = b"mutated"
+            review_module.REVIEWER_CONTRACT_SHA256 = "0" * 64
+            review_module.CURRENTNESS_MATRIX = {"historical": []}
+            review_module.CONTRACT = {"currentness_matrix": {"historical": []}}
+            self.create(output_leaf="immutable-policy")
+            receipt = json.loads((self.output_parent / "immutable-policy" /
+                                  "reviewer-receipt.json").read_bytes())
+            self.assertEqual(receipt["reviewer_contract_sha256"], expected_sha)
+        finally:
+            for name, value in originals.items():
+                if value is missing:
+                    delattr(review_module, name)
+                else:
+                    setattr(review_module, name, value)
 
     def test_reader_stops_at_bound_plus_one_without_materializing_wide_inventory(self):
         self.create()
