@@ -129,13 +129,24 @@ def require_canonical_timestamp(value: object) -> str:
 def require_https_url(value: object) -> str:
     if not isinstance(value, str) or not (1 <= len(value) <= 2048):
         raise SchemaError("url")
+    scalar_bytes = None
+    try:
+        scalar_bytes = value.encode("utf-8")
+    except UnicodeEncodeError:
+        pass
+    if scalar_bytes is None:
+        raise SchemaError("url")
     if any(ord(character) < 0x21 or ord(character) == 0x7F for character in value):
         raise SchemaError("url")
+    parsed = None
+    port = None
     try:
         parsed = urlsplit(value)
         port = parsed.port
-    except ValueError as exc:
-        raise SchemaError("url") from exc
+    except ValueError:
+        pass
+    if parsed is None:
+        raise SchemaError("url")
     if (
         parsed.scheme != "https"
         or not parsed.netloc
@@ -149,11 +160,15 @@ def require_https_url(value: object) -> str:
     if "%" in authority or authority.endswith("."):
         raise SchemaError("url")
     hostname = parsed.hostname
+    ascii_hostname = None
     try:
-        hostname.encode("ascii")
+        ascii_hostname = hostname.encode("ascii")
+    except UnicodeEncodeError:
+        pass
+    if ascii_hostname is None:
+        raise SchemaError("url")
+    try:
         ipaddress.ip_address(hostname)
-    except UnicodeEncodeError as exc:
-        raise SchemaError("url") from exc
     except ValueError:
         pass
     else:

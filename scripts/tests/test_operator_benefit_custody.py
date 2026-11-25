@@ -9,9 +9,11 @@ from unittest import mock
 
 from scripts.operator_benefits.custody import CustodyError, CustodyPins, load_retained_custody
 from scripts.operator_benefits.schema import (
+    SchemaError,
     canonical_json_bytes,
     classify_source_eligibility,
     expected_source_binding_id,
+    require_https_url,
 )
 
 
@@ -328,6 +330,93 @@ class CustodyCase(unittest.TestCase):
         (self.retained / "evidence" / "extra-empty").mkdir()
         self.assertRejected("inventory")
 
+    def test_supports_maximum_depth_declared_canonical_path(self):
+        parts = [f"d{index:02d}" for index in range(63)]
+        nested = self.retained.joinpath(*parts)
+        nested.mkdir(parents=True)
+        target = nested / "observations.jsonl"
+        (self.retained / "observations.jsonl").replace(target)
+        self._rewrite_manifest("/".join(parts + ["observations.jsonl"]))
+        self.pins = self._pins()
+
+        self.assertEqual(len(self._load().observations), 2)
+
+    def test_rejects_manifest_paths_beyond_explicit_component_bound(self):
+        manifest = json.loads((self.retained / MANIFEST).read_bytes())
+        manifest["files"][0]["path"] = "/".join(["d"] * 64 + ["observations.jsonl"])
+        (self.retained / MANIFEST).write_bytes(json_bytes(manifest))
+        self.pins = self._pins()
+
+        self.assertRejected("manifest-path")
+
+    def test_deep_undeclared_directory_rejects_without_recursion(self):
+        paths = []
+        current = self.retained / "undeclared"
+        try:
+            for _ in range(1_100):
+                current.mkdir()
+                paths.append(current)
+                current = current / "d"
+            self.assertRejected("inventory")
+        finally:
+            for path in reversed(paths):
+                path.rmdir()
+
+    def test_wide_inventory_is_streamed_and_scan_is_bounded(self):
+        import scripts.operator_benefits.custody as custody
+
+        for index in range(100):
+            (self.retained / f"undeclared-{index:03d}").write_bytes(b"x")
+        real_scandir = os.scandir
+        yielded = 0
+        case = self
+
+        def counted_scandir(fd):
+            iterator = real_scandir(fd)
+
+            class Counted:
+                def __enter__(self):
+                    iterator.__enter__()
+                    return self
+
+                def __exit__(self, *args):
+                    return iterator.__exit__(*args)
+
+                def __iter__(self):
+                    return self
+
+                def close(self):
+                    iterator.close()
+
+                def __next__(self):
+                    nonlocal yielded
+                    yielded += 1
+                    if yielded > 34:
+                        case.fail("inventory scan exceeded its explicit bound")
+                    return next(iterator)
+
+            return Counted()
+
+        with mock.patch.object(custody.os, "scandir", side_effect=counted_scandir):
+            self.assertRejected("inventory")
+        self.assertGreater(yielded, 0)
+
+    def test_inventory_rejection_closes_all_descriptors(self):
+        if not Path("/proc/self/fd").is_dir():
+            self.skipTest("requires procfs")
+        nested = self.retained / "declared"
+        nested.mkdir()
+        (self.retained / "observations.jsonl").replace(nested / "observations.jsonl")
+        self._rewrite_manifest("declared/observations.jsonl")
+        (nested / "undeclared").write_bytes(b"x")
+        self.pins = self._pins()
+        before = len(list(Path("/proc/self/fd").iterdir()))
+
+        for _ in range(10):
+            self.assertRejected("inventory")
+
+        self.assertLessEqual(len(list(Path("/proc/self/fd").iterdir())), before + 1)
+
     def test_rejects_absolute_parent_and_dot_manifest_paths(self):
         for path in ("/observations.jsonl", "../observations.jsonl", "nested/../observations.jsonl", "./observations.jsonl", "nested/./observations.jsonl"):
             with self.subTest(path=path):
@@ -548,6 +637,47 @@ class CustodyCase(unittest.TestCase):
         self.pins = self._pins()
 
         self._assert_sanitized_failure("observation-schema")
+
+    def test_unicode_scalar_url_is_accepted_and_bound_deterministically(self):
+        url = "https://official.example.test/café/복지?q=유급"
+        self.observations[0]["source_url"] = url
+        self.leads[0]["source_url"] = url
+        self.sources[0] = self._source(
+            "COMPANY-ALPHA", url, "company_owned", "exact_entity", "paraphrase_allowed"
+        )
+        self._write_sources()
+        (self.retained / "observations.jsonl").write_bytes(jsonl_bytes(self.observations))
+        self._rewrite_manifest()
+        self._write_leads()
+        self.pins = self._pins()
+
+        result = self._load()
+
+        self.assertEqual(result.observations[0].source_url, url)
+        self.assertEqual(
+            result.observations[0].source_binding_id,
+            expected_source_binding_id("COMPANY-ALPHA", url),
+        )
+        self.assertEqual(
+            expected_source_binding_id("COMPANY-ALPHA", url),
+            "SRC-D069443500BFB24F125D5FFD8C9F981A",
+        )
+
+    def test_lone_surrogate_url_is_sanitized_and_schema_helper_is_total(self):
+        url = "https://official.example.test/SECRET_CONTENT_SENTINEL\ud800"
+        with self.assertRaisesRegex(SchemaError, "^url$") as caught:
+            require_https_url(url)
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertIsNone(caught.exception.__context__)
+
+        self.observations[0]["source_url"] = url
+        raw = (json.dumps(self.observations[0], sort_keys=True, separators=(",", ":")) + "\n").encode()
+        raw += jsonl_bytes(self.observations[1:])
+        (self.retained / "observations.jsonl").write_bytes(raw)
+        self._rewrite_manifest()
+        self.pins = self._pins()
+
+        self._assert_sanitized_failure("url")
 
     def test_descriptor_cleanup_after_success_and_failures(self):
         if not Path("/proc/self/fd").is_dir():

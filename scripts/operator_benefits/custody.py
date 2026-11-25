@@ -30,6 +30,9 @@ MAX_FILES = 32
 MAX_FILE_BYTES = 256 * 1024
 MAX_AGGREGATE_BYTES = 768 * 1024
 MAX_ROWS = 1000
+MAX_MANIFEST_PATH_BYTES = 1024
+MAX_MANIFEST_PATH_COMPONENTS = 64
+MAX_MANIFEST_COMPONENT_BYTES = 255
 _STABLE_FIELDS = ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns", "st_ctime_ns")
 _OBSERVATION_KEYS = frozenset(
     {
@@ -143,6 +146,13 @@ def _close(descriptor: int | None) -> None:
         pass
 
 
+def _close_scandir(iterator) -> None:
+    try:
+        iterator.close()
+    except (OSError, TypeError, ValueError):
+        pass
+
+
 def _path_text(path, reason: str) -> str:
     failed = False
     raw = None
@@ -195,6 +205,13 @@ def _canonical_path(value: object) -> str:
     except UnicodeEncodeError:
         ascii_failed = True
     if ascii_failed:
+        _reject("manifest-path")
+    parts = value.split("/")
+    if (
+        len(value.encode("ascii")) > MAX_MANIFEST_PATH_BYTES
+        or len(parts) > MAX_MANIFEST_PATH_COMPONENTS
+        or any(len(part.encode("ascii")) > MAX_MANIFEST_COMPONENT_BYTES for part in parts)
+    ):
         _reject("manifest-path")
     parsed = PurePosixPath(value)
     if parsed.is_absolute() or str(parsed) != value:
@@ -304,35 +321,93 @@ def _read_absolute(path, *, limit: int) -> bytes:
             _close(descriptor)
 
 
-def _inventory(root_fd: int) -> tuple[set[str], set[str]]:
+def _inventory(root_fd: int, manifest_files: set[str]) -> tuple[set[str], set[str]]:
     files = set()
     directories = set()
+    allowed_directories = {
+        "/".join(PurePosixPath(path).parts[:depth])
+        for path in manifest_files
+        for depth in range(1, len(PurePosixPath(path).parts))
+    }
+    max_entries = MAX_FILES + len(allowed_directories) + 1
+    entry_count = 0
+    directory_count = 0
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    stack = []
+    root_iterator = _os_call("inventory", lambda: os.scandir(root_fd))
+    stack.append((root_fd, "", root_iterator, False))
+    try:
+        while stack:
+            directory_fd, prefix, iterator, owned = stack[-1]
+            entry = None
+            failed = False
+            exhausted = False
+            try:
+                entry = next(iterator)
+            except StopIteration:
+                exhausted = True
+            except (OSError, TypeError, ValueError):
+                failed = True
+            if failed:
+                _reject("inventory")
+            if exhausted:
+                stack.pop()
+                _close_scandir(iterator)
+                if owned:
+                    _close(directory_fd)
+                continue
+            if entry is None:
+                _reject("inventory")
 
-    def walk(directory_fd: int, prefix: str) -> None:
-        names = _os_call("inventory", lambda: os.listdir(directory_fd))
-        for name in names:
+            entry_count += 1
+            if entry_count > max_entries:
+                _reject("inventory")
+            name = entry.name
             if not isinstance(name, str) or name in {"", ".", ".."}:
                 _reject("inventory")
             relative = f"{prefix}/{name}" if prefix else name
-            info = _os_call(
-                "inventory", lambda name=name: os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            info = cast(
+                os.stat_result,
+                _os_call("inventory", lambda entry=entry: entry.stat(follow_symlinks=False)),
             )
             if stat.S_ISREG(info.st_mode):
+                if relative != MANIFEST_NAME and relative not in manifest_files:
+                    _reject("inventory")
                 files.add(relative)
-            elif stat.S_ISDIR(info.st_mode):
-                directories.add(relative)
-                flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-                child = _os_call(
-                    "inventory", lambda name=name: os.open(name, flags, dir_fd=directory_fd)
-                )
-                try:
-                    walk(child, relative)
-                finally:
-                    _close(child)
-            else:
+                continue
+            if not stat.S_ISDIR(info.st_mode) or relative not in allowed_directories:
                 _reject("inventory")
 
-    walk(root_fd, "")
+            directory_count += 1
+            if directory_count > len(allowed_directories):
+                _reject("inventory")
+            directories.add(relative)
+            child = cast(
+                int,
+                _os_call(
+                    "inventory", lambda name=name, directory_fd=directory_fd: os.open(
+                        name, flags, dir_fd=directory_fd
+                    )
+                ),
+            )
+            pushed = False
+            try:
+                opened = cast(
+                    os.stat_result, _os_call("inventory", lambda child=child: os.fstat(child))
+                )
+                if not stat.S_ISDIR(opened.st_mode) or not _same_stat(info, opened):
+                    _reject("inventory")
+                child_iterator = _os_call("inventory", lambda child=child: os.scandir(child))
+                stack.append((child, relative, child_iterator, True))
+                pushed = True
+            finally:
+                if not pushed:
+                    _close(child)
+    finally:
+        for directory_fd, _prefix, iterator, owned in reversed(stack):
+            _close_scandir(iterator)
+            if owned:
+                _close(directory_fd)
     files.discard(MANIFEST_NAME)
     return files, directories
 
@@ -550,7 +625,7 @@ def load_retained_custody(
             for path in manifest_files
             for depth in range(1, len(PurePosixPath(path).parts))
         }
-        actual_files, actual_directories = _inventory(root_fd)
+        actual_files, actual_directories = _inventory(root_fd, manifest_files)
         if actual_files != manifest_files or actual_directories != manifest_directories:
             _reject("inventory")
     finally:
@@ -576,7 +651,7 @@ def load_retained_custody(
     observation_keys = [
         (
             company_order[row["company_id"]], row["category_guess"].encode("utf-8"),
-            row["source_url"].encode("ascii"),
+            row["source_url"].encode("utf-8"),
             hashlib.sha256(row["statement"].encode("utf-8")).hexdigest(),
         )
         for row in observations
