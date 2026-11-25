@@ -1,0 +1,433 @@
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+from scripts.operator_benefits.candidates import (
+    CandidateError,
+    compile_candidates,
+    verify_candidate_output,
+)
+from scripts.operator_benefits.custody import CustodyPins
+from scripts.operator_benefits.schema import canonical_json_bytes, expected_source_binding_id
+
+
+BATCH_ID = "synthetic-candidates"
+INVENTORY = {
+    "candidate.json",
+    "operator-publications.jsonl",
+    "operator-publication-sources.jsonl",
+    "source-registry.jsonl",
+    "exclusions.json",
+    "SHA256SUMS",
+}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def json_bytes(value):
+    return canonical_json_bytes(value) + b"\n"
+
+
+def jsonl_bytes(rows):
+    return b"".join(canonical_json_bytes(row) + b"\n" for row in rows)
+
+
+class Fixture:
+    def __init__(self, base):
+        self.base = Path(base)
+        self.retained = self.base / "retained"
+        self.retained.mkdir()
+        self.manifest = self.retained / "retained-manifest.json"
+        self.public = self.base / "public-leads.jsonl"
+        self.companies = self.base / "company-index.json"
+        self.registry = self.base / "source-registry.jsonl"
+        self.parent = self.base / "private-output"
+        self.parent.mkdir(mode=0o700)
+        self.observations = []
+        self.leads = []
+        self.sources = []
+        self.add(
+            company="COMPANY-ALPHA",
+            category="health",
+            statement="The employer provides employees a synthetic wellness allowance.",
+            url="https://alpha.example.test/wellness",
+            kind="company_owned",
+            scope="exact_entity",
+        )
+        self.write()
+
+    def add(self, *, company="COMPANY-ALPHA", category="health", statement, url,
+            kind="company_owned", scope="exact_entity", rights="paraphrase_allowed",
+            eligible=True, quote=None):
+        observation = {
+            "category_guess": category,
+            "company_id": company,
+            "eligibility_note": "Synthetic scope; independent review required.",
+            "evidence_level": "specific",
+            "legal_name": "Synthetic Employer",
+            "quote": quote,
+            "reviewer_needed": True,
+            "source_url": url,
+            "statement": statement,
+        }
+        number = len(self.observations) + 1
+        self.observations.append(observation)
+        self.leads.append({
+            "batch_id": BATCH_ID,
+            "row_number": number,
+            "company_id": company,
+            "legal_name": observation["legal_name"],
+            "source_url": url,
+            "source_url_sha256": None,
+            "source_transport": "https",
+            "claim_eligible": eligible,
+            "category_guess": category,
+            "producer_statement_sha256": digest(statement.encode()),
+            "producer_scope_note_sha256": digest(observation["eligibility_note"].encode()),
+            "private_origin": {
+                "batch_id": BATCH_ID,
+                "file": "observations.jsonl",
+                "row_number": number,
+            },
+            "evidence_level": "specific",
+            "source_rights_status": "unreviewed",
+        })
+        source = {
+            "source_binding_id": expected_source_binding_id(company, url),
+            "company_id": company,
+            "url": url,
+            "source_kind": kind,
+            "ownership_scope": scope,
+            "rights_status": rights,
+            "checked_at": "2026-11-25T00:00:00Z",
+        }
+        source["record_digest"] = digest(canonical_json_bytes(source))
+        self.sources.append(source)
+
+    def write(self, *, reverse=False):
+        observations = self.observations
+        leads = list(self.leads)
+        sources = sorted(self.sources, key=lambda row: row["source_binding_id"].encode())
+        if reverse:
+            unrelated = json.loads(json.dumps(leads[0]))
+            unrelated["batch_id"] = "unrelated-batch"
+            unrelated["private_origin"]["batch_id"] = "unrelated-batch"
+            leads.insert(0, unrelated)
+        raw = jsonl_bytes(observations)
+        (self.retained / "observations.jsonl").write_bytes(raw)
+        self.manifest.write_bytes(json_bytes({
+            "schema_version": "operator-benefit-retained-manifest-v1",
+            "files": [{"path": "observations.jsonl", "size": len(raw), "sha256": digest(raw)}],
+        }))
+        self.public.write_bytes(jsonl_bytes(leads))
+        companies = sorted({row["company_id"] for row in self.observations}, key=lambda item: item.encode())
+        self.companies.write_bytes(json_bytes({
+            "schema_version": "operator-benefit-company-index-v1", "company_ids": companies,
+        }))
+        # Registry itself must remain canonical even in the reordered authority scenario.
+        self.registry.write_bytes(jsonl_bytes(sorted(sources, key=lambda row: row["source_binding_id"].encode())))
+        self.pins = CustodyPins(
+            digest(self.manifest.read_bytes()), digest(self.public.read_bytes()),
+            digest(self.companies.read_bytes()), digest(self.registry.read_bytes()),
+        )
+
+    def compile(self, leaf="candidate", **overrides):
+        arguments = {
+            "retained_root": self.retained,
+            "retained_manifest_path": self.manifest,
+            "retained_batch_id": BATCH_ID,
+            "public_leads_path": self.public,
+            "company_index_path": self.companies,
+            "source_registry_path": self.registry,
+            "pins": self.pins,
+            "output_parent": self.parent,
+            "output_leaf": leaf,
+        }
+        arguments.update(overrides)
+        return compile_candidates(**arguments)
+
+
+class CandidateCompilerCase(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.fixture = Fixture(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def read_rows(self, root, name):
+        return [json.loads(line) for line in (root / name).read_text().splitlines()]
+
+    def test_compiles_pending_candidate_with_exact_inventory_and_v3_currentness(self):
+        result = self.fixture.compile()
+        root = self.fixture.parent / "candidate"
+        self.assertEqual(set(path.name for path in root.iterdir()), INVENTORY)
+        publication = self.read_rows(root, "operator-publications.jsonl")[0]
+        self.assertEqual(publication["status"], "pending_independent_review")
+        self.assertEqual(publication["category_id"], "health")
+        self.assertEqual(publication["currentness"], "unknown")
+        self.assertEqual(publication["limitation_codes"], ["currentness_unknown"])
+        self.assertEqual(publication["description"], self.fixture.observations[0]["statement"])
+        self.assertNotIn("authority", publication)
+        manifest = json.loads((root / "candidate.json").read_bytes())
+        self.assertEqual(manifest["status"], "pending_independent_review")
+        self.assertEqual(manifest["input_authority_digests"], {
+            "company_index_sha256": self.fixture.pins.company_index_sha256,
+            "public_leads_sha256": self.fixture.pins.public_leads_sha256,
+            "retained_manifest_sha256": self.fixture.pins.retained_manifest_sha256,
+            "source_registry_sha256": self.fixture.pins.source_registry_sha256,
+        })
+        self.assertEqual(result.candidate_sha256, digest((root / "candidate.json").read_bytes()))
+        verified = verify_candidate_output(root, result.candidate_sha256, self.fixture.pins)
+        self.assertEqual(verified["counts"]["publications"], 1)
+
+    def test_excludes_ineligible_unknown_category_nonpublishable_and_unsafe_text(self):
+        cases = [
+            ({"eligible": False}, "producer_ineligible"),
+            ({"category": "learning"}, "unknown_category"),
+            ({"rights": "discovery_only"}, "source_ineligible"),
+            ({"statement": "Welfare and great culture"}, "generic_statement"),
+            ({"statement": "Benefits"}, "category_or_title_only"),
+            ({"statement": "See https://secret.example.test/path for benefits."}, "unsafe_statement"),
+            ({"statement": "/home/operator/private/evidence"}, "unsafe_statement"),
+            ({"statement": "Business number 123-45-67890 provides support."}, "unsafe_statement"),
+            ({"url": "https://alpha.example.test/123-45-67890"}, "unsafe_source"),
+            ({"statement": "The employer provides meals and pays commuting costs."}, "compound_statement"),
+        ]
+        for overrides, reason in cases:
+            with self.subTest(reason=reason):
+                with tempfile.TemporaryDirectory() as tmp:
+                    fixture = Fixture(tmp)
+                    observation = fixture.observations[0]
+                    lead = fixture.leads[0]
+                    source = fixture.sources[0]
+                    if "statement" in overrides:
+                        observation["statement"] = overrides["statement"]
+                        lead["producer_statement_sha256"] = digest(overrides["statement"].encode())
+                    if "eligible" in overrides:
+                        lead["claim_eligible"] = overrides["eligible"]
+                    if "category" in overrides:
+                        observation["category_guess"] = overrides["category"]
+                        lead["category_guess"] = overrides["category"]
+                    if "rights" in overrides:
+                        source["rights_status"] = overrides["rights"]
+                    if "url" in overrides:
+                        observation["source_url"] = overrides["url"]
+                        lead["source_url"] = overrides["url"]
+                        source["url"] = overrides["url"]
+                        source["source_binding_id"] = expected_source_binding_id(
+                            source["company_id"], source["url"]
+                        )
+                    if "rights" in overrides or "url" in overrides:
+                        unsigned = {key: value for key, value in source.items() if key != "record_digest"}
+                        source["record_digest"] = digest(canonical_json_bytes(unsigned))
+                    fixture.write()
+                    result = fixture.compile()
+                    self.assertEqual(result.reason_counts, {reason: 1})
+                    self.assertEqual(result.counts["publications"], 0)
+
+    def test_rejects_verbatim_quote_without_quote_rights(self):
+        statement = self.fixture.observations[0]["statement"]
+        self.fixture.observations[0]["quote"] = statement
+        self.fixture.write()
+        result = self.fixture.compile()
+        self.assertEqual(result.reason_counts, {"verbatim_quote_not_permitted": 1})
+
+    def test_deduplicates_one_proposition_and_groups_unique_sources(self):
+        statement = self.fixture.observations[0]["statement"]
+        self.fixture.add(
+            statement="  The employer  provides employees a synthetic wellness allowance.\t",
+            url="https://alpha.example.test/wellness-two",
+        )
+        self.fixture.write()
+        result = self.fixture.compile()
+        root = self.fixture.parent / "candidate"
+        self.assertEqual(result.counts["publications"], 1)
+        self.assertEqual(result.counts["publication_sources"], 2)
+        sources = self.read_rows(root, "operator-publication-sources.jsonl")
+        self.assertEqual(len({row["source_id"] for row in sources}), 2)
+
+    def test_identity_uses_ascii_only_canonicalization_and_is_order_independent(self):
+        self.fixture.add(
+            company="COMPANY-BETA", category="growth",
+            statement="The employer provides employees résumé coaching.",
+            url="https://beta.example.test/growth", kind="third_party_public", scope="third_party",
+        )
+        self.fixture.write()
+        first = self.fixture.compile("first")
+        first_payloads = {
+            name: (self.fixture.parent / "first" / name).read_bytes()
+            for name in INVENTORY
+        }
+        self.fixture.write(reverse=True)
+        second = self.fixture.compile("second")
+        second_payloads = {
+            name: (self.fixture.parent / "second" / name).read_bytes()
+            for name in INVENTORY
+        }
+        for name in INVENTORY - {"candidate.json", "SHA256SUMS"}:
+            self.assertEqual(first_payloads[name], second_payloads[name])
+        # Reordered independent authority bytes necessarily carry a new immutable pin.
+        self.assertNotEqual(first.candidate_sha256, second.candidate_sha256)
+
+    def test_dry_run_is_byte_for_byte_read_only_and_sanitized(self):
+        output = io.StringIO()
+        before = sorted((str(path.relative_to(self.fixture.base)), path.read_bytes() if path.is_file() else None)
+                        for path in self.fixture.base.rglob("*"))
+        with contextlib.redirect_stdout(output):
+            result = self.fixture.compile(output_leaf="forbidden", dry_run=True)
+        after = sorted((str(path.relative_to(self.fixture.base)), path.read_bytes() if path.is_file() else None)
+                       for path in self.fixture.base.rglob("*"))
+        self.assertEqual(before, after)
+        line = json.loads(output.getvalue())
+        self.assertEqual(set(line), {"counts", "digests", "reason_counts", "schema_version", "status"})
+        rendered = output.getvalue()
+        for forbidden in ("The employer", "https://", str(self.fixture.base), "Synthetic Employer"):
+            self.assertNotIn(forbidden, rendered)
+        self.assertEqual(line["digests"], result.digests)
+
+    def test_requires_preexisting_private_parent_absent_leaf_and_no_replace(self):
+        missing = self.fixture.base / "missing"
+        with self.assertRaisesRegex(CandidateError, "^candidate:output-parent$"):
+            self.fixture.compile(output_parent=missing)
+        self.fixture.compile()
+        with self.assertRaisesRegex(CandidateError, "^candidate:output-exists$"):
+            self.fixture.compile()
+
+    def test_verifier_rejects_inventory_link_special_and_digest_mutations(self):
+        baseline = self.fixture.compile()
+        root = self.fixture.parent / "candidate"
+        mutations = []
+        mutations.append(lambda copy: (copy / "operator-publications.jsonl").unlink())
+        mutations.append(lambda copy: (copy / "extra").write_bytes(b"x"))
+        mutations.append(lambda copy: (copy / "operator-publications.jsonl").write_bytes(b"{}\n"))
+        mutations.append(lambda copy: self._replace_with_symlink(copy / "operator-publications.jsonl"))
+        mutations.append(lambda copy: os.link(copy / "operator-publications.jsonl", copy / "hardlink"))
+        if hasattr(os, "mkfifo"):
+            mutations.append(lambda copy: self._replace_with_fifo(copy / "operator-publications.jsonl"))
+        for index, mutate in enumerate(mutations):
+            with self.subTest(index=index):
+                copy = self.fixture.parent / f"mutation-{index}"
+                shutil.copytree(root, copy)
+                mutate(copy)
+                with self.assertRaises(CandidateError):
+                    verify_candidate_output(copy, baseline.candidate_sha256, self.fixture.pins)
+
+    def _replace_with_symlink(self, path):
+        target = path.with_name("target")
+        target.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(target)
+
+    def _replace_with_fifo(self, path):
+        path.unlink()
+        os.mkfifo(path)
+
+    def test_verifier_rejects_self_consistent_rewrite_and_relational_rebinding(self):
+        result = self.fixture.compile()
+        root = self.fixture.parent / "candidate"
+        manifest = json.loads((root / "candidate.json").read_bytes())
+        manifest["counts"]["publications"] = 999
+        (root / "candidate.json").write_bytes(json_bytes(manifest))
+        rows = []
+        for name in sorted(INVENTORY - {"SHA256SUMS"}, key=lambda item: item.encode()):
+            rows.append(f"{digest((root / name).read_bytes())}  {name}\n")
+        (root / "SHA256SUMS").write_text("".join(rows))
+        with self.assertRaisesRegex(CandidateError, "^candidate:candidate-digest$"):
+            verify_candidate_output(root, result.candidate_sha256, self.fixture.pins)
+
+    def test_verifier_rejects_unknown_keys_private_sentinels_and_source_rebinding(self):
+        result = self.fixture.compile()
+        original = self.fixture.parent / "candidate"
+        cases = [
+            ("unknown", lambda rows: rows[0].update(unknown=True)),
+            ("quote", lambda rows: rows[0].update(quote="SECRET_QUOTE_SENTINEL")),
+            ("private", lambda rows: rows[0].update(description="/home/private/SECRET")),
+            ("business", lambda rows: rows[0].update(description="Business number 123-45-67890")),
+            ("rebind", lambda rows: rows[0].update(company_id="COMPANY-OTHER")),
+            ("category-replay", lambda rows: rows[0].update(category_id="leave")),
+        ]
+        for label, mutate in cases:
+            with self.subTest(label=label):
+                root = self.fixture.parent / label
+                shutil.copytree(original, root)
+                rows = self.read_rows(root, "operator-publications.jsonl")
+                mutate(rows)
+                (root / "operator-publications.jsonl").write_bytes(jsonl_bytes(rows))
+                self._refresh_checksums(root)
+                with self.assertRaises(CandidateError):
+                    verify_candidate_output(root, result.candidate_sha256, self.fixture.pins)
+
+    def _refresh_checksums(self, root):
+        lines = []
+        for name in sorted(INVENTORY - {"SHA256SUMS"}, key=lambda item: item.encode()):
+            lines.append(f"{digest((root / name).read_bytes())}  {name}\n")
+        (root / "SHA256SUMS").write_text("".join(lines))
+
+    def test_two_concurrent_cli_processes_publish_at_most_once(self):
+        import subprocess
+        arguments = [
+            "python3", "scripts/compile-operator-benefit-candidates.py",
+            "--retained-root", str(self.fixture.retained),
+            "--retained-manifest", str(self.fixture.manifest),
+            "--retained-batch-id", BATCH_ID,
+            "--public-leads", str(self.fixture.public),
+            "--company-index", str(self.fixture.companies),
+            "--source-registry", str(self.fixture.registry),
+            "--retained-manifest-sha256", self.fixture.pins.retained_manifest_sha256,
+            "--public-leads-sha256", self.fixture.pins.public_leads_sha256,
+            "--company-index-sha256", self.fixture.pins.company_index_sha256,
+            "--source-registry-sha256", self.fixture.pins.source_registry_sha256,
+            "--output-parent", str(self.fixture.parent), "--output-leaf", "race",
+        ]
+        cwd = Path(__file__).parents[2]
+        processes = [subprocess.Popen(arguments, cwd=cwd, text=True, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE) for _ in range(2)]
+        results = [process.communicate(timeout=30) + (process.returncode,) for process in processes]
+        self.assertEqual(sorted(result[2] for result in results), [0, 1])
+        self.assertTrue((self.fixture.parent / "race").is_dir())
+        self.assertFalse(any(path.name.startswith(".race.stage-") for path in self.fixture.parent.iterdir()))
+
+    def test_late_staging_failure_leaves_absent_output_and_cleans_stage(self):
+        import scripts.operator_benefits.candidates as candidates
+        with mock.patch.object(candidates, "_publish_no_replace", side_effect=OSError("synthetic")):
+            with self.assertRaisesRegex(CandidateError, "^candidate:publish$"):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertEqual(list(self.fixture.parent.iterdir()), [])
+
+    def test_cli_errors_are_bounded_and_content_free(self):
+        import subprocess
+        command = [
+            "python3", "scripts/compile-operator-benefit-candidates.py",
+            "--retained-root", str(self.fixture.retained),
+            "--retained-manifest", str(self.fixture.manifest),
+            "--retained-batch-id", BATCH_ID,
+            "--public-leads", str(self.fixture.public),
+            "--company-index", str(self.fixture.companies),
+            "--source-registry", str(self.fixture.registry),
+            "--retained-manifest-sha256", "0" * 64,
+            "--public-leads-sha256", self.fixture.pins.public_leads_sha256,
+            "--company-index-sha256", self.fixture.pins.company_index_sha256,
+            "--source-registry-sha256", self.fixture.pins.source_registry_sha256,
+            "--dry-run",
+        ]
+        completed = subprocess.run(command, cwd=Path(__file__).parents[2], text=True,
+                                   capture_output=True, check=False)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertRegex(completed.stderr, r"^candidate:[a-z0-9-]+\n$")
+        self.assertNotIn(str(self.fixture.base), completed.stderr)
+        self.assertNotIn("Traceback", completed.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

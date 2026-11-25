@@ -110,8 +110,10 @@ class RetainedObservation:
     source_binding_id: str
     source_record_digest: str
     source_eligibility: str | None
+    claim_eligible: bool
     statement: str = field(repr=False)
     eligibility_note: str = field(repr=False)
+    quote: str | None = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -714,8 +716,10 @@ def load_retained_custody(
             source_eligibility=classify_source_eligibility(
                 source, observation["company_id"], observation["source_url"]
             ),
+            claim_eligible=lead["claim_eligible"],
             statement=observation["statement"],
             eligibility_note=observation["eligibility_note"],
+            quote=observation["quote"],
         ))
 
     return CustodyResult(
