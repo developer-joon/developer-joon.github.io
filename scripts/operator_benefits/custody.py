@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import PurePosixPath
 import stat
+from typing import NoReturn, cast
 
 from .schema import (
     SchemaError,
@@ -55,7 +56,7 @@ class CustodyError(ValueError):
         super().__init__(f"custody:{reason}")
 
 
-def _reject(reason: str):
+def _reject(reason: str) -> NoReturn:
     raise CustodyError(reason)
 
 
@@ -303,8 +304,9 @@ def _read_absolute(path, *, limit: int) -> bytes:
             _close(descriptor)
 
 
-def _inventory(root_fd: int) -> set[str]:
-    result = set()
+def _inventory(root_fd: int) -> tuple[set[str], set[str]]:
+    files = set()
+    directories = set()
 
     def walk(directory_fd: int, prefix: str) -> None:
         names = _os_call("inventory", lambda: os.listdir(directory_fd))
@@ -316,8 +318,9 @@ def _inventory(root_fd: int) -> set[str]:
                 "inventory", lambda name=name: os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
             )
             if stat.S_ISREG(info.st_mode):
-                result.add(relative)
+                files.add(relative)
             elif stat.S_ISDIR(info.st_mode):
+                directories.add(relative)
                 flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
                 child = _os_call(
                     "inventory", lambda name=name: os.open(name, flags, dir_fd=directory_fd)
@@ -330,8 +333,8 @@ def _inventory(root_fd: int) -> set[str]:
                 _reject("inventory")
 
     walk(root_fd, "")
-    result.discard(MANIFEST_NAME)
-    return result
+    files.discard(MANIFEST_NAME)
+    return files, directories
 
 
 def _schema_call(operation):
@@ -392,7 +395,12 @@ def _manifest(data: bytes) -> list[dict]:
 def _text(value: object, minimum: int, maximum: int, *, code: str) -> str:
     if not isinstance(value, str) or not (minimum <= len(value) <= maximum):
         _reject(code)
-    if len(value.encode("utf-8")) > maximum * 4:
+    encoded = None
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        pass
+    if encoded is None or len(encoded) > maximum * 4:
         _reject(code)
     return value
 
@@ -439,8 +447,8 @@ def _validate_observation(row: object, company_ids: set[str]) -> dict:
     _text(row["evidence_level"], 1, 100, code="observation-schema")
     _text(row["eligibility_note"], 1, 2000, code="observation-schema")
     _text(row["statement"], 1, 5000, code="observation-schema")
-    if row["quote"] is not None and not isinstance(row["quote"], str):
-        _reject("observation-schema")
+    if row["quote"] is not None:
+        _text(row["quote"], 0, 5000, code="observation-schema")
     if row["reviewer_needed"] is not True:
         _reject("observation-schema")
     _schema_call(lambda: require_https_url(row["source_url"]))
@@ -481,7 +489,12 @@ def _validate_lead(row: object) -> dict:
 def _validate_sources(rows: list[object]) -> list[dict]:
     validated = []
     for row in rows:
-        validated.append(_schema_call(lambda row=row: validate_source_record(row)))
+        source = cast(dict, _schema_call(lambda row=row: validate_source_record(row)))
+        if source["source_binding_id"] != expected_source_binding_id(
+            source["company_id"], source["url"]
+        ):
+            _reject("source-binding")
+        validated.append(source)
     ids = [row["source_binding_id"] for row in validated]
     if ids != sorted(ids, key=lambda item: item.encode("ascii")) or len(set(ids)) != len(ids):
         _reject("source-order")
@@ -531,7 +544,14 @@ def load_retained_custody(
                 _reject("file-digest")
             blobs[entry["path"]] = data
             inventory_digests.append((entry["path"], actual))
-        if _inventory(root_fd) != {entry["path"] for entry in entries}:
+        manifest_files = {entry["path"] for entry in entries}
+        manifest_directories = {
+            "/".join(PurePosixPath(path).parts[:depth])
+            for path in manifest_files
+            for depth in range(1, len(PurePosixPath(path).parts))
+        }
+        actual_files, actual_directories = _inventory(root_fd)
+        if actual_files != manifest_files or actual_directories != manifest_directories:
             _reject("inventory")
     finally:
         _close(root_fd)

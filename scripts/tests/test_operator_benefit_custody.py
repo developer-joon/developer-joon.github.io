@@ -199,6 +199,17 @@ class CustodyCase(unittest.TestCase):
             (self.retained / "observations.jsonl").read_bytes()
         )),))
 
+    def test_claim_eligible_true_remains_candidate_only_without_final_authority(self):
+        self.leads[0]["claim_eligible"] = True
+        self._write_leads()
+        self.pins = self._pins()
+
+        result = self._load()
+
+        self.assertEqual(result.observations[0].source_eligibility, "official_source_candidate")
+        self.assertNotIn("authority", repr(result))
+        self.assertNotIn("approved", repr(result))
+
     def test_requires_exact_lowercase_pins_and_rejects_each_authority_mutation(self):
         with self.assertRaisesRegex(CustodyError, "^custody:custody-pin$"):
             CustodyPins("A" * 64, "b" * 64, "c" * 64, "d" * 64)
@@ -300,6 +311,32 @@ class CustodyCase(unittest.TestCase):
         }))
         self.pins = self._pins()
         self.assertRejected("manifest-order")
+
+    def test_supports_canonical_nested_files_and_rejects_extra_directories(self):
+        nested = self.retained / "evidence" / "batch"
+        nested.mkdir(parents=True)
+        target = nested / "observations.jsonl"
+        (self.retained / "observations.jsonl").replace(target)
+        self._rewrite_manifest("evidence/batch/observations.jsonl")
+        self.pins = self._pins()
+        self.assertEqual(len(self._load().observations), 2)
+
+        (self.retained / "undeclared-empty").mkdir()
+        self.assertRejected("inventory")
+
+        (self.retained / "undeclared-empty").rmdir()
+        (self.retained / "evidence" / "extra-empty").mkdir()
+        self.assertRejected("inventory")
+
+    def test_rejects_absolute_parent_and_dot_manifest_paths(self):
+        for path in ("/observations.jsonl", "../observations.jsonl", "nested/../observations.jsonl", "./observations.jsonl", "nested/./observations.jsonl"):
+            with self.subTest(path=path):
+                self._write_fixture()
+                manifest = json.loads((self.retained / MANIFEST).read_bytes())
+                manifest["files"][0]["path"] = path
+                (self.retained / MANIFEST).write_bytes(json_bytes(manifest))
+                self.pins = self._pins()
+                self.assertRejected("manifest-path")
 
     def test_rejects_count_company_origin_statement_url_and_company_binding_drift(self):
         mutations = {
@@ -407,6 +444,20 @@ class CustodyCase(unittest.TestCase):
                 self.pins = self._pins()
                 self.assertRejected(reason)
 
+    def test_rejects_noncanonical_binding_id_on_unrelated_registry_row(self):
+        unrelated = self._source(
+            "COMPANY-UNRELATED", "https://unrelated.example.test/source",
+            "third_party_public", "third_party", "paraphrase_allowed",
+        )
+        unrelated["source_binding_id"] = "SRC-ARBITRARY"
+        unsigned = {key: value for key, value in unrelated.items() if key != "record_digest"}
+        unrelated["record_digest"] = digest(canonical_json_bytes(unsigned))
+        self.sources.append(unrelated)
+        self._write_sources()
+        self.pins = self._pins()
+
+        self.assertRejected("source-binding")
+
     def test_nested_parent_leaf_symlink_hardlink_and_fifo_are_rejected(self):
         linked_root = self.base / "linked-retained"
         linked_root.symlink_to(self.retained, target_is_directory=True)
@@ -449,19 +500,54 @@ class CustodyCase(unittest.TestCase):
 
         def growing_read(fd, amount):
             nonlocal injected
-            chunk = real_read(fd, amount)
             try:
                 target = os.readlink(f"/proc/self/fd/{fd}")
             except OSError:
                 target = ""
-            if not injected and target.endswith("/observations.jsonl") and chunk:
+            if not injected and target.endswith("/observations.jsonl"):
                 injected = True
-                return chunk + b"x"
-            return chunk
+                writer = os.open(f"/proc/self/fd/{fd}", os.O_WRONLY | os.O_APPEND)
+                try:
+                    os.write(writer, b"x")
+                finally:
+                    os.close(writer)
+            return real_read(fd, amount)
 
         with mock.patch.object(custody.os, "read", side_effect=growing_read):
             self.assertRejected("file-changed")
         self.assertTrue(injected)
+
+    def test_actual_path_replacement_race_is_rejected(self):
+        import scripts.operator_benefits.custody as custody
+        real_read = os.read
+        injected = False
+
+        def replacing_read(fd, amount):
+            nonlocal injected
+            try:
+                target = os.readlink(f"/proc/self/fd/{fd}")
+            except OSError:
+                target = ""
+            if not injected and target.endswith("/observations.jsonl"):
+                injected = True
+                replacement = self.retained / "replacement.jsonl"
+                replacement.write_bytes((self.retained / "observations.jsonl").read_bytes())
+                os.replace(replacement, self.retained / "observations.jsonl")
+            return real_read(fd, amount)
+
+        with mock.patch.object(custody.os, "read", side_effect=replacing_read):
+            self.assertRejected("file-changed")
+        self.assertTrue(injected)
+
+    def test_lone_surrogate_observation_text_is_sanitized(self):
+        self.observations[0]["statement"] = "SECRET_CONTENT_SENTINEL\ud800"
+        raw = (json.dumps(self.observations[0], sort_keys=True, separators=(",", ":")) + "\n").encode()
+        raw += jsonl_bytes(self.observations[1:])
+        (self.retained / "observations.jsonl").write_bytes(raw)
+        self._rewrite_manifest()
+        self.pins = self._pins()
+
+        self._assert_sanitized_failure("observation-schema")
 
     def test_descriptor_cleanup_after_success_and_failures(self):
         if not Path("/proc/self/fd").is_dir():
