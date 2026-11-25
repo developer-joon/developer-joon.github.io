@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts.operator_benefits.import_bundle import ImportError, create_import, verify_import_output
 from scripts.operator_benefits.review import build_decision_template, create_review
@@ -110,6 +111,60 @@ class ImportCase(unittest.TestCase):
         self.assertEqual({row["final_authority"] for row in items},
                          {"official_source_reviewed", "operator_reviewed"})
         self.assertEqual(result.counts["approved"], 2)
+
+    def test_import_projects_each_independent_currentness_matrix(self):
+        matrices = {
+            "current": [],
+            "historical": ["historical"],
+            "unknown": ["currentness_unknown"],
+        }
+        for currentness, limitations in matrices.items():
+            with self.subTest(currentness=currentness):
+                rows = [dict(row) for row in self.rows]
+                rows[0].update(currentness=currentness, limitation_codes=limitations)
+                self.write_decisions(rows)
+                review_parent = Path(self.temp.name) / f"review-{currentness}"
+                review_parent.mkdir(mode=0o700)
+                create_review(candidate_dir=self.candidate, candidate_inputs=self.fixture.inputs,
+                              decision_path=self.decisions, decision_sha256=self.pin,
+                              producer_id="producer-alpha", reviewer_id="reviewer-beta",
+                              reviewed_at=REVIEWED_AT, output_parent=review_parent,
+                              output_leaf="receipt")
+                self.create(receipt_dir=review_parent / "receipt", output_leaf=currentness)
+                item = json.loads((self.import_parent / currentness /
+                                   "reviewed-items.jsonl").read_text().splitlines()[0])
+                self.assertEqual(item["currentness"], currentness)
+                self.assertEqual(item["limitation_codes"], limitations)
+        self.write_decisions(self.rows)
+
+    def test_post_publication_verifier_failure_rolls_back_target_and_stage(self):
+        forced = ImportError("forced-verifier")
+        with mock.patch("scripts.operator_benefits.import_bundle.verify_import_output",
+                        side_effect=forced):
+            with self.assertRaises(ImportError) as caught:
+                self.create()
+        self.assertIs(caught.exception, forced)
+        self.assertFalse((self.import_parent / "bundle").exists())
+        self.assertFalse(any(path.name.startswith(".bundle.stage-")
+                             for path in self.import_parent.iterdir()))
+
+    def test_post_publication_verifier_rollback_failure_is_indeterminate(self):
+        with (
+            mock.patch("scripts.operator_benefits.import_bundle.verify_import_output",
+                       side_effect=ImportError("forced-verifier")),
+            mock.patch("scripts.operator_benefits.import_bundle.os.rename",
+                       side_effect=OSError("forced rollback failure")),
+        ):
+            with self.assertRaises(ImportError) as caught:
+                self.create()
+        self.assertEqual(caught.exception.reason, "indeterminate")
+
+    def test_post_publication_interruption_rolls_back_then_reraises(self):
+        with mock.patch("scripts.operator_benefits.import_bundle.verify_import_output",
+                        side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.create()
+        self.assertEqual(list(self.import_parent.iterdir()), [])
 
     def test_verifier_rejects_self_consistent_publication_rewrite(self):
         self.create()

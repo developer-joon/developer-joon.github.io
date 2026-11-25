@@ -1,12 +1,17 @@
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts.operator_benefits.candidates import CandidateInputs
 from scripts.operator_benefits.review import (
+    REVIEW_INVENTORY,
     ReviewError,
+    _read_dir,
     build_decision_template,
     create_review,
     verify_review_output,
@@ -114,6 +119,7 @@ class ReviewCase(unittest.TestCase):
         cases = []
         cases.append(({"producer_id": "same", "reviewer_id": "same"}, "identity-separation"))
         cases.append(({"reviewed_at": "2026-11-24T23:59:59Z"}, "chronology"))
+        cases.append(({"reviewed_at": "2026-11-25T00:00:00Z"}, "chronology"))
         bad = [dict(row) for row in self.rows]
         bad[0]["entailment"] = False
         cases.append(({"rows": bad}, "approval-policy"))
@@ -165,6 +171,105 @@ class ReviewCase(unittest.TestCase):
                     self.create(output_leaf=f"bad-{field}")
                 self.assertEqual(caught.exception.reason, reason)
                 self.write_decisions(self.rows)
+
+    def test_reviewer_may_assert_every_exact_currentness_matrix_for_approved_and_rejected(self):
+        matrices = {
+            "current": [],
+            "historical": ["historical"],
+            "unknown": ["currentness_unknown"],
+        }
+        for decision in ("approved", "rejected"):
+            for currentness, limitations in matrices.items():
+                with self.subTest(decision=decision, currentness=currentness):
+                    rows = [dict(row) for row in self.rows]
+                    rows[0].update({
+                        "decision": decision,
+                        "reason_codes": [] if decision == "approved" else ["currentness_unresolved"],
+                        "entailment": decision == "approved",
+                        "exact_entity_scope": decision == "approved",
+                        "paraphrase_safe": decision == "approved",
+                        "currentness": currentness,
+                        "limitation_codes": limitations,
+                    })
+                    self.write_decisions(rows)
+                    result = self.create(output_leaf=f"{decision}-{currentness}")
+                    expected = 1 if decision == "approved" else 2
+                    self.assertEqual(result.counts[decision], expected)
+        self.write_decisions(self.rows)
+
+    def test_reader_stops_at_bound_plus_one_without_materializing_wide_inventory(self):
+        self.create()
+        wide = self.output_parent / "wide"
+        shutil.copytree(self.output_parent / "receipt", wide)
+        for number in range(100):
+            (wide / f"unknown-{number:03d}").write_bytes(b"x")
+        consumed = 0
+        real_scandir = os.scandir
+
+        class CountingScandir:
+            def __init__(self, descriptor):
+                self.delegate = real_scandir(descriptor)
+
+            def __enter__(self):
+                self.delegate.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.delegate.__exit__(*args)
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                nonlocal consumed
+                entry = next(self.delegate)
+                consumed += 1
+                return entry
+
+        with mock.patch("scripts.operator_benefits.review.os.scandir", side_effect=CountingScandir):
+            with self.assertRaises(ReviewError) as caught:
+                _read_dir(wide, REVIEW_INVENTORY)
+        self.assertEqual(caught.exception.reason, "output-inventory")
+        self.assertLessEqual(consumed, len(REVIEW_INVENTORY) + 1)
+
+    def test_post_publication_verifier_failure_rolls_back_target_and_stage(self):
+        forced = ReviewError("forced-verifier")
+        with mock.patch("scripts.operator_benefits.review.verify_review_output", side_effect=forced):
+            with self.assertRaises(ReviewError) as caught:
+                self.create()
+        self.assertIs(caught.exception, forced)
+        self.assertFalse((self.output_parent / "receipt").exists())
+        self.assertFalse(any(path.name.startswith(".receipt.stage-")
+                             for path in self.output_parent.iterdir()))
+
+    def test_post_publication_verifier_rollback_failure_is_indeterminate(self):
+        with (
+            mock.patch("scripts.operator_benefits.review.verify_review_output",
+                       side_effect=ReviewError("forced-verifier")),
+            mock.patch("scripts.operator_benefits.review.os.rename",
+                       side_effect=OSError("forced rollback failure")),
+        ):
+            with self.assertRaises(ReviewError) as caught:
+                self.create()
+        self.assertEqual(caught.exception.reason, "indeterminate")
+
+    def test_post_publication_interruption_rolls_back_then_reraises(self):
+        with mock.patch("scripts.operator_benefits.review.verify_review_output",
+                        side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.create()
+        self.assertEqual(list(self.output_parent.iterdir()), [])
+
+    def test_decision_unknown_key_and_private_sentinel_are_schema_rejections(self):
+        for field, value in (("unknown", True), ("quote", "PRIVATE_SENTINEL")):
+            with self.subTest(field=field):
+                rows = [dict(row) for row in self.rows]
+                rows[0][field] = value
+                self.write_decisions(rows)
+                with self.assertRaises(ReviewError) as caught:
+                    self.create(output_leaf=f"bad-{field}")
+                self.assertEqual(caught.exception.reason, "decision-schema")
+        self.write_decisions(self.rows)
 
     def test_verifier_recomputes_and_rejects_receipt_rewrite(self):
         self.create()

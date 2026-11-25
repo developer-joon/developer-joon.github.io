@@ -10,6 +10,7 @@ import secrets
 from typing import NoReturn
 
 from .candidates import _publish_no_replace, _safe_leaf, _safe_parent
+from .custody import _close
 from .schema import canonical_json_bytes, parse_jsonl_bytes
 from .review import (
     REVIEW_INVENTORY,
@@ -17,6 +18,8 @@ from .review import (
     _expected as _expected_review,
     _expected_bindings,
     _read_dir,
+    _remove_owned_stage,
+    _target_absent,
     verify_review_output,
 )
 
@@ -198,45 +201,53 @@ def _read_import(root):
         raise
 
 
-def _publish(payloads, output_parent, output_leaf):
+def _publish(payloads, output_parent, output_leaf, post_verify):
     parent, leaf = _safe_parent(output_parent), _safe_leaf(output_leaf)
     target = parent / leaf
     if target.exists() or target.is_symlink(): _reject("output-exists")
-    stage = parent / f".{leaf}.stage-{os.getpid()}-{secrets.token_hex(8)}"
+    stage_name = f".{leaf}.stage-{os.getpid()}-{secrets.token_hex(8)}"
+    stage = parent / stage_name
+    parent_fd = stage_fd = None
+    stage_identity = None
     renamed = False
     try:
-        os.mkdir(stage, 0o700)
+        parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        os.mkdir(stage_name, 0o700, dir_fd=parent_fd)
+        stage_info = os.stat(stage_name, dir_fd=parent_fd, follow_symlinks=False)
+        stage_identity = (stage_info.st_dev, stage_info.st_ino)
+        stage_fd = os.open(stage_name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                           | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
         for name in IMPORT_INVENTORY:
-            fd = os.open(stage / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=stage_fd)
             try:
                 view = memoryview(payloads[name]); written = 0
                 while written < len(view): written += os.write(fd, view[written:])
                 os.fsync(fd)
             finally: os.close(fd)
-        dir_fd = os.open(stage, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try: os.fsync(dir_fd)
-        finally: os.close(dir_fd)
+        os.fsync(stage_fd)
+        _close(stage_fd); stage_fd = None
         if _read_import(stage) != payloads: _reject("staging")
         _publish_no_replace(stage, target)
         renamed = True
-        parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try: os.fsync(parent_fd)
-        finally: os.close(parent_fd)
+        os.fsync(parent_fd)
+        post_verify(target)
+        verified_name = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+        if (verified_name.st_dev, verified_name.st_ino) != stage_identity:
+            raise OSError("verified publication identity changed")
     except BaseException as error:
         try:
+            if parent_fd is None:
+                raise OSError("publication parent unavailable")
             if renamed:
-                os.rename(target, stage)
-                parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-                try: os.fsync(parent_fd)
-                finally: os.close(parent_fd)
-            if stage.exists():
-                for name in IMPORT_INVENTORY:
-                    member = stage / name
-                    if member.exists(): member.unlink()
-                stage.rmdir()
-                parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-                try: os.fsync(parent_fd)
-                finally: os.close(parent_fd)
+                named = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+                if (named.st_dev, named.st_ino) != stage_identity:
+                    raise OSError("published identity changed")
+                os.rename(leaf, stage_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                os.fsync(parent_fd)
+            if stage_identity is not None:
+                _remove_owned_stage(parent_fd, stage_name, stage_identity, IMPORT_INVENTORY)
+            if not _target_absent(parent_fd, leaf) or not _target_absent(parent_fd, stage_name):
+                raise OSError("rollback absence not confirmed")
         except BaseException:
             _reject("indeterminate")
         if isinstance(error, ImportError): raise
@@ -244,6 +255,9 @@ def _publish(payloads, output_parent, output_leaf):
             if error.errno == errno.EEXIST: _reject("output-exists")
             _reject("publish")
         raise
+    finally:
+        _close(stage_fd)
+        _close(parent_fd)
 
 
 @dataclass(frozen=True)
@@ -268,12 +282,13 @@ def create_import(*, candidate_dir, candidate_inputs, decision_path, decision_sh
                                  decision_path=decision_path, decision_sha256=decision_sha256,
                                  producer_id=producer_id, reviewer_id=reviewer_id,
                                  reviewed_at=reviewed_at, receipt_dir=receipt_dir)
-    _publish(payloads, output_parent, output_leaf)
-    verify_import_output(candidate_dir=candidate_dir, candidate_inputs=candidate_inputs,
-                         decision_path=decision_path, decision_sha256=decision_sha256,
-                         producer_id=producer_id, reviewer_id=reviewer_id,
-                         reviewed_at=reviewed_at, receipt_dir=receipt_dir,
-                         import_dir=Path(output_parent) / output_leaf)
+    _publish(payloads, output_parent, output_leaf, lambda target: verify_import_output(
+        candidate_dir=candidate_dir, candidate_inputs=candidate_inputs,
+        decision_path=decision_path, decision_sha256=decision_sha256,
+        producer_id=producer_id, reviewer_id=reviewer_id,
+        reviewed_at=reviewed_at, receipt_dir=receipt_dir,
+        import_dir=target,
+    ))
     return ImportResult(hashlib.sha256(payloads["import-batch.json"]).hexdigest(), counts)
 
 

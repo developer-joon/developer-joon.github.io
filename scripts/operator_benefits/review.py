@@ -262,8 +262,6 @@ def _validate_decisions(rows, bindings):
             _reject("decision-binding")
         if row["currentness"] not in CURRENTNESS_MATRIX or row["limitation_codes"] != CURRENTNESS_MATRIX[row["currentness"]]:
             _reject("currentness")
-        if row["currentness"] != publication["currentness"]:
-            _reject("currentness")
         reasons = row["reason_codes"]
         if (not isinstance(reasons, list) or len(reasons) > len(REASON_CODES)
                 or reasons != sorted(set(reasons), key=REASON_CODES.index)
@@ -301,7 +299,7 @@ def _expected(candidate_dir, inputs, decision_path, decision_sha256, producer_id
         _reject("identity-separation")
     review_time = _parse_time(reviewed_at)
     verified, candidate_payloads, descriptors, inventory_digest, bindings = _expected_bindings(candidate_dir, inputs)
-    if review_time < _latest_checked(candidate_payloads):
+    if review_time <= _latest_checked(candidate_payloads):
         _reject("chronology")
     _, rows = _load_decisions(decision_path, decision_sha256)
     rows = _validate_decisions(rows, bindings)
@@ -348,9 +346,15 @@ def _read_dir(root, inventory):
     root_fd = None
     try:
         root_fd = _open_root(root)
+        expected = set(inventory)
+        seen = set()
         with os.scandir(root_fd) as entries:
-            names = {entry.name for entry in entries}
-        if names != set(inventory):
+            for entry in entries:
+                name = entry.name
+                if name not in expected or name in seen or len(seen) == len(expected):
+                    _reject("output-inventory")
+                seen.add(name)
+        if seen != expected:
             _reject("output-inventory")
         payloads = {}
         for name in inventory:
@@ -385,32 +389,67 @@ def _read_dir(root, inventory):
         _close(root_fd)
 
 
-def _remove_stage(parent: Path, stage: Path, inventory) -> None:
-    if not stage.exists():
-        return
-    for name in inventory:
-        member = stage / name
-        if member.exists():
-            member.unlink()
-    stage.rmdir()
-    parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+def _remove_owned_stage(parent_fd: int, stage_name: str, identity, inventory) -> None:
+    stage_fd = None
     try:
-        os.fsync(parent_fd)
+        stage_fd = os.open(stage_name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                           | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+        info = os.fstat(stage_fd)
+        if (info.st_dev, info.st_ino) != identity:
+            raise OSError("staging identity changed")
+        expected = set(inventory)
+        seen = set()
+        with os.scandir(stage_fd) as entries:
+            for entry in entries:
+                if entry.name not in expected or entry.name in seen or len(seen) == len(expected):
+                    raise OSError("staging inventory changed")
+                seen.add(entry.name)
+        if seen != expected:
+            raise OSError("staging inventory changed")
+        for name in inventory:
+            os.unlink(name, dir_fd=stage_fd)
+        os.fsync(stage_fd)
     finally:
-        os.close(parent_fd)
+        _close(stage_fd)
+    os.rmdir(stage_name, dir_fd=parent_fd)
+    os.fsync(parent_fd)
+    try:
+        os.stat(stage_name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        raise OSError("staging cleanup not confirmed")
 
 
-def _publish(payloads, output_parent, output_leaf):
+def _target_absent(parent_fd: int, leaf: str) -> bool:
+    try:
+        os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _publish(payloads, output_parent, output_leaf, post_verify):
     parent, leaf = _safe_parent(output_parent), _safe_leaf(output_leaf)
     target = parent / leaf
     if target.exists() or target.is_symlink():
         _reject("output-exists")
-    stage = parent / f".{leaf}.stage-{os.getpid()}-{secrets.token_hex(8)}"
+    stage_name = f".{leaf}.stage-{os.getpid()}-{secrets.token_hex(8)}"
+    stage = parent / stage_name
+    parent_fd = None
+    stage_fd = None
+    stage_identity = None
     renamed = False
     try:
-        os.mkdir(stage, 0o700)
+        parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        os.mkdir(stage_name, 0o700, dir_fd=parent_fd)
+        stage_info = os.stat(stage_name, dir_fd=parent_fd, follow_symlinks=False)
+        stage_identity = (stage_info.st_dev, stage_info.st_ino)
+        stage_fd = os.open(stage_name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                           | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
         for name in REVIEW_INVENTORY:
-            fd = os.open(stage / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600,
+                         dir_fd=stage_fd)
             try:
                 view, written = memoryview(payloads[name]), 0
                 while written < len(view):
@@ -418,30 +457,32 @@ def _publish(payloads, output_parent, output_leaf):
                 os.fsync(fd)
             finally:
                 os.close(fd)
-        directory_fd = os.open(stage, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        os.fsync(stage_fd)
+        _close(stage_fd)
+        stage_fd = None
         if _read_dir(stage, REVIEW_INVENTORY) != payloads:
             _reject("staging")
         _publish_no_replace(stage, target)
         renamed = True
-        parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(parent_fd)
-        finally:
-            os.close(parent_fd)
+        os.fsync(parent_fd)
+        post_verify(target)
+        verified_name = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+        if (verified_name.st_dev, verified_name.st_ino) != stage_identity:
+            raise OSError("verified publication identity changed")
     except BaseException as error:
         try:
+            if parent_fd is None:
+                raise OSError("publication parent unavailable")
             if renamed:
-                os.rename(target, stage)
-                parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-                try:
-                    os.fsync(parent_fd)
-                finally:
-                    os.close(parent_fd)
-            _remove_stage(parent, stage, REVIEW_INVENTORY)
+                named = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+                if (named.st_dev, named.st_ino) != stage_identity:
+                    raise OSError("published identity changed")
+                os.rename(leaf, stage_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                os.fsync(parent_fd)
+            if stage_identity is not None:
+                _remove_owned_stage(parent_fd, stage_name, stage_identity, REVIEW_INVENTORY)
+            if not _target_absent(parent_fd, leaf) or not _target_absent(parent_fd, stage_name):
+                raise OSError("rollback absence not confirmed")
         except BaseException:
             _reject("indeterminate")
         if isinstance(error, ReviewError):
@@ -451,6 +492,9 @@ def _publish(payloads, output_parent, output_leaf):
                 _reject("output-exists")
             _reject("publish")
         raise
+    finally:
+        _close(stage_fd)
+        _close(parent_fd)
 
 
 @dataclass(frozen=True)
@@ -473,11 +517,12 @@ def create_review(*, candidate_dir, candidate_inputs, decision_path, decision_sh
                   producer_id, reviewer_id, reviewed_at, output_parent, output_leaf) -> ReviewResult:
     payloads, receipt = _expected(candidate_dir, candidate_inputs, decision_path, decision_sha256,
                                   producer_id, reviewer_id, reviewed_at)
-    _publish(payloads, output_parent, output_leaf)
-    verify_review_output(candidate_dir=candidate_dir, candidate_inputs=candidate_inputs,
-                         decision_path=decision_path, decision_sha256=decision_sha256,
-                         producer_id=producer_id, reviewer_id=reviewer_id, reviewed_at=reviewed_at,
-                         receipt_dir=Path(output_parent) / output_leaf)
+    _publish(payloads, output_parent, output_leaf, lambda target: verify_review_output(
+        candidate_dir=candidate_dir, candidate_inputs=candidate_inputs,
+        decision_path=decision_path, decision_sha256=decision_sha256,
+        producer_id=producer_id, reviewer_id=reviewer_id, reviewed_at=reviewed_at,
+        receipt_dir=target,
+    ))
     return ReviewResult(hashlib.sha256(payloads["reviewer-receipt.json"]).hexdigest(),
                         receipt["candidate_inventory_sha256"], receipt["counts"])
 
