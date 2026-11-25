@@ -475,20 +475,20 @@ begin
   values (v_item,v_batch,'FUTURE-BOUNDARY','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('3',64));
   insert into public.benefit_operator_publications(
     publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,
-    limitation_codes,revision,status,observed_at,reviewed_at)
+    limitation_codes,revision,status,observed_at,reviewed_at,created_at)
   values (v_publication,v_item,'KR-BIZ-9910000002','FUTURE-BOUNDARY','leave','official_source_reviewed',
-    'future boundary','valid','current','{}',1,'active',transaction_timestamp()+interval '300 seconds',transaction_timestamp()+interval '300 seconds');
+    'future boundary','valid','current','{}',1,'active',transaction_timestamp()+interval '300 seconds',transaction_timestamp()+interval '300 seconds',transaction_timestamp()+interval '300 seconds');
   insert into public.benefit_operator_publication_events(
     event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,
     source_count,publication_digest,occurred_at)
   values ('64000000-0000-0000-0000-000000000020',v_publication,1,'approved',null,'active',null,1,repeat('4',64),transaction_timestamp()+interval '300 seconds');
   insert into public.benefit_operator_publication_sources(
-    publication_id,source_id,source_kind,title,url,observed_at,checked_at,source_record_digest)
+    publication_id,source_id,source_kind,title,url,observed_at,checked_at,source_record_digest,created_at)
   values (v_publication,'SRC-FUTURE-BOUNDARY','public_agency','source','https://www.moel.go.kr/future-boundary',
-    transaction_timestamp()+interval '300 seconds',transaction_timestamp()+interval '300 seconds',repeat('5',64));
+    transaction_timestamp()+interval '300 seconds',transaction_timestamp()+interval '300 seconds',repeat('5',64),transaction_timestamp()+interval '300 seconds');
   set constraints all immediate;
   set constraints all deferred;
-end $do$$future$,'publication, source, and lifecycle timestamps accept the exact +300 second boundary');
+end $do$$future$,'publication and source created_at plus lifecycle timestamps accept the exact +300 second boundary');
 
 create temporary table operator_timestamp_diagnostics(message text,detail text,hint text,context text) on commit drop;
 create function pg_temp.capture_operator_timestamp_error(p_case text) returns void language plpgsql as $capture$
@@ -498,7 +498,9 @@ declare
   v_observed_at timestamptz;
   v_checked_at timestamptz;
   v_occurred_at timestamptz;
+  v_created_at timestamptz;
   v_source_id text;
+  v_marker text;
 begin
   begin
     if p_case='A' then
@@ -532,7 +534,7 @@ begin
         publication_id,source_id,source_kind,title,url,observed_at,checked_at,source_record_digest)
       values ('63000000-0000-0000-0000-000000000001','SRC-FUTURE-BOUNDARY','third_party_public','source',
         'https://example.com/future',v_observed_at,v_checked_at,repeat('9',64));
-    else
+    elsif p_case='E' then
       v_observed_at:=transaction_timestamp()+interval '301 seconds';
       v_reviewed_at:=v_observed_at;
       insert into public.benefit_operator_publications(
@@ -541,6 +543,24 @@ begin
       values ('63000000-0000-0000-0000-000000000098','62000000-0000-0000-0000-000000000001',
         'KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed','future','valid','unknown',
         array['currentness_unknown'],2,'active',v_observed_at,v_reviewed_at);
+    elsif p_case='F' then
+      v_created_at:=transaction_timestamp()+interval '301 seconds';
+      v_marker:='CREATED-TIMESTAMP-SENTINEL';
+      insert into public.benefit_operator_publications(
+        publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,
+        limitation_codes,revision,status,reviewed_at,created_at)
+      values ('63000000-0000-0000-0000-000000000097','62000000-0000-0000-0000-000000000001',
+        'KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed',v_marker,'valid','unknown',
+        array['currentness_unknown'],2,'withdrawn','2026-11-24T00:00:00Z',v_created_at);
+      raise exception 'publication created-at timestamp sentinel was accepted';
+    else
+      v_created_at:=transaction_timestamp()+interval '301 seconds';
+      v_marker:='SRC-CREATED-TIMESTAMP-SENTINEL';
+      insert into public.benefit_operator_publication_sources(
+        publication_id,source_id,source_kind,title,url,checked_at,source_record_digest,created_at)
+      values ('63000000-0000-0000-0000-000000000001',v_marker,'third_party_public','source',
+        'https://example.com/created-time','2026-11-23T00:00:00Z',repeat('a',64),v_created_at);
+      raise exception 'source created-at timestamp sentinel was accepted';
     end if;
   exception when others then
     get stacked diagnostics v_message=message_text,v_detail=pg_exception_detail,v_hint=pg_exception_hint,v_context=pg_exception_context;
@@ -552,7 +572,9 @@ select pg_temp.capture_operator_timestamp_error('B');
 select pg_temp.capture_operator_timestamp_error('C');
 select pg_temp.capture_operator_timestamp_error('D');
 select pg_temp.capture_operator_timestamp_error('E');
-select is((select count(*) from operator_timestamp_diagnostics),5::bigint,'+301-second and infinite publication, source, and event timestamps are rejected at the write boundary');
+select pg_temp.capture_operator_timestamp_error('F');
+select pg_temp.capture_operator_timestamp_error('G');
+select is((select count(*) from operator_timestamp_diagnostics),7::bigint,'+301-second and infinite publication, source, and event timestamps including created_at are rejected at the write boundary');
 select is((select count(distinct message) from operator_timestamp_diagnostics),1::bigint,'all timestamp rejections use one stable content-free error');
 select is((select min(message) from operator_timestamp_diagnostics),'invalid operator authority timestamp','timestamp rejection has a stable message');
 select ok(not exists(select 1 from operator_timestamp_diagnostics where

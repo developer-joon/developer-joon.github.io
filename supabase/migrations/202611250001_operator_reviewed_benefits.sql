@@ -246,18 +246,21 @@ declare
   v_limit timestamptz:=pg_catalog.transaction_timestamp()+interval '300 seconds';
   v_first timestamptz;
   v_second timestamptz;
+  v_created_at timestamptz;
 begin
   if tg_table_name='benefit_operator_review_batches' then
     v_first:=(v_row->>'reviewed_at')::timestamptz;
   elsif tg_table_name='benefit_operator_publications' then
     v_first:=(v_row->>'observed_at')::timestamptz;
     v_second:=(v_row->>'reviewed_at')::timestamptz;
+    v_created_at:=(v_row->>'created_at')::timestamptz;
     if v_first is not null and (not pg_catalog.isfinite(v_first) or v_first>v_second) then
       raise exception 'invalid operator authority timestamp' using errcode='23514';
     end if;
   elsif tg_table_name='benefit_operator_publication_sources' then
     v_first:=(v_row->>'observed_at')::timestamptz;
     v_second:=(v_row->>'checked_at')::timestamptz;
+    v_created_at:=(v_row->>'created_at')::timestamptz;
     if v_first is not null and (not pg_catalog.isfinite(v_first) or v_first>v_second) then
       raise exception 'invalid operator authority timestamp' using errcode='23514';
     end if;
@@ -265,7 +268,8 @@ begin
     v_first:=(v_row->>'occurred_at')::timestamptz;
   end if;
   if v_first is not null and (not pg_catalog.isfinite(v_first) or v_first>v_limit)
-     or v_second is not null and (not pg_catalog.isfinite(v_second) or v_second>v_limit) then
+     or v_second is not null and (not pg_catalog.isfinite(v_second) or v_second>v_limit)
+     or v_created_at is not null and (not pg_catalog.isfinite(v_created_at) or v_created_at>v_limit) then
     raise exception 'invalid operator authority timestamp' using errcode='23514';
   end if;
   return new;
