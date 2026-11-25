@@ -69,6 +69,34 @@ select is((select count(*) from pg_policies where schemaname='public' and tablen
 select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_final_state()'::regprocedure) like '%pg_advisory_xact_lock%','canonical reviewed-item lineage checks serialize cooperating writers');
 select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_source()'::regprocedure) ~ 'for update','source-count checks lock the publication before counting');
 select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_final_state()'::regprocedure) like '%transaction_isolation%','lineage writes fail closed outside READ COMMITTED');
+select is((select pg_get_constraintdef(oid) from pg_constraint
+ where conrelid='public.benefit_operator_publications'::regclass
+   and conname='benefit_operator_publications_revision_contract_check'),
+ 'CHECK (((revision >= 1) AND (revision <= 10000)))',
+ 'the named publication revision contract bounds each lineage at 10,000 revisions');
+select is((select pg_get_constraintdef(oid) from pg_constraint
+ where conrelid='public.benefit_operator_publication_events'::regclass
+   and conname='benefit_operator_events_revision_contract_check'),
+ 'CHECK (((publication_revision >= 1) AND (publication_revision <= 10000)))',
+ 'event revisions use the same named 10,000-revision contract');
+select is((select pg_get_indexdef(indexrelid) from pg_index
+ where indexrelid=to_regclass('public.benefit_operator_publications_reviewed_item_revision_idx')),
+ 'CREATE INDEX benefit_operator_publications_reviewed_item_revision_idx ON public.benefit_operator_publications USING btree (reviewed_item_id, revision)',
+ 'the final-state scan has a reviewed-item-first revision index');
+select is(to_regclass('public.benefit_operator_publications_lineage_idx'),null::regclass,
+ 'the redundant company/candidate/revision index is absent');
+create function pg_temp.operator_lineage_explain_uses_index() returns boolean language plpgsql as $$
+declare v_plan json;
+begin
+  perform set_config('enable_seqscan','off',true);
+  execute $explain$explain (format json)
+    select * from public.benefit_operator_publications
+    where reviewed_item_id='62000000-0000-0000-0000-000000000001'::uuid
+    order by revision$explain$ into v_plan;
+  return v_plan::text like '%benefit_operator_publications_reviewed_item_revision_idx%';
+end $$;
+select ok(pg_temp.operator_lineage_explain_uses_index(),
+ 'a production-shaped exact reviewed-item ordered scan can use the lineage index');
 select is((select count(*) from pg_constraint c
  join pg_attribute child on child.attrelid=c.conrelid and child.attnum=any(c.conkey)
  join pg_attribute parent on parent.attrelid=c.confrelid and parent.attnum=any(c.confkey)
@@ -111,6 +139,34 @@ select throws_ok($$insert into public.benefit_operator_publications(publication_
  values ('63000000-0000-0000-0000-000000000015','62000000-0000-0000-0000-000000000001','KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed','valid','valid','unknown',array['bounded_scope','currentness_unknown'],2,'withdrawn','2026-11-24')$$,'23514',null,'limitation enum order is enforced');
 select throws_ok($$insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
  values ('63000000-0000-0000-0000-000000000016','62000000-0000-0000-0000-000000000001','KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed','valid','valid','unknown',array['currentness_unknown','currentness_unknown'],2,'withdrawn','2026-11-24')$$,'23514',null,'duplicate limitations are rejected');
+select lives_ok($revision$do $do$ begin
+  begin
+    insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,predecessor_publication_id,reviewed_at)
+    values ('63000000-0000-0000-0000-000000000017','62000000-0000-0000-0000-000000000001','KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed','revision ceiling','valid','unknown',array['currentness_unknown'],10000,'withdrawn','63000000-0000-0000-0000-000000000001','2026-11-24');
+    raise exception 'rollback structural boundary probe';
+  exception when raise_exception then
+    if sqlerrm<>'rollback structural boundary probe' then raise; end if;
+  end;
+end $do$$revision$,'revision 10,000 is structurally accepted without constructing a 10,000-row lineage');
+
+create temporary table operator_revision_diagnostics(message text,detail text,hint text,context text) on commit drop;
+create function pg_temp.capture_operator_revision_error() returns void language plpgsql as $capture$
+declare v_message text; v_detail text; v_hint text; v_context text; v_marker text:='REVISION-LIMIT-SENTINEL';
+begin
+  begin
+    insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,predecessor_publication_id,reviewed_at)
+    values ('63000000-0000-0000-0000-000000000018','62000000-0000-0000-0000-000000000001','KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed',v_marker,'valid','unknown',array['currentness_unknown'],10001,'withdrawn','63000000-0000-0000-0000-000000000001','2026-11-24');
+  exception when others then
+    get stacked diagnostics v_message=message_text,v_detail=pg_exception_detail,v_hint=pg_exception_hint,v_context=pg_exception_context;
+    insert into operator_revision_diagnostics values(v_message,v_detail,v_hint,v_context);
+  end;
+end $capture$;
+select pg_temp.capture_operator_revision_error();
+select is((select message from operator_revision_diagnostics),'operator publication revision limit exceeded',
+ 'revision 10,001 is rejected with a stable error');
+select ok(not exists(select 1 from operator_revision_diagnostics where
+ coalesce(message,'')||coalesce(detail,'')||coalesce(hint,'')||coalesce(context,'') ~* 'REVISION-LIMIT-SENTINEL'),
+ 'revision-bound diagnostics do not expose publication content');
 
 select throws_ok($$insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
  values ('63000000-0000-0000-0000-000000000001',repeat('😀',201),'third_party_public','source','https://example.com/id-bound','2026-11-23',repeat('d',64))$$,'23514',null,'source id scalar and UTF-8 bounds are enforced');
@@ -466,13 +522,13 @@ begin
   insert into public.benefit_operator_review_batches(
     batch_id,import_schema_version,import_contract_version,import_contract_sha256,candidate_inventory_sha256,
     candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
-    review_inventory_sha256,reviewed_at)
+    review_inventory_sha256,reviewed_at,created_at)
   values (v_batch,'operator-benefit-import-v1','operator-benefit-public-import-v1',repeat('a',64),repeat('b',64),
-    repeat('c',64),repeat('d',64),repeat('e',64),repeat('f',64),repeat('0',64),transaction_timestamp()+interval '300 seconds');
+    repeat('c',64),repeat('d',64),repeat('e',64),repeat('f',64),repeat('0',64),transaction_timestamp()+interval '300 seconds',transaction_timestamp()+interval '300 seconds');
   insert into public.benefit_operator_reviewed_items(
     reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,
-    reviewed_candidate_digest,source_binding_digest,decision_digest)
-  values (v_item,v_batch,'FUTURE-BOUNDARY','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('3',64));
+    reviewed_candidate_digest,source_binding_digest,decision_digest,created_at)
+  values (v_item,v_batch,'FUTURE-BOUNDARY','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('3',64),transaction_timestamp()+interval '300 seconds');
   insert into public.benefit_operator_publications(
     publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,
     limitation_codes,revision,status,observed_at,reviewed_at,created_at)
@@ -553,7 +609,7 @@ begin
         'KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed',v_marker,'valid','unknown',
         array['currentness_unknown'],2,'withdrawn','2026-11-24T00:00:00Z',v_created_at);
       raise exception 'publication created-at timestamp sentinel was accepted';
-    else
+    elsif p_case='G' then
       v_created_at:=transaction_timestamp()+interval '301 seconds';
       v_marker:='SRC-CREATED-TIMESTAMP-SENTINEL';
       insert into public.benefit_operator_publication_sources(
@@ -561,6 +617,33 @@ begin
       values ('63000000-0000-0000-0000-000000000001',v_marker,'third_party_public','source',
         'https://example.com/created-time','2026-11-23T00:00:00Z',repeat('a',64),v_created_at);
       raise exception 'source created-at timestamp sentinel was accepted';
+    elsif p_case='H' then
+      v_created_at:=transaction_timestamp()+interval '301 seconds';
+      v_marker:='BATCH-CREATED-TIMESTAMP-SENTINEL';
+      insert into public.benefit_operator_review_batches(
+        batch_id,import_schema_version,import_contract_version,import_contract_sha256,candidate_inventory_sha256,
+        candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
+        review_inventory_sha256,reviewed_at,created_at)
+      values ('61000000-0000-0000-0000-000000000004',v_marker,'operator-benefit-public-import-v1',repeat('0',64),
+        repeat('1',64),repeat('2',64),repeat('3',64),repeat('4',64),repeat('5',64),repeat('6',64),
+        transaction_timestamp(),v_created_at);
+    elsif p_case='I' then
+      v_created_at:=transaction_timestamp()+interval '301 seconds';
+      v_marker:='ITEM-CREATED-TIMESTAMP-SENTINEL';
+      insert into public.benefit_operator_reviewed_items(
+        reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,
+        reviewed_candidate_digest,source_binding_digest,decision_digest,created_at)
+      values ('62000000-0000-0000-0000-000000000021','61000000-0000-0000-0000-000000000001',v_marker,
+        'KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('3',64),v_created_at);
+    else
+      v_marker:='BATCH-ORDER-TIMESTAMP-SENTINEL';
+      insert into public.benefit_operator_review_batches(
+        batch_id,import_schema_version,import_contract_version,import_contract_sha256,candidate_inventory_sha256,
+        candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
+        review_inventory_sha256,reviewed_at,created_at)
+      values ('61000000-0000-0000-0000-000000000005',v_marker,'operator-benefit-public-import-v1',repeat('0',64),
+        repeat('1',64),repeat('2',64),repeat('3',64),repeat('4',64),repeat('5',64),repeat('6',64),
+        transaction_timestamp(),transaction_timestamp()-interval '1 second');
     end if;
   exception when others then
     get stacked diagnostics v_message=message_text,v_detail=pg_exception_detail,v_hint=pg_exception_hint,v_context=pg_exception_context;
@@ -574,7 +657,10 @@ select pg_temp.capture_operator_timestamp_error('D');
 select pg_temp.capture_operator_timestamp_error('E');
 select pg_temp.capture_operator_timestamp_error('F');
 select pg_temp.capture_operator_timestamp_error('G');
-select is((select count(*) from operator_timestamp_diagnostics),7::bigint,'+301-second and infinite publication, source, and event timestamps including created_at are rejected at the write boundary');
+select pg_temp.capture_operator_timestamp_error('H');
+select pg_temp.capture_operator_timestamp_error('I');
+select pg_temp.capture_operator_timestamp_error('J');
+select is((select count(*) from operator_timestamp_diagnostics),10::bigint,'+301-second and infinite timestamps on every Task 6 table, including immutable-ledger created_at, are rejected at the write boundary');
 select is((select count(distinct message) from operator_timestamp_diagnostics),1::bigint,'all timestamp rejections use one stable content-free error');
 select is((select min(message) from operator_timestamp_diagnostics),'invalid operator authority timestamp','timestamp rejection has a stable message');
 select ok(not exists(select 1 from operator_timestamp_diagnostics where

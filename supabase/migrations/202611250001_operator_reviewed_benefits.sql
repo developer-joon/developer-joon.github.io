@@ -147,7 +147,9 @@ create table public.benefit_operator_publications (
   constraint benefit_operator_publications_condition_check check(condition_text is null or (pg_catalog.char_length(condition_text) between 1 and 2000 and pg_catalog.octet_length(condition_text)<=8000 and condition_text=pg_catalog.btrim(condition_text))),
   constraint benefit_operator_publications_currentness_check check(currentness in ('current','historical','unknown')),
   constraint benefit_operator_publications_limitations_check check(private.valid_operator_limitation_codes(limitation_codes,currentness)),
-  constraint benefit_operator_publications_revision_check check(revision>=1),
+  -- Public V3 revisions remain safe integers; this operational ceiling bounds
+  -- deferred per-lineage validation while retaining ample audit history.
+  constraint benefit_operator_publications_revision_contract_check check(revision between 1 and 10000),
   constraint benefit_operator_publications_status_check check(status in ('active','superseded','withdrawn')),
   constraint benefit_operator_publications_observed_check check(observed_at is null or (pg_catalog.isfinite(observed_at) and observed_at<=reviewed_at)),
   constraint benefit_operator_publications_reviewed_check check(pg_catalog.isfinite(reviewed_at)),
@@ -155,7 +157,7 @@ create table public.benefit_operator_publications (
   constraint benefit_operator_publications_predecessor_self_check check(predecessor_publication_id is null or predecessor_publication_id<>publication_id),
   unique(company_id,candidate_id,revision)
 );
-create index benefit_operator_publications_lineage_idx on public.benefit_operator_publications(company_id,candidate_id,revision);
+create index benefit_operator_publications_reviewed_item_revision_idx on public.benefit_operator_publications(reviewed_item_id,revision);
 create index benefit_operator_publications_active_company_idx on public.benefit_operator_publications(company_id,authority,category_id,publication_id) where status='active';
 create index benefit_operator_publications_predecessor_idx on public.benefit_operator_publications(predecessor_publication_id) where predecessor_publication_id is not null;
 
@@ -182,7 +184,7 @@ create table public.benefit_operator_publication_sources (
 create table public.benefit_operator_publication_events (
   event_id uuid primary key,
   publication_id uuid not null references public.benefit_operator_publications(publication_id) on delete restrict,
-  publication_revision integer not null check(publication_revision>=1),
+  publication_revision integer not null,
   event_type text not null check(event_type in ('approved','replaced','withdrawn')),
   from_status text check(from_status is null or from_status in ('active','superseded','withdrawn')),
   to_status text not null check(to_status in ('active','superseded','withdrawn')),
@@ -190,6 +192,7 @@ create table public.benefit_operator_publication_events (
   source_count smallint,
   publication_digest text not null check(publication_digest~'^[0-9a-f]{64}$'),
   occurred_at timestamptz not null check(pg_catalog.isfinite(occurred_at)),
+  constraint benefit_operator_events_revision_contract_check check(publication_revision between 1 and 10000),
   constraint benefit_operator_events_shape_check check(
     (event_type='approved' and from_status is null and to_status='active' and predecessor_publication_id is null and source_count between 1 and 8) or
     (event_type='replaced' and from_status is null and to_status='active' and predecessor_publication_id is not null and source_count between 1 and 8) or
@@ -250,6 +253,12 @@ declare
 begin
   if tg_table_name='benefit_operator_review_batches' then
     v_first:=(v_row->>'reviewed_at')::timestamptz;
+    v_created_at:=(v_row->>'created_at')::timestamptz;
+    if v_first>v_created_at then
+      raise exception 'invalid operator authority timestamp' using errcode='23514';
+    end if;
+  elsif tg_table_name='benefit_operator_reviewed_items' then
+    v_created_at:=(v_row->>'created_at')::timestamptz;
   elsif tg_table_name='benefit_operator_publications' then
     v_first:=(v_row->>'observed_at')::timestamptz;
     v_second:=(v_row->>'reviewed_at')::timestamptz;
@@ -283,6 +292,9 @@ create function private.enforce_benefit_operator_publication_review_binding()
 returns trigger language plpgsql set search_path='' as $$
 declare v_binding record;
 begin
+  if new.revision>10000 then
+    raise exception 'operator publication revision limit exceeded' using errcode='23514';
+  end if;
   select item.company_id,item.candidate_id,item.category_id,item.authority,item.currentness,item.limitation_codes,batch.reviewed_at
   into v_binding
   from public.benefit_operator_reviewed_items item
@@ -504,6 +516,7 @@ end $$;
 create trigger a_benefit_operator_review_batches_timestamps before insert or update on public.benefit_operator_review_batches for each row execute function private.validate_benefit_operator_authority_timestamps();
 create trigger benefit_operator_review_batches_append_only before update or delete on public.benefit_operator_review_batches for each row execute function private.reject_benefit_operator_ledger_change();
 create trigger benefit_operator_review_batches_no_truncate before truncate on public.benefit_operator_review_batches for each statement execute function private.reject_benefit_operator_ledger_change();
+create trigger a_benefit_operator_reviewed_items_timestamps before insert or update on public.benefit_operator_reviewed_items for each row execute function private.validate_benefit_operator_authority_timestamps();
 create trigger benefit_operator_reviewed_items_immutable before update on public.benefit_operator_reviewed_items for each row execute function private.reject_benefit_operator_reviewed_item_change();
 create trigger benefit_operator_reviewed_items_append_only before delete on public.benefit_operator_reviewed_items for each row execute function private.reject_benefit_operator_ledger_change();
 create trigger benefit_operator_reviewed_items_no_truncate before truncate on public.benefit_operator_reviewed_items for each statement execute function private.reject_benefit_operator_ledger_change();
