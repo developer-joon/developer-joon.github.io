@@ -44,6 +44,11 @@ insert into public.benefit_operator_publication_sources(
   '63000000-0000-0000-0000-000000000001','SRC-ONE','third_party_public','Public source',
   'https://example.com/benefit','2026-11-21T00:00:00Z','2026-11-23T00:00:00Z',repeat('b',64)
 );
+insert into public.benefit_operator_publication_events(
+  event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,source_count,publication_digest,occurred_at
+) values (
+  '64000000-0000-0000-0000-000000000001','63000000-0000-0000-0000-000000000001',1,'approved',null,'active',null,1,repeat('c',64),'2026-11-24T00:00:01Z'
+);
 set constraints all immediate;
 set constraints all deferred;
 
@@ -64,6 +69,13 @@ select is((select count(*) from pg_policies where schemaname='public' and tablen
 select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_lineage()'::regprocedure) like '%pg_advisory_xact_lock%','active-lineage checks serialize cooperating writers');
 select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_source()'::regprocedure) ~ 'for update','source-count checks lock the publication before counting');
 select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_lineage()'::regprocedure) like '%transaction_isolation%','lineage writes fail closed outside READ COMMITTED');
+select is((select count(*) from pg_constraint c
+ join pg_attribute child on child.attrelid=c.conrelid and child.attnum=any(c.conkey)
+ join pg_attribute parent on parent.attrelid=c.confrelid and parent.attnum=any(c.confkey)
+ where c.conrelid='public.benefit_operator_publications'::regclass
+   and c.confrelid='public.benefit_companies'::regclass and c.contype='f' and c.confdeltype='r'
+   and child.attname='company_id' and parent.attname='company_id'),1::bigint,
+ 'publications have a direct company foreign key with ON DELETE RESTRICT');
 
 select throws_ok($$insert into public.benefit_operator_reviewed_items(reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,reviewed_candidate_digest,source_binding_digest,decision_digest)
  values ('62000000-0000-0000-0000-000000000010','61000000-0000-0000-0000-000000000001','BAD-AUTHORITY','KR-BIZ-9910000001','health','official_verified','unknown',array['currentness_unknown'],repeat('1',64),repeat('2',64),repeat('3',64))$$,'23514',null,'invalid authority is rejected');
@@ -105,19 +117,57 @@ select throws_ok($$insert into public.benefit_operator_publication_sources(publi
  values ('63000000-0000-0000-0000-000000000001','SRC-SIGNED-CREDENTIAL','third_party_public','source','https://example.com/x?X-Amz-Credential=value&X-Amz-Signature=value','2026-11-23',repeat('d',64))$$,'23514',null,'signed credential URLs are rejected');
 select throws_ok($$insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
  values ('63000000-0000-0000-0000-000000000001','SRC-HTTP','third_party_public','source','http://example.com/x','2026-11-23',repeat('d',64))$$,'23514',null,'non-HTTPS source URL is rejected');
+
+select is((with invalid_url(url) as (values
+ ('https://benefits.local/path'),('https://benefits.internal/path'),('https://benefits.test/path'),
+ ('https://benefits.invalid/path'),('https://localhost/path'),('https://127.0.0.1/path'),
+ ('https://example.com:/path'),('https://example.com:0/path'),('https://example.com:65536/path'),
+ ('https://example.com:+443/path'),('https://example.com:abc/path'),('https://example.com:443:444/path'),
+ ('https://user@example.com/path'),('https://user:pass@example.com/path'),('https://user%40example.com/path'),
+ ('https:\\example.com/path'),('https://example.com/path?ok=1;token=credential-sentinel'),
+ ('https://example.com/path?foo[token]=credential-sentinel'),
+ ('https://example.com/path?foo%5Btoken%5D=credential-sentinel'),
+ ('https://example.com/path?%74oken=credential-sentinel'),
+ ('https://example.com/path?api_key=credential-sentinel'),
+ ('https://example.com/path?client-secret=credential-sentinel'),
+ ('https://example.com/path?authorization=credential-sentinel'),
+ ('https://example.com/path?ok=%23credential-sentinel'),
+ ('https://example.com/path?'),('https://-bad.example/path'),('https://bad-.example/path')
+) select count(*) from invalid_url where private.is_operator_public_https_url(url)),0::bigint,
+'the shared public-source URL policy rejects reserved hosts, malformed authorities, alternate separators, and credential keys');
+select is((with valid_url(url) as (values
+ ('https://www.moel.go.kr/policy/policyinfo/view.do?bbs_seq=20261124001'),
+ ('https://careers.example.co.kr/benefits'),
+ ('https://www.example.com:443/jobs/benefits?lang=ko&view=summary'),
+ ('https://123company.example/public-program?category=health')
+) select count(*) from valid_url where private.is_operator_public_https_url(url)),4::bigint,
+'realistic credential-free public HTTPS URLs remain valid');
+
+create temporary table operator_url_diagnostics(message text,detail text,hint text,context text) on commit drop;
+create function pg_temp.capture_operator_url_error(p_url text) returns void language plpgsql as $capture$
+declare v_message text; v_detail text; v_hint text; v_context text;
+begin
+  begin
+    insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
+    values ('63000000-0000-0000-0000-000000000001','SRC-DIAGNOSTIC','third_party_public','source',p_url,'2026-11-23',repeat('d',64));
+  exception when others then
+    get stacked diagnostics v_message=message_text,v_detail=pg_exception_detail,v_hint=pg_exception_hint,v_context=pg_exception_context;
+    insert into operator_url_diagnostics values(v_message,v_detail,v_hint,v_context);
+  end;
+end $capture$;
+select pg_temp.capture_operator_url_error('https://example.com/path?token=credential-sentinel-7f3a');
+select is((select count(*) from operator_url_diagnostics),1::bigint,'unsafe URL raises a database exception');
+select is((select message from operator_url_diagnostics),'invalid operator publication source URL','unsafe URL uses a stable content-free error');
+select is((select coalesce(detail,'')||coalesce(hint,'')||coalesce(context,'')||coalesce(message,'') from operator_url_diagnostics) !~* '(credential-sentinel-7f3a|token=)',true,
+'unsafe URL exception diagnostics do not expose rejected credential material');
 select throws_ok($$insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,observed_at,checked_at,source_record_digest)
  values ('63000000-0000-0000-0000-000000000001','SRC-LATE','third_party_public','source','https://example.com/late','2026-11-24','2026-11-23',repeat('d',64))$$,'23514',null,'source observation cannot follow its check');
 select throws_ok($$insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
  values ('63000000-0000-0000-0000-000000000001','SRC-AFTER-REVIEW','third_party_public','source','https://example.com/after','2026-11-25',repeat('d',64))$$,'23514',null,'source check cannot follow publication review');
 select throws_ok($$insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
- select '63000000-0000-0000-0000-000000000001','SRC-'||n,'third_party_public','source '||n,'https://example.com/'||n,'2026-11-23',repeat('d',64) from generate_series(2,9)n$$,'23514','operator publication source limit exceeded','a ninth source is rejected before aggregation');
-insert into public.benefit_operator_publication_events(
-  event_id,publication_id,event_type,from_status,to_status,predecessor_publication_id,publication_digest,occurred_at
-) values (
-  '64000000-0000-0000-0000-000000000001','63000000-0000-0000-0000-000000000001','approved',null,'active',null,repeat('c',64),'2026-11-24T00:00:01Z'
-);
+ select '63000000-0000-0000-0000-000000000001','SRC-'||n,'third_party_public','source '||n,'https://example.com/'||n,'2026-11-23',repeat('d',64) from generate_series(2,9)n$$,'23514','operator publication sources are sealed at the approved count','a ninth source is rejected before aggregation');
 select throws_ok($$insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
- values ('63000000-0000-0000-0000-000000000001','SRC-LATE-APPEND','third_party_public','source','https://example.com/late-append','2026-11-23',repeat('d',64))$$,'23514','operator publication sources are sealed after the first event','sources cannot be appended after publication approval');
+ values ('63000000-0000-0000-0000-000000000001','SRC-LATE-APPEND','third_party_public','source','https://example.com/late-append','2026-11-23',repeat('d',64))$$,'23514','operator publication sources are sealed at the approved count','sources cannot be appended after publication approval');
 
 select throws_ok($lineage$do $do$ begin
  insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,predecessor_publication_id,reviewed_at)
@@ -135,6 +185,96 @@ select throws_ok($$insert into public.benefit_operator_publications(publication_
 
 insert into public.benefit_operator_reviewed_items(reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,reviewed_candidate_digest,source_binding_digest,decision_digest)
 values ('62000000-0000-0000-0000-000000000002','61000000-0000-0000-0000-000000000001','CANDIDATE-TWO','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('d',64),repeat('e',64),repeat('f',64));
+insert into public.benefit_operator_reviewed_items(reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,reviewed_candidate_digest,source_binding_digest,decision_digest) values
+ ('62000000-0000-0000-0000-000000000003','61000000-0000-0000-0000-000000000001','CANDIDATE-THREE','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('3',64)),
+ ('62000000-0000-0000-0000-000000000004','61000000-0000-0000-0000-000000000001','CANDIDATE-FOUR','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('4',64)),
+ ('62000000-0000-0000-0000-000000000005','61000000-0000-0000-0000-000000000001','CANDIDATE-FIVE','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('5',64)),
+ ('62000000-0000-0000-0000-000000000006','61000000-0000-0000-0000-000000000001','CANDIDATE-SIX','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('6',64)),
+ ('62000000-0000-0000-0000-000000000007','61000000-0000-0000-0000-000000000001','CANDIDATE-SEVEN','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('7',64)),
+ ('62000000-0000-0000-0000-000000000008','61000000-0000-0000-0000-000000000001','CANDIDATE-EIGHT','KR-BIZ-9910000001','health','operator_reviewed','unknown',array['currentness_unknown'],repeat('1',64),repeat('2',64),repeat('8',64));
+
+select throws_ok($matrix$do $do$ begin
+ insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
+ values ('63000000-0000-0000-0000-000000000030','62000000-0000-0000-0000-000000000002','KR-BIZ-9910000002','CANDIDATE-TWO','leave','official_source_reviewed','official mismatch','valid','current','{}',1,'active','2026-11-24');
+ insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
+ values ('63000000-0000-0000-0000-000000000030','SRC-WRONG-OFFICIAL','third_party_public','source','https://example.com/wrong-official','2026-11-23',repeat('1',64));
+ set constraints all immediate;
+end $do$$matrix$,'23514','operator publication source kind does not match authority','official-source authority rejects third-party sources at the deferred boundary');
+
+select throws_ok($matrix$do $do$ begin
+ insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
+ values ('63000000-0000-0000-0000-000000000031','62000000-0000-0000-0000-000000000008','KR-BIZ-9910000001','CANDIDATE-EIGHT','health','operator_reviewed','operator mismatch','valid','unknown',array['currentness_unknown'],1,'active','2026-11-24');
+ insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
+ values ('63000000-0000-0000-0000-000000000031','SRC-WRONG-OPERATOR','company_owned','source','https://example.com/wrong-operator','2026-11-23',repeat('1',64));
+ set constraints all immediate;
+end $do$$matrix$,'23514','operator publication source kind does not match authority','operator-reviewed authority rejects company-owned sources at the deferred boundary');
+
+select throws_ok($matrix$do $do$ begin
+ insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
+ values ('63000000-0000-0000-0000-000000000032','62000000-0000-0000-0000-000000000002','KR-BIZ-9910000002','CANDIDATE-TWO','leave','official_source_reviewed','mixed mismatch','valid','current','{}',1,'active','2026-11-24');
+ insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest) values
+ ('63000000-0000-0000-0000-000000000032','SRC-COMPANY','company_owned','company','https://company.example/benefits','2026-11-23',repeat('1',64)),
+ ('63000000-0000-0000-0000-000000000032','SRC-MIXED','third_party_public','third party','https://thirdparty.example/article','2026-11-23',repeat('2',64));
+ set constraints all immediate;
+end $do$$matrix$,'23514','operator publication source kind does not match authority','a mixed multi-source set cannot bypass the authority matrix');
+
+select throws_ok($seal$do $do$ begin
+ insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
+ values ('63000000-0000-0000-0000-000000000033','62000000-0000-0000-0000-000000000002','KR-BIZ-9910000002','CANDIDATE-TWO','leave','official_source_reviewed','unsealed','valid','current','{}',1,'active','2026-11-24');
+ insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
+ values ('63000000-0000-0000-0000-000000000033','SRC-UNSEALED','company_owned','source','https://company.example/unsealed','2026-11-23',repeat('1',64));
+ set constraints all immediate;
+end $do$$seal$,'23514','operator publication requires one matching approval event','a publication with sources but no authoritative sealing event cannot commit');
+
+select lives_ok($seal$do $do$ begin
+ set constraints all deferred;
+ insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
+ values ('63000000-0000-0000-0000-000000000034','62000000-0000-0000-0000-000000000003','KR-BIZ-9910000002','CANDIDATE-THREE','leave','official_source_reviewed','source first','valid','current','{}',1,'active','2026-11-24');
+ insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
+ values ('63000000-0000-0000-0000-000000000034','SRC-SOURCE-FIRST','public_agency','source','https://www.moel.go.kr/source-first','2026-11-23',repeat('1',64));
+ insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,source_count,publication_digest,occurred_at)
+ values ('64000000-0000-0000-0000-000000000034','63000000-0000-0000-0000-000000000034',1,'approved',null,'active',null,1,repeat('3',64),'2026-11-24T00:00:01Z');
+ set constraints all immediate;
+ set constraints all deferred;
+end $do$$seal$,'source-before-event insertion can atomically seal a publication');
+
+select lives_ok($seal$do $do$ begin
+ set constraints all deferred;
+ insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
+ values ('63000000-0000-0000-0000-000000000035','62000000-0000-0000-0000-000000000004','KR-BIZ-9910000002','CANDIDATE-FOUR','leave','official_source_reviewed','event first','valid','current','{}',1,'active','2026-11-24');
+ insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,source_count,publication_digest,occurred_at)
+ values ('64000000-0000-0000-0000-000000000035','63000000-0000-0000-0000-000000000035',1,'approved',null,'active',null,1,repeat('3',64),'2026-11-24T00:00:01Z');
+ insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
+ values ('63000000-0000-0000-0000-000000000035','SRC-EVENT-FIRST','company_owned','source','https://company.example/event-first','2026-11-23',repeat('1',64));
+ set constraints all immediate;
+ set constraints all deferred;
+end $do$$seal$,'event-before-source insertion can atomically seal a publication');
+
+select throws_ok($seal$do $do$ begin
+ insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
+ values ('63000000-0000-0000-0000-000000000036','62000000-0000-0000-0000-000000000005','KR-BIZ-9910000002','CANDIDATE-FIVE','leave','official_source_reviewed','count mismatch','valid','current','{}',1,'active','2026-11-24');
+ insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,source_count,publication_digest,occurred_at)
+ values ('64000000-0000-0000-0000-000000000036','63000000-0000-0000-0000-000000000036',1,'approved',null,'active',null,2,repeat('3',64),'2026-11-24T00:00:01Z');
+ insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
+ values ('63000000-0000-0000-0000-000000000036','SRC-ONLY-ONE','company_owned','source','https://company.example/only-one','2026-11-23',repeat('1',64));
+ set constraints all immediate;
+end $do$$seal$,'23514','operator publication source count does not match approval event','the approval event seals the exact final source count');
+
+select throws_ok($$insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
+ values ('63000000-0000-0000-0000-000000000035','SRC-AFTER-SEAL','company_owned','source','https://company.example/after-seal','2026-11-23',repeat('4',64))$$,
+'23514','operator publication sources are sealed at the approved count','a source cannot be appended after successful final validation');
+
+select lives_ok($seal$do $do$ begin
+ set constraints all deferred;
+ insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,reviewed_at)
+ values ('63000000-0000-0000-0000-000000000037','62000000-0000-0000-0000-000000000006','KR-BIZ-9910000002','CANDIDATE-SIX','leave','official_source_reviewed','eight sources','valid','current','{}',1,'active','2026-11-24');
+ insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,source_count,publication_digest,occurred_at)
+ values ('64000000-0000-0000-0000-000000000037','63000000-0000-0000-0000-000000000037',1,'approved',null,'active',null,8,repeat('3',64),'2026-11-24T00:00:01Z');
+ insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
+ select '63000000-0000-0000-0000-000000000037','SRC-EIGHT-'||n,'public_agency','source '||n,'https://www.moel.go.kr/eight/'||n,'2026-11-23',repeat('4',64) from generate_series(1,8)n;
+ set constraints all immediate;
+ set constraints all deferred;
+end $do$$seal$,'the exact upper bound of eight sources can be sealed');
 select throws_ok($lineage$do $do$ begin
  insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,predecessor_publication_id,reviewed_at)
  values ('63000000-0000-0000-0000-000000000021','62000000-0000-0000-0000-000000000002','KR-BIZ-9910000002','CANDIDATE-TWO','leave','official_source_reviewed','cross lineage','valid','current','{}',2,'withdrawn','63000000-0000-0000-0000-000000000001','2026-11-24');
@@ -143,9 +283,11 @@ end $do$$lineage$,'23514','operator publication predecessor must match company a
 select throws_ok($lineage$do $do$ begin
  update public.benefit_operator_publications set status='superseded' where publication_id='63000000-0000-0000-0000-000000000001';
  insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,predecessor_publication_id,reviewed_at)
- values ('63000000-0000-0000-0000-000000000024','62000000-0000-0000-0000-000000000001','KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed','revision two','valid','unknown',array['currentness_unknown'],2,'superseded','63000000-0000-0000-0000-000000000001','2026-11-24');
+ values ('63000000-0000-0000-0000-000000000024','62000000-0000-0000-0000-000000000001','KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed','revision two','valid','unknown',array['currentness_unknown'],2,'active','63000000-0000-0000-0000-000000000001','2026-11-24');
  insert into public.benefit_operator_publication_sources(publication_id,source_id,source_kind,title,url,checked_at,source_record_digest)
  values ('63000000-0000-0000-0000-000000000024','SRC-REVISION-TWO','third_party_public','source','https://example.com/revision-two','2026-11-23',repeat('d',64));
+ insert into public.benefit_operator_publication_events(event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,source_count,publication_digest,occurred_at)
+ values ('64000000-0000-0000-0000-000000000024','63000000-0000-0000-0000-000000000024',2,'replaced',null,'active','63000000-0000-0000-0000-000000000001',1,repeat('d',64),'2026-11-24T00:00:01Z');
  insert into public.benefit_operator_publications(publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,limitation_codes,revision,status,predecessor_publication_id,reviewed_at)
  values ('63000000-0000-0000-0000-000000000025','62000000-0000-0000-0000-000000000001','KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed','branch','valid','unknown',array['currentness_unknown'],3,'withdrawn','63000000-0000-0000-0000-000000000001','2026-11-24');
  set constraints all immediate;
@@ -159,6 +301,7 @@ select lives_ok($$update public.benefit_operator_publications set status='withdr
 select throws_ok($$delete from public.benefit_operator_review_batches where batch_id='61000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','batch delete is rejected');
 select throws_ok($$delete from public.benefit_operator_reviewed_items where reviewed_item_id='62000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','item delete is rejected');
 select throws_ok($$update public.benefit_operator_publication_sources set title='tampered' where publication_id='63000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','source update is rejected');
+select throws_ok($$delete from public.benefit_operator_publication_sources where publication_id='63000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','source delete is rejected');
 select throws_ok($$delete from public.benefit_operator_publication_events where event_id='64000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','event delete is rejected');
 select throws_ok($$truncate public.benefit_operator_publication_events$$,'23514','operator authority ledgers are append-only','event truncate is rejected');
 select throws_ok($$truncate public.benefit_operator_publication_sources$$,'23514','operator authority ledgers are append-only','source truncate is rejected');

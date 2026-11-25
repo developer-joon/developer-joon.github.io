@@ -29,6 +29,9 @@ declare
   v_query text;
   v_pair text;
   v_key text;
+  v_key_lower text;
+  v_value text;
+  v_equals integer;
 begin
   if p_url is null or p_url<>pg_catalog.btrim(p_url)
      or pg_catalog.char_length(p_url) not between 1 and 2048
@@ -36,22 +39,30 @@ begin
      or p_url !~ '^https://[^/?#]+(?:/[^#]*)?(?:\?[^#]*)?$'
      or p_url ~ '[[:space:][:cntrl:]]' or pg_catalog.strpos(p_url,'#')>0 then return false; end if;
   v_authority:=(pg_catalog.regexp_match(p_url,'^https://([^/?#]+)'))[1];
-  if v_authority is null or v_authority ~ '[@\[\]%]' or v_authority !~ '^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$' then return false; end if;
+  if v_authority is null or pg_catalog.strpos(v_authority,'@')>0
+     or pg_catalog.strpos(v_authority,'[')>0 or pg_catalog.strpos(v_authority,']')>0
+     or v_authority !~ '^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$' then return false; end if;
   v_host:=pg_catalog.lower(pg_catalog.split_part(v_authority,':',1));
   v_port:=nullif(pg_catalog.split_part(v_authority,':',2),'');
-  if v_host !~ '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$'
-     or pg_catalog.split_part(v_host,'.',pg_catalog.array_length(pg_catalog.string_to_array(v_host,'.'),1)) !~ '^[a-z]{2,}$'
+  if v_port is not null and v_port::integer not between 1 and 65535 then return false; end if;
+  if v_host='localhost' or v_host like '%.localhost' or v_host like '%.local'
+     or v_host like '%.internal' or v_host like '%.test' or v_host like '%.invalid'
      or v_host ~ '^[0-9.]+$'
-     or (v_port is not null and (v_port::integer<1 or v_port::integer>65535)) then return false; end if;
-  v_query:=pg_catalog.split_part(p_url,'?',2);
-  if v_query<>'' then
-    if v_query ~ ';' then return false; end if;
+     or v_host ~ '^(?:[0-9]+|0x[0-9a-f]+)(?:\.(?:[0-9]+|0x[0-9a-f]+))*$'
+     or v_host !~ '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$' then return false; end if;
+  v_query:=case when pg_catalog.strpos(p_url,'?')>0 then pg_catalog.substr(p_url,pg_catalog.strpos(p_url,'?')+1) else null end;
+  if v_query is not null then
+    if v_query='' or pg_catalog.strpos(v_query,';')>0 then return false; end if;
     foreach v_pair in array pg_catalog.string_to_array(v_query,'&') loop
-      v_key:=pg_catalog.split_part(v_pair,'=',1);
-      if v_key='' or v_key !~ '^[A-Za-z0-9._~-]+$'
-         or pg_catalog.lower(v_key) ~ '(^|[_-])(token|credential|signature|api[_-]?key|access[_-]?key|secret|password|passwd|auth|key)([_-]|$)' then
-        return false;
-      end if;
+      v_equals:=pg_catalog.strpos(v_pair,'=');
+      v_key:=case when v_equals>0 then pg_catalog.substr(v_pair,1,v_equals-1) else v_pair end;
+      v_value:=case when v_equals>0 then pg_catalog.substr(v_pair,v_equals+1) else null end;
+      if v_pair='' or v_key='' or v_key !~ '^[A-Za-z0-9._~-]+$' then return false; end if;
+      v_key_lower:=pg_catalog.lower(v_key);
+      if v_key_lower ~ '(^|[._~-])(token|key|secret|password|passwd|signature|signed|sig|credential|auth|authorization)([._~-]|$)'
+         or v_key_lower ~ '^(accesstoken|refreshtoken|idtoken|apikey|clientsecret|secretkey|accesskey|privatekey|signingkey)$' then return false; end if;
+      if v_value is not null and (pg_catalog.strpos(pg_catalog.regexp_replace(v_value,'%[0-9A-Fa-f]{2}','','g'),'%')>0
+         or v_value ~* '%(?:[01][0-9a-f]|7f|23)') then return false; end if;
     end loop;
   end if;
   return true;
@@ -106,7 +117,7 @@ create table public.benefit_operator_reviewed_items (
 create table public.benefit_operator_publications (
   publication_id uuid primary key,
   reviewed_item_id uuid not null,
-  company_id text not null,
+  company_id text not null references public.benefit_companies(company_id) on delete restrict,
   candidate_id text not null,
   category_id text not null,
   authority text not null,
@@ -171,16 +182,18 @@ create table public.benefit_operator_publication_sources (
 create table public.benefit_operator_publication_events (
   event_id uuid primary key,
   publication_id uuid not null references public.benefit_operator_publications(publication_id) on delete restrict,
+  publication_revision integer not null check(publication_revision>=1),
   event_type text not null check(event_type in ('approved','replaced','withdrawn')),
   from_status text check(from_status is null or from_status in ('active','superseded','withdrawn')),
   to_status text not null check(to_status in ('active','superseded','withdrawn')),
   predecessor_publication_id uuid references public.benefit_operator_publications(publication_id) on delete restrict,
+  source_count smallint,
   publication_digest text not null check(publication_digest~'^[0-9a-f]{64}$'),
   occurred_at timestamptz not null check(pg_catalog.isfinite(occurred_at)),
   constraint benefit_operator_events_shape_check check(
-    (event_type='approved' and from_status is null and to_status='active' and predecessor_publication_id is null) or
-    (event_type='replaced' and from_status='active' and to_status='superseded' and predecessor_publication_id is not null) or
-    (event_type='withdrawn' and from_status='active' and to_status='withdrawn')
+    (event_type='approved' and from_status is null and to_status='active' and predecessor_publication_id is null and source_count between 1 and 8) or
+    (event_type='replaced' and from_status is null and to_status='active' and predecessor_publication_id is not null and source_count between 1 and 8) or
+    (event_type='withdrawn' and from_status='active' and to_status='withdrawn' and predecessor_publication_id is null and source_count is null)
   )
 );
 create index benefit_operator_publication_events_publication_idx on public.benefit_operator_publication_events(publication_id,occurred_at,event_id);
@@ -272,34 +285,112 @@ begin
   return new;
 end $$;
 
-create function private.enforce_benefit_operator_publication_source_count()
+create function private.validate_benefit_operator_publication_source_url()
 returns trigger language plpgsql set search_path='' as $$
-declare v_count bigint;
 begin
-  select pg_catalog.count(*) into v_count
-  from public.benefit_operator_publication_sources where publication_id=new.publication_id;
-  if v_count not between 1 and 8 then
-    raise exception 'operator publication must have between one and eight sources' using errcode='23514';
+  if not private.is_operator_public_https_url(new.url) then
+    raise exception 'invalid operator publication source URL' using errcode='23514';
   end if;
-  return null;
+  return new;
 end $$;
 
 create function private.enforce_benefit_operator_publication_source()
 returns trigger language plpgsql set search_path='' as $$
-declare v_reviewed_at timestamptz; v_count bigint;
+declare v_reviewed_at timestamptz; v_count bigint; v_sealed_count smallint;
 begin
   if pg_catalog.current_setting('transaction_isolation')<>'read committed' then
     raise exception 'operator publication writes require read committed isolation' using errcode='25006';
   end if;
   select reviewed_at into v_reviewed_at from public.benefit_operator_publications
   where publication_id=new.publication_id for update;
-  if exists(select 1 from public.benefit_operator_publication_events where publication_id=new.publication_id) then
-    raise exception 'operator publication sources are sealed after the first event' using errcode='23514';
-  end if;
   if new.checked_at>v_reviewed_at then raise exception 'operator source check cannot follow publication review' using errcode='23514'; end if;
   select pg_catalog.count(*) into v_count from public.benefit_operator_publication_sources where publication_id=new.publication_id;
+  select pg_catalog.min(source_count) into v_sealed_count
+  from public.benefit_operator_publication_events
+  where publication_id=new.publication_id and event_type in ('approved','replaced');
+  if v_sealed_count is not null and v_count>=v_sealed_count then
+    raise exception 'operator publication sources are sealed at the approved count' using errcode='23514';
+  end if;
   if v_count>=8 then raise exception 'operator publication source limit exceeded' using errcode='23514'; end if;
   return new;
+end $$;
+
+create function private.enforce_benefit_operator_publication_event()
+returns trigger language plpgsql set search_path='' as $$
+declare v_publication public.benefit_operator_publications%rowtype; v_count bigint;
+begin
+  if pg_catalog.current_setting('transaction_isolation')<>'read committed' then
+    raise exception 'operator publication writes require read committed isolation' using errcode='25006';
+  end if;
+  select * into v_publication from public.benefit_operator_publications
+  where publication_id=new.publication_id for update;
+  if not found then return new; end if;
+  if new.publication_revision<>v_publication.revision or new.occurred_at<v_publication.reviewed_at then
+    raise exception 'operator publication event does not match publication revision' using errcode='23514';
+  end if;
+  if new.event_type in ('approved','replaced') then
+    if v_publication.status<>'active'
+       or (v_publication.revision=1 and (new.event_type<>'approved' or v_publication.predecessor_publication_id is not null))
+       or (v_publication.revision>1 and (new.event_type<>'replaced' or new.predecessor_publication_id is distinct from v_publication.predecessor_publication_id)) then
+      raise exception 'operator publication event does not match publication revision' using errcode='23514';
+    end if;
+    if exists(select 1 from public.benefit_operator_publication_events
+      where publication_id=new.publication_id and event_type in ('approved','replaced')) then
+      raise exception 'operator publication requires one matching approval event' using errcode='23514';
+    end if;
+    select pg_catalog.count(*) into v_count from public.benefit_operator_publication_sources
+    where publication_id=new.publication_id;
+    if v_count>new.source_count then
+      raise exception 'operator publication source count does not match approval event' using errcode='23514';
+    end if;
+  end if;
+  return new;
+end $$;
+
+create function private.enforce_benefit_operator_publication_final_state()
+returns trigger language plpgsql set search_path='' as $$
+declare
+  v_publication_id uuid;
+  v_publication public.benefit_operator_publications%rowtype;
+  v_count bigint;
+  v_event_count bigint;
+  v_event public.benefit_operator_publication_events%rowtype;
+begin
+  if tg_op='DELETE' then v_publication_id:=old.publication_id; else v_publication_id:=new.publication_id; end if;
+  select * into v_publication from public.benefit_operator_publications where publication_id=v_publication_id;
+  if not found then return null; end if;
+  select pg_catalog.count(*) into v_count from public.benefit_operator_publication_sources
+  where publication_id=v_publication_id;
+  if v_count not between 1 and 8 then
+    raise exception 'operator publication must have between one and eight sources' using errcode='23514';
+  end if;
+  if exists(
+    select 1 from public.benefit_operator_publication_sources source
+    where source.publication_id=v_publication_id and not (
+      (v_publication.authority='official_source_reviewed' and source.source_kind in ('company_owned','public_agency'))
+      or (v_publication.authority='operator_reviewed' and source.source_kind='third_party_public')
+    )
+  ) then
+    raise exception 'operator publication source kind does not match authority' using errcode='23514';
+  end if;
+  select pg_catalog.count(*) into v_event_count
+  from public.benefit_operator_publication_events
+  where publication_id=v_publication_id and event_type in ('approved','replaced');
+  if v_event_count<>1 then
+    raise exception 'operator publication requires one matching approval event' using errcode='23514';
+  end if;
+  select * into v_event from public.benefit_operator_publication_events
+  where publication_id=v_publication_id and event_type in ('approved','replaced');
+  if v_event.source_count<>v_count then
+    raise exception 'operator publication source count does not match approval event' using errcode='23514';
+  end if;
+  if v_event.publication_revision<>v_publication.revision
+     or v_event.occurred_at<v_publication.reviewed_at
+     or (v_publication.revision=1 and (v_event.event_type<>'approved' or v_event.predecessor_publication_id is not null))
+     or (v_publication.revision>1 and (v_event.event_type<>'replaced' or v_event.predecessor_publication_id is distinct from v_publication.predecessor_publication_id)) then
+    raise exception 'operator publication requires one matching approval event' using errcode='23514';
+  end if;
+  return null;
 end $$;
 
 create trigger benefit_operator_review_batches_append_only before update or delete on public.benefit_operator_review_batches for each row execute function private.reject_benefit_operator_ledger_change();
@@ -315,8 +406,12 @@ create trigger benefit_operator_publications_immutable before update or delete o
 create trigger benefit_operator_publications_no_truncate before truncate on public.benefit_operator_publications for each statement execute function private.reject_benefit_operator_ledger_change();
 create trigger benefit_operator_publications_review_binding before insert on public.benefit_operator_publications for each row execute function private.enforce_benefit_operator_publication_review_binding();
 create constraint trigger a_benefit_operator_publications_lineage after insert or update on public.benefit_operator_publications deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_lineage();
-create constraint trigger z_benefit_operator_publications_source_count after insert on public.benefit_operator_publications deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_source_count();
+create constraint trigger z_benefit_operator_publications_final_state after insert or update on public.benefit_operator_publications deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_final_state();
+create trigger a_benefit_operator_sources_url before insert or update of url on public.benefit_operator_publication_sources for each row execute function private.validate_benefit_operator_publication_source_url();
 create trigger benefit_operator_sources_bounds before insert on public.benefit_operator_publication_sources for each row execute function private.enforce_benefit_operator_publication_source();
+create constraint trigger z_benefit_operator_sources_final_state after insert or update or delete on public.benefit_operator_publication_sources deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_final_state();
+create trigger benefit_operator_events_binding before insert on public.benefit_operator_publication_events for each row execute function private.enforce_benefit_operator_publication_event();
+create constraint trigger z_benefit_operator_events_final_state after insert on public.benefit_operator_publication_events deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_final_state();
 
 alter table public.benefit_operator_review_batches enable row level security;
 alter table public.benefit_operator_reviewed_items enable row level security;
@@ -329,7 +424,8 @@ revoke all on table public.benefit_operator_review_batches,public.benefit_operat
 revoke all on function private.valid_operator_limitation_codes(text[],text),private.is_operator_public_https_url(text),
  private.reject_benefit_operator_ledger_change(),private.reject_benefit_operator_reviewed_item_change(),private.reject_benefit_operator_publication_change(),
  private.enforce_benefit_operator_publication_lineage(),private.enforce_benefit_operator_publication_review_binding(),
- private.enforce_benefit_operator_publication_source_count(),private.enforce_benefit_operator_publication_source()
+ private.validate_benefit_operator_publication_source_url(),private.enforce_benefit_operator_publication_source(),
+ private.enforce_benefit_operator_publication_event(),private.enforce_benefit_operator_publication_final_state()
  from public,anon,authenticated,service_role;
 
 commit;
