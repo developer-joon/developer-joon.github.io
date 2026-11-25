@@ -2,16 +2,23 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type {
+  BenefitCompanyDetail,
   BenefitCompanyDetailV2,
   BenefitCompanyDetailV3,
+  BenefitDirectoryCategory,
+  BenefitDirectoryCompanySummary,
+  BenefitDirectoryIdentityLabel,
   BenefitDirectoryOperatorAuthority,
   BenefitDirectoryOperatorLimitationCode,
   BenefitDirectoryOperatorPublicationV3,
   BenefitDirectoryOperatorSourceKind,
   BenefitDirectoryOperatorSourceV3,
   BenefitDirectoryPageV3,
-  BenefitDirectorySearchItem,
+  BenefitDirectoryPublicationV2,
+  BenefitDirectoryPublicClaim,
   BenefitDirectorySearchItemV3,
+  BenefitDirectorySizeLabel,
+  BenefitDirectoryTrustLabel,
 } from './benefitDirectory'
 
 type Equal<Left, Right> =
@@ -20,139 +27,373 @@ type Equal<Left, Right> =
 type Expect<Value extends true> = Value
 
 const fixturePath = resolve(process.cwd(), 'src/data/fixtures/benefit-directory-v3-contract.json')
+const categories = ['leave', 'family', 'health', 'growth', 'housing', 'commute', 'remote', 'retirement', 'meals', 'inclusion']
+const required = { required: true, nullable: false }
+const nullable = { required: true, nullable: true }
+const text = (maxChars: number) => ({
+  ...required, type: 'string', trimmed: true, unicode_scalar_sequence: true,
+  min_chars: 1, max_chars: maxChars, max_bytes: maxChars * 4,
+})
+const nullableText = (maxChars: number) => ({
+  ...nullable, type: ['string', 'null'], trimmed_when_string: true, unicode_scalar_sequence_when_string: true,
+  min_chars_when_string: 1, max_chars_when_string: maxChars, max_bytes_when_string: maxChars * 4,
+})
+const nonnegativeInteger = { ...required, rule: 'shared.nonnegative_safe_integer' }
+const timestamp = { ...required, type: 'string', rule: 'shared.timestamp' }
+const nullableTimestamp = { ...nullable, type: ['string', 'null'], rule_when_string: 'shared.timestamp' }
+
+const expectedContract = {
+  version: 3,
+  shared: {
+    string: {
+      encoding: 'utf-8', unit: 'unicode_scalar', trimmed: true, normalization: 'none',
+      bounds_rule: 'both scalar count and UTF-8 byte count must pass',
+    },
+    categories,
+    category_names: {
+      leave: '휴가', family: '가족', health: '건강', growth: '성장', housing: '주거',
+      commute: '통근', remote: '유연근무', retirement: '퇴직', meals: '식사', inclusion: '포용',
+    },
+    identity_labels: ['법인', '등록 사업자', '채용 관찰 사업자', '공시대상기업집단 소속 법인'],
+    size_labels: ['대기업', '중견기업', '중소기업', '대규모기업집단 소속', '분류 미확인'],
+    trust_labels: ['공식 확인', '사용자 제보'],
+    public_claim_statuses: ['submitted', 'community_confirmed', 'disputed'],
+    nonnegative_safe_integer: { finite: true, integer: true, minimum: 0, maximum: 9007199254740991 },
+    arrays: { dense: true },
+    object_fields: { required: true, nullable: 'only when the field contract explicitly sets nullable=true' },
+    company_id: {
+      type: 'string', trimmed: true, unicode_scalar_sequence: true,
+      patterns: ['^KR-CRN-[0-9]{13}$', '^KR-BIZ-[0-9]{10}$', '^KR-CAN-[0-9a-f]{32}$'],
+      preserved_verbatim: true,
+    },
+    canonical_uuid: {
+      type: 'string', trimmed: true, unicode_scalar_sequence: true,
+      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+      version_or_variant_restriction: false,
+    },
+    timestamp: {
+      type: 'string', trimmed: true, unicode_scalar_sequence: true,
+      format: 'canonical_postgres_rfc3339', valid_calendar: true, finite: true,
+      year_minimum: 1, fractional_second_digits: { minimum: 0, maximum: 6 },
+      timezone: 'Z or signed HH:MM with hour 00-23 and minute 00-59',
+      future_skew_seconds: 300,
+    },
+    calendar_date: {
+      type: 'string', trimmed: true, unicode_scalar_sequence: true,
+      format: 'YYYY-MM-DD', valid_calendar: true, year_minimum: 2000,
+    },
+  },
+  search: {
+    exact_keys: ['page', 'item'],
+    page: {
+      exact_keys: ['items', 'has_more', 'next_cursor', 'total'],
+      fields: {
+        items: { ...required, type: 'array', dense: true, item: 'search.item', min_items: 0, max_items: 'requested_page_size', absolute_max_items: 50 },
+        has_more: { ...required, type: 'boolean' },
+        next_cursor: {
+          ...nullable, type: ['string', 'null'], opaque_when_string: true, trimmed_when_string: true,
+          unicode_scalar_sequence_when_string: true, min_chars_when_string: 1,
+          max_chars_when_string: 500, max_bytes_when_string: 2000,
+        },
+        total: nonnegativeInteger,
+      },
+      order: 'server_order_preserved_no_portable_collation',
+      unique_by: 'company_id',
+      invariants: [
+        'items.length <= requested_page_size',
+        'items.length <= 50',
+        'has_more = true implies next_cursor is a string and items.length = requested_page_size',
+        'has_more = false implies next_cursor = null',
+        'total >= items.length',
+        'has_more = true implies total > items.length',
+        'requested cursor is null or omitted and has_more = false implies total = items.length',
+      ],
+    },
+    item: {
+      exact_keys: [
+        'company_id', 'display_name', 'identity_label', 'industry', 'size_label', 'region', 'summary',
+        'benefit_count', 'official_count', 'community_count', 'categories',
+        'official_source_reviewed_count', 'operator_reviewed_count', 'total_public_benefit_count', 'public_benefit_categories',
+      ],
+      fields: {
+        company_id: { ...required, rule: 'shared.company_id' },
+        display_name: text(200),
+        identity_label: { ...required, type: 'string', enum_ref: 'shared.identity_labels' },
+        industry: nullableText(100),
+        size_label: { ...required, type: 'string', enum_ref: 'shared.size_labels' },
+        region: nullableText(100),
+        summary: nullableText(500),
+        benefit_count: { ...nonnegativeInteger, semantics: 'active benefit_publications only' },
+        official_count: { ...nonnegativeInteger, semantics: 'active official_verified benefit_publications only' },
+        community_count: { ...nonnegativeInteger, semantics: 'active community_reviewed benefit_publications only' },
+        categories: {
+          ...required, type: 'array', dense: true, item_enum_ref: 'shared.categories',
+          min_items: 0, max_items: 10, sorted: 'ascending code-unit order', unique: true,
+          semantics: 'categories of active benefit_publications only',
+        },
+        official_source_reviewed_count: nonnegativeInteger,
+        operator_reviewed_count: nonnegativeInteger,
+        total_public_benefit_count: nonnegativeInteger,
+        public_benefit_categories: {
+          ...required, type: 'array', dense: true, item_enum_ref: 'shared.categories',
+          min_items: 0, max_items: 10, sorted: 'ascending code-unit order', unique: true,
+          semantics: 'union of categories represented by all four active publication tiers',
+        },
+      },
+      invariants: [
+        'benefit_count = official_count + community_count',
+        'categories.length <= benefit_count',
+        '(benefit_count = 0) iff (categories.length = 0)',
+        'total_public_benefit_count = official_count + community_count + official_source_reviewed_count + operator_reviewed_count',
+        'public_benefit_categories.length <= total_public_benefit_count',
+        '(total_public_benefit_count = 0) iff (public_benefit_categories.length = 0)',
+      ],
+    },
+  },
+  detail: {
+    exact_keys: ['company', 'publications', 'claims', 'operator_publications'],
+    fields: {
+      company: { ...required, type: 'object', contract: 'detail.company' },
+      publications: { ...required, type: 'array', contract: 'detail.publications' },
+      claims: { ...required, type: 'array', contract: 'detail.claims' },
+      operator_publications: { ...required, type: 'array', contract: 'detail.operator_publications' },
+    },
+    invariants: ['company.company_id = requested_company_id'],
+    company: {
+      exact_keys: ['company_id', 'display_name', 'identity_label', 'industry', 'size_label', 'region', 'summary'],
+      fields: {
+        company_id: { ...required, rule: 'shared.company_id' },
+        display_name: text(200),
+        identity_label: { ...required, type: 'string', enum_ref: 'shared.identity_labels' },
+        industry: nullableText(100),
+        size_label: { ...required, type: 'string', enum_ref: 'shared.size_labels' },
+        region: nullableText(100),
+        summary: nullableText(500),
+      },
+    },
+    publications: {
+      type: 'array', dense: true, min_items: 0, max_items: 200,
+      item: 'detail.publication', order: 'server_order_preserved_no_portable_collation',
+      unique_by: 'publication_id case-insensitively',
+    },
+    publication: {
+      exact_keys: [
+        'publication_id', 'category_id', 'title', 'description', 'eligibility_text',
+        'condition_text', 'trust_label', 'revision', 'origin_claim_id',
+      ],
+      fields: {
+        publication_id: { ...required, rule: 'shared.canonical_uuid', output_case: 'preserved' },
+        category_id: { ...required, type: 'string', enum_ref: 'shared.categories' },
+        title: text(200),
+        description: text(5000),
+        eligibility_text: nullableText(2000),
+        condition_text: nullableText(2000),
+        trust_label: { ...required, type: 'string', enum_ref: 'shared.trust_labels' },
+        revision: nonnegativeInteger,
+        origin_claim_id: { ...nullable, type: ['string', 'null'], rule_when_string: 'shared.canonical_uuid', output_case_when_string: 'lowercase' },
+      },
+    },
+    claims: {
+      type: 'array', dense: true, min_items: 0, max_items: 200,
+      item: 'detail.claim', order: 'server_order_preserved_no_portable_collation',
+      unique_by: 'claim_id after lowercase canonicalization',
+    },
+    claim: {
+      exact_keys: [
+        'claim_id', 'category_id', 'category_name', 'title', 'description', 'eligibility_text',
+        'condition_text', 'status_code', 'status_label', 'nickname', 'submitted_at', 'observed_on',
+        'confirm_count', 'dispute_count', 'last_confirmation_at',
+      ],
+      fields: {
+        claim_id: { ...required, rule: 'shared.canonical_uuid', output_case: 'lowercase' },
+        category_id: { ...required, type: 'string', enum_ref: 'shared.categories' },
+        category_name: { ...required, type: 'string', enum_ref: 'shared.category_names values' },
+        title: text(200),
+        description: text(1000),
+        eligibility_text: nullableText(500),
+        condition_text: nullableText(500),
+        status_code: { ...required, type: 'string', enum_ref: 'shared.public_claim_statuses' },
+        status_label: { ...required, type: 'string', enum: ['제보됨', '커뮤니티 확인', '재확인 필요'] },
+        nickname: text(200),
+        submitted_at: timestamp,
+        observed_on: { ...required, type: 'string', rule: 'shared.calendar_date' },
+        confirm_count: nonnegativeInteger,
+        dispute_count: nonnegativeInteger,
+        last_confirmation_at: nullableTimestamp,
+      },
+      invariants: [
+        'category_name = shared.category_names[category_id]',
+        'status_label = submitted:제보됨 | community_confirmed:커뮤니티 확인 | disputed:재확인 필요',
+        'status_code = disputed implies dispute_count >= 1',
+        'status_code = community_confirmed implies dispute_count = 0 and confirm_count >= 3',
+        'status_code = submitted implies dispute_count = 0 and confirm_count < 3',
+        '(confirm_count = 0) iff (last_confirmation_at = null)',
+        'last_confirmation_at >= submitted_at when nonnull',
+        'observed_on at 00:00:00Z <= submitted_at',
+      ],
+    },
+    preserved_linkage_invariants: [
+      'nonnull publication.origin_claim_id values are unique',
+      'every nonnull publication.origin_claim_id references exactly one claim.claim_id',
+    ],
+    operator_publications: {
+      type: 'array', dense: true, min_items: 0, max_items: 200, item: 'detail.operator_publication',
+      order: ['category_id', 'title', 'publication_id'], unique_by: 'publication_id',
+    },
+    operator_publication: {
+      exact_keys: [
+        'publication_id', 'category_id', 'title', 'description', 'eligibility_text', 'condition_text',
+        'authority', 'revision', 'observed_at', 'reviewed_at', 'limitation_codes', 'sources',
+      ],
+      fields: {
+        publication_id: { ...required, rule: 'shared.canonical_uuid' },
+        category_id: { ...required, type: 'string', enum_ref: 'shared.categories' },
+        title: text(200),
+        description: text(5000),
+        eligibility_text: nullableText(2000),
+        condition_text: nullableText(2000),
+        authority: { ...required, type: 'string', enum: ['official_source_reviewed', 'operator_reviewed'] },
+        revision: nonnegativeInteger,
+        observed_at: nullableTimestamp,
+        reviewed_at: timestamp,
+        limitation_codes: {
+          ...required, type: 'array', dense: true, min_items: 0, max_items: 8,
+          enum: ['currentness_unknown', 'historical', 'bounded_scope', 'group_scope', 'conflict_disclosed', 'source_unavailable'],
+          sorted: 'ascending code-unit order', unique: true,
+        },
+        sources: {
+          ...required, type: 'array', dense: true, min_items: 1, max_items: 8,
+          item: 'detail.source', sorted_by: 'source_id ascending code-unit order', unique_by: 'source_id',
+        },
+      },
+      invariants: [
+        'observed_at <= reviewed_at when publication observed_at is nonnull',
+        'historical publication requires limitation_codes to contain exact code historical',
+        'currentness_unknown does not satisfy the historical limitation requirement',
+      ],
+    },
+    source: {
+      exact_keys: ['source_id', 'source_kind', 'title', 'url', 'observed_at', 'checked_at'],
+      fields: {
+        source_id: text(200),
+        source_kind: { ...required, type: 'string', enum: ['company_owned', 'public_agency', 'third_party_public'] },
+        title: text(300),
+        url: {
+          ...required, type: 'string', trimmed: true, unicode_scalar_sequence: true,
+          scheme: 'https', credentials: 'forbidden', min_chars: 1, max_chars: 2048, max_bytes: 8192,
+        },
+        observed_at: nullableTimestamp,
+        checked_at: timestamp,
+      },
+      parent_chronology_invariants: [
+        'source.observed_at <= source.checked_at when source observed_at is nonnull',
+        'source.checked_at <= parent operator_publication.reviewed_at',
+      ],
+    },
+  },
+  forbidden_public_fields: [
+    'quote', 'body', 'private_origin', 'private_path', 'source_digest', 'candidate_digest', 'reviewer_identity', 'provenance',
+  ],
+}
+
+function expectExactContract(actual: unknown, expected: unknown, namespace = 'contract') {
+  if (expected !== null && typeof expected === 'object' && !Array.isArray(expected)) {
+    expect(actual, `${namespace} must be an object`).not.toBeNull()
+    expect(Array.isArray(actual), `${namespace} must not be an array`).toBe(false)
+    expect(typeof actual, `${namespace} must be an object`).toBe('object')
+    const actualRecord = actual as Record<string, unknown>
+    const expectedRecord = expected as Record<string, unknown>
+    expect(Object.keys(actualRecord).sort(), `${namespace} exact keys`).toEqual(Object.keys(expectedRecord).sort())
+    for (const key of Object.keys(expectedRecord)) {
+      expectExactContract(actualRecord[key], expectedRecord[key], `${namespace}.${key}`)
+    }
+  }
+  expect(actual, `${namespace} exact value`).toEqual(expected)
+}
 
 describe('benefit directory v3 public contract', () => {
-  it('ships the canonical machine-readable contract with every frozen boundary', () => {
+  it('freezes every inherited v1/v2 and additive v3 wire boundary exactly', () => {
     expect(existsSync(fixturePath), 'missing benefit directory v3 contract fixture').toBe(true)
     const contract = JSON.parse(readFileSync(fixturePath, 'utf8'))
 
-    expect(Object.keys(contract).sort()).toEqual([
-      'detail', 'forbidden_public_fields', 'search', 'shared', 'version',
-    ])
-    expect(contract.version).toBe(3)
-    expect(contract.shared).toEqual({
-      categories: ['leave', 'family', 'health', 'growth', 'housing', 'commute', 'remote', 'retirement', 'meals', 'inclusion'],
-      nonnegative_safe_integer: { finite: true, integer: true, minimum: 0, maximum: 9007199254740991 },
-      arrays: { dense: true },
-      object_fields: { required: true, nullable: 'only when the field type explicitly includes null' },
-      timestamp: {
-        format: 'canonical_postgres_rfc3339',
-        finite: true,
-        chronology: 'observed_at <= checked_at <= reviewed_at where fields coexist',
-        historical_values: 'allowed_with_limitation_code',
-        freshness_cutoff: null,
-        future_rule: 'reject timestamps beyond the documented small clock skew',
-        future_skew_implementation: 'task_2',
-      },
-    })
-
-    expect(contract.search.page).toEqual({
-      exact_keys: ['items', 'has_more', 'next_cursor', 'total'],
-      fields: {
-        items: { type: 'array', dense: true, item: 'search.item' },
-        has_more: { type: 'boolean' },
-        next_cursor: { type: ['string', 'null'] },
-        total: { rule: 'shared.nonnegative_safe_integer' },
-      },
-    })
-    expect(contract.search.item.exact_keys).toEqual([
-      'company_id', 'display_name', 'identity_label', 'industry', 'size_label', 'region', 'summary',
-      'benefit_count', 'official_count', 'community_count', 'categories',
-      'official_source_reviewed_count', 'operator_reviewed_count', 'total_public_benefit_count', 'public_benefit_categories',
-    ])
-    expect(contract.search.item.existing_v1_keys).toEqual([
-      'company_id', 'display_name', 'identity_label', 'industry', 'size_label', 'region', 'summary',
-      'benefit_count', 'official_count', 'community_count', 'categories',
-    ])
-    expect(contract.search.item.fields).toMatchObject({
-      benefit_count: { rule: 'shared.nonnegative_safe_integer', semantics: 'active benefit_publications only' },
-      official_count: { rule: 'shared.nonnegative_safe_integer', semantics: 'active benefit_publications only' },
-      community_count: { rule: 'shared.nonnegative_safe_integer', semantics: 'active benefit_publications only' },
-      categories: { semantics: 'legacy active benefit_publications only', sorted: true, unique: true },
-      official_source_reviewed_count: { rule: 'shared.nonnegative_safe_integer' },
-      operator_reviewed_count: { rule: 'shared.nonnegative_safe_integer' },
-      total_public_benefit_count: { rule: 'shared.nonnegative_safe_integer' },
-      public_benefit_categories: { sorted: true, unique: true, union_of_all_four_tiers: true },
-    })
-    expect(contract.search.item.invariants).toEqual([
-      'benefit_count = official_count + community_count',
-      'total_public_benefit_count = official_count + community_count + official_source_reviewed_count + operator_reviewed_count',
-      'categories.length <= benefit_count',
-      'public_benefit_categories.length <= total_public_benefit_count',
-      '(benefit_count = 0) iff (categories is empty)',
-      '(total_public_benefit_count = 0) iff (public_benefit_categories is empty)',
-    ])
-
-    expect(contract.detail.exact_keys).toEqual(['company', 'publications', 'claims', 'operator_publications'])
-    expect(contract.detail.preserved_contracts).toEqual({ company: 'v2', publications: 'v2', claims: 'v2' })
-    expect(contract.detail.operator_publications).toMatchObject({
-      type: 'array', dense: true, max_items: 200,
-      order: ['category_id', 'title', 'publication_id'],
-      unique_by: 'publication_id',
-    })
-    expect(contract.detail.operator_publication.exact_keys).toEqual([
-      'publication_id', 'category_id', 'title', 'description', 'eligibility_text', 'condition_text',
-      'authority', 'revision', 'observed_at', 'reviewed_at', 'limitation_codes', 'sources',
-    ])
-    expect(contract.detail.operator_publication.fields).toEqual({
-      publication_id: { format: 'canonical_uuid' },
-      category_id: { enum_ref: 'shared.categories' },
-      title: { type: 'string', min_chars: 1, max_chars: 200, max_bytes: 800 },
-      description: { type: 'string', min_chars: 1, max_chars: 5000, max_bytes: 20000 },
-      eligibility_text: { type: ['string', 'null'], min_chars_when_string: 1, max_chars: 2000, max_bytes: 8000 },
-      condition_text: { type: ['string', 'null'], min_chars_when_string: 1, max_chars: 2000, max_bytes: 8000 },
-      authority: { enum: ['official_source_reviewed', 'operator_reviewed'] },
-      revision: { rule: 'shared.nonnegative_safe_integer' },
-      observed_at: { type: ['string', 'null'], rule_when_string: 'shared.timestamp' },
-      reviewed_at: { type: 'string', rule: 'shared.timestamp' },
-      limitation_codes: {
-        type: 'array', dense: true, sorted: true, unique: true, max_items: 8,
-        enum: ['currentness_unknown', 'historical', 'bounded_scope', 'group_scope', 'conflict_disclosed', 'source_unavailable'],
-      },
-      sources: { type: 'array', dense: true, min_items: 1, max_items: 8, sorted_by: 'source_id', unique_by: 'source_id' },
-    })
-    expect(contract.detail.source.exact_keys).toEqual([
-      'source_id', 'source_kind', 'title', 'url', 'observed_at', 'checked_at',
-    ])
-    expect(contract.detail.source.fields).toEqual({
-      source_id: { type: 'string', min_chars: 1, max_chars: 200, max_bytes: 800 },
-      source_kind: { enum: ['company_owned', 'public_agency', 'third_party_public'] },
-      title: { type: 'string', min_chars: 1, max_chars: 300, max_bytes: 1200 },
-      url: { type: 'string', scheme: 'https', credentials: 'forbidden', max_chars: 2048, max_bytes: 8192 },
-      observed_at: { type: ['string', 'null'], rule_when_string: 'shared.timestamp' },
-      checked_at: { type: 'string', rule: 'shared.timestamp' },
-    })
-    expect(contract.forbidden_public_fields).toEqual([
-      'quote', 'body', 'private_origin', 'private_path', 'source_digest', 'candidate_digest', 'reviewer_identity', 'provenance',
-    ])
+    expectExactContract(contract, expectedContract)
+    expect(JSON.stringify(contract)).not.toContain('task_2')
   })
 
-  it('keeps v1/v2 types frozen and exposes exact explicit v3 projections', () => {
-    type SearchV3Keys = keyof BenefitDirectorySearchItem
-      | 'officialSourceReviewedCount' | 'operatorReviewedCount'
-      | 'totalPublicBenefitCount' | 'publicBenefitCategories'
-    type OperatorPublicationKeys =
-      | 'publicationId' | 'categoryId' | 'title' | 'description' | 'eligibilityText' | 'conditionText'
-      | 'authority' | 'revision' | 'observedAt' | 'reviewedAt' | 'limitationCodes' | 'sources'
-    type OperatorSourceKeys = 'sourceId' | 'sourceKind' | 'title' | 'url' | 'observedAt' | 'checkedAt'
+  it('exposes exact required v3 projections without widening preserved aliases', () => {
+    type ExpectedSearchV3 = {
+      companyId: string
+      displayName: string
+      identityLabel: BenefitDirectoryIdentityLabel
+      industry: string | null
+      sizeLabel: BenefitDirectorySizeLabel
+      region: string | null
+      summary: string | null
+      benefitCount: number
+      officialCount: number
+      communityCount: number
+      categories: BenefitDirectoryCategory[]
+      officialSourceReviewedCount: number
+      operatorReviewedCount: number
+      totalPublicBenefitCount: number
+      publicBenefitCategories: BenefitDirectoryCategory[]
+    }
+    type ExpectedPageV3 = {
+      items: BenefitDirectorySearchItemV3[]
+      hasMore: boolean
+      nextCursor: string | null
+      total: number
+    }
+    type ExpectedOperatorSource = {
+      sourceId: string
+      sourceKind: BenefitDirectoryOperatorSourceKind
+      title: string
+      url: string
+      observedAt: string | null
+      checkedAt: string
+    }
+    type ExpectedOperatorPublication = {
+      publicationId: string
+      categoryId: BenefitDirectoryCategory
+      title: string
+      description: string
+      eligibilityText: string | null
+      conditionText: string | null
+      authority: BenefitDirectoryOperatorAuthority
+      revision: number
+      observedAt: string | null
+      reviewedAt: string
+      limitationCodes: BenefitDirectoryOperatorLimitationCode[]
+      sources: BenefitDirectoryOperatorSourceV3[]
+    }
+    type ExpectedDetailV3 = {
+      company: BenefitDirectoryCompanySummary
+      publications: BenefitDirectoryPublicationV2[]
+      claims: BenefitDirectoryPublicClaim[]
+      operatorPublications: BenefitDirectoryOperatorPublicationV3[]
+    }
 
-    type _SearchKeys = Expect<Equal<keyof BenefitDirectorySearchItemV3, SearchV3Keys>>
-    type _PageItem = Expect<Equal<BenefitDirectoryPageV3['items'][number], BenefitDirectorySearchItemV3>>
-    type _PublicationKeys = Expect<Equal<keyof BenefitDirectoryOperatorPublicationV3, OperatorPublicationKeys>>
-    type _SourceKeys = Expect<Equal<keyof BenefitDirectoryOperatorSourceV3, OperatorSourceKeys>>
-    type _SourceItem = Expect<Equal<BenefitDirectoryOperatorPublicationV3['sources'][number], BenefitDirectoryOperatorSourceV3>>
+    type _SearchExact = Expect<Equal<BenefitDirectorySearchItemV3, ExpectedSearchV3>>
+    type _PageExact = Expect<Equal<BenefitDirectoryPageV3, ExpectedPageV3>>
+    type _SourceExact = Expect<Equal<BenefitDirectoryOperatorSourceV3, ExpectedOperatorSource>>
+    type _PublicationExact = Expect<Equal<BenefitDirectoryOperatorPublicationV3, ExpectedOperatorPublication>>
+    type _DetailExact = Expect<Equal<BenefitCompanyDetailV3, ExpectedDetailV3>>
+    type _DetailOperatorItem = Expect<Equal<BenefitCompanyDetailV3['operatorPublications'][number], BenefitDirectoryOperatorPublicationV3>>
     type _Authority = Expect<Equal<BenefitDirectoryOperatorAuthority, 'official_source_reviewed' | 'operator_reviewed'>>
     type _SourceKind = Expect<Equal<BenefitDirectoryOperatorSourceKind, 'company_owned' | 'public_agency' | 'third_party_public'>>
     type _Limitation = Expect<Equal<BenefitDirectoryOperatorLimitationCode,
       'currentness_unknown' | 'historical' | 'bounded_scope' | 'group_scope' | 'conflict_disclosed' | 'source_unavailable'>>
-    type _DetailKeys = Expect<Equal<keyof BenefitCompanyDetailV3, keyof BenefitCompanyDetailV2 | 'operatorPublications'>>
-    type _V2Preserved = Expect<Equal<BenefitCompanyDetailV3['publications'], BenefitCompanyDetailV2['publications']>>
-    type _ClaimsPreserved = Expect<Equal<BenefitCompanyDetailV3['claims'], BenefitCompanyDetailV2['claims']>>
+    type _V2Preserved = Expect<Equal<BenefitCompanyDetailV3['company'], BenefitCompanyDetailV2['company']>>
+    type _V2PublicationsPreserved = Expect<Equal<BenefitCompanyDetailV3['publications'], BenefitCompanyDetailV2['publications']>>
+    type _V2ClaimsPreserved = Expect<Equal<BenefitCompanyDetailV3['claims'], BenefitCompanyDetailV2['claims']>>
+    type _RepositoryAliasPreserved = Expect<Equal<BenefitCompanyDetail, BenefitCompanyDetailV2>>
+    type _TrustLabelStillExact = Expect<Equal<BenefitDirectoryTrustLabel, '공식 확인' | '사용자 제보'>>
 
     const checked: [
-      _SearchKeys, _PageItem, _PublicationKeys, _SourceKeys, _SourceItem, _Authority, _SourceKind, _Limitation,
-      _DetailKeys, _V2Preserved, _ClaimsPreserved,
-    ] = [true, true, true, true, true, true, true, true, true, true, true]
-    expect(checked.every(Boolean)).toBe(true)
+      _SearchExact, _PageExact, _SourceExact, _PublicationExact, _DetailExact, _DetailOperatorItem,
+      _Authority, _SourceKind, _Limitation, _V2Preserved, _V2PublicationsPreserved,
+      _V2ClaimsPreserved, _RepositoryAliasPreserved, _TrustLabelStillExact,
+    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true]
+    expect(checked).toEqual(Array.from({ length: 14 }, () => true))
   })
 })

@@ -1,6 +1,13 @@
 {
   "version": 3,
   "shared": {
+    "string": {
+      "encoding": "utf-8",
+      "unit": "unicode_scalar",
+      "trimmed": true,
+      "normalization": "none",
+      "bounds_rule": "both scalar count and UTF-8 byte count must pass"
+    },
     "categories": [
       "leave",
       "family",
@@ -13,6 +20,40 @@
       "meals",
       "inclusion"
     ],
+    "category_names": {
+      "leave": "휴가",
+      "family": "가족",
+      "health": "건강",
+      "growth": "성장",
+      "housing": "주거",
+      "commute": "통근",
+      "remote": "유연근무",
+      "retirement": "퇴직",
+      "meals": "식사",
+      "inclusion": "포용"
+    },
+    "identity_labels": [
+      "법인",
+      "등록 사업자",
+      "채용 관찰 사업자",
+      "공시대상기업집단 소속 법인"
+    ],
+    "size_labels": [
+      "대기업",
+      "중견기업",
+      "중소기업",
+      "대규모기업집단 소속",
+      "분류 미확인"
+    ],
+    "trust_labels": [
+      "공식 확인",
+      "사용자 제보"
+    ],
+    "public_claim_statuses": [
+      "submitted",
+      "community_confirmed",
+      "disputed"
+    ],
     "nonnegative_safe_integer": {
       "finite": true,
       "integer": true,
@@ -24,19 +65,55 @@
     },
     "object_fields": {
       "required": true,
-      "nullable": "only when the field type explicitly includes null"
+      "nullable": "only when the field contract explicitly sets nullable=true"
+    },
+    "company_id": {
+      "type": "string",
+      "trimmed": true,
+      "unicode_scalar_sequence": true,
+      "patterns": [
+        "^KR-CRN-[0-9]{13}$",
+        "^KR-BIZ-[0-9]{10}$",
+        "^KR-CAN-[0-9a-f]{32}$"
+      ],
+      "preserved_verbatim": true
+    },
+    "canonical_uuid": {
+      "type": "string",
+      "trimmed": true,
+      "unicode_scalar_sequence": true,
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "version_or_variant_restriction": false
     },
     "timestamp": {
+      "type": "string",
+      "trimmed": true,
+      "unicode_scalar_sequence": true,
       "format": "canonical_postgres_rfc3339",
+      "valid_calendar": true,
       "finite": true,
-      "chronology": "observed_at <= checked_at <= reviewed_at where fields coexist",
-      "historical_values": "allowed_with_limitation_code",
-      "freshness_cutoff": null,
-      "future_rule": "reject timestamps beyond the documented small clock skew",
-      "future_skew_implementation": "task_2"
+      "year_minimum": 1,
+      "fractional_second_digits": {
+        "minimum": 0,
+        "maximum": 6
+      },
+      "timezone": "Z or signed HH:MM with hour 00-23 and minute 00-59",
+      "future_skew_seconds": 300
+    },
+    "calendar_date": {
+      "type": "string",
+      "trimmed": true,
+      "unicode_scalar_sequence": true,
+      "format": "YYYY-MM-DD",
+      "valid_calendar": true,
+      "year_minimum": 2000
     }
   },
   "search": {
+    "exact_keys": [
+      "page",
+      "item"
+    ],
     "page": {
       "exact_keys": [
         "items",
@@ -46,23 +123,51 @@
       ],
       "fields": {
         "items": {
+          "required": true,
+          "nullable": false,
           "type": "array",
           "dense": true,
-          "item": "search.item"
+          "item": "search.item",
+          "min_items": 0,
+          "max_items": "requested_page_size",
+          "absolute_max_items": 50
         },
         "has_more": {
+          "required": true,
+          "nullable": false,
           "type": "boolean"
         },
         "next_cursor": {
+          "required": true,
+          "nullable": true,
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "opaque_when_string": true,
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 500,
+          "max_bytes_when_string": 2000
         },
         "total": {
+          "required": true,
+          "nullable": false,
           "rule": "shared.nonnegative_safe_integer"
         }
-      }
+      },
+      "order": "server_order_preserved_no_portable_collation",
+      "unique_by": "company_id",
+      "invariants": [
+        "items.length <= requested_page_size",
+        "items.length <= 50",
+        "has_more = true implies next_cursor is a string and items.length = requested_page_size",
+        "has_more = false implies next_cursor = null",
+        "total >= items.length",
+        "has_more = true implies total > items.length",
+        "requested cursor is null or omitted and has_more = false implies total = items.length"
+      ]
     },
     "item": {
       "exact_keys": [
@@ -82,93 +187,138 @@
         "total_public_benefit_count",
         "public_benefit_categories"
       ],
-      "existing_v1_keys": [
-        "company_id",
-        "display_name",
-        "identity_label",
-        "industry",
-        "size_label",
-        "region",
-        "summary",
-        "benefit_count",
-        "official_count",
-        "community_count",
-        "categories"
-      ],
       "fields": {
         "company_id": {
-          "contract": "v1",
-          "nullable": false
+          "required": true,
+          "nullable": false,
+          "rule": "shared.company_id"
         },
         "display_name": {
-          "contract": "v1",
-          "nullable": false
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
+          "min_chars": 1,
+          "max_chars": 200,
+          "max_bytes": 800
         },
         "identity_label": {
-          "contract": "v1",
-          "nullable": false
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum_ref": "shared.identity_labels"
         },
         "industry": {
-          "contract": "v1",
-          "nullable": true
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 100,
+          "max_bytes_when_string": 400
         },
         "size_label": {
-          "contract": "v1",
-          "nullable": false
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum_ref": "shared.size_labels"
         },
         "region": {
-          "contract": "v1",
-          "nullable": true
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 100,
+          "max_bytes_when_string": 400
         },
         "summary": {
-          "contract": "v1",
-          "nullable": true
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 500,
+          "max_bytes_when_string": 2000
         },
         "benefit_count": {
+          "required": true,
+          "nullable": false,
           "rule": "shared.nonnegative_safe_integer",
           "semantics": "active benefit_publications only"
         },
         "official_count": {
+          "required": true,
+          "nullable": false,
           "rule": "shared.nonnegative_safe_integer",
-          "semantics": "active benefit_publications only"
+          "semantics": "active official_verified benefit_publications only"
         },
         "community_count": {
+          "required": true,
+          "nullable": false,
           "rule": "shared.nonnegative_safe_integer",
-          "semantics": "active benefit_publications only"
+          "semantics": "active community_reviewed benefit_publications only"
         },
         "categories": {
+          "required": true,
+          "nullable": false,
           "type": "array",
           "dense": true,
           "item_enum_ref": "shared.categories",
-          "semantics": "legacy active benefit_publications only",
-          "sorted": true,
-          "unique": true
+          "min_items": 0,
+          "max_items": 10,
+          "sorted": "ascending code-unit order",
+          "unique": true,
+          "semantics": "categories of active benefit_publications only"
         },
         "official_source_reviewed_count": {
+          "required": true,
+          "nullable": false,
           "rule": "shared.nonnegative_safe_integer"
         },
         "operator_reviewed_count": {
+          "required": true,
+          "nullable": false,
           "rule": "shared.nonnegative_safe_integer"
         },
         "total_public_benefit_count": {
+          "required": true,
+          "nullable": false,
           "rule": "shared.nonnegative_safe_integer"
         },
         "public_benefit_categories": {
+          "required": true,
+          "nullable": false,
           "type": "array",
           "dense": true,
           "item_enum_ref": "shared.categories",
-          "sorted": true,
+          "min_items": 0,
+          "max_items": 10,
+          "sorted": "ascending code-unit order",
           "unique": true,
-          "union_of_all_four_tiers": true
+          "semantics": "union of categories represented by all four active publication tiers"
         }
       },
       "invariants": [
         "benefit_count = official_count + community_count",
-        "total_public_benefit_count = official_count + community_count + official_source_reviewed_count + operator_reviewed_count",
         "categories.length <= benefit_count",
+        "(benefit_count = 0) iff (categories.length = 0)",
+        "total_public_benefit_count = official_count + community_count + official_source_reviewed_count + operator_reviewed_count",
         "public_benefit_categories.length <= total_public_benefit_count",
-        "(benefit_count = 0) iff (categories is empty)",
-        "(total_public_benefit_count = 0) iff (public_benefit_categories is empty)"
+        "(total_public_benefit_count = 0) iff (public_benefit_categories.length = 0)"
       ]
     }
   },
@@ -179,15 +329,388 @@
       "claims",
       "operator_publications"
     ],
-    "preserved_contracts": {
-      "company": "v2",
-      "publications": "v2",
-      "claims": "v2"
+    "fields": {
+      "company": {
+        "required": true,
+        "nullable": false,
+        "type": "object",
+        "contract": "detail.company"
+      },
+      "publications": {
+        "required": true,
+        "nullable": false,
+        "type": "array",
+        "contract": "detail.publications"
+      },
+      "claims": {
+        "required": true,
+        "nullable": false,
+        "type": "array",
+        "contract": "detail.claims"
+      },
+      "operator_publications": {
+        "required": true,
+        "nullable": false,
+        "type": "array",
+        "contract": "detail.operator_publications"
+      }
     },
+    "invariants": [
+      "company.company_id = requested_company_id"
+    ],
+    "company": {
+      "exact_keys": [
+        "company_id",
+        "display_name",
+        "identity_label",
+        "industry",
+        "size_label",
+        "region",
+        "summary"
+      ],
+      "fields": {
+        "company_id": {
+          "required": true,
+          "nullable": false,
+          "rule": "shared.company_id"
+        },
+        "display_name": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
+          "min_chars": 1,
+          "max_chars": 200,
+          "max_bytes": 800
+        },
+        "identity_label": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum_ref": "shared.identity_labels"
+        },
+        "industry": {
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 100,
+          "max_bytes_when_string": 400
+        },
+        "size_label": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum_ref": "shared.size_labels"
+        },
+        "region": {
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 100,
+          "max_bytes_when_string": 400
+        },
+        "summary": {
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 500,
+          "max_bytes_when_string": 2000
+        }
+      }
+    },
+    "publications": {
+      "type": "array",
+      "dense": true,
+      "min_items": 0,
+      "max_items": 200,
+      "item": "detail.publication",
+      "order": "server_order_preserved_no_portable_collation",
+      "unique_by": "publication_id case-insensitively"
+    },
+    "publication": {
+      "exact_keys": [
+        "publication_id",
+        "category_id",
+        "title",
+        "description",
+        "eligibility_text",
+        "condition_text",
+        "trust_label",
+        "revision",
+        "origin_claim_id"
+      ],
+      "fields": {
+        "publication_id": {
+          "required": true,
+          "nullable": false,
+          "rule": "shared.canonical_uuid",
+          "output_case": "preserved"
+        },
+        "category_id": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum_ref": "shared.categories"
+        },
+        "title": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
+          "min_chars": 1,
+          "max_chars": 200,
+          "max_bytes": 800
+        },
+        "description": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
+          "min_chars": 1,
+          "max_chars": 5000,
+          "max_bytes": 20000
+        },
+        "eligibility_text": {
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 2000,
+          "max_bytes_when_string": 8000
+        },
+        "condition_text": {
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 2000,
+          "max_bytes_when_string": 8000
+        },
+        "trust_label": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum_ref": "shared.trust_labels"
+        },
+        "revision": {
+          "required": true,
+          "nullable": false,
+          "rule": "shared.nonnegative_safe_integer"
+        },
+        "origin_claim_id": {
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "rule_when_string": "shared.canonical_uuid",
+          "output_case_when_string": "lowercase"
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "dense": true,
+      "min_items": 0,
+      "max_items": 200,
+      "item": "detail.claim",
+      "order": "server_order_preserved_no_portable_collation",
+      "unique_by": "claim_id after lowercase canonicalization"
+    },
+    "claim": {
+      "exact_keys": [
+        "claim_id",
+        "category_id",
+        "category_name",
+        "title",
+        "description",
+        "eligibility_text",
+        "condition_text",
+        "status_code",
+        "status_label",
+        "nickname",
+        "submitted_at",
+        "observed_on",
+        "confirm_count",
+        "dispute_count",
+        "last_confirmation_at"
+      ],
+      "fields": {
+        "claim_id": {
+          "required": true,
+          "nullable": false,
+          "rule": "shared.canonical_uuid",
+          "output_case": "lowercase"
+        },
+        "category_id": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum_ref": "shared.categories"
+        },
+        "category_name": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum_ref": "shared.category_names values"
+        },
+        "title": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
+          "min_chars": 1,
+          "max_chars": 200,
+          "max_bytes": 800
+        },
+        "description": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
+          "min_chars": 1,
+          "max_chars": 1000,
+          "max_bytes": 4000
+        },
+        "eligibility_text": {
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 500,
+          "max_bytes_when_string": 2000
+        },
+        "condition_text": {
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
+          "min_chars_when_string": 1,
+          "max_chars_when_string": 500,
+          "max_bytes_when_string": 2000
+        },
+        "status_code": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum_ref": "shared.public_claim_statuses"
+        },
+        "status_label": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "enum": [
+            "제보됨",
+            "커뮤니티 확인",
+            "재확인 필요"
+          ]
+        },
+        "nickname": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
+          "min_chars": 1,
+          "max_chars": 200,
+          "max_bytes": 800
+        },
+        "submitted_at": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "rule": "shared.timestamp"
+        },
+        "observed_on": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
+          "rule": "shared.calendar_date"
+        },
+        "confirm_count": {
+          "required": true,
+          "nullable": false,
+          "rule": "shared.nonnegative_safe_integer"
+        },
+        "dispute_count": {
+          "required": true,
+          "nullable": false,
+          "rule": "shared.nonnegative_safe_integer"
+        },
+        "last_confirmation_at": {
+          "required": true,
+          "nullable": true,
+          "type": [
+            "string",
+            "null"
+          ],
+          "rule_when_string": "shared.timestamp"
+        }
+      },
+      "invariants": [
+        "category_name = shared.category_names[category_id]",
+        "status_label = submitted:제보됨 | community_confirmed:커뮤니티 확인 | disputed:재확인 필요",
+        "status_code = disputed implies dispute_count >= 1",
+        "status_code = community_confirmed implies dispute_count = 0 and confirm_count >= 3",
+        "status_code = submitted implies dispute_count = 0 and confirm_count < 3",
+        "(confirm_count = 0) iff (last_confirmation_at = null)",
+        "last_confirmation_at >= submitted_at when nonnull",
+        "observed_on at 00:00:00Z <= submitted_at"
+      ]
+    },
+    "preserved_linkage_invariants": [
+      "nonnull publication.origin_claim_id values are unique",
+      "every nonnull publication.origin_claim_id references exactly one claim.claim_id"
+    ],
     "operator_publications": {
       "type": "array",
       "dense": true,
+      "min_items": 0,
       "max_items": 200,
+      "item": "detail.operator_publication",
       "order": [
         "category_id",
         "title",
@@ -212,51 +735,79 @@
       ],
       "fields": {
         "publication_id": {
-          "format": "canonical_uuid"
+          "required": true,
+          "nullable": false,
+          "rule": "shared.canonical_uuid"
         },
         "category_id": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
           "enum_ref": "shared.categories"
         },
         "title": {
+          "required": true,
+          "nullable": false,
           "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
           "min_chars": 1,
           "max_chars": 200,
           "max_bytes": 800
         },
         "description": {
+          "required": true,
+          "nullable": false,
           "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
           "min_chars": 1,
           "max_chars": 5000,
           "max_bytes": 20000
         },
         "eligibility_text": {
+          "required": true,
+          "nullable": true,
           "type": [
             "string",
             "null"
           ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
           "min_chars_when_string": 1,
-          "max_chars": 2000,
-          "max_bytes": 8000
+          "max_chars_when_string": 2000,
+          "max_bytes_when_string": 8000
         },
         "condition_text": {
+          "required": true,
+          "nullable": true,
           "type": [
             "string",
             "null"
           ],
+          "trimmed_when_string": true,
+          "unicode_scalar_sequence_when_string": true,
           "min_chars_when_string": 1,
-          "max_chars": 2000,
-          "max_bytes": 8000
+          "max_chars_when_string": 2000,
+          "max_bytes_when_string": 8000
         },
         "authority": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
           "enum": [
             "official_source_reviewed",
             "operator_reviewed"
           ]
         },
         "revision": {
+          "required": true,
+          "nullable": false,
           "rule": "shared.nonnegative_safe_integer"
         },
         "observed_at": {
+          "required": true,
+          "nullable": true,
           "type": [
             "string",
             "null"
@@ -264,14 +815,17 @@
           "rule_when_string": "shared.timestamp"
         },
         "reviewed_at": {
+          "required": true,
+          "nullable": false,
           "type": "string",
           "rule": "shared.timestamp"
         },
         "limitation_codes": {
+          "required": true,
+          "nullable": false,
           "type": "array",
           "dense": true,
-          "sorted": true,
-          "unique": true,
+          "min_items": 0,
           "max_items": 8,
           "enum": [
             "currentness_unknown",
@@ -280,17 +834,27 @@
             "group_scope",
             "conflict_disclosed",
             "source_unavailable"
-          ]
+          ],
+          "sorted": "ascending code-unit order",
+          "unique": true
         },
         "sources": {
+          "required": true,
+          "nullable": false,
           "type": "array",
           "dense": true,
           "min_items": 1,
           "max_items": 8,
-          "sorted_by": "source_id",
+          "item": "detail.source",
+          "sorted_by": "source_id ascending code-unit order",
           "unique_by": "source_id"
         }
-      }
+      },
+      "invariants": [
+        "observed_at <= reviewed_at when publication observed_at is nonnull",
+        "historical publication requires limitation_codes to contain exact code historical",
+        "currentness_unknown does not satisfy the historical limitation requirement"
+      ]
     },
     "source": {
       "exact_keys": [
@@ -303,12 +867,19 @@
       ],
       "fields": {
         "source_id": {
+          "required": true,
+          "nullable": false,
           "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
           "min_chars": 1,
           "max_chars": 200,
           "max_bytes": 800
         },
         "source_kind": {
+          "required": true,
+          "nullable": false,
+          "type": "string",
           "enum": [
             "company_owned",
             "public_agency",
@@ -316,19 +887,30 @@
           ]
         },
         "title": {
+          "required": true,
+          "nullable": false,
           "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
           "min_chars": 1,
           "max_chars": 300,
           "max_bytes": 1200
         },
         "url": {
+          "required": true,
+          "nullable": false,
           "type": "string",
+          "trimmed": true,
+          "unicode_scalar_sequence": true,
           "scheme": "https",
           "credentials": "forbidden",
+          "min_chars": 1,
           "max_chars": 2048,
           "max_bytes": 8192
         },
         "observed_at": {
+          "required": true,
+          "nullable": true,
           "type": [
             "string",
             "null"
@@ -336,10 +918,16 @@
           "rule_when_string": "shared.timestamp"
         },
         "checked_at": {
+          "required": true,
+          "nullable": false,
           "type": "string",
           "rule": "shared.timestamp"
         }
-      }
+      },
+      "parent_chronology_invariants": [
+        "source.observed_at <= source.checked_at when source observed_at is nonnull",
+        "source.checked_at <= parent operator_publication.reviewed_at"
+      ]
     }
   },
   "forbidden_public_fields": [
