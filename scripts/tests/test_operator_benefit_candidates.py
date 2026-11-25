@@ -526,6 +526,92 @@ class CandidateCompilerCase(unittest.TestCase):
         self.assertFalse((self.fixture.parent / "candidate").exists())
         self.assertEqual(list(self.fixture.parent.iterdir()), [])
 
+    def test_keyboard_interrupt_during_stage_identity_lookup_cleans_stage_and_reraises(self):
+        import scripts.operator_benefits.candidates as candidates
+
+        real_stat = candidates.os.stat
+
+        def interrupt_stage_identity(path, *args, **kwargs):
+            if (isinstance(path, Path)
+                    and path.name.startswith(".candidate.stage-")
+                    and kwargs.get("follow_symlinks") is False
+                    and "dir_fd" not in kwargs):
+                raise KeyboardInterrupt
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(candidates.os, "stat", side_effect=interrupt_stage_identity):
+            with self.assertRaises(KeyboardInterrupt):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertEqual(list(self.fixture.parent.iterdir()), [])
+
+    def test_oserror_during_stage_identity_lookup_cleans_stage_and_rejects_publish(self):
+        import scripts.operator_benefits.candidates as candidates
+
+        real_stat = candidates.os.stat
+
+        def fail_stage_identity(path, *args, **kwargs):
+            if (isinstance(path, Path)
+                    and path.name.startswith(".candidate.stage-")
+                    and kwargs.get("follow_symlinks") is False
+                    and "dir_fd" not in kwargs):
+                raise OSError("synthetic identity lookup")
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(candidates.os, "stat", side_effect=fail_stage_identity):
+            with self.assertRaisesRegex(CandidateError, "^candidate:publish$"):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertEqual(list(self.fixture.parent.iterdir()), [])
+
+    def test_keyboard_interrupt_stage_identity_cleanup_failure_is_indeterminate(self):
+        import scripts.operator_benefits.candidates as candidates
+
+        real_stat = candidates.os.stat
+
+        def interrupt_stage_identity(path, *args, **kwargs):
+            if (isinstance(path, Path)
+                    and path.name.startswith(".candidate.stage-")
+                    and kwargs.get("follow_symlinks") is False
+                    and "dir_fd" not in kwargs):
+                raise KeyboardInterrupt
+            return real_stat(path, *args, **kwargs)
+
+        with (
+            mock.patch.object(candidates.os, "stat", side_effect=interrupt_stage_identity),
+            mock.patch.object(candidates, "_remove_owned_stage",
+                              side_effect=OSError("synthetic cleanup failure")),
+        ):
+            with self.assertRaisesRegex(CandidateError, "^candidate:indeterminate$"):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertTrue(any(path.name.startswith(".candidate.stage-")
+                            for path in self.fixture.parent.iterdir()))
+
+    def test_stage_identity_lookup_cleanup_failure_is_indeterminate(self):
+        import scripts.operator_benefits.candidates as candidates
+
+        real_stat = candidates.os.stat
+
+        def fail_stage_identity(path, *args, **kwargs):
+            if (isinstance(path, Path)
+                    and path.name.startswith(".candidate.stage-")
+                    and kwargs.get("follow_symlinks") is False
+                    and "dir_fd" not in kwargs):
+                raise OSError("synthetic identity lookup")
+            return real_stat(path, *args, **kwargs)
+
+        with (
+            mock.patch.object(candidates.os, "stat", side_effect=fail_stage_identity),
+            mock.patch.object(candidates, "_remove_owned_stage",
+                              side_effect=OSError("synthetic cleanup failure")),
+        ):
+            with self.assertRaisesRegex(CandidateError, "^candidate:indeterminate$"):
+                self.fixture.compile()
+        self.assertFalse((self.fixture.parent / "candidate").exists())
+        self.assertTrue(any(path.name.startswith(".candidate.stage-")
+                            for path in self.fixture.parent.iterdir()))
+
     def test_keyboard_interrupt_before_rename_cleans_stage_and_reraises(self):
         import scripts.operator_benefits.candidates as candidates
 

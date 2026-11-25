@@ -613,17 +613,18 @@ def compile_candidates(
     if target.exists() or target.is_symlink():
         _reject("output-exists")
     stage = _write_private_stage(parent, leaf, payloads)
-    stage_info = os.stat(stage, follow_symlinks=False)
-    stage_identity = (stage_info.st_dev, stage_info.st_ino)
+    stage_identity = None
     renamed = False
     try:
+        stage_info = os.stat(stage, follow_symlinks=False)
+        stage_identity = (stage_info.st_dev, stage_info.st_ino)
         # Validate exact staged bytes before the single publication commit.
         verify_candidate_output(stage, inputs)
         _publish_no_replace(stage, target)
         renamed = True
         _fsync_parent(parent)
     except BaseException as error:
-        if not renamed:
+        if stage_identity is not None and not renamed:
             try:
                 renamed = _leaf_has_identity(parent, target.name, stage_identity)
             except BaseException:
