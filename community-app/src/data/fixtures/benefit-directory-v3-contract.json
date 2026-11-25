@@ -1,13 +1,6 @@
 {
   "version": 3,
   "shared": {
-    "string": {
-      "encoding": "utf-8",
-      "unit": "unicode_scalar",
-      "trimmed": true,
-      "normalization": "none",
-      "bounds_rule": "both scalar count and UTF-8 byte count must pass"
-    },
     "categories": [
       "leave",
       "family",
@@ -69,8 +62,6 @@
     },
     "company_id": {
       "type": "string",
-      "trimmed": true,
-      "unicode_scalar_sequence": true,
       "patterns": [
         "^KR-CRN-[0-9]{13}$",
         "^KR-BIZ-[0-9]{10}$",
@@ -80,12 +71,54 @@
     },
     "canonical_uuid": {
       "type": "string",
-      "trimmed": true,
-      "unicode_scalar_sequence": true,
       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
       "version_or_variant_restriction": false
     },
-    "timestamp": {
+    "calendar_date": {
+      "type": "string",
+      "format": "YYYY-MM-DD",
+      "valid_calendar": true,
+      "year_minimum": 2000
+    },
+    "operator_v3_string": {
+      "encoding": "utf-8",
+      "unit": "unicode_scalar",
+      "trimmed": true,
+      "normalization": "none",
+      "bounds_rule": "both scalar count and UTF-8 byte count must pass"
+    },
+    "legacy_opaque_cursor_v1": {
+      "type": "string",
+      "opaque": true,
+      "length_unit": "javascript_array_from_elements",
+      "min_elements": 1,
+      "max_elements": 500,
+      "max_utf8_bytes": 2000,
+      "trimming_required": false,
+      "unpaired_utf16_surrogates": "accepted"
+    },
+    "legacy_bounded_wire_text_v1_v2": {
+      "type": "string",
+      "length_unit": "javascript_array_from_elements",
+      "min_elements": 1,
+      "trimming_required": true,
+      "utf8_byte_bound": null,
+      "unpaired_utf16_surrogates": "accepted"
+    },
+    "legacy_postgres_timestamp_v2": {
+      "type": "string",
+      "format": "canonical_postgres_rfc3339",
+      "valid_calendar": true,
+      "finite": true,
+      "year_minimum": 1,
+      "fractional_second_digits": {
+        "minimum": 0,
+        "maximum": 6
+      },
+      "timezone": "Z or signed HH:MM with hour 00-23 and minute 00-59",
+      "future_skew_seconds": null
+    },
+    "operator_postgres_timestamp_v3": {
       "type": "string",
       "trimmed": true,
       "unicode_scalar_sequence": true,
@@ -99,14 +132,6 @@
       },
       "timezone": "Z or signed HH:MM with hour 00-23 and minute 00-59",
       "future_skew_seconds": 300
-    },
-    "calendar_date": {
-      "type": "string",
-      "trimmed": true,
-      "unicode_scalar_sequence": true,
-      "format": "YYYY-MM-DD",
-      "valid_calendar": true,
-      "year_minimum": 2000
     }
   },
   "search": {
@@ -144,12 +169,7 @@
             "string",
             "null"
           ],
-          "opaque_when_string": true,
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 500,
-          "max_bytes_when_string": 2000
+          "rule_when_string": "shared.legacy_opaque_cursor_v1"
         },
         "total": {
           "required": true,
@@ -196,12 +216,8 @@
         "display_name": {
           "required": true,
           "nullable": false,
-          "type": "string",
-          "trimmed": true,
-          "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 200,
-          "max_bytes": 800
+          "rule": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements": 200
         },
         "identity_label": {
           "required": true,
@@ -216,11 +232,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 100,
-          "max_bytes_when_string": 400
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 100
         },
         "size_label": {
           "required": true,
@@ -235,11 +248,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 100,
-          "max_bytes_when_string": 400
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 100
         },
         "summary": {
           "required": true,
@@ -248,11 +258,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 500,
-          "max_bytes_when_string": 2000
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 500
         },
         "benefit_count": {
           "required": true,
@@ -377,12 +384,8 @@
         "display_name": {
           "required": true,
           "nullable": false,
-          "type": "string",
-          "trimmed": true,
-          "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 200,
-          "max_bytes": 800
+          "rule": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements": 200
         },
         "identity_label": {
           "required": true,
@@ -397,11 +400,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 100,
-          "max_bytes_when_string": 400
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 100
         },
         "size_label": {
           "required": true,
@@ -416,11 +416,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 100,
-          "max_bytes_when_string": 400
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 100
         },
         "summary": {
           "required": true,
@@ -429,11 +426,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 500,
-          "max_bytes_when_string": 2000
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 500
         }
       }
     },
@@ -474,22 +468,14 @@
         "title": {
           "required": true,
           "nullable": false,
-          "type": "string",
-          "trimmed": true,
-          "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 200,
-          "max_bytes": 800
+          "rule": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements": 200
         },
         "description": {
           "required": true,
           "nullable": false,
-          "type": "string",
-          "trimmed": true,
-          "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 5000,
-          "max_bytes": 20000
+          "rule": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements": 5000
         },
         "eligibility_text": {
           "required": true,
@@ -498,11 +484,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 2000,
-          "max_bytes_when_string": 8000
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 2000
         },
         "condition_text": {
           "required": true,
@@ -511,11 +494,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 2000,
-          "max_bytes_when_string": 8000
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 2000
         },
         "trust_label": {
           "required": true,
@@ -589,22 +569,14 @@
         "title": {
           "required": true,
           "nullable": false,
-          "type": "string",
-          "trimmed": true,
-          "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 200,
-          "max_bytes": 800
+          "rule": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements": 200
         },
         "description": {
           "required": true,
           "nullable": false,
-          "type": "string",
-          "trimmed": true,
-          "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 1000,
-          "max_bytes": 4000
+          "rule": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements": 1000
         },
         "eligibility_text": {
           "required": true,
@@ -613,11 +585,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 500,
-          "max_bytes_when_string": 2000
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 500
         },
         "condition_text": {
           "required": true,
@@ -626,11 +595,8 @@
             "string",
             "null"
           ],
-          "trimmed_when_string": true,
-          "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 500,
-          "max_bytes_when_string": 2000
+          "rule_when_string": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements_when_string": 500
         },
         "status_code": {
           "required": true,
@@ -651,18 +617,14 @@
         "nickname": {
           "required": true,
           "nullable": false,
-          "type": "string",
-          "trimmed": true,
-          "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 200,
-          "max_bytes": 800
+          "rule": "shared.legacy_bounded_wire_text_v1_v2",
+          "max_elements": 200
         },
         "submitted_at": {
           "required": true,
           "nullable": false,
           "type": "string",
-          "rule": "shared.timestamp"
+          "rule": "shared.legacy_postgres_timestamp_v2"
         },
         "observed_on": {
           "required": true,
@@ -687,7 +649,7 @@
             "string",
             "null"
           ],
-          "rule_when_string": "shared.timestamp"
+          "rule_when_string": "shared.legacy_postgres_timestamp_v2"
         }
       },
       "invariants": [
@@ -751,9 +713,9 @@
           "type": "string",
           "trimmed": true,
           "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 200,
-          "max_bytes": 800
+          "min_scalars": 1,
+          "max_scalars": 200,
+          "max_utf8_bytes": 800
         },
         "description": {
           "required": true,
@@ -761,9 +723,9 @@
           "type": "string",
           "trimmed": true,
           "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 5000,
-          "max_bytes": 20000
+          "min_scalars": 1,
+          "max_scalars": 5000,
+          "max_utf8_bytes": 20000
         },
         "eligibility_text": {
           "required": true,
@@ -774,9 +736,9 @@
           ],
           "trimmed_when_string": true,
           "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 2000,
-          "max_bytes_when_string": 8000
+          "min_scalars_when_string": 1,
+          "max_scalars_when_string": 2000,
+          "max_utf8_bytes_when_string": 8000
         },
         "condition_text": {
           "required": true,
@@ -787,9 +749,9 @@
           ],
           "trimmed_when_string": true,
           "unicode_scalar_sequence_when_string": true,
-          "min_chars_when_string": 1,
-          "max_chars_when_string": 2000,
-          "max_bytes_when_string": 8000
+          "min_scalars_when_string": 1,
+          "max_scalars_when_string": 2000,
+          "max_utf8_bytes_when_string": 8000
         },
         "authority": {
           "required": true,
@@ -812,13 +774,13 @@
             "string",
             "null"
           ],
-          "rule_when_string": "shared.timestamp"
+          "rule_when_string": "shared.operator_postgres_timestamp_v3"
         },
         "reviewed_at": {
           "required": true,
           "nullable": false,
           "type": "string",
-          "rule": "shared.timestamp"
+          "rule": "shared.operator_postgres_timestamp_v3"
         },
         "limitation_codes": {
           "required": true,
@@ -872,9 +834,9 @@
           "type": "string",
           "trimmed": true,
           "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 200,
-          "max_bytes": 800
+          "min_scalars": 1,
+          "max_scalars": 200,
+          "max_utf8_bytes": 800
         },
         "source_kind": {
           "required": true,
@@ -892,9 +854,9 @@
           "type": "string",
           "trimmed": true,
           "unicode_scalar_sequence": true,
-          "min_chars": 1,
-          "max_chars": 300,
-          "max_bytes": 1200
+          "min_scalars": 1,
+          "max_scalars": 300,
+          "max_utf8_bytes": 1200
         },
         "url": {
           "required": true,
@@ -904,9 +866,9 @@
           "unicode_scalar_sequence": true,
           "scheme": "https",
           "credentials": "forbidden",
-          "min_chars": 1,
-          "max_chars": 2048,
-          "max_bytes": 8192
+          "min_scalars": 1,
+          "max_scalars": 2048,
+          "max_utf8_bytes": 8192
         },
         "observed_at": {
           "required": true,
@@ -915,13 +877,13 @@
             "string",
             "null"
           ],
-          "rule_when_string": "shared.timestamp"
+          "rule_when_string": "shared.operator_postgres_timestamp_v3"
         },
         "checked_at": {
           "required": true,
           "nullable": false,
           "type": "string",
-          "rule": "shared.timestamp"
+          "rule": "shared.operator_postgres_timestamp_v3"
         }
       },
       "parent_chronology_invariants": [

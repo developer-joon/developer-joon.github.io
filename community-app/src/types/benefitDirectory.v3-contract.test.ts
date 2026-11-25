@@ -1,6 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import {
+  decodeBenefitCompanyDetailV2,
+  decodeBenefitDirectoryPage,
+} from '../data/benefitDirectoryRepository'
 import type {
   BenefitCompanyDetail,
   BenefitCompanyDetailV2,
@@ -27,27 +31,46 @@ type Equal<Left, Right> =
 type Expect<Value extends true> = Value
 
 const fixturePath = resolve(process.cwd(), 'src/data/fixtures/benefit-directory-v3-contract.json')
+const readContract = () => JSON.parse(readFileSync(fixturePath, 'utf8'))
 const categories = ['leave', 'family', 'health', 'growth', 'housing', 'commute', 'remote', 'retirement', 'meals', 'inclusion']
 const required = { required: true, nullable: false }
 const nullable = { required: true, nullable: true }
-const text = (maxChars: number) => ({
-  ...required, type: 'string', trimmed: true, unicode_scalar_sequence: true,
-  min_chars: 1, max_chars: maxChars, max_bytes: maxChars * 4,
+const legacyText = (maxElements: number) => ({
+  ...required, rule: 'shared.legacy_bounded_wire_text_v1_v2', max_elements: maxElements,
 })
-const nullableText = (maxChars: number) => ({
+const nullableLegacyText = (maxElements: number) => ({
+  ...nullable, type: ['string', 'null'], rule_when_string: 'shared.legacy_bounded_wire_text_v1_v2',
+  max_elements_when_string: maxElements,
+})
+const operatorV3Text = (maxScalars: number) => ({
+  ...required, type: 'string', trimmed: true, unicode_scalar_sequence: true,
+  min_scalars: 1, max_scalars: maxScalars, max_utf8_bytes: maxScalars * 4,
+})
+const nullableOperatorV3Text = (maxScalars: number) => ({
   ...nullable, type: ['string', 'null'], trimmed_when_string: true, unicode_scalar_sequence_when_string: true,
-  min_chars_when_string: 1, max_chars_when_string: maxChars, max_bytes_when_string: maxChars * 4,
+  min_scalars_when_string: 1, max_scalars_when_string: maxScalars, max_utf8_bytes_when_string: maxScalars * 4,
 })
 const nonnegativeInteger = { ...required, rule: 'shared.nonnegative_safe_integer' }
-const timestamp = { ...required, type: 'string', rule: 'shared.timestamp' }
-const nullableTimestamp = { ...nullable, type: ['string', 'null'], rule_when_string: 'shared.timestamp' }
+const legacyTimestamp = { ...required, type: 'string', rule: 'shared.legacy_postgres_timestamp_v2' }
+const nullableLegacyTimestamp = { ...nullable, type: ['string', 'null'], rule_when_string: 'shared.legacy_postgres_timestamp_v2' }
+const operatorV3Timestamp = { ...required, type: 'string', rule: 'shared.operator_postgres_timestamp_v3' }
+const nullableOperatorV3Timestamp = { ...nullable, type: ['string', 'null'], rule_when_string: 'shared.operator_postgres_timestamp_v3' }
 
 const expectedContract = {
   version: 3,
   shared: {
-    string: {
+    operator_v3_string: {
       encoding: 'utf-8', unit: 'unicode_scalar', trimmed: true, normalization: 'none',
       bounds_rule: 'both scalar count and UTF-8 byte count must pass',
+    },
+    legacy_opaque_cursor_v1: {
+      type: 'string', opaque: true, length_unit: 'javascript_array_from_elements',
+      min_elements: 1, max_elements: 500, max_utf8_bytes: 2000,
+      trimming_required: false, unpaired_utf16_surrogates: 'accepted',
+    },
+    legacy_bounded_wire_text_v1_v2: {
+      type: 'string', length_unit: 'javascript_array_from_elements', min_elements: 1,
+      trimming_required: true, utf8_byte_bound: null, unpaired_utf16_surrogates: 'accepted',
     },
     categories,
     category_names: {
@@ -62,16 +85,23 @@ const expectedContract = {
     arrays: { dense: true },
     object_fields: { required: true, nullable: 'only when the field contract explicitly sets nullable=true' },
     company_id: {
-      type: 'string', trimmed: true, unicode_scalar_sequence: true,
+      type: 'string',
       patterns: ['^KR-CRN-[0-9]{13}$', '^KR-BIZ-[0-9]{10}$', '^KR-CAN-[0-9a-f]{32}$'],
       preserved_verbatim: true,
     },
     canonical_uuid: {
-      type: 'string', trimmed: true, unicode_scalar_sequence: true,
+      type: 'string',
       pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
       version_or_variant_restriction: false,
     },
-    timestamp: {
+    legacy_postgres_timestamp_v2: {
+      type: 'string',
+      format: 'canonical_postgres_rfc3339', valid_calendar: true, finite: true,
+      year_minimum: 1, fractional_second_digits: { minimum: 0, maximum: 6 },
+      timezone: 'Z or signed HH:MM with hour 00-23 and minute 00-59',
+      future_skew_seconds: null,
+    },
+    operator_postgres_timestamp_v3: {
       type: 'string', trimmed: true, unicode_scalar_sequence: true,
       format: 'canonical_postgres_rfc3339', valid_calendar: true, finite: true,
       year_minimum: 1, fractional_second_digits: { minimum: 0, maximum: 6 },
@@ -79,7 +109,7 @@ const expectedContract = {
       future_skew_seconds: 300,
     },
     calendar_date: {
-      type: 'string', trimmed: true, unicode_scalar_sequence: true,
+      type: 'string',
       format: 'YYYY-MM-DD', valid_calendar: true, year_minimum: 2000,
     },
   },
@@ -91,9 +121,7 @@ const expectedContract = {
         items: { ...required, type: 'array', dense: true, item: 'search.item', min_items: 0, max_items: 'requested_page_size', absolute_max_items: 50 },
         has_more: { ...required, type: 'boolean' },
         next_cursor: {
-          ...nullable, type: ['string', 'null'], opaque_when_string: true, trimmed_when_string: true,
-          unicode_scalar_sequence_when_string: true, min_chars_when_string: 1,
-          max_chars_when_string: 500, max_bytes_when_string: 2000,
+          ...nullable, type: ['string', 'null'], rule_when_string: 'shared.legacy_opaque_cursor_v1',
         },
         total: nonnegativeInteger,
       },
@@ -117,12 +145,12 @@ const expectedContract = {
       ],
       fields: {
         company_id: { ...required, rule: 'shared.company_id' },
-        display_name: text(200),
+        display_name: legacyText(200),
         identity_label: { ...required, type: 'string', enum_ref: 'shared.identity_labels' },
-        industry: nullableText(100),
+        industry: nullableLegacyText(100),
         size_label: { ...required, type: 'string', enum_ref: 'shared.size_labels' },
-        region: nullableText(100),
-        summary: nullableText(500),
+        region: nullableLegacyText(100),
+        summary: nullableLegacyText(500),
         benefit_count: { ...nonnegativeInteger, semantics: 'active benefit_publications only' },
         official_count: { ...nonnegativeInteger, semantics: 'active official_verified benefit_publications only' },
         community_count: { ...nonnegativeInteger, semantics: 'active community_reviewed benefit_publications only' },
@@ -163,12 +191,12 @@ const expectedContract = {
       exact_keys: ['company_id', 'display_name', 'identity_label', 'industry', 'size_label', 'region', 'summary'],
       fields: {
         company_id: { ...required, rule: 'shared.company_id' },
-        display_name: text(200),
+        display_name: legacyText(200),
         identity_label: { ...required, type: 'string', enum_ref: 'shared.identity_labels' },
-        industry: nullableText(100),
+        industry: nullableLegacyText(100),
         size_label: { ...required, type: 'string', enum_ref: 'shared.size_labels' },
-        region: nullableText(100),
-        summary: nullableText(500),
+        region: nullableLegacyText(100),
+        summary: nullableLegacyText(500),
       },
     },
     publications: {
@@ -184,10 +212,10 @@ const expectedContract = {
       fields: {
         publication_id: { ...required, rule: 'shared.canonical_uuid', output_case: 'preserved' },
         category_id: { ...required, type: 'string', enum_ref: 'shared.categories' },
-        title: text(200),
-        description: text(5000),
-        eligibility_text: nullableText(2000),
-        condition_text: nullableText(2000),
+        title: legacyText(200),
+        description: legacyText(5000),
+        eligibility_text: nullableLegacyText(2000),
+        condition_text: nullableLegacyText(2000),
         trust_label: { ...required, type: 'string', enum_ref: 'shared.trust_labels' },
         revision: nonnegativeInteger,
         origin_claim_id: { ...nullable, type: ['string', 'null'], rule_when_string: 'shared.canonical_uuid', output_case_when_string: 'lowercase' },
@@ -208,18 +236,18 @@ const expectedContract = {
         claim_id: { ...required, rule: 'shared.canonical_uuid', output_case: 'lowercase' },
         category_id: { ...required, type: 'string', enum_ref: 'shared.categories' },
         category_name: { ...required, type: 'string', enum_ref: 'shared.category_names values' },
-        title: text(200),
-        description: text(1000),
-        eligibility_text: nullableText(500),
-        condition_text: nullableText(500),
+        title: legacyText(200),
+        description: legacyText(1000),
+        eligibility_text: nullableLegacyText(500),
+        condition_text: nullableLegacyText(500),
         status_code: { ...required, type: 'string', enum_ref: 'shared.public_claim_statuses' },
         status_label: { ...required, type: 'string', enum: ['제보됨', '커뮤니티 확인', '재확인 필요'] },
-        nickname: text(200),
-        submitted_at: timestamp,
+        nickname: legacyText(200),
+        submitted_at: legacyTimestamp,
         observed_on: { ...required, type: 'string', rule: 'shared.calendar_date' },
         confirm_count: nonnegativeInteger,
         dispute_count: nonnegativeInteger,
-        last_confirmation_at: nullableTimestamp,
+        last_confirmation_at: nullableLegacyTimestamp,
       },
       invariants: [
         'category_name = shared.category_names[category_id]',
@@ -248,14 +276,14 @@ const expectedContract = {
       fields: {
         publication_id: { ...required, rule: 'shared.canonical_uuid' },
         category_id: { ...required, type: 'string', enum_ref: 'shared.categories' },
-        title: text(200),
-        description: text(5000),
-        eligibility_text: nullableText(2000),
-        condition_text: nullableText(2000),
+        title: operatorV3Text(200),
+        description: operatorV3Text(5000),
+        eligibility_text: nullableOperatorV3Text(2000),
+        condition_text: nullableOperatorV3Text(2000),
         authority: { ...required, type: 'string', enum: ['official_source_reviewed', 'operator_reviewed'] },
         revision: nonnegativeInteger,
-        observed_at: nullableTimestamp,
-        reviewed_at: timestamp,
+        observed_at: nullableOperatorV3Timestamp,
+        reviewed_at: operatorV3Timestamp,
         limitation_codes: {
           ...required, type: 'array', dense: true, min_items: 0, max_items: 8,
           enum: ['currentness_unknown', 'historical', 'bounded_scope', 'group_scope', 'conflict_disclosed', 'source_unavailable'],
@@ -275,15 +303,15 @@ const expectedContract = {
     source: {
       exact_keys: ['source_id', 'source_kind', 'title', 'url', 'observed_at', 'checked_at'],
       fields: {
-        source_id: text(200),
+        source_id: operatorV3Text(200),
         source_kind: { ...required, type: 'string', enum: ['company_owned', 'public_agency', 'third_party_public'] },
-        title: text(300),
+        title: operatorV3Text(300),
         url: {
           ...required, type: 'string', trimmed: true, unicode_scalar_sequence: true,
-          scheme: 'https', credentials: 'forbidden', min_chars: 1, max_chars: 2048, max_bytes: 8192,
+          scheme: 'https', credentials: 'forbidden', min_scalars: 1, max_scalars: 2048, max_utf8_bytes: 8192,
         },
-        observed_at: nullableTimestamp,
-        checked_at: timestamp,
+        observed_at: nullableOperatorV3Timestamp,
+        checked_at: operatorV3Timestamp,
       },
       parent_chronology_invariants: [
         'source.observed_at <= source.checked_at when source observed_at is nonnull',
@@ -395,5 +423,81 @@ describe('benefit directory v3 public contract', () => {
       _V2ClaimsPreserved, _RepositoryAliasPreserved, _TrustLabelStillExact,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true]
     expect(checked).toEqual(Array.from({ length: 14 }, () => true))
+  })
+
+  it('pins the preserved v1 opaque cursor to the production decoder, including whitespace', () => {
+    const wireItem = {
+      company_id: 'KR-CRN-1101111111111', display_name: '가나다 공식', identity_label: '법인',
+      industry: 'software', size_label: '대기업', region: '서울', summary: '공식 기업',
+      benefit_count: 1, official_count: 1, community_count: 0, categories: ['health'],
+    }
+
+    const page = decodeBenefitDirectoryPage({
+      items: [wireItem], has_more: true, next_cursor: ' \t ', total: 2,
+    }, { pageSize: 1 })
+    expect(page.hasMore).toBe(true)
+    expect(page.nextCursor).toBe(' \t ')
+
+    const contract = readContract()
+    expect(contract.shared.legacy_opaque_cursor_v1).toEqual({
+      type: 'string', opaque: true, length_unit: 'javascript_array_from_elements',
+      min_elements: 1, max_elements: 500, max_utf8_bytes: 2000,
+      trimming_required: false, unpaired_utf16_surrogates: 'accepted',
+    })
+    expect(contract.search.page.fields.next_cursor).toEqual({
+      ...nullable, type: ['string', 'null'], rule_when_string: 'shared.legacy_opaque_cursor_v1',
+    })
+  })
+
+  it('pins preserved v1/v2 bounded text to production acceptance of an unpaired surrogate', () => {
+    const displayName = '\uD800legacy'
+    const wire = {
+      company: {
+        company_id: 'KR-CRN-1101111111111', display_name: displayName, identity_label: '법인',
+        industry: null, size_label: '대기업', region: null, summary: null,
+      },
+      publications: [], claims: [],
+    }
+
+    expect(decodeBenefitCompanyDetailV2(wire, wire.company.company_id).company.displayName).toBe(displayName)
+
+    const contract = readContract()
+    expect(contract.shared.legacy_bounded_wire_text_v1_v2).toEqual({
+      type: 'string', length_unit: 'javascript_array_from_elements', min_elements: 1,
+      trimming_required: true, utf8_byte_bound: null, unpaired_utf16_surrogates: 'accepted',
+    })
+    expect(contract.detail.company.fields.display_name).toEqual({
+      ...required, rule: 'shared.legacy_bounded_wire_text_v1_v2', max_elements: 200,
+    })
+  })
+
+  it('pins preserved v2 claim timestamps to production acceptance without a future cutoff', () => {
+    const companyId = 'KR-CRN-1101111111111'
+    const wire = {
+      company: {
+        company_id: companyId, display_name: '가나다 공식', identity_label: '법인',
+        industry: null, size_label: '대기업', region: null, summary: null,
+      },
+      publications: [],
+      claims: [{
+        claim_id: 'b2000000-0000-0000-0000-000000000001', category_id: 'health', category_name: '건강',
+        title: '건강 지원', description: '건강 지원 설명', eligibility_text: null, condition_text: null,
+        status_code: 'community_confirmed', status_label: '커뮤니티 확인', nickname: '빵친구',
+        submitted_at: '9999-01-01T00:00:00Z', observed_on: '2026-11-21',
+        confirm_count: 3, dispute_count: 0, last_confirmation_at: '9999-01-02T00:00:00Z',
+      }],
+    }
+
+    const claim = decodeBenefitCompanyDetailV2(wire, companyId).claims[0]
+    expect(claim.submittedAt).toBe('9999-01-01T00:00:00Z')
+    expect(claim.lastConfirmationAt).toBe('9999-01-02T00:00:00Z')
+
+    const contract = readContract()
+    expect(contract.shared.legacy_postgres_timestamp_v2.future_skew_seconds).toBeNull()
+    expect(contract.shared.operator_postgres_timestamp_v3.future_skew_seconds).toBe(300)
+    expect(contract.detail.claim.fields.submitted_at.rule).toBe('shared.legacy_postgres_timestamp_v2')
+    expect(contract.detail.claim.fields.last_confirmation_at.rule_when_string).toBe('shared.legacy_postgres_timestamp_v2')
+    expect(contract.detail.operator_publication.fields.reviewed_at.rule).toBe('shared.operator_postgres_timestamp_v3')
+    expect(contract.detail.source.fields.checked_at.rule).toBe('shared.operator_postgres_timestamp_v3')
   })
 })
