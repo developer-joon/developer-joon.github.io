@@ -239,32 +239,40 @@ begin
   return new;
 end $$;
 
-create function private.enforce_benefit_operator_publication_lineage()
+create function private.validate_benefit_operator_authority_timestamps()
 returns trigger language plpgsql set search_path='' as $$
-declare v_row public.benefit_operator_publications%rowtype; v_pre public.benefit_operator_publications%rowtype;
+declare
+  v_row jsonb:=pg_catalog.to_jsonb(new);
+  v_limit timestamptz:=pg_catalog.transaction_timestamp()+interval '300 seconds';
+  v_first timestamptz;
+  v_second timestamptz;
 begin
-  if pg_catalog.current_setting('transaction_isolation')<>'read committed' then
-    raise exception 'operator publication writes require read committed isolation' using errcode='25006';
-  end if;
-  select * into v_row from public.benefit_operator_publications where publication_id=new.publication_id;
-  if not found then return null; end if;
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
-    'benefit-operator-publication-lineage:'||pg_catalog.jsonb_build_array(v_row.company_id,v_row.candidate_id)::text,0));
-  if (select pg_catalog.count(*) from public.benefit_operator_publications p where p.company_id=v_row.company_id and p.candidate_id=v_row.candidate_id and p.status='active')>1 then
-    raise exception 'operator publication lineage may have at most one active revision' using errcode='23514';
-  end if;
-  if v_row.predecessor_publication_id is not null then
-    select * into v_pre from public.benefit_operator_publications where publication_id=v_row.predecessor_publication_id;
-    if not found then raise exception 'operator publication predecessor does not exist' using errcode='23503'; end if;
-    if v_pre.company_id<>v_row.company_id or v_pre.candidate_id<>v_row.candidate_id then
-      raise exception 'operator publication predecessor must match company and candidate' using errcode='23514';
+  if tg_table_name='benefit_operator_review_batches' then
+    v_first:=(v_row->>'reviewed_at')::timestamptz;
+  elsif tg_table_name='benefit_operator_publications' then
+    v_first:=(v_row->>'observed_at')::timestamptz;
+    v_second:=(v_row->>'reviewed_at')::timestamptz;
+    if v_first is not null and (not pg_catalog.isfinite(v_first) or v_first>v_second) then
+      raise exception 'invalid operator authority timestamp' using errcode='23514';
     end if;
-    if v_pre.revision<>v_row.revision-1 then raise exception 'operator publication predecessor must be the adjacent revision' using errcode='23514'; end if;
-    if v_pre.status not in ('superseded','withdrawn') then raise exception 'operator publication predecessor must be retired' using errcode='23514'; end if;
-  elsif v_row.revision<>1 then
-    raise exception 'operator publication first revision must be one' using errcode='23514';
+  elsif tg_table_name='benefit_operator_publication_sources' then
+    v_first:=(v_row->>'observed_at')::timestamptz;
+    v_second:=(v_row->>'checked_at')::timestamptz;
+    if v_first is not null and (not pg_catalog.isfinite(v_first) or v_first>v_second) then
+      raise exception 'invalid operator authority timestamp' using errcode='23514';
+    end if;
+  else
+    v_first:=(v_row->>'occurred_at')::timestamptz;
   end if;
-  return null;
+  if v_first is not null and (not pg_catalog.isfinite(v_first) or v_first>v_limit)
+     or v_second is not null and (not pg_catalog.isfinite(v_second) or v_second>v_limit) then
+    raise exception 'invalid operator authority timestamp' using errcode='23514';
+  end if;
+  return new;
+exception when sqlstate '23514' then
+  raise;
+when others then
+  raise exception 'invalid operator authority timestamp' using errcode='23514';
 end $$;
 
 create function private.enforce_benefit_operator_publication_review_binding()
@@ -351,48 +359,145 @@ create function private.enforce_benefit_operator_publication_final_state()
 returns trigger language plpgsql set search_path='' as $$
 declare
   v_publication_id uuid;
+  v_reviewed_item_id uuid;
   v_publication public.benefit_operator_publications%rowtype;
+  v_predecessor public.benefit_operator_publications%rowtype;
   v_count bigint;
   v_event_count bigint;
+  v_max_revision integer;
+  v_active_count bigint;
+  v_latest_status text;
   v_event public.benefit_operator_publication_events%rowtype;
 begin
+  if pg_catalog.current_setting('transaction_isolation')<>'read committed' then
+    raise exception 'operator publication writes require read committed isolation' using errcode='25006';
+  end if;
   if tg_op='DELETE' then v_publication_id:=old.publication_id; else v_publication_id:=new.publication_id; end if;
-  select * into v_publication from public.benefit_operator_publications where publication_id=v_publication_id;
+  select reviewed_item_id into v_reviewed_item_id
+  from public.benefit_operator_publications where publication_id=v_publication_id;
   if not found then return null; end if;
-  select pg_catalog.count(*) into v_count from public.benefit_operator_publication_sources
-  where publication_id=v_publication_id;
-  if v_count not between 1 and 8 then
-    raise exception 'operator publication must have between one and eight sources' using errcode='23514';
+
+  -- The immutable reviewed item is the canonical lineage identity and lock key.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'benefit-operator-publication-lineage:'||v_reviewed_item_id::text,0));
+
+  select pg_catalog.count(*),pg_catalog.max(revision),
+    pg_catalog.count(*) filter(where status='active')
+  into v_count,v_max_revision,v_active_count
+  from public.benefit_operator_publications where reviewed_item_id=v_reviewed_item_id;
+  select status into v_latest_status from public.benefit_operator_publications
+  where reviewed_item_id=v_reviewed_item_id and revision=v_max_revision;
+
+  if v_active_count>1 then
+    raise exception 'operator publication lineage may have at most one active revision' using errcode='23514';
   end if;
-  if exists(
-    select 1 from public.benefit_operator_publication_sources source
-    where source.publication_id=v_publication_id and not (
-      (v_publication.authority='official_source_reviewed' and source.source_kind in ('company_owned','public_agency'))
-      or (v_publication.authority='operator_reviewed' and source.source_kind='third_party_public')
-    )
-  ) then
-    raise exception 'operator publication source kind does not match authority' using errcode='23514';
+  -- Validate predecessor identity before aggregate shape so cross-lineage and
+  -- non-adjacent references cannot be hidden behind a secondary gap/status error.
+  for v_publication in
+    select * from public.benefit_operator_publications
+    where reviewed_item_id=v_reviewed_item_id order by revision
+  loop
+    if v_publication.revision=1 then
+      if v_publication.predecessor_publication_id is not null then
+        raise exception 'operator publication first revision must be one' using errcode='23514';
+      end if;
+    else
+      select * into v_predecessor from public.benefit_operator_publications
+      where publication_id=v_publication.predecessor_publication_id;
+      if not found or v_predecessor.reviewed_item_id<>v_reviewed_item_id then
+        raise exception 'operator publication predecessor must match company and candidate' using errcode='23514';
+      end if;
+      if v_predecessor.revision<>v_publication.revision-1 then
+        raise exception 'operator publication predecessor must be the adjacent revision' using errcode='23514';
+      end if;
+    end if;
+  end loop;
+
+  if (select pg_catalog.min(revision) from public.benefit_operator_publications where reviewed_item_id=v_reviewed_item_id)<>1
+     or v_count<>v_max_revision then
+    raise exception 'operator publication lineage has an invalid final state' using errcode='23514';
   end if;
-  select pg_catalog.count(*) into v_event_count
-  from public.benefit_operator_publication_events
-  where publication_id=v_publication_id and event_type in ('approved','replaced');
-  if v_event_count<>1 then
-    raise exception 'operator publication requires one matching approval event' using errcode='23514';
+
+  for v_publication in
+    select * from public.benefit_operator_publications
+    where reviewed_item_id=v_reviewed_item_id order by revision
+  loop
+    if (v_publication.revision<v_max_revision and v_publication.status<>'superseded')
+       or (v_publication.revision=v_max_revision and v_publication.status not in ('active','withdrawn')) then
+      raise exception 'operator publication lineage has an invalid final state' using errcode='23514';
+    end if;
+    if v_publication.status='superseded' and (
+      select pg_catalog.count(*) from public.benefit_operator_publications successor
+      where successor.reviewed_item_id=v_reviewed_item_id
+        and successor.predecessor_publication_id=v_publication.publication_id
+        and successor.revision=v_publication.revision+1
+    )<>1 then
+      raise exception 'operator publication lineage has an invalid final state' using errcode='23514';
+    end if;
+  end loop;
+
+  if (v_latest_status='active' and v_active_count<>1)
+     or (v_latest_status='withdrawn' and v_active_count<>0) then
+    raise exception 'operator publication lineage has an invalid final state' using errcode='23514';
   end if;
-  select * into v_event from public.benefit_operator_publication_events
-  where publication_id=v_publication_id and event_type in ('approved','replaced');
-  if v_event.source_count<>v_count then
-    raise exception 'operator publication source count does not match approval event' using errcode='23514';
-  end if;
-  if v_event.publication_revision<>v_publication.revision
-     or v_event.occurred_at<v_publication.reviewed_at
-     or (v_publication.revision=1 and (v_event.event_type<>'approved' or v_event.predecessor_publication_id is not null))
-     or (v_publication.revision>1 and (v_event.event_type<>'replaced' or v_event.predecessor_publication_id is distinct from v_publication.predecessor_publication_id)) then
-    raise exception 'operator publication requires one matching approval event' using errcode='23514';
-  end if;
+
+  for v_publication in
+    select * from public.benefit_operator_publications
+    where reviewed_item_id=v_reviewed_item_id order by revision
+  loop
+    select pg_catalog.count(*) into v_count from public.benefit_operator_publication_sources
+    where publication_id=v_publication.publication_id;
+    if v_count not between 1 and 8 then
+      raise exception 'operator publication must have between one and eight sources' using errcode='23514';
+    end if;
+    if exists(
+      select 1 from public.benefit_operator_publication_sources source
+      where source.publication_id=v_publication.publication_id and (
+        source.checked_at>v_publication.reviewed_at or not (
+          (v_publication.authority='official_source_reviewed' and source.source_kind in ('company_owned','public_agency'))
+          or (v_publication.authority='operator_reviewed' and source.source_kind='third_party_public')
+        )
+      )
+    ) then
+      raise exception 'operator publication source kind does not match authority' using errcode='23514';
+    end if;
+
+    select pg_catalog.count(*) into v_event_count
+    from public.benefit_operator_publication_events
+    where publication_id=v_publication.publication_id and event_type in ('approved','replaced');
+    if v_event_count<>1 then
+      raise exception 'operator publication requires one matching approval event' using errcode='23514';
+    end if;
+    select * into v_event from public.benefit_operator_publication_events
+    where publication_id=v_publication.publication_id and event_type in ('approved','replaced');
+    if v_event.source_count<>v_count then
+      raise exception 'operator publication source count does not match approval event' using errcode='23514';
+    end if;
+    if v_event.publication_revision<>v_publication.revision
+       or v_event.occurred_at<v_publication.reviewed_at
+       or (v_publication.revision=1 and (v_event.event_type<>'approved' or v_event.predecessor_publication_id is not null))
+       or (v_publication.revision>1 and (v_event.event_type<>'replaced' or v_event.predecessor_publication_id is distinct from v_publication.predecessor_publication_id)) then
+      raise exception 'operator publication requires one matching approval event' using errcode='23514';
+    end if;
+
+    select pg_catalog.count(*) into v_event_count
+    from public.benefit_operator_publication_events withdrawal
+    where withdrawal.publication_id=v_publication.publication_id
+      and withdrawal.event_type='withdrawn'
+      and withdrawal.publication_revision=v_publication.revision
+      and withdrawal.predecessor_publication_id is null
+      and withdrawal.occurred_at>=v_event.occurred_at;
+    if (v_publication.status='withdrawn' and v_event_count<>1)
+       or (v_publication.status<>'withdrawn' and v_event_count<>0)
+       or (select pg_catalog.count(*) from public.benefit_operator_publication_events all_events
+           where all_events.publication_id=v_publication.publication_id)<>1+v_event_count then
+      raise exception 'operator publication lifecycle events do not match final state' using errcode='23514';
+    end if;
+  end loop;
   return null;
 end $$;
 
+create trigger a_benefit_operator_review_batches_timestamps before insert or update on public.benefit_operator_review_batches for each row execute function private.validate_benefit_operator_authority_timestamps();
 create trigger benefit_operator_review_batches_append_only before update or delete on public.benefit_operator_review_batches for each row execute function private.reject_benefit_operator_ledger_change();
 create trigger benefit_operator_review_batches_no_truncate before truncate on public.benefit_operator_review_batches for each statement execute function private.reject_benefit_operator_ledger_change();
 create trigger benefit_operator_reviewed_items_immutable before update on public.benefit_operator_reviewed_items for each row execute function private.reject_benefit_operator_reviewed_item_change();
@@ -404,12 +509,14 @@ create trigger benefit_operator_events_append_only before update or delete on pu
 create trigger benefit_operator_events_no_truncate before truncate on public.benefit_operator_publication_events for each statement execute function private.reject_benefit_operator_ledger_change();
 create trigger benefit_operator_publications_immutable before update or delete on public.benefit_operator_publications for each row execute function private.reject_benefit_operator_publication_change();
 create trigger benefit_operator_publications_no_truncate before truncate on public.benefit_operator_publications for each statement execute function private.reject_benefit_operator_ledger_change();
+create trigger a_benefit_operator_publications_timestamps before insert or update on public.benefit_operator_publications for each row execute function private.validate_benefit_operator_authority_timestamps();
 create trigger benefit_operator_publications_review_binding before insert on public.benefit_operator_publications for each row execute function private.enforce_benefit_operator_publication_review_binding();
-create constraint trigger a_benefit_operator_publications_lineage after insert or update on public.benefit_operator_publications deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_lineage();
 create constraint trigger z_benefit_operator_publications_final_state after insert or update on public.benefit_operator_publications deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_final_state();
 create trigger a_benefit_operator_sources_url before insert or update of url on public.benefit_operator_publication_sources for each row execute function private.validate_benefit_operator_publication_source_url();
+create trigger b_benefit_operator_sources_timestamps before insert or update on public.benefit_operator_publication_sources for each row execute function private.validate_benefit_operator_authority_timestamps();
 create trigger benefit_operator_sources_bounds before insert on public.benefit_operator_publication_sources for each row execute function private.enforce_benefit_operator_publication_source();
 create constraint trigger z_benefit_operator_sources_final_state after insert or update or delete on public.benefit_operator_publication_sources deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_final_state();
+create trigger a_benefit_operator_events_timestamps before insert or update on public.benefit_operator_publication_events for each row execute function private.validate_benefit_operator_authority_timestamps();
 create trigger benefit_operator_events_binding before insert on public.benefit_operator_publication_events for each row execute function private.enforce_benefit_operator_publication_event();
 create constraint trigger z_benefit_operator_events_final_state after insert on public.benefit_operator_publication_events deferrable initially deferred for each row execute function private.enforce_benefit_operator_publication_final_state();
 
@@ -423,7 +530,7 @@ revoke all on table public.benefit_operator_review_batches,public.benefit_operat
   public.benefit_operator_publication_events from public,anon,authenticated,service_role;
 revoke all on function private.valid_operator_limitation_codes(text[],text),private.is_operator_public_https_url(text),
  private.reject_benefit_operator_ledger_change(),private.reject_benefit_operator_reviewed_item_change(),private.reject_benefit_operator_publication_change(),
- private.enforce_benefit_operator_publication_lineage(),private.enforce_benefit_operator_publication_review_binding(),
+ private.validate_benefit_operator_authority_timestamps(),private.enforce_benefit_operator_publication_review_binding(),
  private.validate_benefit_operator_publication_source_url(),private.enforce_benefit_operator_publication_source(),
  private.enforce_benefit_operator_publication_event(),private.enforce_benefit_operator_publication_final_state()
  from public,anon,authenticated,service_role;

@@ -66,9 +66,9 @@ select ok((select bool_and(
  'public.benefit_operator_publications'::regclass,'public.benefit_operator_publication_sources'::regclass,
  'public.benefit_operator_publication_events'::regclass])),'API roles have zero direct table privileges');
 select is((select count(*) from pg_policies where schemaname='public' and tablename like 'benefit_operator_%'),0::bigint,'operator tables expose no RLS policies');
-select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_lineage()'::regprocedure) like '%pg_advisory_xact_lock%','active-lineage checks serialize cooperating writers');
+select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_final_state()'::regprocedure) like '%pg_advisory_xact_lock%','canonical reviewed-item lineage checks serialize cooperating writers');
 select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_source()'::regprocedure) ~ 'for update','source-count checks lock the publication before counting');
-select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_lineage()'::regprocedure) like '%transaction_isolation%','lineage writes fail closed outside READ COMMITTED');
+select ok(pg_get_functiondef('private.enforce_benefit_operator_publication_final_state()'::regprocedure) like '%transaction_isolation%','lineage writes fail closed outside READ COMMITTED');
 select is((select count(*) from pg_constraint c
  join pg_attribute child on child.attrelid=c.conrelid and child.attnum=any(c.conkey)
  join pg_attribute parent on parent.attrelid=c.confrelid and parent.attnum=any(c.confkey)
@@ -76,6 +76,15 @@ select is((select count(*) from pg_constraint c
    and c.confrelid='public.benefit_companies'::regclass and c.contype='f' and c.confdeltype='r'
    and child.attname='company_id' and parent.attname='company_id'),1::bigint,
  'publications have a direct company foreign key with ON DELETE RESTRICT');
+select is((select count(*) from pg_constraint c
+ where c.conrelid='public.benefit_operator_publications'::regclass
+   and c.confrelid='public.benefit_operator_reviewed_items'::regclass
+   and c.contype='f' and c.confdeltype='r'
+   and pg_catalog.array_length(c.conkey,1)=6 and pg_catalog.array_length(c.confkey,1)=6),1::bigint,
+ 'publication review authority uses the exact composite foreign key with ON DELETE RESTRICT');
+select is((select count(*) from pg_proc
+ where pronamespace='public'::regnamespace and proname like '%operator%'),0::bigint,
+ 'Task 6 exposes no Task 7 operator RPC');
 
 select throws_ok($$insert into public.benefit_operator_reviewed_items(reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,reviewed_candidate_digest,source_binding_digest,decision_digest)
  values ('62000000-0000-0000-0000-000000000010','61000000-0000-0000-0000-000000000001','BAD-AUTHORITY','KR-BIZ-9910000001','health','official_verified','unknown',array['currentness_unknown'],repeat('1',64),repeat('2',64),repeat('3',64))$$,'23514',null,'invalid authority is rejected');
@@ -293,18 +302,287 @@ select throws_ok($lineage$do $do$ begin
  set constraints all immediate;
 end $do$$lineage$,'23514','operator publication predecessor must be the adjacent revision','lineage cannot branch from an obsolete predecessor');
 
+-- The lifecycle matrix below uses one canonical reviewed-item lineage per case.
+create function pg_temp.operator_item_id(p_case integer) returns uuid language sql immutable as $$
+  select ('62000000-0000-0000-0000-'||pg_catalog.lpad((1000+p_case)::text,12,'0'))::uuid
+$$;
+create function pg_temp.operator_publication_id(p_case integer,p_revision integer) returns uuid language sql immutable as $$
+  select ('63000000-0000-0000-0000-'||pg_catalog.lpad((p_case*100+p_revision)::text,12,'0'))::uuid
+$$;
+create function pg_temp.operator_event_id(p_case integer,p_event integer) returns uuid language sql immutable as $$
+  select ('64000000-0000-0000-0000-'||pg_catalog.lpad((p_case*100+p_event)::text,12,'0'))::uuid
+$$;
+create function pg_temp.make_operator_item(p_case integer) returns void language plpgsql as $$
+begin
+  insert into public.benefit_operator_reviewed_items(
+    reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,
+    reviewed_candidate_digest,source_binding_digest,decision_digest)
+  values (pg_temp.operator_item_id(p_case),'61000000-0000-0000-0000-000000000001','MATRIX-'||p_case,
+    'KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('3',64));
+end $$;
+create function pg_temp.add_operator_revision(
+  p_case integer,p_revision integer,p_status text,p_predecessor uuid default null,p_event_first boolean default false
+) returns void language plpgsql as $$
+declare v_publication uuid:=pg_temp.operator_publication_id(p_case,p_revision);
+begin
+  insert into public.benefit_operator_publications(
+    publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,
+    limitation_codes,revision,status,predecessor_publication_id,observed_at,reviewed_at)
+  values (v_publication,pg_temp.operator_item_id(p_case),'KR-BIZ-9910000002','MATRIX-'||p_case,'leave',
+    'official_source_reviewed','matrix '||p_case||' revision '||p_revision,'valid','current','{}',p_revision,
+    p_status,p_predecessor,'2026-11-23T00:00:00Z','2026-11-24T00:00:00Z');
+  if p_event_first then
+    insert into public.benefit_operator_publication_events(
+      event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,
+      source_count,publication_digest,occurred_at)
+    values (pg_temp.operator_event_id(p_case,p_revision),v_publication,p_revision,
+      case when p_revision=1 then 'approved' else 'replaced' end,null,'active',p_predecessor,1,repeat('4',64),'2026-11-24T00:00:01Z');
+  end if;
+  insert into public.benefit_operator_publication_sources(
+    publication_id,source_id,source_kind,title,url,observed_at,checked_at,source_record_digest)
+  values (v_publication,'SRC-MATRIX-'||p_case||'-'||p_revision,'company_owned','source',
+    'https://company.example/matrix/'||p_case||'/'||p_revision,'2026-11-22T00:00:00Z','2026-11-23T00:00:00Z',repeat('5',64));
+  if not p_event_first then
+    insert into public.benefit_operator_publication_events(
+      event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,
+      source_count,publication_digest,occurred_at)
+    values (pg_temp.operator_event_id(p_case,p_revision),v_publication,p_revision,
+      case when p_revision=1 then 'approved' else 'replaced' end,null,'active',p_predecessor,1,repeat('4',64),'2026-11-24T00:00:01Z');
+  end if;
+end $$;
+
+select lives_ok($matrix$do $do$ begin
+  set constraints all deferred;
+  perform pg_temp.make_operator_item(9);
+  perform pg_temp.add_operator_revision(9,1,'active');
+  set constraints all immediate;
+  set constraints all deferred;
+  perform pg_temp.add_operator_revision(9,2,'active',pg_temp.operator_publication_id(9,1),true);
+  update public.benefit_operator_publications set status='superseded'
+    where publication_id=pg_temp.operator_publication_id(9,1);
+  set constraints all immediate;
+  set constraints all deferred;
+end $do$$matrix$,'a valid replacement may insert the successor before superseding the predecessor');
+
+select lives_ok($matrix$do $do$ begin
+  set constraints all deferred;
+  perform pg_temp.make_operator_item(10);
+  perform pg_temp.add_operator_revision(10,1,'active');
+  set constraints all immediate;
+  set constraints all deferred;
+  update public.benefit_operator_publications set status='superseded'
+    where publication_id=pg_temp.operator_publication_id(10,1);
+  perform pg_temp.add_operator_revision(10,2,'active',pg_temp.operator_publication_id(10,1));
+  set constraints all immediate;
+  set constraints all deferred;
+end $do$$matrix$,'a valid replacement may supersede the predecessor before inserting the successor');
+
+select lives_ok($matrix$do $do$ begin
+  set constraints all deferred;
+  perform pg_temp.make_operator_item(11);
+  perform pg_temp.add_operator_revision(11,1,'active');
+  set constraints all immediate;
+  set constraints all deferred;
+  update public.benefit_operator_publications set status='withdrawn'
+    where publication_id=pg_temp.operator_publication_id(11,1);
+  insert into public.benefit_operator_publication_events(
+    event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,
+    source_count,publication_digest,occurred_at)
+  values (pg_temp.operator_event_id(11,99),pg_temp.operator_publication_id(11,1),1,'withdrawn','active','withdrawn',
+    null,null,repeat('6',64),'2026-11-24T00:00:02Z');
+  set constraints all immediate;
+  set constraints all deferred;
+end $do$$matrix$,'a matching withdrawal event permits the latest revision to leave zero active publications');
+
+select throws_ok($matrix$do $do$ begin
+  set constraints all deferred;
+  perform pg_temp.make_operator_item(12);
+  perform pg_temp.add_operator_revision(12,1,'active');
+  set constraints all immediate;
+  set constraints all deferred;
+  update public.benefit_operator_publications set status='superseded'
+    where publication_id=pg_temp.operator_publication_id(12,1);
+  set constraints all immediate;
+end $do$$matrix$,'23514','operator publication lineage has an invalid final state',
+'a superseded revision without its adjacent successor cannot leave zero active publications');
+
+select throws_ok($matrix$do $do$ begin
+  set constraints all deferred;
+  perform pg_temp.make_operator_item(13);
+  perform pg_temp.add_operator_revision(13,1,'active');
+  set constraints all immediate;
+  set constraints all deferred;
+  insert into public.benefit_operator_publication_events(
+    event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,
+    source_count,publication_digest,occurred_at)
+  values (pg_temp.operator_event_id(13,99),pg_temp.operator_publication_id(13,1),1,'withdrawn','active','withdrawn',
+    null,null,repeat('6',64),'2026-11-24T00:00:02Z');
+  set constraints all immediate;
+end $do$$matrix$,'23514','operator publication lifecycle events do not match final state',
+'a withdrawal event cannot lie about an active publication');
+
+select throws_ok($matrix$do $do$ begin
+  set constraints all deferred;
+  perform pg_temp.make_operator_item(14);
+  perform pg_temp.add_operator_revision(14,1,'active');
+  set constraints all immediate;
+  set constraints all deferred;
+  update public.benefit_operator_publications set status='withdrawn'
+    where publication_id=pg_temp.operator_publication_id(14,1);
+  insert into public.benefit_operator_publication_events(
+    event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,
+    source_count,publication_digest,occurred_at)
+  values
+    (pg_temp.operator_event_id(14,98),pg_temp.operator_publication_id(14,1),1,'withdrawn','active','withdrawn',null,null,repeat('6',64),'2026-11-24T00:00:02Z'),
+    (pg_temp.operator_event_id(14,99),pg_temp.operator_publication_id(14,1),1,'withdrawn','active','withdrawn',null,null,repeat('7',64),'2026-11-24T00:00:03Z');
+  set constraints all immediate;
+end $do$$matrix$,'23514','operator publication lifecycle events do not match final state',
+'a withdrawn publication requires exactly one matching withdrawal event');
+
+select throws_ok($matrix$do $do$ begin
+  set constraints all deferred;
+  perform pg_temp.make_operator_item(15);
+  perform pg_temp.add_operator_revision(15,1,'active');
+  set constraints all immediate;
+  set constraints all deferred;
+  update public.benefit_operator_publications set status='withdrawn'
+    where publication_id=pg_temp.operator_publication_id(15,1);
+  insert into public.benefit_operator_publication_events(
+    event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,
+    source_count,publication_digest,occurred_at)
+  values (pg_temp.operator_event_id(15,99),pg_temp.operator_publication_id(15,1),2,'withdrawn','active','withdrawn',
+    null,null,repeat('6',64),'2026-11-24T00:00:02Z');
+  set constraints all immediate;
+end $do$$matrix$,'23514','operator publication event does not match publication revision',
+'a withdrawal event must name the actual final revision');
+
+-- Stable transaction time makes the exact skew boundary deterministic despite wall-clock advance.
+select lives_ok($future$do $do$ declare
+  v_batch uuid:='61000000-0000-0000-0000-000000000002';
+  v_item uuid:='62000000-0000-0000-0000-000000000020';
+  v_publication uuid:='63000000-0000-0000-0000-000000000020';
+begin
+  set constraints all deferred;
+  insert into public.benefit_operator_review_batches(
+    batch_id,import_schema_version,import_contract_version,import_contract_sha256,candidate_inventory_sha256,
+    candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
+    review_inventory_sha256,reviewed_at)
+  values (v_batch,'operator-benefit-import-v1','operator-benefit-public-import-v1',repeat('a',64),repeat('b',64),
+    repeat('c',64),repeat('d',64),repeat('e',64),repeat('f',64),repeat('0',64),transaction_timestamp()+interval '300 seconds');
+  insert into public.benefit_operator_reviewed_items(
+    reviewed_item_id,batch_id,candidate_id,company_id,category_id,authority,currentness,limitation_codes,
+    reviewed_candidate_digest,source_binding_digest,decision_digest)
+  values (v_item,v_batch,'FUTURE-BOUNDARY','KR-BIZ-9910000002','leave','official_source_reviewed','current','{}',repeat('1',64),repeat('2',64),repeat('3',64));
+  insert into public.benefit_operator_publications(
+    publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,
+    limitation_codes,revision,status,observed_at,reviewed_at)
+  values (v_publication,v_item,'KR-BIZ-9910000002','FUTURE-BOUNDARY','leave','official_source_reviewed',
+    'future boundary','valid','current','{}',1,'active',transaction_timestamp()+interval '300 seconds',transaction_timestamp()+interval '300 seconds');
+  insert into public.benefit_operator_publication_events(
+    event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,
+    source_count,publication_digest,occurred_at)
+  values ('64000000-0000-0000-0000-000000000020',v_publication,1,'approved',null,'active',null,1,repeat('4',64),transaction_timestamp()+interval '300 seconds');
+  insert into public.benefit_operator_publication_sources(
+    publication_id,source_id,source_kind,title,url,observed_at,checked_at,source_record_digest)
+  values (v_publication,'SRC-FUTURE-BOUNDARY','public_agency','source','https://www.moel.go.kr/future-boundary',
+    transaction_timestamp()+interval '300 seconds',transaction_timestamp()+interval '300 seconds',repeat('5',64));
+  set constraints all immediate;
+  set constraints all deferred;
+end $do$$future$,'publication, source, and lifecycle timestamps accept the exact +300 second boundary');
+
+create temporary table operator_timestamp_diagnostics(message text,detail text,hint text,context text) on commit drop;
+create function pg_temp.capture_operator_timestamp_error(p_case text) returns void language plpgsql as $capture$
+declare
+  v_message text; v_detail text; v_hint text; v_context text;
+  v_reviewed_at timestamptz;
+  v_observed_at timestamptz;
+  v_checked_at timestamptz;
+  v_occurred_at timestamptz;
+  v_source_id text;
+begin
+  begin
+    if p_case='A' then
+      v_reviewed_at:=transaction_timestamp()+interval '301 seconds';
+      insert into public.benefit_operator_review_batches(
+        batch_id,import_schema_version,import_contract_version,import_contract_sha256,candidate_inventory_sha256,
+        candidate_manifest_sha256,source_registry_input_sha256,decision_input_sha256,reviewer_receipt_sha256,
+        review_inventory_sha256,reviewed_at)
+      values ('61000000-0000-0000-0000-000000000003','operator-benefit-import-v1','operator-benefit-public-import-v1',
+        repeat('0',64),repeat('1',64),repeat('2',64),repeat('3',64),repeat('4',64),repeat('5',64),repeat('6',64),
+        v_reviewed_at);
+    elsif p_case='B' then
+      v_source_id:='SRC-TIMESTAMP-SENTINEL';
+      v_observed_at:='-infinity';
+      v_checked_at:='infinity';
+      insert into public.benefit_operator_publication_sources(
+        publication_id,source_id,source_kind,title,url,observed_at,checked_at,source_record_digest)
+      values ('63000000-0000-0000-0000-000000000001',v_source_id,'third_party_public','source',
+        'https://example.com/time',v_observed_at,v_checked_at,repeat('7',64));
+    elsif p_case='C' then
+      v_occurred_at:=transaction_timestamp()+interval '301 seconds';
+      insert into public.benefit_operator_publication_events(
+        event_id,publication_id,publication_revision,event_type,from_status,to_status,predecessor_publication_id,
+        source_count,publication_digest,occurred_at)
+      values ('64000000-0000-0000-0000-000000000099','63000000-0000-0000-0000-000000000001',1,
+        'withdrawn','active','withdrawn',null,null,repeat('8',64),v_occurred_at);
+    elsif p_case='D' then
+      v_observed_at:=transaction_timestamp()+interval '301 seconds';
+      v_checked_at:=v_observed_at;
+      insert into public.benefit_operator_publication_sources(
+        publication_id,source_id,source_kind,title,url,observed_at,checked_at,source_record_digest)
+      values ('63000000-0000-0000-0000-000000000001','SRC-FUTURE-BOUNDARY','third_party_public','source',
+        'https://example.com/future',v_observed_at,v_checked_at,repeat('9',64));
+    else
+      v_observed_at:=transaction_timestamp()+interval '301 seconds';
+      v_reviewed_at:=v_observed_at;
+      insert into public.benefit_operator_publications(
+        publication_id,reviewed_item_id,company_id,candidate_id,category_id,authority,title,description,currentness,
+        limitation_codes,revision,status,observed_at,reviewed_at)
+      values ('63000000-0000-0000-0000-000000000098','62000000-0000-0000-0000-000000000001',
+        'KR-BIZ-9910000001','CANDIDATE-ONE','health','operator_reviewed','future','valid','unknown',
+        array['currentness_unknown'],2,'active',v_observed_at,v_reviewed_at);
+    end if;
+  exception when others then
+    get stacked diagnostics v_message=message_text,v_detail=pg_exception_detail,v_hint=pg_exception_hint,v_context=pg_exception_context;
+    insert into operator_timestamp_diagnostics values(v_message,v_detail,v_hint,v_context);
+  end;
+end $capture$;
+select pg_temp.capture_operator_timestamp_error('A');
+select pg_temp.capture_operator_timestamp_error('B');
+select pg_temp.capture_operator_timestamp_error('C');
+select pg_temp.capture_operator_timestamp_error('D');
+select pg_temp.capture_operator_timestamp_error('E');
+select is((select count(*) from operator_timestamp_diagnostics),5::bigint,'+301-second and infinite publication, source, and event timestamps are rejected at the write boundary');
+select is((select count(distinct message) from operator_timestamp_diagnostics),1::bigint,'all timestamp rejections use one stable content-free error');
+select is((select min(message) from operator_timestamp_diagnostics),'invalid operator authority timestamp','timestamp rejection has a stable message');
+select ok(not exists(select 1 from operator_timestamp_diagnostics where
+  coalesce(message,'')||coalesce(detail,'')||coalesce(hint,'')||coalesce(context,'') ~* '(TIMESTAMP-SENTINEL|infinity|301 seconds)'),
+  'timestamp rejection diagnostics omit sentinels and rejected values');
+
 select throws_ok($$update public.benefit_operator_reviewed_items set reviewed_candidate_digest=repeat('0',64) where reviewed_item_id='62000000-0000-0000-0000-000000000001'$$,'23514','operator reviewed items are immutable','candidate digest binding is immutable');
 select throws_ok($$update public.benefit_operator_reviewed_items set candidate_id='OTHER' where reviewed_item_id='62000000-0000-0000-0000-000000000001'$$,'23514','operator reviewed items are immutable','candidate identity is immutable');
 select throws_ok($$update public.benefit_operator_publications set title='tampered' where publication_id='63000000-0000-0000-0000-000000000001'$$,'23514','operator publication reviewed fields are immutable','public reviewed fields are immutable');
 select throws_ok($$update public.benefit_operator_publications set company_id='KR-BIZ-9910000002' where publication_id='63000000-0000-0000-0000-000000000001'$$,'23514','operator publication reviewed fields are immutable','publication company binding is immutable');
-select lives_ok($$update public.benefit_operator_publications set status='withdrawn' where publication_id='63000000-0000-0000-0000-000000000001'$$,'Task 7 can later perform a controlled status transition');
+select throws_ok($matrix$do $do$ begin
+  set constraints all deferred;
+  update public.benefit_operator_publications set status='withdrawn'
+    where publication_id='63000000-0000-0000-0000-000000000001';
+  set constraints all immediate;
+end $do$$matrix$,'23514','operator publication lifecycle events do not match final state',
+'Task 7 status transition remains possible only as part of a valid deferred lifecycle transaction');
 select throws_ok($$delete from public.benefit_operator_review_batches where batch_id='61000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','batch delete is rejected');
 select throws_ok($$delete from public.benefit_operator_reviewed_items where reviewed_item_id='62000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','item delete is rejected');
 select throws_ok($$update public.benefit_operator_publication_sources set title='tampered' where publication_id='63000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','source update is rejected');
 select throws_ok($$delete from public.benefit_operator_publication_sources where publication_id='63000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','source delete is rejected');
 select throws_ok($$delete from public.benefit_operator_publication_events where event_id='64000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','event delete is rejected');
+select throws_ok($$update public.benefit_operator_publication_events set publication_digest=repeat('0',64) where event_id='64000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','event update is rejected');
+select throws_ok($$delete from public.benefit_operator_publications where publication_id='63000000-0000-0000-0000-000000000001'$$,'23514','operator publications cannot be deleted','publication delete is rejected');
+select throws_ok($$update public.benefit_operator_review_batches set review_inventory_sha256=repeat('0',64) where batch_id='61000000-0000-0000-0000-000000000001'$$,'23514','operator authority ledgers are append-only','batch update is rejected');
 select throws_ok($$truncate public.benefit_operator_publication_events$$,'23514','operator authority ledgers are append-only','event truncate is rejected');
 select throws_ok($$truncate public.benefit_operator_publication_sources$$,'23514','operator authority ledgers are append-only','source truncate is rejected');
+select throws_ok($$truncate public.benefit_operator_publications cascade$$,'23514','operator authority ledgers are append-only','publication truncate is rejected');
+select throws_ok($$truncate public.benefit_operator_reviewed_items cascade$$,'23514','operator authority ledgers are append-only','reviewed-item truncate is rejected');
+select throws_ok($$truncate public.benefit_operator_review_batches cascade$$,'23514','operator authority ledgers are append-only','batch truncate is rejected');
 
 select is((select count(*) from information_schema.columns where table_schema='public' and table_name like 'benefit_operator_%' and
  lower(column_name) ~ '(quote|body|statement|private.*path|private.*origin|business.*number|reviewer.*narrative|candidate.*bytes|source.*url.*digest)'),0::bigint,
