@@ -390,35 +390,65 @@ def _read_dir(root, inventory):
 
 
 def _remove_owned_stage(parent_fd: int, stage_name: str, identity, inventory) -> None:
+    """Remove only verified members of one owned, possibly partial, flat stage."""
     stage_fd = None
+    member_fds = {}
     try:
         stage_fd = os.open(stage_name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
                            | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
         info = os.fstat(stage_fd)
-        if (info.st_dev, info.st_ino) != identity:
+        if not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != identity:
             raise OSError("staging identity changed")
+
         expected = set(inventory)
         seen = set()
         with os.scandir(stage_fd) as entries:
             for entry in entries:
-                if entry.name not in expected or entry.name in seen or len(seen) == len(expected):
+                name = entry.name
+                # Consuming at most expected_count + 1 entries bounds hostile
+                # directories without requiring a materialized listing.
+                if name not in expected or name in seen or len(seen) == len(expected):
                     raise OSError("staging inventory changed")
-                seen.add(entry.name)
-        if seen != expected:
-            raise OSError("staging inventory changed")
+                seen.add(name)
+
+        # Validate every present member before deleting any of them.  Keeping
+        # the descriptors open binds the later name checks to the exact files
+        # that were inspected.
         for name in inventory:
+            if name not in seen:
+                continue
+            fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                         | getattr(os, "O_NONBLOCK", 0), dir_fd=stage_fd)
+            member_fds[name] = fd
+            opened = os.fstat(fd)
+            named = os.stat(name, dir_fd=stage_fd, follow_symlinks=False)
+            if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                    or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)):
+                raise OSError("staging member identity changed")
+
+        for name, fd in member_fds.items():
+            opened = os.fstat(fd)
+            named = os.stat(name, dir_fd=stage_fd, follow_symlinks=False)
+            if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino):
+                raise OSError("staging member identity changed")
             os.unlink(name, dir_fd=stage_fd)
         os.fsync(stage_fd)
+
+        named_stage = os.stat(stage_name, dir_fd=parent_fd, follow_symlinks=False)
+        if (named_stage.st_dev, named_stage.st_ino) != identity:
+            raise OSError("staging identity changed")
+        os.rmdir(stage_name, dir_fd=parent_fd)
+        os.fsync(parent_fd)
+        try:
+            os.stat(stage_name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise OSError("staging cleanup not confirmed")
     finally:
+        for fd in member_fds.values():
+            _close(fd)
         _close(stage_fd)
-    os.rmdir(stage_name, dir_fd=parent_fd)
-    os.fsync(parent_fd)
-    try:
-        os.stat(stage_name, dir_fd=parent_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        pass
-    else:
-        raise OSError("staging cleanup not confirmed")
 
 
 def _target_absent(parent_fd: int, leaf: str) -> bool:

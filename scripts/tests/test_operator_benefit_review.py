@@ -99,6 +99,44 @@ class ReviewCase(unittest.TestCase):
         values.update(overrides)
         return verify_review_output(**values)
 
+    def assert_no_publication(self):
+        self.assertFalse((self.output_parent / "receipt").exists())
+        self.assertFalse(any(path.name.startswith(".receipt.stage-")
+                             for path in self.output_parent.iterdir()))
+
+    def patched_stage_write(self, filename, error, *, partial=False, unexpected=False):
+        real_open, real_write = os.open, os.write
+        target_fds = set()
+        stage_fd = None
+        wrote_partial = False
+
+        def opening(path, flags, *args, **kwargs):
+            nonlocal stage_fd
+            fd = real_open(path, flags, *args, **kwargs)
+            if path == filename and flags & os.O_CREAT:
+                target_fds.add(fd)
+                stage_fd = kwargs["dir_fd"]
+            return fd
+
+        def writing(fd, data):
+            nonlocal wrote_partial
+            if fd not in target_fds:
+                return real_write(fd, data)
+            if partial and not wrote_partial:
+                wrote_partial = True
+                return real_write(fd, data[:max(1, len(data) // 2)])
+            if unexpected:
+                unknown = real_open("unexpected", os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                                    0o600, dir_fd=stage_fd)
+                try:
+                    real_write(unknown, b"unknown")
+                finally:
+                    os.close(unknown)
+            raise error
+
+        return mock.patch.multiple("scripts.operator_benefits.review.os",
+                                   open=mock.DEFAULT, write=mock.DEFAULT), opening, writing
+
     def test_emits_exact_digest_bound_receipt_and_verifies(self):
         result = self.create()
         root = self.output_parent / "receipt"
@@ -259,6 +297,70 @@ class ReviewCase(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 self.create()
         self.assertEqual(list(self.output_parent.iterdir()), [])
+
+    def test_second_file_keyboard_interrupt_cleans_partial_stage_and_reraises(self):
+        forced = KeyboardInterrupt()
+        patches, opening, writing = self.patched_stage_write(REVIEW_INVENTORY[1], forced)
+        with patches as values:
+            values["open"].side_effect = opening
+            values["write"].side_effect = writing
+            with self.assertRaises(KeyboardInterrupt) as caught:
+                self.create()
+        self.assertIs(caught.exception, forced)
+        self.assert_no_publication()
+
+    def test_partial_write_oserror_cleans_stage_and_reports_publish_error(self):
+        forced = OSError("forced partial write")
+        patches, opening, writing = self.patched_stage_write(REVIEW_INVENTORY[1], forced,
+                                                             partial=True)
+        with patches as values:
+            values["open"].side_effect = opening
+            values["write"].side_effect = writing
+            with self.assertRaises(ReviewError) as caught:
+                self.create()
+        self.assertEqual(caught.exception.reason, "publish")
+        self.assert_no_publication()
+
+    def test_empty_stage_interruption_cleans_stage_and_reraises(self):
+        real_open = os.open
+        forced = SystemExit(73)
+
+        def opening(path, flags, *args, **kwargs):
+            if path == REVIEW_INVENTORY[0] and flags & os.O_CREAT:
+                raise forced
+            return real_open(path, flags, *args, **kwargs)
+
+        with mock.patch("scripts.operator_benefits.review.os.open", side_effect=opening):
+            with self.assertRaises(SystemExit) as caught:
+                self.create()
+        self.assertIs(caught.exception, forced)
+        self.assert_no_publication()
+
+    def test_unexpected_stage_member_makes_interrupted_cleanup_indeterminate(self):
+        patches, opening, writing = self.patched_stage_write(
+            REVIEW_INVENTORY[1], KeyboardInterrupt(), unexpected=True)
+        with patches as values:
+            values["open"].side_effect = opening
+            values["write"].side_effect = writing
+            with self.assertRaises(ReviewError) as caught:
+                self.create()
+        self.assertEqual(caught.exception.reason, "indeterminate")
+        stages = [path for path in self.output_parent.iterdir()
+                  if path.name.startswith(".receipt.stage-")]
+        self.assertEqual(len(stages), 1)
+        self.assertEqual((stages[0] / "unexpected").read_bytes(), b"unknown")
+
+    def test_partial_stage_cleanup_failure_is_indeterminate(self):
+        patches, opening, writing = self.patched_stage_write(
+            REVIEW_INVENTORY[1], KeyboardInterrupt())
+        with patches as values:
+            values["open"].side_effect = opening
+            values["write"].side_effect = writing
+            with mock.patch("scripts.operator_benefits.review.os.unlink",
+                            side_effect=OSError("forced cleanup failure")):
+                with self.assertRaises(ReviewError) as caught:
+                    self.create()
+        self.assertEqual(caught.exception.reason, "indeterminate")
 
     def test_decision_unknown_key_and_private_sentinel_are_schema_rejections(self):
         for field, value in (("unknown", True), ("quote", "PRIVATE_SENTINEL")):
