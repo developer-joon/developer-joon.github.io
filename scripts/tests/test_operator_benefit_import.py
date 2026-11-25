@@ -205,32 +205,58 @@ class ImportCase(unittest.TestCase):
         self.assertEqual(import_module.IMPORT_CONTRACT_SHA256, expected_sha)
         self.assertFalse(hasattr(import_module, "CONTRACT"))
         with self.assertRaises(TypeError):
-            import_module.IMPORT_CONTRACT_BYTES[0] = 0
+            memoryview(import_module.IMPORT_CONTRACT_BYTES)[0] = 0
 
-        names = ("IMPORT_CONTRACT_BYTES", "IMPORT_CONTRACT_SHA256", "CONTRACT",
-                 "IMPORT_AUTHORITY_TRANSITIONS")
-        missing = object()
-        originals = {name: getattr(import_module, name, missing) for name in names}
-        try:
-            import_module.IMPORT_CONTRACT_BYTES = b"mutated"
-            import_module.IMPORT_CONTRACT_SHA256 = "0" * 64
-            import_module.CONTRACT = {"authority_transition": {
+        self.create(output_leaf="policy-baseline")
+        baseline = {
+            name: (self.import_parent / "policy-baseline" / name).read_bytes()
+            for name in IMPORT_INVENTORY
+        }
+        mutations = {
+            "SCHEMA_VERSION": "mutated-schema",
+            "IMPORT_CONTRACT_VERSION": "mutated-contract",
+            "IMPORT_INVENTORY": ("mutated",),
+            "REVIEW_INVENTORY": ("mutated",),
+            "FORBIDDEN": (b'"title"',),
+            "IMPORT_CONTRACT_BYTES": b"mutated",
+            "IMPORT_CONTRACT_SHA256": "0" * 64,
+            "CONTRACT": {"authority_transition": {
                 "official_source_candidate": "mutated",
                 "operator_review_candidate": "mutated",
-            }}
-            import_module.IMPORT_AUTHORITY_TRANSITIONS = {"official_source_candidate": "mutated"}
-            self.create(output_leaf="immutable-policy")
-            root = self.import_parent / "immutable-policy"
-            batch = json.loads((root / "import-batch.json").read_bytes())
-            item = json.loads((root / "reviewed-items.jsonl").read_text().splitlines()[0])
-            self.assertEqual(batch["import_contract_sha256"], expected_sha)
-            self.assertEqual(item["final_authority"], "official_source_reviewed")
-        finally:
-            for name, value in originals.items():
-                if value is missing:
-                    delattr(import_module, name)
-                else:
-                    setattr(import_module, name, value)
+            }},
+            "IMPORT_AUTHORITY_TRANSITIONS": {"official_source_candidate": "mutated"},
+            "MAX_SOURCES_PER_PUBLICATION": 0,
+        }
+        missing = object()
+        for number, (name, mutation) in enumerate(mutations.items()):
+            with self.subTest(name=name):
+                original = getattr(import_module, name, missing)
+                try:
+                    setattr(import_module, name, mutation)
+                    leaf = f"immutable-policy-{number}"
+                    self.create(output_leaf=leaf)
+                    root = self.import_parent / leaf
+                    self.assertEqual(set(path.name for path in root.iterdir()), set(IMPORT_INVENTORY))
+                    self.assertEqual(
+                        {artifact: (root / artifact).read_bytes() for artifact in IMPORT_INVENTORY},
+                        baseline,
+                    )
+                    batch = json.loads((root / "import-batch.json").read_bytes())
+                    item = json.loads((root / "reviewed-items.jsonl").read_text().splitlines()[0])
+                    self.assertEqual(batch["import_contract_sha256"], expected_sha)
+                    self.assertEqual(item["final_authority"], "official_source_reviewed")
+                    if name == "FORBIDDEN":
+                        with mock.patch.object(
+                            import_module, "_jsonl", return_value=b'{"private_origin":"secret"}\n'
+                        ):
+                            with self.assertRaises(ImportError) as caught:
+                                import_module._expected(**self.arguments())
+                        self.assertEqual(caught.exception.reason, "private-content")
+                finally:
+                    if original is missing:
+                        delattr(import_module, name)
+                    else:
+                        setattr(import_module, name, original)
 
     def test_post_publication_verifier_failure_rolls_back_target_and_stage(self):
         forced = ImportError("forced-verifier")

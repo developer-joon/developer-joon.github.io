@@ -14,7 +14,7 @@ from .candidates import _publish_no_replace, _safe_leaf, _safe_parent
 from .custody import _close
 from .schema import canonical_json_bytes, parse_jsonl_bytes
 from .review import (
-    REVIEW_INVENTORY,
+    _REVIEW_INVENTORY,
     _digest,
     _domain,
     _expected as _expected_review,
@@ -25,9 +25,9 @@ from .review import (
     verify_review_output,
 )
 
-SCHEMA_VERSION = "operator-benefit-import-v1"
-IMPORT_CONTRACT_VERSION = "operator-benefit-public-import-v1"
-IMPORT_INVENTORY = (
+_IMPORT_SCHEMA_VERSION = "operator-benefit-import-v1"
+_IMPORT_CONTRACT_VERSION = "operator-benefit-public-import-v1"
+_IMPORT_INVENTORY = (
     "import-batch.json", "reviewed-items.jsonl", "operator-publications.jsonl",
     "operator-publication-sources.jsonl", "SHA256SUMS",
 )
@@ -36,19 +36,28 @@ _AUTHORITY_TRANSITIONS = MappingProxyType({
     "operator_review_candidate": "operator_reviewed",
 })
 _MAX_SOURCES_PER_PUBLICATION = 8
-IMPORT_CONTRACT_BYTES = canonical_json_bytes({
-    "schema_version": SCHEMA_VERSION,
-    "authority_transition": dict(_AUTHORITY_TRANSITIONS),
-    "inventory": list(IMPORT_INVENTORY),
-    "approved_only": True,
-    "max_sources_per_publication": _MAX_SOURCES_PER_PUBLICATION,
-})
-_IMPORT_CONTRACT_SHA256 = hashlib.sha256(IMPORT_CONTRACT_BYTES).hexdigest()
-IMPORT_CONTRACT_SHA256 = _IMPORT_CONTRACT_SHA256
-FORBIDDEN = (
+_MAX_REVIEW_DECISIONS = 1000
+_MAX_CANDIDATE_SOURCE_ROWS = 8000
+_FORBIDDEN_PUBLIC_TOKENS = (
     b'"quote"', b'"body"', b'"private_origin"', b'"eligibility_note"', b'"business_number"',
     b'"representative"', b'"open_date"', b"file://", b"/home/", b"/Users/",
 )
+_IMPORT_CONTRACT_BYTES = canonical_json_bytes({
+    "schema_version": _IMPORT_SCHEMA_VERSION,
+    "authority_transition": dict(_AUTHORITY_TRANSITIONS),
+    "inventory": list(_IMPORT_INVENTORY),
+    "approved_only": True,
+    "max_sources_per_publication": _MAX_SOURCES_PER_PUBLICATION,
+})
+_IMPORT_CONTRACT_SHA256 = hashlib.sha256(_IMPORT_CONTRACT_BYTES).hexdigest()
+
+# Immutable compatibility snapshots; runtime never consults these aliases.
+SCHEMA_VERSION = _IMPORT_SCHEMA_VERSION
+IMPORT_CONTRACT_VERSION = _IMPORT_CONTRACT_VERSION
+IMPORT_INVENTORY = _IMPORT_INVENTORY
+FORBIDDEN = _FORBIDDEN_PUBLIC_TOKENS
+IMPORT_CONTRACT_BYTES = _IMPORT_CONTRACT_BYTES
+IMPORT_CONTRACT_SHA256 = _IMPORT_CONTRACT_SHA256
 
 
 class ImportError(ValueError):
@@ -66,10 +75,10 @@ def _jsonl(rows):
 
 
 def _review_inventory(receipt_dir):
-    payloads = _read_dir(receipt_dir, REVIEW_INVENTORY)
+    payloads = _read_dir(receipt_dir, _REVIEW_INVENTORY)
     descriptors = [{"filename": name, "byte_count": len(payloads[name]),
                     "sha256": hashlib.sha256(payloads[name]).hexdigest()}
-                   for name in REVIEW_INVENTORY]
+                   for name in _REVIEW_INVENTORY]
     return payloads, _digest(_domain("inventory"), descriptors)
 
 
@@ -90,13 +99,22 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
         _reject("review-authority")
     reviewer_receipt_sha256 = hashlib.sha256(receipt_payloads["reviewer-receipt.json"]).hexdigest()
     try:
-        decisions = parse_jsonl_bytes(expected_review_payloads["reviewed-decisions.jsonl"], max_rows=1000)
+        decisions = parse_jsonl_bytes(
+            expected_review_payloads["reviewed-decisions.jsonl"],
+            max_rows=_MAX_REVIEW_DECISIONS,
+        )
     except ValueError:
         _reject("review-authority")
     _, candidate_payloads, _, candidate_inventory, bindings = _expected_bindings(candidate_dir, candidate_inputs)
     try:
-        links = parse_jsonl_bytes(candidate_payloads["operator-publication-sources.jsonl"], max_rows=8000)
-        registry = parse_jsonl_bytes(candidate_payloads["source-registry.jsonl"], max_rows=8000)
+        links = parse_jsonl_bytes(
+            candidate_payloads["operator-publication-sources.jsonl"],
+            max_rows=_MAX_CANDIDATE_SOURCE_ROWS,
+        )
+        registry = parse_jsonl_bytes(
+            candidate_payloads["source-registry.jsonl"],
+            max_rows=_MAX_CANDIDATE_SOURCE_ROWS,
+        )
     except ValueError:
         _reject("candidate-authority")
     binding_by_id = {publication["candidate_id"]: (publication, source_digest, reviewed_digest)
@@ -130,7 +148,7 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
             "producer_id": producer_id,
             "reviewer_id": reviewer_id,
             "reviewed_at": reviewed_at,
-            "import_schema_version": SCHEMA_VERSION,
+            "import_schema_version": _IMPORT_SCHEMA_VERSION,
         }
         final_authority = _AUTHORITY_TRANSITIONS[publication["source_eligibility"]]
         items.append({
@@ -163,8 +181,8 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
     counts = {"approved": len(items), "publications": len(publications),
               "rejected": len(rejected_digests), "sources": len(sources)}
     batch = {
-        "schema_version": SCHEMA_VERSION,
-        "import_contract_version": IMPORT_CONTRACT_VERSION,
+        "schema_version": _IMPORT_SCHEMA_VERSION,
+        "import_contract_version": _IMPORT_CONTRACT_VERSION,
         "import_contract_sha256": _IMPORT_CONTRACT_SHA256,
         "candidate_inventory_sha256": candidate_inventory,
         "candidate_manifest_sha256": review_manifest["candidate_manifest_sha256"],
@@ -185,7 +203,7 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
         "operator-publication-sources.jsonl": _jsonl(sources),
     }
     for raw in payloads.values():
-        if any(token in raw for token in FORBIDDEN):
+        if any(token in raw for token in _FORBIDDEN_PUBLIC_TOKENS):
             _reject("private-content")
     payloads["SHA256SUMS"] = b"".join(
         f"{hashlib.sha256(payloads[name]).hexdigest()}  {name}\n".encode("ascii")
@@ -198,7 +216,7 @@ def _read_import(root):
     # The review directory reader is generic: exact flat inventory, no links or
     # hardlinks, and bounded stable reads.
     try:
-        return _read_dir(root, IMPORT_INVENTORY)
+        return _read_dir(root, _IMPORT_INVENTORY)
     except Exception as error:
         if hasattr(error, "reason"):
             _reject("output-inventory")
@@ -221,7 +239,7 @@ def _publish(payloads, output_parent, output_leaf, post_verify):
         stage_identity = (stage_info.st_dev, stage_info.st_ino)
         stage_fd = os.open(stage_name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
                            | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
-        for name in IMPORT_INVENTORY:
+        for name in _IMPORT_INVENTORY:
             fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=stage_fd)
             try:
                 view = memoryview(payloads[name]); written = 0
@@ -249,7 +267,7 @@ def _publish(payloads, output_parent, output_leaf, post_verify):
                 os.rename(leaf, stage_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
                 os.fsync(parent_fd)
             if stage_identity is not None:
-                _remove_owned_stage(parent_fd, stage_name, stage_identity, IMPORT_INVENTORY)
+                _remove_owned_stage(parent_fd, stage_name, stage_identity, _IMPORT_INVENTORY)
             if not _target_absent(parent_fd, leaf) or not _target_absent(parent_fd, stage_name):
                 raise OSError("rollback absence not confirmed")
         except BaseException:

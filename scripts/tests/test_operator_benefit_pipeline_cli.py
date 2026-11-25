@@ -134,6 +134,33 @@ class ProductionPipelineCliCase(unittest.TestCase):
         self.decisions = self.root / "decisions.jsonl"
         self.write_decisions(template)
 
+    def test_contract_bytes_and_hashes_match_independent_cross_process_reconstruction(self):
+        completed = subprocess.run(
+            [sys.executable, "-c", (
+                "import json; "
+                "from scripts.operator_benefits import review, import_bundle; "
+                "print(json.dumps({"
+                "'review_bytes': review.REVIEWER_CONTRACT_BYTES.hex(), "
+                "'review_sha': review.REVIEWER_CONTRACT_SHA256, "
+                "'import_bytes': import_bundle.IMPORT_CONTRACT_BYTES.hex(), "
+                "'import_sha': import_bundle.IMPORT_CONTRACT_SHA256}))"
+            )],
+            cwd=ROOT,
+            env=self.environment,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stderr, "")
+        advertised = json.loads(completed.stdout)
+        review_bytes = bytes.fromhex(advertised["review_bytes"])
+        import_bytes = bytes.fromhex(advertised["import_bytes"])
+        self.assertEqual(digest(review_bytes), EXPECTED_REVIEW_CONTRACT_SHA)
+        self.assertEqual(advertised["review_sha"], EXPECTED_REVIEW_CONTRACT_SHA)
+        self.assertEqual(digest(import_bytes), EXPECTED_IMPORT_CONTRACT_SHA)
+        self.assertEqual(advertised["import_sha"], EXPECTED_IMPORT_CONTRACT_SHA)
+
     def tearDown(self):
         self.temp.cleanup()
 

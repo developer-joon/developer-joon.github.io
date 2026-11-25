@@ -270,27 +270,68 @@ class ReviewCase(unittest.TestCase):
         self.assertFalse(hasattr(review_module, "CURRENTNESS_MATRIX"))
         self.assertFalse(hasattr(review_module, "CONTRACT"))
         with self.assertRaises(TypeError):
-            review_module.REVIEWER_CONTRACT_BYTES[0] = 0
+            memoryview(review_module.REVIEWER_CONTRACT_BYTES)[0] = 0
 
-        names = ("REVIEWER_CONTRACT_BYTES", "REVIEWER_CONTRACT_SHA256",
-                 "CURRENTNESS_MATRIX", "CONTRACT")
+        self.create(output_leaf="policy-baseline")
+        baseline = {
+            name: (self.output_parent / "policy-baseline" / name).read_bytes()
+            for name in REVIEW_INVENTORY
+        }
+        mutations = {
+            "SCHEMA_VERSION": "mutated-schema",
+            "REVIEWER_CONTRACT_VERSION": "mutated-contract",
+            "REVIEW_INVENTORY": ("mutated",),
+            "DECISION_FIELDS": frozenset({"candidate_id"}),
+            "REASON_CODES": ("mutated_reason",),
+            "LIMITATION_CODES": ("mutated_limitation",),
+            "MAX_DECISION_BYTES": 1,
+            "MAX_DECISIONS": 0,
+            "CANDIDATE_INVENTORY": ("mutated",),
+            "MAX_FILE_BYTES": 1,
+            "CANDIDATE_SCHEMA_VERSION": "mutated-candidate-schema",
+            "COMPILER_CONTRACT_VERSION": "mutated-compiler-contract",
+            "COMPILER_CONTRACT_SHA256": "0" * 64,
+            "REVIEWER_CONTRACT_BYTES": b"mutated",
+            "REVIEWER_CONTRACT_SHA256": "0" * 64,
+            "CURRENTNESS_MATRIX": {"historical": []},
+            "CONTRACT": {"currentness_matrix": {"historical": []}},
+        }
         missing = object()
-        originals = {name: getattr(review_module, name, missing) for name in names}
-        try:
-            review_module.REVIEWER_CONTRACT_BYTES = b"mutated"
-            review_module.REVIEWER_CONTRACT_SHA256 = "0" * 64
-            review_module.CURRENTNESS_MATRIX = {"historical": []}
-            review_module.CONTRACT = {"currentness_matrix": {"historical": []}}
-            self.create(output_leaf="immutable-policy")
-            receipt = json.loads((self.output_parent / "immutable-policy" /
-                                  "reviewer-receipt.json").read_bytes())
-            self.assertEqual(receipt["reviewer_contract_sha256"], expected_sha)
-        finally:
-            for name, value in originals.items():
-                if value is missing:
-                    delattr(review_module, name)
-                else:
-                    setattr(review_module, name, value)
+        for number, (name, mutation) in enumerate(mutations.items()):
+            with self.subTest(name=name):
+                original = getattr(review_module, name, missing)
+                try:
+                    setattr(review_module, name, mutation)
+                    leaf = f"immutable-policy-{number}"
+                    self.create(output_leaf=leaf)
+                    root = self.output_parent / leaf
+                    self.assertEqual(set(path.name for path in root.iterdir()), set(REVIEW_INVENTORY))
+                    self.assertEqual(
+                        {artifact: (root / artifact).read_bytes() for artifact in REVIEW_INVENTORY},
+                        baseline,
+                    )
+                    receipt = json.loads((root / "reviewer-receipt.json").read_bytes())
+                    self.assertEqual(receipt["reviewer_contract_sha256"], expected_sha)
+
+                    invalid = [dict(row) for row in self.rows]
+                    invalid[0]["unexpected"] = True
+                    self.write_decisions(invalid)
+                    with self.assertRaises(ReviewError) as caught:
+                        self.create(output_leaf=f"invalid-schema-{number}")
+                    self.assertEqual(caught.exception.reason, "decision-schema")
+                    if name == "REASON_CODES":
+                        invalid = [dict(row) for row in self.rows]
+                        invalid[1]["reason_codes"] = ["mutated_reason"]
+                        self.write_decisions(invalid)
+                        with self.assertRaises(ReviewError) as caught:
+                            self.create(output_leaf="invalid-reason-alias")
+                        self.assertEqual(caught.exception.reason, "reason-codes")
+                finally:
+                    if original is missing:
+                        delattr(review_module, name)
+                    else:
+                        setattr(review_module, name, original)
+                    self.write_decisions(self.rows)
 
     def test_reader_stops_at_bound_plus_one_without_materializing_wide_inventory(self):
         self.create()
