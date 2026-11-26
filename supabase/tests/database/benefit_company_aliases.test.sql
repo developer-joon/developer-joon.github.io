@@ -3,6 +3,7 @@ select no_plan();
 
 select has_table('private','benefit_company_aliases','private exact company aliases exist');
 select has_function('private','normalize_benefit_company_alias',array['text'],'pinned alias normalization exists');
+select has_function('private','protect_cj_enm_benefit_company_alias_ownership',array[]::text[],'deterministic ownership protector exists');
 select has_function('private','match_benefit_company_ids',array['text'],'shared company matching primitive exists');
 select ok((select relrowsecurity from pg_catalog.pg_class where oid='private.benefit_company_aliases'::regclass),'alias table has RLS enabled');
 select ok((select not has_table_privilege('public',oid,'SELECT,INSERT,UPDATE,DELETE')
@@ -15,6 +16,10 @@ select ok(not has_function_privilege('public','private.normalize_benefit_company
           and not has_function_privilege('anon','private.normalize_benefit_company_alias(text)','EXECUTE')
           and not has_function_privilege('authenticated','private.normalize_benefit_company_alias(text)','EXECUTE')
           and not has_function_privilege('service_role','private.normalize_benefit_company_alias(text)','EXECUTE')
+          and not has_function_privilege('public','private.protect_cj_enm_benefit_company_alias_ownership()','EXECUTE')
+          and not has_function_privilege('anon','private.protect_cj_enm_benefit_company_alias_ownership()','EXECUTE')
+          and not has_function_privilege('authenticated','private.protect_cj_enm_benefit_company_alias_ownership()','EXECUTE')
+          and not has_function_privilege('service_role','private.protect_cj_enm_benefit_company_alias_ownership()','EXECUTE')
           and not has_function_privilege('public','private.match_benefit_company_ids(text)','EXECUTE')
           and not has_function_privilege('anon','private.match_benefit_company_ids(text)','EXECUTE')
           and not has_function_privilege('authenticated','private.match_benefit_company_ids(text)','EXECUTE')
@@ -81,6 +86,19 @@ select ok((select pg_catalog.bool_and(source='operator-reviewed-benefits-v1'
            from private.benefit_company_aliases where company_id='KR-CRN-1101111109134'),
   'seed rows retain deterministic private source and audit fields');
 
+-- Audit is operator-extensible metadata, not migration ownership identity. Keep
+-- an exact serialized snapshot so every lifecycle transition proves it untouched.
+update private.benefit_company_aliases
+set audit=audit||pg_catalog.jsonb_build_object(
+  'operator_note','benign retained metadata',
+  'review_sequence',pg_catalog.right(alias_id::text,1)::integer
+)
+where alias_id::text like 'a8000000-%';
+create temporary table cj_seed_audit_before as
+select alias_id,audit::text audit_text
+from private.benefit_company_aliases
+where alias_id::text like 'a8000000-%';
+
 -- The deterministic rows follow every identity component trusted by the seed
 -- predicate. Drift retires only those rows; returning to the approved identity
 -- reactivates the same IDs without adding history rows.
@@ -122,6 +140,36 @@ select is((select count(*) from private.benefit_company_aliases where alias_id i
 select is((select array_agg(alias_id order by alias_id) from private.benefit_company_aliases where alias_id::text like 'a8000000-%'),
           (select array_agg(alias_id order by alias_id) from cj_seed_ids),
   'drift and restoration preserve deterministic alias IDs');
+select ok((select pg_catalog.bool_and(a.audit::text=b.audit_text)
+           from private.benefit_company_aliases a join cj_seed_audit_before b using(alias_id)),
+  'drift and restoration preserve augmented audit byte-for-byte');
+update public.benefit_companies set normalized_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134';
+select ok((select pg_catalog.bool_and(a.audit::text=b.audit_text)
+           from private.benefit_company_aliases a join cj_seed_audit_before b using(alias_id)),
+  'idempotent retry preserves augmented audit byte-for-byte');
+
+select throws_ok(
+  $$update private.benefit_company_aliases set source='sensitive ownership sentinel' where alias_id='a8000000-0000-4000-8000-000000000001'$$,
+  '23514','company alias ownership conflict',
+  'deterministic migration source is structurally immutable with a content-free error');
+select throws_ok(
+  $$update private.benefit_company_aliases set display_alias='sensitive alias sentinel',normalized_alias='sensitive alias sentinel' where alias_id='a8000000-0000-4000-8000-000000000001'$$,
+  '23514','company alias ownership conflict',
+  'deterministic alias text and normalization are structurally immutable');
+select throws_ok(
+  $$update private.benefit_company_aliases set company_id='KR-BIZ-9973100001' where alias_id='a8000000-0000-4000-8000-000000000001'$$,
+  '23514','company alias ownership conflict',
+  'deterministic canonical company ownership is structurally immutable');
+select throws_ok(
+  $$update private.benefit_company_aliases set alias_id='a8999999-0000-4000-8000-000000000001' where alias_id='a8000000-0000-4000-8000-000000000001'$$,
+  '23514','company alias ownership conflict',
+  'deterministic alias IDs cannot be reassigned');
+update private.benefit_company_aliases
+set display_alias='Independent Operator Alias Updated',normalized_alias='independent operator alias updated'
+where alias_id='a8100000-0000-4000-8000-000000000003';
+select is((select display_alias from private.benefit_company_aliases where alias_id='a8100000-0000-4000-8000-000000000003'),
+          'Independent Operator Alias Updated',
+  'structural immutability does not constrain unrelated operator aliases');
 
 -- A restoration collision must abort the company correction and retain a wholly
 -- inactive deterministic seed, rather than exposing a split identity state.
@@ -140,6 +188,32 @@ delete from private.benefit_company_aliases where alias_id='a8100000-0000-4000-8
 update public.benefit_companies set display_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134';
 select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),3::bigint,
   'retry after collision removal restores all deterministic aliases exactly once');
+
+-- A deterministic ID occupied by a foreign structural tuple is never
+-- commandeered. The company transition rolls back until the conflict is removed.
+update public.benefit_companies set display_name='다른 회사' where company_id='KR-CRN-1101111109134';
+delete from private.benefit_company_aliases where alias_id='a8000000-0000-4000-8000-000000000003';
+insert into private.benefit_company_aliases(alias_id,company_id,display_alias,normalized_alias,source,audit,is_active,activated_at)
+values ('a8000000-0000-4000-8000-000000000003','KR-BIZ-9973100001','Foreign Ownership Clash','foreign ownership clash','foreign structural owner','{"foreign":true}',true,pg_catalog.clock_timestamp());
+select throws_ok(
+  $$update public.benefit_companies set display_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134'$$,
+  '23505','company alias state conflict',
+  'incompatible deterministic ID fails canonical restoration closed');
+select is((select display_name from public.benefit_companies where company_id='KR-CRN-1101111109134'),'다른 회사',
+  'structural conflict rolls back the company identity transition');
+select is((select count(*) from private.benefit_company_aliases
+           where alias_id in (select alias_id from cj_seed_ids) and is_active and company_id='KR-CRN-1101111109134'),0::bigint,
+  'structural conflict leaves no canonical deterministic alias active');
+select is((select audit from private.benefit_company_aliases where alias_id='a8000000-0000-4000-8000-000000000003'),
+          '{"foreign":true}'::jsonb,
+  'structural conflict never overwrites foreign audit metadata');
+delete from private.benefit_company_aliases where alias_id='a8000000-0000-4000-8000-000000000003';
+update public.benefit_companies set display_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134';
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),3::bigint,
+  'retry inserts the missing canonical row and reactivates the same deterministic IDs');
+select is((select audit from private.benefit_company_aliases where alias_id='a8000000-0000-4000-8000-000000000003'),
+          '{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,
+  'a genuinely missing deterministic row receives only canonical initial audit');
 
 create temporary table alias_queries(query text primary key,expected text);
 insert into alias_queries values

@@ -85,6 +85,46 @@ select is((select company_id from extensions.dblink((select connection_string fr
   select company_id from private.benefit_company_aliases where normalized_alias='collision alias' and is_active
 $q$) r(company_id text)),'KR-BIZ-9973200001','the committed first activation is the canonical winner');
 
+-- Audit augmentation may win the row lock before canonical drift. Drift must
+-- wait, then classify ownership structurally and preserve the committed metadata.
+select extensions.dblink_exec('alias_one','begin');
+select extensions.dblink_exec('alias_one',$q$
+  update private.benefit_company_aliases
+  set audit=audit||'{"concurrent_note":"retained"}'::jsonb
+  where alias_id::text like 'a8000000-%'
+$q$);
+select extensions.dblink_exec('alias_two','begin');
+update alias_race_state set second_pid=(select pid from extensions.dblink('alias_two','select pg_catalog.pg_backend_pid()') r(pid integer));
+select extensions.dblink_send_query('alias_two',$q$
+  update public.benefit_companies set display_name='다른 회사' where company_id='KR-CRN-1101111109134'
+$q$);
+select ok((select pg_temp.wait_for_alias_lock(second_pid) from alias_race_state),
+  'canonical drift waits for concurrent audit augmentation without deadlock');
+select extensions.dblink_exec('alias_one','commit');
+select is((select status from extensions.dblink_get_result('alias_two') r(status text)),'UPDATE 1',
+  'canonical drift converges after concurrent audit augmentation commits');
+select count(*) from extensions.dblink_get_result('alias_two') r(value text);
+select extensions.dblink_exec('alias_two','commit');
+select is((select inactive_count from extensions.dblink('alias_setup',$q$
+  select count(*)::integer from private.benefit_company_aliases
+  where alias_id::text like 'a8000000-%' and not is_active
+    and audit @> '{"concurrent_note":"retained"}'::jsonb
+$q$) r(inactive_count integer)),3,
+  'concurrent audit augmentation is preserved while all deterministic aliases deactivate');
+select is((select match_count from extensions.dblink('alias_setup',$q$
+  select count(*)::integer from private.match_benefit_company_ids('CJ ENM')
+$q$) r(match_count integer)),0,'concurrent audit augmentation leaves no stale matcher hit');
+select extensions.dblink_exec('alias_setup',$q$
+  update public.benefit_companies set display_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134';
+  update public.benefit_companies set display_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134'
+$q$);
+select is((select active_count from extensions.dblink('alias_setup',$q$
+  select count(*)::integer from private.benefit_company_aliases
+  where alias_id::text like 'a8000000-%' and is_active
+    and audit @> '{"concurrent_note":"retained"}'::jsonb
+$q$) r(active_count integer)),3,
+  'restoration and retry reactivate all IDs while preserving concurrent audit metadata');
+
 -- Drift may free a deterministic normalized alias only at commit. A competing
 -- activation waits, then wins; a later canonical restoration must fail and roll
 -- back rather than leave the company exact with a partial/stale seed.

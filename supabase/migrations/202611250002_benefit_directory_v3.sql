@@ -85,6 +85,44 @@ alter table private.benefit_company_aliases owner to postgres;
 alter table private.benefit_company_aliases enable row level security;
 revoke all on table private.benefit_company_aliases from public,anon,authenticated,service_role;
 
+-- Audit and lifecycle state remain mutable, but the structural tuple that binds
+-- each deterministic migration ID to its approved owner cannot be rewritten.
+-- This is deliberately scoped to the three migration IDs so unrelated operator
+-- aliases retain their existing lifecycle.
+create function private.protect_cj_enm_benefit_company_alias_ownership()
+returns trigger
+language plpgsql
+set search_path=''
+as $$
+begin
+  if old.alias_id in (
+       'a8000000-0000-4000-8000-000000000001'::uuid,
+       'a8000000-0000-4000-8000-000000000002'::uuid,
+       'a8000000-0000-4000-8000-000000000003'::uuid
+     )
+     and (new.alias_id,new.company_id,new.display_alias,new.normalized_alias,new.source)
+         is distinct from
+         (old.alias_id,old.company_id,old.display_alias,old.normalized_alias,old.source) then
+    raise exception 'company alias ownership conflict' using errcode='23514';
+  end if;
+
+  if new.alias_id in (
+       'a8000000-0000-4000-8000-000000000001'::uuid,
+       'a8000000-0000-4000-8000-000000000002'::uuid,
+       'a8000000-0000-4000-8000-000000000003'::uuid
+     ) and old.alias_id is distinct from new.alias_id then
+    raise exception 'company alias ownership conflict' using errcode='23514';
+  end if;
+  return new;
+end
+$$;
+
+create trigger benefit_company_aliases_protect_cj_enm_ownership
+  before update of alias_id,company_id,display_alias,normalized_alias,source
+  on private.benefit_company_aliases
+  for each row
+  execute function private.protect_cj_enm_benefit_company_alias_ownership();
+
 -- The canonical corpus is imported after migrations in some environments. Keep
 -- the three migration-owned rows aligned with the exact canonical identity state:
 -- drift retires them in place and exact restoration reactivates the same IDs.
@@ -110,10 +148,10 @@ begin
     set is_active=false,
         deactivated_at=pg_catalog.statement_timestamp()
     where is_active
-      and (alias_id,company_id,display_alias,normalized_alias,source,audit,activated_at,created_at) in (
-        ('a8000000-0000-4000-8000-000000000001'::uuid,'KR-CRN-1101111109134','CJ ENM','cj enm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz),
-        ('a8000000-0000-4000-8000-000000000002'::uuid,'KR-CRN-1101111109134','CJENM','cjenm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz),
-        ('a8000000-0000-4000-8000-000000000003'::uuid,'KR-CRN-1101111109134','씨제이 ENM','씨제이 enm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz)
+      and (alias_id,company_id,display_alias,normalized_alias,source) in (
+        ('a8000000-0000-4000-8000-000000000001'::uuid,'KR-CRN-1101111109134','CJ ENM','cj enm','operator-reviewed-benefits-v1'),
+        ('a8000000-0000-4000-8000-000000000002'::uuid,'KR-CRN-1101111109134','CJENM','cjenm','operator-reviewed-benefits-v1'),
+        ('a8000000-0000-4000-8000-000000000003'::uuid,'KR-CRN-1101111109134','씨제이 ENM','씨제이 enm','operator-reviewed-benefits-v1')
       );
     return;
   end if;
@@ -134,17 +172,14 @@ begin
     where benefit_company_aliases.company_id=excluded.company_id
       and benefit_company_aliases.display_alias=excluded.display_alias
       and benefit_company_aliases.normalized_alias=excluded.normalized_alias
-      and benefit_company_aliases.source=excluded.source
-      and benefit_company_aliases.audit=excluded.audit
-      and benefit_company_aliases.activated_at=excluded.activated_at
-      and benefit_company_aliases.created_at=excluded.created_at;
+      and benefit_company_aliases.source=excluded.source;
 
   select pg_catalog.count(*) into v_expected
   from private.benefit_company_aliases
-  where (alias_id,company_id,display_alias,normalized_alias,source,audit,is_active,activated_at,created_at) in (
-    ('a8000000-0000-4000-8000-000000000001'::uuid,'KR-CRN-1101111109134','CJ ENM','cj enm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,true,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz),
-    ('a8000000-0000-4000-8000-000000000002'::uuid,'KR-CRN-1101111109134','CJENM','cjenm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,true,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz),
-    ('a8000000-0000-4000-8000-000000000003'::uuid,'KR-CRN-1101111109134','씨제이 ENM','씨제이 enm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,true,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz)
+  where (alias_id,company_id,display_alias,normalized_alias,source,is_active) in (
+    ('a8000000-0000-4000-8000-000000000001'::uuid,'KR-CRN-1101111109134','CJ ENM','cj enm','operator-reviewed-benefits-v1',true),
+    ('a8000000-0000-4000-8000-000000000002'::uuid,'KR-CRN-1101111109134','CJENM','cjenm','operator-reviewed-benefits-v1',true),
+    ('a8000000-0000-4000-8000-000000000003'::uuid,'KR-CRN-1101111109134','씨제이 ENM','씨제이 enm','operator-reviewed-benefits-v1',true)
   );
     if v_expected<>3 then
       raise exception 'company alias state conflict' using errcode='23505';
@@ -213,10 +248,12 @@ as $$
 $$;
 
 alter function private.normalize_benefit_company_alias(text) owner to postgres;
+alter function private.protect_cj_enm_benefit_company_alias_ownership() owner to postgres;
 alter function private.seed_cj_enm_benefit_company_aliases() owner to postgres;
 alter function private.seed_cj_enm_benefit_company_aliases_after_company_insert() owner to postgres;
 alter function private.match_benefit_company_ids(text) owner to postgres;
 revoke all on function private.normalize_benefit_company_alias(text) from public,anon,authenticated,service_role;
+revoke all on function private.protect_cj_enm_benefit_company_alias_ownership() from public,anon,authenticated,service_role;
 revoke all on function private.seed_cj_enm_benefit_company_aliases() from public,anon,authenticated,service_role;
 revoke all on function private.seed_cj_enm_benefit_company_aliases_after_company_insert() from public,anon,authenticated,service_role;
 revoke all on function private.match_benefit_company_ids(text) from public,anon,authenticated,service_role;
