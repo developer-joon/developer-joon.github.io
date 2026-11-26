@@ -81,6 +81,66 @@ select ok((select pg_catalog.bool_and(source='operator-reviewed-benefits-v1'
            from private.benefit_company_aliases where company_id='KR-CRN-1101111109134'),
   'seed rows retain deterministic private source and audit fields');
 
+-- The deterministic rows follow every identity component trusted by the seed
+-- predicate. Drift retires only those rows; returning to the approved identity
+-- reactivates the same IDs without adding history rows.
+insert into private.benefit_company_aliases(alias_id,company_id,display_alias,normalized_alias,source,audit,is_active,activated_at)
+values ('a8100000-0000-4000-8000-000000000003','KR-CRN-1101111109134','Independent Operator Alias','independent operator alias','independent operator fixture','{}',true,pg_catalog.clock_timestamp());
+create temporary table cj_seed_ids as
+select alias_id from private.benefit_company_aliases where alias_id::text like 'a8000000-%';
+
+update public.benefit_companies set display_name='다른 회사' where company_id='KR-CRN-1101111109134';
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),0::bigint,
+  'display-name drift deactivates every deterministic CJ alias');
+select is((select count(*) from private.match_benefit_company_ids('CJ ENM')),0::bigint,
+  'display-name drift removes the CJ ENM matcher hit');
+select ok((select is_active from private.benefit_company_aliases where alias_id='a8100000-0000-4000-8000-000000000003'),
+  'display-name drift leaves an unrelated operator alias active');
+update public.benefit_companies set display_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134';
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),3::bigint,
+  'exact display-name restoration reactivates the same three rows');
+
+update public.benefit_companies set identity_class='group_affiliate' where company_id='KR-CRN-1101111109134';
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),0::bigint,
+  'identity-class drift deactivates every deterministic CJ alias');
+select is((select count(*) from private.match_benefit_company_ids('CJ ENM')),0::bigint,
+  'identity-class drift removes the CJ ENM matcher hit');
+update public.benefit_companies set identity_class='legal_corporation' where company_id='KR-CRN-1101111109134';
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),3::bigint,
+  'exact identity-class restoration reactivates the same three rows');
+
+update public.benefit_companies set normalized_name='다른 회사' where company_id='KR-CRN-1101111109134';
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),0::bigint,
+  'normalized-name and generated search-name drift deactivate every deterministic CJ alias');
+select is((select count(*) from private.match_benefit_company_ids('CJ ENM')),0::bigint,
+  'normalized-name and generated search-name drift remove the CJ ENM matcher hit');
+update public.benefit_companies set normalized_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134';
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),3::bigint,
+  'exact normalized/search-name restoration reactivates the same three rows');
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids)),3::bigint,
+  'repeated drift and restoration never duplicate deterministic rows');
+select is((select array_agg(alias_id order by alias_id) from private.benefit_company_aliases where alias_id::text like 'a8000000-%'),
+          (select array_agg(alias_id order by alias_id) from cj_seed_ids),
+  'drift and restoration preserve deterministic alias IDs');
+
+-- A restoration collision must abort the company correction and retain a wholly
+-- inactive deterministic seed, rather than exposing a split identity state.
+update public.benefit_companies set display_name='다른 회사' where company_id='KR-CRN-1101111109134';
+insert into private.benefit_company_aliases(alias_id,company_id,display_alias,normalized_alias,source,audit,is_active,activated_at)
+values ('a8100000-0000-4000-8000-000000000004','KR-BIZ-9973100001','CJ ENM','cj enm','collision rollback fixture','{}',true,pg_catalog.clock_timestamp());
+select throws_ok(
+  $$update public.benefit_companies set display_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134'$$,
+  '23505','company alias state conflict',
+  'alias collision fails canonical restoration closed');
+select is((select display_name from public.benefit_companies where company_id='KR-CRN-1101111109134'),'다른 회사',
+  'failed restoration rolls back the authoritative company update');
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),0::bigint,
+  'failed restoration leaves no partially active deterministic aliases');
+delete from private.benefit_company_aliases where alias_id='a8100000-0000-4000-8000-000000000004';
+update public.benefit_companies set display_name='(주)씨제이이엔엠' where company_id='KR-CRN-1101111109134';
+select is((select count(*) from private.benefit_company_aliases where alias_id in (select alias_id from cj_seed_ids) and is_active),3::bigint,
+  'retry after collision removal restores all deterministic aliases exactly once');
+
 create temporary table alias_queries(query text primary key,expected text);
 insert into alias_queries values
  ('CJ ENM','KR-CRN-1101111109134'),('cj enm','KR-CRN-1101111109134'),

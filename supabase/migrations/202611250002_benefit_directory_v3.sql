@@ -85,9 +85,11 @@ alter table private.benefit_company_aliases owner to postgres;
 alter table private.benefit_company_aliases enable row level security;
 revoke all on table private.benefit_company_aliases from public,anon,authenticated,service_role;
 
--- The canonical corpus is imported after migrations in some environments. Seed
--- immediately when it already exists and once, deterministically, when that
--- exact canonical row is later inserted.
+-- The canonical corpus is imported after migrations in some environments. Keep
+-- the three migration-owned rows aligned with the exact canonical identity state:
+-- drift retires them in place and exact restoration reactivates the same IDs.
+-- The company write and all alias state changes share one statement transaction;
+-- active-alias uniqueness therefore makes restoration collisions fail closed.
 create function private.seed_cj_enm_benefit_company_aliases()
 returns void
 language plpgsql
@@ -104,19 +106,38 @@ begin
       and normalized_name='(주)씨제이이엔엠'
       and search_name='씨제이이엔엠'
   ) then
+    update private.benefit_company_aliases
+    set is_active=false,
+        deactivated_at=pg_catalog.statement_timestamp()
+    where is_active
+      and (alias_id,company_id,display_alias,normalized_alias,source,audit,activated_at,created_at) in (
+        ('a8000000-0000-4000-8000-000000000001'::uuid,'KR-CRN-1101111109134','CJ ENM','cj enm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz),
+        ('a8000000-0000-4000-8000-000000000002'::uuid,'KR-CRN-1101111109134','CJENM','cjenm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz),
+        ('a8000000-0000-4000-8000-000000000003'::uuid,'KR-CRN-1101111109134','씨제이 ENM','씨제이 enm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz)
+      );
     return;
   end if;
 
-  insert into private.benefit_company_aliases(
-    alias_id,company_id,display_alias,normalized_alias,source,audit,is_active,activated_at,created_at
-  ) values
+  begin
+    insert into private.benefit_company_aliases(
+      alias_id,company_id,display_alias,normalized_alias,source,audit,is_active,activated_at,created_at
+    ) values
     ('a8000000-0000-4000-8000-000000000001','KR-CRN-1101111109134','CJ ENM','cj enm',
      'operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}',true,'2026-11-25 00:00:00+00','2026-11-25 00:00:00+00'),
     ('a8000000-0000-4000-8000-000000000002','KR-CRN-1101111109134','CJENM','cjenm',
      'operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}',true,'2026-11-25 00:00:00+00','2026-11-25 00:00:00+00'),
     ('a8000000-0000-4000-8000-000000000003','KR-CRN-1101111109134','씨제이 ENM','씨제이 enm',
      'operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}',true,'2026-11-25 00:00:00+00','2026-11-25 00:00:00+00')
-  on conflict (alias_id) do nothing;
+  on conflict (alias_id) do update
+    set is_active=true,
+        deactivated_at=null
+    where benefit_company_aliases.company_id=excluded.company_id
+      and benefit_company_aliases.display_alias=excluded.display_alias
+      and benefit_company_aliases.normalized_alias=excluded.normalized_alias
+      and benefit_company_aliases.source=excluded.source
+      and benefit_company_aliases.audit=excluded.audit
+      and benefit_company_aliases.activated_at=excluded.activated_at
+      and benefit_company_aliases.created_at=excluded.created_at;
 
   select pg_catalog.count(*) into v_expected
   from private.benefit_company_aliases
@@ -125,9 +146,12 @@ begin
     ('a8000000-0000-4000-8000-000000000002'::uuid,'KR-CRN-1101111109134','CJENM','cjenm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,true,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz),
     ('a8000000-0000-4000-8000-000000000003'::uuid,'KR-CRN-1101111109134','씨제이 ENM','씨제이 enm','operator-reviewed-benefits-v1','{"contract":"benefit-company-alias-v1","reason":"approved exact brand alias"}'::jsonb,true,'2026-11-25 00:00:00+00'::timestamptz,'2026-11-25 00:00:00+00'::timestamptz)
   );
-  if v_expected<>3 then
-    raise exception 'CJ ENM company alias seed conflict' using errcode='23505';
-  end if;
+    if v_expected<>3 then
+      raise exception 'company alias state conflict' using errcode='23505';
+    end if;
+  exception when unique_violation then
+    raise exception 'company alias state conflict' using errcode='23505';
+  end;
 end
 $$;
 
