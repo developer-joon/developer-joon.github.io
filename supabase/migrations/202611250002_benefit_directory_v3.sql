@@ -279,11 +279,30 @@ as $$
     )
 $$;
 
--- Search totals and cursor pages consume this same relation. It is deliberately
--- SQL/inlinable so production-shaped EXPLAIN tests inspect the query that the
--- RPC actually calls rather than a copied approximation.
-create function private.benefit_company_v3_candidates(
-  p_query text,
+-- Task 8's shared matcher must retain its exact canonical-plus-alias contract.
+-- Task 9 needs the alias branch independently so its canonical prefix can remain
+-- inlinable and indexable. This exact-alias helper is intentionally non-inlined:
+-- at the approved three-row alias cardinality the local planner setting preserves
+-- the active-normalized lookup-index path without changing caller/session state.
+create function private.match_benefit_company_alias_ids(p_query text)
+returns table(company_id text)
+language sql
+stable strict
+rows 1
+set search_path=''
+set enable_seqscan=off
+as $$
+  select alias.company_id
+  from private.benefit_company_aliases alias
+  join public.benefit_companies company on company.company_id=alias.company_id
+  where alias.is_active
+    and alias.normalized_alias=private.normalize_benefit_company_alias(p_query)
+    and company.is_searchable
+$$;
+
+-- Null-query browsing uses a separate simple relation so an outer page limit can
+-- be satisfied directly from the canonical ordering index.
+create function private.benefit_company_v3_browse_candidates(
   p_categories text[],
   p_industry text,
   p_size text,
@@ -295,9 +314,54 @@ as $$
   select company.company_id,company.normalized_name
   from public.benefit_companies company
   where company.is_searchable
-    and (p_query is null or company.company_id in (
-      select matched.company_id from private.match_benefit_company_ids(p_query) matched
-    ))
+    and (p_industry is null or company.industry=p_industry)
+    and (p_size is null or company.size_class=p_size)
+    and (p_region is null or company.region=p_region)
+    and (p_categories is null
+      or exists(select 1 from public.benefit_publications legacy
+        where legacy.company_id=company.company_id and legacy.status='active' and legacy.category_id=any(p_categories))
+      or exists(select 1 from public.benefit_operator_publications operator_publication
+        where operator_publication.company_id=company.company_id and operator_publication.status='active' and operator_publication.category_id=any(p_categories)))
+    and (not p_has_benefits_only
+      or exists(select 1 from public.benefit_publications legacy
+        where legacy.company_id=company.company_id and legacy.status='active')
+      or exists(select 1 from public.benefit_operator_publications operator_publication
+        where operator_publication.company_id=company.company_id and operator_publication.status='active'))
+$$;
+
+-- Non-null search totals and cursor pages consume this same relation. For a non-null
+-- query, canonical-prefix and exact-alias IDs are obtained first, deduplicated,
+-- and only then joined to/filter the bounded company set. The null browse branch
+-- is handled by the ordered relation above. This function stays SQL/inlinable so
+-- production-shaped EXPLAIN ANALYZE tests observe real scan cardinality.
+create function private.benefit_company_v3_candidates(
+  p_query text,
+  p_categories text[],
+  p_industry text,
+  p_size text,
+  p_region text,
+  p_has_benefits_only boolean
+) returns table(company_id text,normalized_name text)
+language sql stable
+as $$
+  with matched_ids as materialized (
+    select company.company_id
+    from public.benefit_companies company
+    where p_query is not null
+      and company.is_searchable
+      and pg_catalog.starts_with(
+        company.search_name,
+        private.normalize_benefit_company_search(p_query)
+      )
+    union
+    select alias.company_id
+    from private.match_benefit_company_alias_ids(p_query) alias
+    where p_query is not null
+  )
+  select company.company_id,company.normalized_name
+  from matched_ids matched
+  join public.benefit_companies company on matched.company_id=company.company_id
+  where company.is_searchable
     and (p_industry is null or company.industry=p_industry)
     and (p_size is null or company.size_class=p_size)
     and (p_region is null or company.region=p_region)
@@ -318,12 +382,16 @@ alter function private.protect_cj_enm_benefit_company_alias_ownership() owner to
 alter function private.seed_cj_enm_benefit_company_aliases() owner to postgres;
 alter function private.seed_cj_enm_benefit_company_aliases_after_company_insert() owner to postgres;
 alter function private.match_benefit_company_ids(text) owner to postgres;
+alter function private.match_benefit_company_alias_ids(text) owner to postgres;
+alter function private.benefit_company_v3_browse_candidates(text[],text,text,text,boolean) owner to postgres;
 alter function private.benefit_company_v3_candidates(text,text[],text,text,text,boolean) owner to postgres;
 revoke all on function private.normalize_benefit_company_alias(text) from public,anon,authenticated,service_role;
 revoke all on function private.protect_cj_enm_benefit_company_alias_ownership() from public,anon,authenticated,service_role;
 revoke all on function private.seed_cj_enm_benefit_company_aliases() from public,anon,authenticated,service_role;
 revoke all on function private.seed_cj_enm_benefit_company_aliases_after_company_insert() from public,anon,authenticated,service_role;
 revoke all on function private.match_benefit_company_ids(text) from public,anon,authenticated,service_role;
+revoke all on function private.match_benefit_company_alias_ids(text) from public,anon,authenticated,service_role;
+revoke all on function private.benefit_company_v3_browse_candidates(text[],text,text,text,boolean) from public,anon,authenticated,service_role;
 revoke all on function private.benefit_company_v3_candidates(text,text[],text,text,text,boolean) from public,anon,authenticated,service_role;
 
 -- V3 keeps the v1 signature and validation surface, but uses the shared
@@ -429,12 +497,24 @@ begin
   end if;
 
   select pg_catalog.count(*) into v_total
-  from private.benefit_company_v3_candidates(v_query,v_categories,v_industry,p_size,v_region,p_has_benefits_only);
+  from (
+    select matched.company_id from private.benefit_company_v3_browse_candidates(v_categories,v_industry,p_size,v_region,p_has_benefits_only) matched where v_query is null
+    union all
+    select matched.company_id from private.benefit_company_v3_candidates(v_query,v_categories,v_industry,p_size,v_region,p_has_benefits_only) matched where v_query is not null
+  ) all_candidates;
 
   with candidates as materialized (
-    select matched.company_id,matched.normalized_name
-    from private.benefit_company_v3_candidates(v_query,v_categories,v_industry,p_size,v_region,p_has_benefits_only) matched
-    where v_cursor_name is null or (matched.normalized_name,matched.company_id)>(v_cursor_name,v_cursor_company)
+    select matched.company_id,matched.normalized_name from (
+      (select browse.company_id,browse.normalized_name
+       from private.benefit_company_v3_browse_candidates(v_categories,v_industry,p_size,v_region,p_has_benefits_only) browse
+       where v_query is null and (v_cursor_name is null or (browse.normalized_name,browse.company_id)>(v_cursor_name,v_cursor_company))
+       order by browse.normalized_name,browse.company_id limit p_page_size+1)
+      union all
+      (select searched.company_id,searched.normalized_name
+       from private.benefit_company_v3_candidates(v_query,v_categories,v_industry,p_size,v_region,p_has_benefits_only) searched
+       where v_query is not null and (v_cursor_name is null or (searched.normalized_name,searched.company_id)>(v_cursor_name,v_cursor_company))
+       order by searched.normalized_name,searched.company_id limit p_page_size+1)
+    ) matched
     order by matched.normalized_name,matched.company_id
     limit p_page_size+1
   ), page as materialized (
@@ -647,5 +727,8 @@ revoke all on function public.search_benefit_companies_v3(text,text[],text,text,
 revoke all on function public.get_benefit_company_v3(text) from public,anon,authenticated,service_role;
 grant execute on function public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text) to anon,authenticated;
 grant execute on function public.get_benefit_company_v3(text) to anon,authenticated;
+
+comment on function public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text) is
+  'benefit-directory-v3-contract-sha256:aef46957108cc3fc43104623dcc2636c78c20f99a0f00bdfd6dab5db10c73626;method:sha256-exact-fixture-bytes';
 
 commit;

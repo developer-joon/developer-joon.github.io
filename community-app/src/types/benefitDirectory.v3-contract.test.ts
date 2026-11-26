@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
@@ -33,6 +34,7 @@ type Equal<Left, Right> =
 type Expect<Value extends true> = Value
 
 const fixturePath = fileURLToPath(new URL('../data/fixtures/benefit-directory-v3-contract.json', import.meta.url))
+const canonicalContractSha256 = 'aef46957108cc3fc43104623dcc2636c78c20f99a0f00bdfd6dab5db10c73626'
 const readContract = () => JSON.parse(readFileSync(fixturePath, 'utf8'))
 const categories = ['leave', 'family', 'health', 'growth', 'housing', 'commute', 'remote', 'retirement', 'meals', 'inclusion']
 const required = { required: true, nullable: false }
@@ -373,6 +375,11 @@ function expectExactContract(actual: unknown, expected: unknown, namespace = 'co
 }
 
 describe('benefit directory v3 public contract', () => {
+  it('binds the canonical contract by the SHA-256 of its exact tracked bytes', () => {
+    const fixtureBytes = readFileSync(fixturePath)
+    expect(createHash('sha256').update(fixtureBytes).digest('hex')).toBe(canonicalContractSha256)
+  })
+
   it('freezes every inherited v1/v2 and additive v3 wire boundary exactly', () => {
     expect(existsSync(fixturePath), 'missing benefit directory v3 contract fixture').toBe(true)
     const contract = JSON.parse(readFileSync(fixturePath, 'utf8'))

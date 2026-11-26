@@ -369,20 +369,23 @@ create temporary table benefit_directory_v3_plans(name text primary key,plan jso
 insert into benefit_directory_v3_plans values
  ('page',pg_temp.explain_json($sql$
     select company_id,normalized_name
-    from private.benefit_company_v3_candidates(null,null,null,null,null,false)
+    from private.benefit_company_v3_browse_candidates(null,null,null,null,false)
     order by normalized_name,company_id limit 11
   $sql$)),
- ('alias',pg_temp.explain_json($sql$
+ ('alias',pg_temp.explain_analyze_json($sql$
     select company_id,normalized_name
     from private.benefit_company_v3_candidates('CJ ENM',null,null,null,null,false)
     order by normalized_name,company_id limit 11
   $sql$));
 select ok((select plan::text like '%benefit_companies_search_order_idx%' and plan::text like '%"Node Type": "Limit"%'
   from benefit_directory_v3_plans where name='page'),'actual v3 candidate helper uses the ordered company index beneath the page lookahead limit');
-select ok((select plan::text like '%match_benefit_company_ids%' and plan::text like '%benefit_companies_search_order_idx%'
-  from benefit_directory_v3_plans where name='alias'),'actual v3 alias candidate helper consumes matched IDs through the ordered canonical-company index');
+select ok((select plan::text like '%benefit_companies_search_name_idx%' and plan::text like '%match_benefit_company_alias_ids%'
+  and not exists(select 1 from pg_temp.plan_nodes(plan) node where coalesce((node->>'Rows Removed by Filter')::integer,0)>100)
+  and coalesce((select max((node->>'Actual Rows')::integer) from pg_temp.plan_nodes(plan) node
+    where node->>'Relation Name' in ('benefit_companies','benefit_company_aliases')),0)<=10
+  from benefit_directory_v3_plans where name='alias'),'actual v3 alias production path starts from bounded canonical-prefix and exact-alias index candidates without corpus-wide filtering');
 select ok(pg_get_functiondef('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure) ~
-  'count\(\*\).*benefit_company_v3_candidates' and
+  'count\(\*\).*benefit_company_v3_browse_candidates.*benefit_company_v3_candidates' and
   pg_get_functiondef('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure) ~
   'with candidates as materialized.*benefit_company_v3_candidates' and
   pg_get_functiondef('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure) ~
@@ -396,6 +399,20 @@ select is((select (payload->>'total')::integer from benefit_results where name='
 select is((select (payload->>'total')::integer from benefit_results where name='representative-volume-v3'),40053,'v3 production RPC reports the exact total over the 40,053-company corpus');
 select ok((select jsonb_array_length(payload->'items')<=10 from benefit_results where name='representative-volume'),'representative-volume first page stays within page size');
 select ok((select jsonb_array_length(payload->'items')<=10 and payload->'items'->0 ? 'total_public_benefit_count' from benefit_results where name='representative-volume-v3'),'v3 production RPC bounds and hydrates only the representative first page');
+create temporary table benefit_v3_alias_runtime(kind text primary key,elapsed_ms numeric,total integer);
+do $runtime$
+declare v_started timestamptz; v_payload jsonb; v_run integer;
+begin
+  for v_run in 0..2 loop
+    v_started:=clock_timestamp();
+    v_payload:=public.search_benefit_companies_v3('CJ ENM',null,null,null,null,false,50,null);
+    insert into benefit_v3_alias_runtime values(case when v_run=0 then 'cold' else 'warm-'||v_run end,
+      extract(epoch from clock_timestamp()-v_started)*1000,(v_payload->>'total')::integer);
+  end loop;
+end
+$runtime$;
+select ok((select elapsed_ms<750 and total=1 from benefit_v3_alias_runtime where kind='cold'),'cold production RPC alias lookup stays materially below the reproduced 1.15-second corpus-wide path');
+select ok((select max(elapsed_ms)<750 and bool_and(total=1) from benefit_v3_alias_runtime where kind like 'warm-%'),'warm production RPC alias lookups stay materially below the reproduced 1.15-second corpus-wide path');
 select is(
   (select array_agg(item->>'company_id' order by ordinal) from benefit_results cross join lateral jsonb_array_elements(payload->'items') with ordinality rows(item,ordinal) where name='representative-volume'),
   (select array_agg(company_id order by normalized_name,company_id) from (select company_id,normalized_name from public.benefit_companies where is_searchable order by normalized_name,company_id limit 10) expected),
