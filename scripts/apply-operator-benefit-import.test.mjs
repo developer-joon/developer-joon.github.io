@@ -99,6 +99,15 @@ test('descriptor-bound input custody rejects rename plus replacement before brid
   await assert.rejects(()=>custody.verify(),/independent input custody/)
 })
 
+test('descriptor-bound input custody detects rename-away followed by swap-back', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'operator-root-swap-back-')); t.after(()=>rm(root,{recursive:true,force:true}))
+  const dirs=[]
+  for(const name of ['candidate','review','import']){const p=path.join(root,name);await mkdir(p);dirs.push(p)}
+  const custody=await openIndependentInputRoots(dirs); t.after(()=>custody.close())
+  await rename(dirs[0],`${dirs[0]}.away`);await rename(`${dirs[0]}.away`,dirs[0])
+  await assert.rejects(()=>custody.verify(),/independent input custody/)
+})
+
 test('catalog authority is a reviewed immutable hash, not a live-derived expectation', () => {
   assert.match(EXPECTED_CATALOG_SHA256,/^[0-9a-f]{64}$/)
   assert.notEqual(EXPECTED_CATALOG_SHA256,'0'.repeat(64))
@@ -391,8 +400,36 @@ test('cleanup unlink/rmdir failures preserve truthful precommit and committed ou
   const post=orchestrationFixture({cleanupFailure:true});let postError
   try{await applyOperatorBenefitImport(post.args,post.deps)}catch(error){postError=error}
   assert.equal(exitCodeForFailure(postError),4)
-  assert.equal(publicFailureMessage(postError),'operator benefit import committed-with-residue; perform manual read-only reconciliation and cleanup')
+  assert.equal(publicFailureMessage(postError),'operator benefit import committed-and-verified-with-cleanup-residue; perform manual cleanup')
   assert.equal(post.calls.includes('fresh persisted read-back'),true)
+})
+
+test('commit, verification, ambiguity, and cleanup outcomes retain distinct public classifications', async () => {
+  const cases=[
+    ['verified-cleanup-residue',orchestrationFixture({cleanupFailure:true}),4,'operator benefit import committed-and-verified-with-cleanup-residue; perform manual cleanup'],
+    ['unverified-clean',orchestrationFixture({psqlFailure:{label:'fresh persisted read-back',kind:'verify',error:{stdout:''}}}),3,'operator benefit import committed-but-unverified; perform manual read-only reconciliation'],
+    ['unverified-residue',orchestrationFixture({psqlFailure:{label:'fresh persisted read-back',kind:'verify',error:{stdout:''}},cleanupFailure:true}),6,'operator benefit import committed-but-unverified-with-residue; perform manual read-only reconciliation and cleanup'],
+    ['indeterminate-clean',orchestrationFixture({psqlFailure:{label:'operator import transaction',kind:'commit',error:{stdout:'OPERATOR_IMPORT_COMMITTING\n'}}}),2,'operator benefit import indeterminate; perform manual read-only reconciliation'],
+    ['indeterminate-residue',orchestrationFixture({psqlFailure:{label:'operator import transaction',kind:'commit',error:{stdout:'OPERATOR_IMPORT_COMMITTING\n'}},cleanupFailure:true}),7,'operator benefit import indeterminate-with-residue; perform manual read-only reconciliation and cleanup'],
+  ]
+  for(const [name,fixture,code,message] of cases){let failure
+    try{await applyOperatorBenefitImport(fixture.args,fixture.deps)}catch(error){failure=error}
+    assert.equal(exitCodeForFailure(failure),code,name)
+    assert.equal(publicFailureMessage(failure),message,name)
+  }
+})
+
+test('input custody is revalidated after transaction and after fresh persisted read-back', async () => {
+  for(const stage of ['operator import transaction','fresh persisted read-back']){
+    const fixture=orchestrationFixture();let verifyCalls=0
+    fixture.custody.verify=async()=>{verifyCalls++;fixture.calls.push('custody.verify');if((stage==='operator import transaction'&&verifyCalls===3)||(stage==='fresh persisted read-back'&&verifyCalls===6))throw Error('independent input custody invalid')}
+    let failure;try{await applyOperatorBenefitImport(fixture.args,fixture.deps)}catch(error){failure=error}
+    assert.equal(exitCodeForFailure(failure),3,stage)
+    assert.equal(publicFailureMessage(failure),'operator benefit import committed-but-unverified; perform manual read-only reconciliation',stage)
+  }
+  const dryRun=orchestrationFixture({mode:'dry-run'});let dryRunVerifies=0
+  dryRun.custody.verify=async()=>{dryRunVerifies++;if(dryRunVerifies===5)throw Error('independent input custody invalid')}
+  await assert.rejects(()=>applyOperatorBenefitImport(dryRun.args,dryRun.deps),/independent input custody invalid/)
 })
 
 test('bounded runner drains pipes, kills every process-group member, restores listeners, and leaks no descriptors', async () => {

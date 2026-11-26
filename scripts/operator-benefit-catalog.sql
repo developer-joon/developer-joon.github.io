@@ -64,17 +64,40 @@ functions AS (
  WHERE (n.nspname='public' AND p.proname='apply_operator_benefit_import_v1')
     OR (n.nspname='private' AND p.proname=ANY(x.private_functions))
 ),
+extension_functions AS (
+ SELECT p.oid::regprocedure::text regprocedure,n.nspname,p.proname,
+        pg_get_function_identity_arguments(p.oid) identity_arguments,pg_get_function_result(p.oid) result,
+        pg_get_userbyid(p.proowner) owner,l.lanname language,p.prokind,p.pronargs,p.pronargdefaults,
+        p.prosrc internal_symbol,p.probin library,p.provolatile,p.proparallel,p.prosecdef,p.proisstrict,p.proleakproof,
+        p.proconfig,p.proacl::text acl,pg_get_functiondef(p.oid) definition,
+        e.extname extension_name,e.extversion extension_version,en.nspname extension_schema,
+        pg_get_userbyid(e.extowner) extension_owner,d.deptype extension_dependency_type
+ FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang
+ JOIN pg_depend d ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e'
+ JOIN pg_extension e ON e.oid=d.refobjid JOIN pg_namespace en ON en.oid=e.extnamespace
+ WHERE p.oid IN ('extensions.digest(bytea,text)'::regprocedure,'extensions.gen_random_uuid()'::regprocedure)
+),
+extensions AS (
+ SELECT e.extname,e.extversion,n.nspname schema_name,pg_get_userbyid(e.extowner) owner,
+        e.extrelocatable,e.extconfig::text config,e.extcondition::text condition
+ FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pgcrypto'
+),
 schemas AS (
  SELECT n.nspname,pg_get_userbyid(n.nspowner) owner,n.nspacl::text acl
- FROM pg_namespace n WHERE n.nspname IN ('public','private')
+ FROM pg_namespace n WHERE n.nspname IN ('public','private','extensions')
 )
 SELECT jsonb_build_object(
  'contract',jsonb_build_object(
    'migration_version','202611250001',
    'migration_count',(SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='202611250001'),
    'task5_import_contract_sha256','185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69',
-   'task7_rpc','public.apply_operator_benefit_import_v1(p_request_key text, p_envelope text, p_import_batch_sha256 text, p_reviewed_items_sha256 text, p_operator_publications_sha256 text, p_operator_publication_sources_sha256 text)'
+   'task7_rpc','public.apply_operator_benefit_import_v1(p_request_key text, p_envelope text, p_import_batch_sha256 text, p_reviewed_items_sha256 text, p_operator_publications_sha256 text, p_operator_publication_sources_sha256 text)',
+   'trusted_platform_boundary','immutable pg_catalog builtins supplied by the exact pinned PostgreSQL server only; every non-pg_catalog executable dependency is cataloged',
+   'server_version',current_setting('server_version'),'server_version_num',current_setting('server_version_num'),
+   'server_major',(current_setting('server_version_num')::integer/10000)
  ),
+ 'extensions',(SELECT jsonb_agg(to_jsonb(q) ORDER BY q.extname COLLATE "C") FROM extensions q),
+ 'extension_functions',(SELECT jsonb_agg(to_jsonb(q)-'oid' ORDER BY q.regprocedure COLLATE "C") FROM extension_functions q),
  'schemas',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.nspname COLLATE "C") FROM schemas s),
  'relations',(SELECT jsonb_agg(to_jsonb(q)-'oid' ORDER BY q.relname COLLATE "C") FROM relations q),
  'columns',(SELECT jsonb_agg(to_jsonb(q) ORDER BY q.relname COLLATE "C",q.attnum) FROM columns q),

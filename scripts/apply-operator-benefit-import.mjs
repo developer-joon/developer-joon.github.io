@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const HERE=path.dirname(fileURLToPath(import.meta.url))
 const REPO=path.resolve(HERE,'..')
 const IMPORT_MIGRATION_SHA256='37c2a30c396f557264e6454457033d605cdc41d54ae8638352608dc86380bcb4'
-export const EXPECTED_CATALOG_SHA256='71843824584772451f8930aecdcfce76431a1797898e5eb420c75b36b8e3eaf3'
+export const EXPECTED_CATALOG_SHA256='da37b14a73b1493ff2a0849bfa4d1913a0111fed627435e19a0a278e460d0bff'
 const TARGET_AUTHORITY=new Set(['DATABASE_URL','DB_URL','PGHOST','PGHOSTADDR','PGPORT','PGDATABASE','PGUSER','PGSERVICE','PGSERVICEFILE','PGPASSFILE','PGPASSWORD','PGOPTIONS','PGSSLMODE','PGREQUIRESSL','PGCONNECT_TIMEOUT','PGCLIENTENCODING','PGAPPNAME','PGTARGETSESSIONATTRS','PGCHANNELBINDING','PGSSLCERT','PGSSLKEY','PGSSLROOTCERT','PGSSLCRL','PGSSLCRLDIR','PGSSLSNI','PGREQUIREPEER','PGKRBSRVNAME','PGGSSLIB','PGSYSCONFDIR','PGLOCALEDIR'])
 const VALUE_OPTIONS=[
   'candidate-dir','review-dir','import-dir','retained-root','retained-manifest','retained-batch-id',
@@ -26,8 +26,14 @@ const cleanEnv=()=>({PATH:`${path.dirname(process.execPath)}:/usr/bin:/bin`,LANG
 const realFs={chmod,lstat,mkdtemp,open,readFile,realpath,rmdir,unlink}
 
 export function sanitizeFailure(){ return 'operator benefit import failed' }
-const committedUnverified=()=>Object.assign(Error('operator import committed but unverified'),{code:'committed-unverified'})
-const cleanupResidue=committed=>Object.assign(Error(committed?'operator import committed with cleanup residue':'operator import failed with cleanup residue'),{code:committed?'committed-residue':'cleanup-residue'})
+const committedUnverified=reason=>Object.assign(Error('operator import committed but unverified'),{code:'committed-unverified',reason})
+const cleanupResidue=()=>Object.assign(Error('operator import failed with cleanup residue'),{code:'cleanup-residue'})
+const withCleanupResidue=({committed,verified,primary})=>{
+  if(primary?.code==='indeterminate')return Object.assign(Error('operator import indeterminate with cleanup residue'),{code:'indeterminate-residue'})
+  if(committed&&!verified)return Object.assign(Error('operator import committed but unverified with cleanup residue'),{code:'committed-unverified-residue'})
+  if(committed&&verified)return Object.assign(Error('operator import committed and verified with cleanup residue'),{code:'committed-verified-residue'})
+  return cleanupResidue()
+}
 
 export function rejectTargetAuthority(env=process.env){
   for(const name of Object.keys(env)) if(TARGET_AUTHORITY.has(name)||(/^PG[A-Z0-9_]+$/.test(name)&&name!=='PGDATA')) throw Error('target authority forbidden')
@@ -75,9 +81,9 @@ export async function openIndependentInputRoots(values){
       handles.push(parent)
       const root=await open(path.join('/proc/self/fd',String(parent.fd),name),constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
       handles.push(root)
-      const [resolved,link,info,parentInfo]=await Promise.all([realpath(raw),lstat(raw),root.stat(),parent.stat()])
+      const [resolved,link,info,parentInfo,stamp]=await Promise.all([realpath(raw),lstat(raw),root.stat(),parent.stat(),root.stat({bigint:true})])
       if(raw!==resolved||link.isSymbolicLink()||!info.isDirectory()||info.nlink<1||!parentInfo.isDirectory())throw Error('independent input custody invalid')
-      identities.push({path:resolved,parentPath,name,dev:info.dev,ino:info.ino,mode:info.mode,nlink:info.nlink,parentDev:parentInfo.dev,parentIno:parentInfo.ino,parentMode:parentInfo.mode,parentNlink:parentInfo.nlink,parent,root})
+      identities.push({path:resolved,parentPath,name,dev:info.dev,ino:info.ino,mode:info.mode,nlink:info.nlink,ctimeNs:stamp.ctimeNs,parentDev:parentInfo.dev,parentIno:parentInfo.ino,parentMode:parentInfo.mode,parentNlink:parentInfo.nlink,parent,root})
     }
     for(let i=0;i<identities.length;i++)for(let j=i+1;j<identities.length;j++)if((identities[i].dev===identities[j].dev&&identities[i].ino===identities[j].ino)||inside(identities[i].path,identities[j].path)||inside(identities[j].path,identities[i].path))throw Error('independent input custody invalid')
     let closed=false
@@ -87,9 +93,11 @@ export async function openIndependentInputRoots(values){
       async verify(){
         if(closed)throw Error('independent input custody invalid')
         for(const item of identities){
-          let binding,pathnameBinding,descriptor,currentParent,resolved
-          try{[binding,pathnameBinding,descriptor,currentParent,resolved]=await Promise.all([lstat(path.join('/proc/self/fd',String(item.parent.fd),item.name)),lstat(item.path),item.root.stat(),lstat(item.parentPath),realpath(item.path)])}catch{throw Error('independent input custody invalid')}
+          let binding,pathnameBinding,descriptor,descriptorStamp,currentParent,resolved
+          try{[binding,pathnameBinding,descriptor,descriptorStamp,currentParent,resolved]=await Promise.all([lstat(path.join('/proc/self/fd',String(item.parent.fd),item.name)),lstat(item.path),item.root.stat(),item.root.stat({bigint:true}),lstat(item.parentPath),realpath(item.path)])}catch{throw Error('independent input custody invalid')}
           for(const current of [binding,pathnameBinding,descriptor])if(!current.isDirectory()||current.dev!==item.dev||current.ino!==item.ino||current.mode!==item.mode||current.nlink!==item.nlink)throw Error('independent input custody invalid')
+          // Linux ctime records rename-away even when a cooperating process restores the same inode.
+          if(descriptorStamp.ctimeNs!==item.ctimeNs)throw Error('independent input custody invalid')
           if(!currentParent.isDirectory()||currentParent.dev!==item.parentDev||currentParent.ino!==item.parentIno||currentParent.mode!==item.parentMode||currentParent.nlink!==item.parentNlink||resolved!==item.path)throw Error('independent input custody invalid')
         }
         return true
@@ -145,16 +153,20 @@ export function exitCodeForFailure(error){
   if(error?.code==='parent-signal'&&error.signalName==='SIGTERM')return 143
   if(error?.code==='indeterminate')return 2
   if(error?.code==='committed-unverified')return 3
-  if(error?.code==='committed-residue')return 4
+  if(error?.code==='committed-verified-residue')return 4
   if(error?.code==='cleanup-residue')return 5
+  if(error?.code==='committed-unverified-residue')return 6
+  if(error?.code==='indeterminate-residue')return 7
   return 1
 }
 
 export function publicFailureMessage(error){
   if(error?.code==='indeterminate')return 'operator benefit import indeterminate; perform manual read-only reconciliation'
   if(error?.code==='committed-unverified')return 'operator benefit import committed-but-unverified; perform manual read-only reconciliation'
-  if(error?.code==='committed-residue')return 'operator benefit import committed-with-residue; perform manual read-only reconciliation and cleanup'
+  if(error?.code==='committed-verified-residue')return 'operator benefit import committed-and-verified-with-cleanup-residue; perform manual cleanup'
   if(error?.code==='cleanup-residue')return 'operator benefit import failed-with-residue; perform manual cleanup'
+  if(error?.code==='committed-unverified-residue')return 'operator benefit import committed-but-unverified-with-residue; perform manual read-only reconciliation and cleanup'
+  if(error?.code==='indeterminate-residue')return 'operator benefit import indeterminate-with-residue; perform manual read-only reconciliation and cleanup'
   return sanitizeFailure(error)
 }
 
@@ -178,14 +190,25 @@ function parseConfig(text){
 
 function parseSingleJson(text){let value;try{value=JSON.parse(text)}catch{throw Error('local identity invalid')}return value}
 
-export async function executeCommand(executable,args,{input=null,timeoutMs=30_000,label='command',stdoutLimitBytes=1_048_576}={}){return runBoundedProcess({executable,args,env:cleanEnv(),input,timeoutMs,termGraceMs:1000,pipeDrainMs:250,stdoutLimitBytes,stderrLimitBytes:262_144,combinedLimitBytes:stdoutLimitBytes+262_144,label})}
+export async function executeCommand(executable,args,{input=null,timeoutMs=30_000,label='command',stdoutLimitBytes=1_048_576}={}){
+  if(process.env.OPERATOR_IMPORT_LOCAL_TEST_TIMEOUT_MS&&path.resolve(executable)===path.resolve(process.env.OPERATOR_IMPORT_LOCAL_TEST_DOCKER??'')){
+    if(process.env.NODE_ENV!=='test'||!process.env.OPERATOR_IMPORT_LOCAL_TEST_DOCKER||!/^[1-9]\d{1,4}$/.test(process.env.OPERATOR_IMPORT_LOCAL_TEST_TIMEOUT_MS))throw Error('test hook invalid')
+    timeoutMs=Math.min(timeoutMs,Number(process.env.OPERATOR_IMPORT_LOCAL_TEST_TIMEOUT_MS))
+  }
+  return runBoundedProcess({executable,args,env:cleanEnv(),input,timeoutMs,termGraceMs:1000,pipeDrainMs:250,stdoutLimitBytes,stderrLimitBytes:262_144,combinedLimitBytes:stdoutLimitBytes+262_144,label})
+}
 const command=executeCommand
 
 async function tools(){
   const supabase=await trustedExecutable(path.join(REPO,'community-app','node_modules','.bin','supabase'),{within:path.join(REPO,'community-app','node_modules')})
-  const docker=await trustedExecutable('/usr/bin/docker',{owner:'root'})
+  let docker,testHook=false
+  const requested=process.env.OPERATOR_IMPORT_LOCAL_TEST_DOCKER
+  if(requested){
+    if(process.env.NODE_ENV!=='test'||!process.env.TMPDIR||!path.isAbsolute(requested)||!inside(path.resolve(requested),path.resolve(process.env.TMPDIR)))throw Error('test hook invalid')
+    docker=await trustedExecutable(requested,{within:process.env.TMPDIR});testHook=true
+  }else docker=await trustedExecutable('/usr/bin/docker',{owner:'root'})
   const python=await trustedExecutable('/usr/bin/python3',{owner:'root'})
-  return{supabase,docker,python}
+  return{supabase,docker,python,testHook}
 }
 
 export async function resolveLocalIdentity(toolset,{repo=REPO,read=readFile,run=command}={}){
@@ -320,7 +343,7 @@ ROLLBACK;
 SELECT 'OPERATOR_IMPORT_VERIFIED';
 `}
 
-const CATALOG_QUERY_SHA256='742f3236671760c025d03643efb72fec453c3255ed99025eb571887a8b423f53'
+const CATALOG_QUERY_SHA256='4b120bb1939b551405d5768df32308048eff23943e4b9104c37cfc9367a3f1c2'
 
 async function psql(toolset,identity,sql,{timeoutMs=180_000,label='local psql'}={}){return command(toolset.docker,['exec','-i',identity.containerId,'psql','-X','-Aqt','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:Buffer.from(sql),timeoutMs,label,stdoutLimitBytes:2_097_152})}
 
@@ -339,21 +362,24 @@ async function verifyCatalog(toolset,identity){
 
 const SNAPSHOT_SQL=`select encode(extensions.digest(convert_to(jsonb_build_object('batches',(select coalesce(jsonb_agg(to_jsonb(x) order by batch_id),'[]') from public.benefit_operator_review_batches x),'items',(select coalesce(jsonb_agg(to_jsonb(x) order by reviewed_item_id),'[]') from public.benefit_operator_reviewed_items x),'publications',(select coalesce(jsonb_agg(to_jsonb(x) order by publication_id),'[]') from public.benefit_operator_publications x),'sources',(select coalesce(jsonb_agg(to_jsonb(x) order by publication_id,source_id),'[]') from public.benefit_operator_publication_sources x),'events',(select coalesce(jsonb_agg(to_jsonb(x) order by event_id),'[]') from public.benefit_operator_publication_events x),'receipts',(select coalesce(jsonb_agg(to_jsonb(x) order by request_key),'[]') from public.benefit_operator_apply_receipts x))::text,'UTF8'),'sha256'),'hex');`
 
-export async function cleanupWorkspace(workspace,{fs=realFs,tempRoot=path.dirname(workspace)}={}){
+export async function cleanupWorkspace(workspace,{fs=realFs,tempRoot=path.dirname(workspace),fault=null}={}){
+  if(fault==='cleanup-unlink')throw Error('injected cleanup failure')
   await fs.unlink(path.join(workspace,'.owner'))
+  if(fault==='cleanup-rmdir')throw Error('injected cleanup failure')
   await fs.rmdir(workspace)
   const root=await fs.open(tempRoot,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
-  try{await root.sync()}finally{await root.close()}
+  try{if(fault==='cleanup-fsync')throw Error('injected cleanup failure');await root.sync()}finally{await root.close()}
 }
 
-export async function createWorkspace(tempRoot,{fs=realFs}={}){
+export async function createWorkspace(tempRoot,{fs=realFs,fault=null}={}){
   const workspace=await fs.mkdtemp(path.join(tempRoot,'operator-benefit-import-'))
   await fs.chmod(workspace,0o700)
   let marker,directory
   try{
+    if(fault==='marker-open')throw Error('injected marker failure')
     marker=await fs.open(path.join(workspace,'.owner'),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)
-    await marker.writeFile('operator-benefit-import-v1\n');await marker.sync();await marker.close();marker=null
-    directory=await fs.open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);await directory.sync();await directory.close();directory=null
+    await marker.writeFile('operator-benefit-import-v1\n');if(fault==='marker-fsync')throw Error('injected marker failure');await marker.sync();await marker.close();marker=null
+    directory=await fs.open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);if(fault==='directory-fsync')throw Error('injected directory failure');await directory.sync();await directory.close();directory=null
     return workspace
   }catch(error){
     await Promise.allSettled([marker?.close(),directory?.close()])
@@ -380,13 +406,19 @@ export async function applyOperatorBenefitImport(args,dependencies={}){
   const deps={tools,resolveLocalIdentity,verifyCatalog,validateTrustedTempRoot,openIndependentInputRoots,createWorkspace,runBridge,psql,cleanupWorkspace,env:process.env,...dependencies}
   rejectTargetAuthority()
   const toolset=await deps.tools(),first=await deps.resolveLocalIdentity(toolset)
+  let testFault=null
+  if(deps.env.OPERATOR_IMPORT_LOCAL_TEST_FS_FAULT){
+    const allowed=new Set(['marker-open','marker-fsync','directory-fsync','cleanup-unlink','cleanup-rmdir','cleanup-fsync'])
+    if(deps.env.NODE_ENV!=='test'||!toolset.testHook||!allowed.has(deps.env.OPERATOR_IMPORT_LOCAL_TEST_FS_FAULT))throw Error('test hook invalid')
+    testFault=deps.env.OPERATOR_IMPORT_LOCAL_TEST_FS_FAULT
+  }
   const catalogHash=await deps.verifyCatalog(toolset,first)
   const allPaths=PATH_OPTIONS.map(key=>args[key])
   const tempRoot=await deps.validateTrustedTempRoot(deps.env.TMPDIR,{repo:REPO,protectedPaths:allPaths})
   const custody=await deps.openIndependentInputRoots([args['candidate-dir'],args['review-dir'],args['import-dir']])
   let workspace,primaryError,committed=false,verified=false
   try{
-    workspace=await deps.createWorkspace(tempRoot)
+    workspace=await deps.createWorkspace(tempRoot,{fault:testFault})
     const bridge=await deps.runBridge(toolset,args)
     await custody.verify()
     const beforeIdentity=await deps.resolveLocalIdentity(toolset);if(!sameIdentity(first,beforeIdentity))throw Error('local identity changed')
@@ -397,9 +429,15 @@ export async function applyOperatorBenefitImport(args,dependencies={}){
     const transactionIdentity=await deps.resolveLocalIdentity(toolset);if(!sameIdentity(first,transactionIdentity))throw Error('local identity changed')
     let transaction
     try{transaction=await deps.psql(toolset,transactionIdentity,buildApplySql({bridge,mode:args.mode}),{timeoutMs:180_000,label:'operator import transaction'})}
-    catch(error){if(args.mode==='apply'&&error.stdout?.includes('OPERATOR_IMPORT_COMMITTING')){const uncertain=Error('operator import indeterminate');uncertain.code='indeterminate';throw uncertain}throw error}
+    catch(error){
+      if(args.mode==='apply'&&error.stdout?.includes('OPERATOR_IMPORT_COMMITTING')){const uncertain=Error('operator import indeterminate');uncertain.code='indeterminate';try{await custody.verify()}catch{uncertain.reason='input-custody-drift'}throw uncertain}
+      try{await custody.verify()}catch(custodyError){throw custodyError}
+      throw error
+    }
     if(args.mode==='apply'&&!transaction.stdout.includes('OPERATOR_IMPORT_COMMITTED')){const uncertain=Error('operator import indeterminate');uncertain.code='indeterminate';throw uncertain}
     committed=args.mode==='apply'
+    try{await custody.verify()}catch{if(committed)throw committedUnverified('input-custody-drift');throw Error('independent input custody invalid')}
+    try{await custody.verify()}catch{if(committed)throw committedUnverified('input-custody-drift');throw Error('independent input custody invalid')}
     if(args.mode==='apply')await afterCommitTestHook(tempRoot)
     let afterIdentity
     try{afterIdentity=await deps.resolveLocalIdentity(toolset)}catch(error){if(args.mode==='apply')throw committedUnverified();throw error}
@@ -409,10 +447,12 @@ export async function applyOperatorBenefitImport(args,dependencies={}){
     catch(error){if(args.mode==='apply')throw committedUnverified();throw error}
     if(postCatalog!==catalogHash)throw args.mode==='apply'?committedUnverified():Error('catalog changed')
     if(args.mode==='dry-run'&&after!==baseline)throw Error('dry-run persistent delta')
+    try{await custody.verify()}catch{if(committed)throw committedUnverified('input-custody-drift');throw Error('independent input custody invalid')}
     if(args.mode==='apply'){
       try{
         const readbackIdentity=await deps.resolveLocalIdentity(toolset);if(!sameIdentity(first,readbackIdentity))throw Error('local identity changed')
         const verification=await deps.psql(toolset,readbackIdentity,buildVerifySql(bridge),{label:'fresh persisted read-back'});if(!verification.stdout.includes('OPERATOR_IMPORT_VERIFIED'))throw Error('verify marker missing')
+        await custody.verify()
       }
       catch{throw committedUnverified()}
     }
@@ -426,11 +466,9 @@ export async function applyOperatorBenefitImport(args,dependencies={}){
   finally{
     try{
       await custody.close()
-      if(workspace)await deps.cleanupWorkspace(workspace,{tempRoot})
+      if(workspace)await deps.cleanupWorkspace(workspace,{tempRoot,fault:testFault})
     }catch(cleanupError){
-      if(committed)throw cleanupResidue(true)
-      if(!primaryError)throw cleanupResidue(false)
-      if(!committed)throw cleanupResidue(false)
+      throw withCleanupResidue({committed,verified,primary:primaryError})
     }
   }
 }

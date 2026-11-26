@@ -82,15 +82,116 @@ started=1
 "$cli" db reset --workdir "$repo" --local --no-seed >/dev/null
 container="$(python3 "$repo/supabase/tests/operator_benefit_task5_local_identity.py" --repo "$repo" --cli "$cli" --docker "$docker_cli")"
 q(){ "$docker_cli" exec -i "$container" psql -X -Aqt -v ON_ERROR_STOP=1 -U postgres -d postgres -c "$1"; }
+q_admin(){ "$docker_cli" exec -i "$container" psql -X -Aqt -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -c "$1"; }
 q "insert into public.benefit_companies(company_id,identity_class,display_name,normalized_name,is_searchable,source_edition,provenance) values('KR-BIZ-9973000001','registered_business','Task 10 synthetic employer','task 10 synthetic employer',false,'task10-integration','{}')" >/dev/null
 baseline="$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")"
+cli_failures=0
+assert_cli_failure(){
+  local name="$1" expected="$2" status expected_message='operator benefit import failed'
+  [[ "$expected" == 5 ]]&&expected_message='operator benefit import failed-with-residue; perform manual cleanup'
+  shift 2
+  set +e; "$@" >"$apply_tmp/$name.out" 2>"$apply_tmp/$name.err"; status=$?; set -e
+  [[ "$status" == "$expected" ]]
+  [[ "$(cat "$apply_tmp/$name.err")" == "$expected_message" ]]
+  [[ ! -s "$apply_tmp/$name.out" ]]
+  ((++cli_failures));((++tests))
+}
+
+# Invalid temporary roots are rejected by the actual production entrypoint.
+bad_mode="$fixture_root/bad-mode";mkdir -m 755 "$bad_mode";chmod 755 "$bad_mode"
+bad_link="$fixture_root/bad-link";ln -s "$apply_tmp" "$bad_link"
+assert_cli_failure tmp-relative 1 env TMPDIR=relative node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --dry-run
+assert_cli_failure tmp-symlink 1 env TMPDIR="$bad_link" node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --dry-run
+assert_cli_failure tmp-mode 1 env TMPDIR="$bad_mode" node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --dry-run
+
+make_docker_shim(){
+  local target="$1" mode="$2" output="$3"
+  cat >"$output" <<SH
+#!/usr/bin/env bash
+set -eu
+target='$target';mode='$mode'
+matched=0
+if [[ "\$target" == docker && "\${1:-}" == ps ]]; then matched=1; fi
+if [[ "\$target" == psql && " \$* " == *' psql '* ]]; then matched=1; fi
+if (( matched )); then
+ case "\$mode" in
+  nonzero) printf 'HOSTILE_PRIVATE_SENTINEL' >&2; exit 23;;
+  crash) kill -KILL \$\$;;
+  stdout) /usr/bin/python3 -c "import sys;sys.stdout.write('o'*1100000)";;
+  stderr) /usr/bin/python3 -c "import sys;sys.stderr.write('e'*300000)";;
+  combined) /usr/bin/python3 -c "import sys;sys.stdout.write('o'*900000);sys.stderr.write('e'*500000)";;
+  timeout) printf '%s\n' \$\$ >'${output}.pids';trap '' TERM;while :;do :;done;;
+  descendant) (trap '' TERM;while :;do sleep 1;done) </dev/null >/dev/null 2>&1 & printf '%s %s\n' \$\$ \$! >'${output}.pids';exit 0;;
+ esac
+fi
+exec /usr/bin/docker "\$@"
+SH
+  chmod 700 "$output"
+}
+
+# Executable Docker shims inject child failures while the real CLI drives the production runner.
+for target in docker psql; do
+  for mode in nonzero crash stdout stderr combined timeout descendant; do
+    shim="$apply_tmp/${target}-${mode}.sh";make_docker_shim "$target" "$mode" "$shim"
+    extra_env=();[[ "$mode" == timeout || "$mode" == descendant ]]&&extra_env+=(OPERATOR_IMPORT_LOCAL_TEST_TIMEOUT_MS=200)
+    assert_cli_failure "${target}-${mode}" 1 env NODE_ENV=test OPERATOR_IMPORT_LOCAL_TEST_DOCKER="$shim" "${extra_env[@]}" TMPDIR="$apply_tmp" node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --dry-run
+    if [[ -f "$shim.pids" ]]; then
+      for child_pid in $(cat "$shim.pids");do if kill -0 "$child_pid" 2>/dev/null;then echo "$target-$mode process survived: $child_pid" >&2;exit 1;fi;done
+    fi
+  done
+done
+
+# Parent SIGINT/SIGTERM are forwarded to the live child group with conventional exits.
+for signal_case in INT TERM;do
+  [[ "$signal_case" == INT ]]&&expected_signal_status=130||expected_signal_status=143
+  shim="$apply_tmp/signal-$signal_case.sh";make_docker_shim docker timeout "$shim"
+  set +e
+  NODE_ENV=test OPERATOR_IMPORT_LOCAL_TEST_DOCKER="$shim" TMPDIR="$apply_tmp" node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --dry-run >"$apply_tmp/signal-$signal_case.out" 2>"$apply_tmp/signal-$signal_case.err" &
+  signal_importer_pid=$!
+  set -e
+  for _ in $(seq 1 500);do [[ -f "$shim.pids" ]]&&break;sleep 0.01;done
+  [[ -f "$shim.pids" ]]
+  kill -s "$signal_case" "$signal_importer_pid"
+  set +e;wait "$signal_importer_pid";signal_status=$?;set -e
+  [[ "$signal_status" == "$expected_signal_status" && ! -s "$apply_tmp/signal-$signal_case.out" && ! -s "$apply_tmp/signal-$signal_case.err" ]]
+  for child_pid in $(cat "$shim.pids");do
+    if kill -0 -- "-$child_pid" 2>/dev/null;then echo "signal process group survived: $child_pid" >&2;exit 1;fi
+  done
+  [[ -z "$(find "$apply_tmp" -maxdepth 1 -type d -name 'operator-benefit-import-*' -print -quit)" ]]
+  ((++cli_failures));((++tests))
+done
+
+# Marker, fsync, and cleanup faults traverse the production workspace lifecycle.
+proxy="$apply_tmp/docker-proxy.sh";make_docker_shim never proxy "$proxy"
+for fault in marker-open marker-fsync directory-fsync cleanup-unlink cleanup-rmdir cleanup-fsync;do
+  fault_status=1;[[ "$fault" == cleanup-* ]]&&fault_status=5
+  assert_cli_failure "fs-$fault" "$fault_status" env NODE_ENV=test OPERATOR_IMPORT_LOCAL_TEST_DOCKER="$proxy" OPERATOR_IMPORT_LOCAL_TEST_FS_FAULT="$fault" TMPDIR="$apply_tmp" node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --dry-run
+  find "$apply_tmp" -maxdepth 1 -type d -name 'operator-benefit-import-*' -exec rm -rf -- {} +
+done
+assert_cli_failure hook-tool-rejected 1 env OPERATOR_IMPORT_LOCAL_TEST_DOCKER="$proxy" TMPDIR="$apply_tmp" node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --dry-run
+assert_cli_failure hook-fs-rejected 1 env OPERATOR_IMPORT_LOCAL_TEST_FS_FAULT=marker-open TMPDIR="$apply_tmp" node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --dry-run
+[[ "$cli_failures" == 27 ]]
+[[ "$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")" == "$baseline" ]]
+[[ "$(tree_digest "$fixture_root/build")" == "$source_before" ]]
+
 mutate_reject(){
-  local name="$1" setup="$2" cleanup_sql="$3" before
+  local name="$1" setup="$2" cleanup_sql="$3" before status
   before="$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")"
   q "$setup" >/dev/null
-  if run_import --dry-run >/dev/null 2>&1; then echo "$name catalog mutation unexpectedly accepted" >&2; exit 1; fi
+  set +e; run_import --dry-run >/dev/null 2>&1; status=$?; set -e
   [[ "$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")" == "$before" ]]
   q "$cleanup_sql" >/dev/null
+  if (( status == 0 )); then echo "$name catalog mutation unexpectedly accepted" >&2; exit 1; fi
+  ((++tests))
+}
+mutate_reject_admin(){
+  local name="$1" setup="$2" cleanup_sql="$3" before status
+  before="$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")"
+  q_admin "$setup" >/dev/null
+  set +e;run_import --dry-run >/dev/null 2>&1;status=$?;set -e
+  [[ "$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")" == "$before" ]]
+  q_admin "$cleanup_sql" >/dev/null
+  if (( status == 0 ));then echo "$name catalog mutation unexpectedly accepted" >&2;exit 1;fi
   ((++tests))
 }
 
@@ -117,6 +218,20 @@ trigger_def="$(q "select pg_get_triggerdef(oid,true) from pg_trigger where tgrel
 q "drop trigger benefit_operator_review_batches_append_only on public.benefit_operator_review_batches; create trigger benefit_operator_review_batches_append_only before update or delete on public.benefit_operator_review_batches for each row execute function private.reject_benefit_operator_reviewed_item_change()" >/dev/null
 if run_import --dry-run >/dev/null 2>&1; then echo 'trigger repoint mutation accepted' >&2; exit 1; fi
 q "drop trigger benefit_operator_review_batches_append_only on public.benefit_operator_review_batches; $trigger_def" >/dev/null; ((++tests))
+
+# Pin all extension-owned non-pg_catalog dependencies; mutate digest and shared pgcrypto authority.
+digest_def="$(q "select pg_get_functiondef('extensions.digest(bytea,text)'::regprocedure)")"
+mutate_reject_admin digest-body "create or replace function extensions.digest(bytea,text) returns bytea language sql immutable strict parallel safe as \$\$select \$1\$\$" "$digest_def"
+mutate_reject_admin digest-acl "grant execute on function extensions.digest(bytea,text) to authenticated" "revoke execute on function extensions.digest(bytea,text) from authenticated"
+mutate_reject_admin digest-owner "alter function extensions.digest(bytea,text) owner to postgres" "alter function extensions.digest(bytea,text) owner to supabase_admin; revoke all on function extensions.digest(bytea,text) from supabase_admin,dashboard_user,postgres; grant execute on function extensions.digest(bytea,text) to supabase_admin; grant execute on function extensions.digest(bytea,text) to dashboard_user; grant execute on function extensions.digest(bytea,text) to postgres with grant option"
+mutate_reject_admin digest-config "alter function extensions.digest(bytea,text) set search_path='pg_catalog'" "alter function extensions.digest(bytea,text) reset all"
+mutate_reject_admin digest-extension-binding "alter extension pgcrypto drop function extensions.digest(bytea,text)" "alter extension pgcrypto add function extensions.digest(bytea,text)"
+mutate_reject_admin pgcrypto-schema "alter extension pgcrypto set schema public" "alter extension pgcrypto set schema extensions"
+q_admin "update pg_extension set extversion='1.3-task10-drift' where extname='pgcrypto'" >/dev/null
+set +e; run_import --dry-run >/dev/null 2>&1; extension_version_status=$?; set -e
+q_admin "update pg_extension set extversion='1.3' where extname='pgcrypto'" >/dev/null
+if (( extension_version_status == 0 )); then echo 'pgcrypto version mutation unexpectedly accepted' >&2; exit 1; fi
+((++tests))
 
 # Full dry-run runs the RPC/read-back and leaves no persistent authority rows.
 run_import --dry-run >/dev/null
@@ -161,6 +276,64 @@ q "alter table public.benefit_operator_review_batches no force row level securit
 
 state="$(q "select encode(extensions.digest(convert_to(jsonb_build_object('b',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_review_batches x where batch_id='81000000-0000-0000-0000-000000000010'),'i',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_reviewed_items x where batch_id='81000000-0000-0000-0000-000000000010'),'p',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publications x where publication_id::text like '83000000-%'),'s',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_sources x where publication_id::text like '83000000-%'),'e',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_events x where publication_id::text like '83000000-%'),'r',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_apply_receipts x where request_key='task10-integration'))::text,'UTF8'),'sha256'),'hex')")"
 run_import --apply >/dev/null
+[[ "$(q "select encode(extensions.digest(convert_to(jsonb_build_object('b',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_review_batches x where batch_id='81000000-0000-0000-0000-000000000010'),'i',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_reviewed_items x where batch_id='81000000-0000-0000-0000-000000000010'),'p',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publications x where publication_id::text like '83000000-%'),'s',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_sources x where publication_id::text like '83000000-%'),'e',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_events x where publication_id::text like '83000000-%'),'r',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_apply_receipts x where request_key='task10-integration'))::text,'UTF8'),'sha256'),'hex')")" == "$state" ]]
+((++tests))
+
+# Real transaction races retain descriptor custody, including swap-back of the original inode.
+make_transaction_shim(){
+  local marker="$1" output="$2" input_file
+  input_file="${output}.input"
+  cat >"$output" <<SH
+#!/usr/bin/env bash
+set -u
+if [[ " \$* " == *' psql '* ]];then
+ cat >'$input_file'
+ if grep -q OPERATOR_IMPORT_COMMITTING '$input_file';then
+  /usr/bin/python3 - '$input_file' <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1]);s=p.read_text();p.write_text(s.replace('BEGIN;','BEGIN;\nSELECT pg_sleep(2);',1))
+PY
+  : >'$marker'
+ fi
+ /usr/bin/docker "\$@" <'$input_file';status=\$?;rm -f '$input_file';exit \$status
+fi
+exec /usr/bin/docker "\$@"
+SH
+  chmod 700 "$output"
+}
+for race in leave swap-back;do
+  q_admin "set session_replication_role=replica; delete from public.benefit_operator_apply_receipts where request_key='task10-integration'; delete from public.benefit_operator_publication_events where publication_id::text like '83000000-%'; delete from public.benefit_operator_publication_sources where publication_id::text like '83000000-%'; delete from public.benefit_operator_publications where publication_id::text like '83000000-%'; delete from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010'; delete from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010'" >/dev/null
+  [[ "$(q "select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration'")" == 0 ]]
+  race_marker="$apply_tmp/race-$race.marker";race_shim="$apply_tmp/race-$race.sh";make_transaction_shim "$race_marker" "$race_shim"
+  set +e
+  NODE_ENV=test OPERATOR_IMPORT_LOCAL_TEST_DOCKER="$race_shim" TMPDIR="$apply_tmp" node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --apply >"$apply_tmp/race-$race.out" 2>"$apply_tmp/race-$race.err" &
+  race_pid=$!
+  set -e
+  for _ in $(seq 1 1000);do [[ -f "$race_marker" ]]&&break;sleep 0.01;done
+  [[ -f "$race_marker" ]]
+  mv "$candidate" "$candidate.away";mkdir "$candidate"
+  if [[ "$race" == swap-back ]];then rmdir "$candidate";mv "$candidate.away" "$candidate";fi
+  set +e;wait "$race_pid";race_status=$?;set -e
+  [[ "$race_status" == 3 ]]
+  [[ "$(cat "$apply_tmp/race-$race.err")" == 'operator benefit import committed-but-unverified; perform manual read-only reconciliation' ]]
+  if [[ "$race" == leave ]];then [[ -d "$candidate" && -d "$candidate.away" ]];rmdir "$candidate";mv "$candidate.away" "$candidate";fi
+  [[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == '1:1:1:2:1:1' ]]
+  ((++tests))
+done
+state="$(q "select encode(extensions.digest(convert_to(jsonb_build_object('b',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_review_batches x where batch_id='81000000-0000-0000-0000-000000000010'),'i',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_reviewed_items x where batch_id='81000000-0000-0000-0000-000000000010'),'p',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publications x where publication_id::text like '83000000-%'),'s',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_sources x where publication_id::text like '83000000-%'),'e',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_events x where publication_id::text like '83000000-%'),'r',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_apply_receipts x where request_key='task10-integration'))::text,'UTF8'),'sha256'),'hex')")"
+
+post_custody_hook="$apply_tmp/post-custody-hook";mkdir -m 700 "$post_custody_hook"
+set +e
+NODE_ENV=test OPERATOR_IMPORT_LOCAL_TEST_AFTER_COMMIT="$post_custody_hook" run_import --apply >"$apply_tmp/post-custody.out" 2>"$apply_tmp/post-custody.err" &
+post_custody_pid=$!
+set -e
+for _ in $(seq 1 1000);do [[ -f "$post_custody_hook/committed" ]]&&break;sleep 0.01;done
+[[ -f "$post_custody_hook/committed" ]]
+mv "$candidate" "$candidate.away";mv "$candidate.away" "$candidate";touch "$post_custody_hook/release";chmod 600 "$post_custody_hook/release"
+set +e;wait "$post_custody_pid";post_custody_status=$?;set -e
+[[ "$post_custody_status" == 3 ]]
+[[ "$(cat "$apply_tmp/post-custody.err")" == 'operator benefit import committed-but-unverified; perform manual read-only reconciliation' ]]
 [[ "$(q "select encode(extensions.digest(convert_to(jsonb_build_object('b',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_review_batches x where batch_id='81000000-0000-0000-0000-000000000010'),'i',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_reviewed_items x where batch_id='81000000-0000-0000-0000-000000000010'),'p',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publications x where publication_id::text like '83000000-%'),'s',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_sources x where publication_id::text like '83000000-%'),'e',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_events x where publication_id::text like '83000000-%'),'r',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_apply_receipts x where request_key='task10-integration'))::text,'UTF8'),'sha256'),'hex')")" == "$state" ]]
 ((++tests))
 
