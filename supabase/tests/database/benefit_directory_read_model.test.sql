@@ -6,6 +6,11 @@ select has_table('public','benefit_publications','benefit publications table exi
 select has_column('public','benefit_companies','search_name','companies store an indexed normalized search name');
 select has_function('public','search_benefit_companies_v1',array['text','text[]','text','text','text','boolean','integer','text'],'search RPC exists');
 select has_function('public','get_benefit_company_v1',array['text'],'detail RPC exists');
+select is((select encode(extensions.digest(pg_get_functiondef('public.search_benefit_companies_v1(text,text[],text,text,text,boolean,integer,text)'::regprocedure),'sha256'),'hex')),'3806425507f09173ea72624ba4763bcbe6a6e4ee8e97f57bab62d7e0a9fc1d9d','v1 search definition remains byte-for-byte unchanged after v3');
+select is((select encode(extensions.digest(pg_get_functiondef('public.get_benefit_company_v1(text)'::regprocedure),'sha256'),'hex')),'a30142893668a5865f56055e39e9ff698d0150d205f51ece2c7db33888ccf882','v1 detail definition remains byte-for-byte unchanged after v3');
+select is((select encode(extensions.digest(pg_get_functiondef('public.get_benefit_company_v2(text)'::regprocedure),'sha256'),'hex')),'1efba285511eb5111f6747048fb8c2ad4816cd5770570a2843d5acddb0b1c05d','v2 detail definition remains byte-for-byte unchanged after v3');
+select is((select pg_get_userbyid(proowner)||'|'||array_to_string(proacl,',')||'|'||array_to_string(proconfig,',') from pg_proc where oid='public.search_benefit_companies_v1(text,text[],text,text,text,boolean,integer,text)'::regprocedure),'postgres|postgres=X/postgres,anon=X/postgres,authenticated=X/postgres|search_path="",plan_cache_mode=force_custom_plan','v1 search owner ACL and proconfig remain unchanged');
+select is((select pg_get_userbyid(proowner)||'|'||array_to_string(proacl,',')||'|'||array_to_string(proconfig,',') from pg_proc where oid='public.get_benefit_company_v2(text)'::regprocedure),'postgres|postgres=X/postgres,anon=X/postgres,authenticated=X/postgres|search_path=""','v2 detail owner ACL and proconfig remain unchanged');
 
 select ok((select bool_and(relrowsecurity) from pg_class where oid=any(array['public.benefit_companies'::regclass,'public.benefit_publications'::regclass])),'read-model tables enable RLS');
 select ok((select bool_and(not has_table_privilege('public',oid,'SELECT,INSERT,UPDATE,DELETE') and not has_table_privilege('anon',oid,'SELECT,INSERT,UPDATE,DELETE') and not has_table_privilege('authenticated',oid,'SELECT,INSERT,UPDATE,DELETE')) from pg_class where oid=any(array['public.benefit_companies'::regclass,'public.benefit_publications'::regclass])),'public and browser roles have no direct table rights');
@@ -284,11 +289,16 @@ delete from public.benefit_companies where company_id in ('KR-BIZ-8800000200','K
 
 -- Keep the representative corpus in this transaction so rollback cleans it up.
 insert into public.benefit_companies(company_id,identity_class,display_name,normalized_name,is_searchable,source_edition,provenance)
+values ('KR-CRN-1101111109134','legal_corporation','(주)씨제이이엔엠','(주)씨제이이엔엠',true,'performance-fixture-v3','{}');
+insert into public.benefit_companies(company_id,identity_class,display_name,normalized_name,is_searchable,source_edition,provenance)
 select 'KR-BIZ-'||pg_catalog.lpad(n::text,10,'0'),'recruitment_observation',
   'Performance Company '||pg_catalog.lpad(n::text,5,'0'),
   'performance company '||pg_catalog.lpad(n::text,5,'0'),true,'performance-fixture-v1','{}'::jsonb
-from pg_catalog.generate_series(2000000000,2000040046) n;
+from pg_catalog.generate_series(2000000000,2000040045) n;
 analyze public.benefit_companies;
+analyze private.benefit_company_aliases;
+select is((select pg_catalog.count(*) from public.benefit_companies where is_searchable),40053::bigint,'representative v3 corpus has exactly 40,053 searchable companies');
+select is((select pg_catalog.count(*) from private.benefit_company_aliases where is_active),3::bigint,'representative v3 corpus has the exact three approved aliases');
 
 create function pg_temp.explain_json(p_sql text)
 returns jsonb language plpgsql as $$
@@ -353,11 +363,39 @@ select ok((select exists(
       and node::text like '%benefit_publications%'
   ) from benefit_directory_plans),'page candidates use the ordered company index and are limited before page-only publication aggregation');
 
+-- Explain the inlinable production candidate helper called by both v3 total and
+-- page paths; this is intentionally not a copied approximation of the RPC SQL.
+create temporary table benefit_directory_v3_plans(name text primary key,plan jsonb);
+insert into benefit_directory_v3_plans values
+ ('page',pg_temp.explain_json($sql$
+    select company_id,normalized_name
+    from private.benefit_company_v3_candidates(null,null,null,null,null,false)
+    order by normalized_name,company_id limit 11
+  $sql$)),
+ ('alias',pg_temp.explain_json($sql$
+    select company_id,normalized_name
+    from private.benefit_company_v3_candidates('CJ ENM',null,null,null,null,false)
+    order by normalized_name,company_id limit 11
+  $sql$));
+select ok((select plan::text like '%benefit_companies_search_order_idx%' and plan::text like '%"Node Type": "Limit"%'
+  from benefit_directory_v3_plans where name='page'),'actual v3 candidate helper uses the ordered company index beneath the page lookahead limit');
+select ok((select plan::text like '%match_benefit_company_ids%' and plan::text like '%benefit_companies_search_order_idx%'
+  from benefit_directory_v3_plans where name='alias'),'actual v3 alias candidate helper consumes matched IDs through the ordered canonical-company index');
+select ok(pg_get_functiondef('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure) ~
+  'count\(\*\).*benefit_company_v3_candidates' and
+  pg_get_functiondef('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure) ~
+  'with candidates as materialized.*benefit_company_v3_candidates' and
+  pg_get_functiondef('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure) ~
+  'limit p_page_size\+1','the production v3 RPC uses the same helper for total and bounded page work');
+
 set local role anon;
 insert into benefit_results values ('representative-volume',public.search_benefit_companies_v1(null,null,null,null,null,false,10,null));
+insert into benefit_results values ('representative-volume-v3',public.search_benefit_companies_v3(null,null,null,null,null,false,10,null));
 reset role;
 select is((select (payload->>'total')::integer from benefit_results where name='representative-volume'),40053,'representative-volume search reports the exact full-set total');
+select is((select (payload->>'total')::integer from benefit_results where name='representative-volume-v3'),40053,'v3 production RPC reports the exact total over the 40,053-company corpus');
 select ok((select jsonb_array_length(payload->'items')<=10 from benefit_results where name='representative-volume'),'representative-volume first page stays within page size');
+select ok((select jsonb_array_length(payload->'items')<=10 and payload->'items'->0 ? 'total_public_benefit_count' from benefit_results where name='representative-volume-v3'),'v3 production RPC bounds and hydrates only the representative first page');
 select is(
   (select array_agg(item->>'company_id' order by ordinal) from benefit_results cross join lateral jsonb_array_elements(payload->'items') with ordinality rows(item,ordinal) where name='representative-volume'),
   (select array_agg(company_id order by normalized_name,company_id) from (select company_id,normalized_name from public.benefit_companies where is_searchable order by normalized_name,company_id limit 10) expected),
