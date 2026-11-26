@@ -1,16 +1,22 @@
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, open, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
 import {
+  applyOperatorBenefitImport,
   buildApplySql,
+  cleanupWorkspace,
+  createWorkspace,
+  executeCommand,
   EXPECTED_CATALOG_SHA256,
   exitCodeForFailure,
+  resolveLocalIdentity,
   openIndependentInputRoots,
   parseCliArguments,
+  publicFailureMessage,
   rejectTargetAuthority,
   runBoundedProcess,
   sanitizeFailure,
@@ -60,8 +66,11 @@ test('TMPDIR must be absolute, owned, private, non-symlink, and outside reposito
   await mkdir(path.join(root,'private'),{mode:0o700})
   const privateRoot=path.join(root,'private')
   assert.equal(await validateTrustedTempRoot(privateRoot,{repo:'/repo',protectedPaths:['/inputs/a']}),await realpath(privateRoot))
-  await mkdir(path.join(root,'world'),{mode:0o777}); await (await import('node:fs/promises')).chmod(path.join(root,'world'),0o777)
+  await mkdir(path.join(root,'world'),{mode:0o777}); await chmod(path.join(root,'world'),0o777)
   await assert.rejects(()=>validateTrustedTempRoot(path.join(root,'world'),{repo:'/repo',protectedPaths:[]}),/TMPDIR custody/)
+  await mkdir(path.join(root,'group-readable'),{mode:0o750}); await chmod(path.join(root,'group-readable'),0o750)
+  await assert.rejects(()=>validateTrustedTempRoot(path.join(root,'group-readable'),{repo:'/repo',protectedPaths:[]}),/TMPDIR custody/)
+  await assert.rejects(()=>validateTrustedTempRoot(path.join(root,'absent'),{repo:'/repo',protectedPaths:[]}),/TMPDIR custody/)
   await symlink(privateRoot,path.join(root,'link'))
   await assert.rejects(()=>validateTrustedTempRoot(path.join(root,'link'),{repo:'/repo',protectedPaths:[]}),/TMPDIR custody/)
   await assert.rejects(()=>validateTrustedTempRoot('relative',{repo:'/repo',protectedPaths:[]}),/TMPDIR custody/)
@@ -155,9 +164,252 @@ test('bounded runner writes exact stdin without shell interpolation', async () =
 })
 
 test('sanitized failures are bounded and never reveal content, paths, URLs, SQL, or credentials', () => {
-  const privateText='PRIVATE candidate statement postgresql://user:pass@host/db /private/input/path SELECT secret'
+  const privateText='PRIVATE candidate statement postgresql://user:***@host/db /private/input/path SELECT secret'
   const text=sanitizeFailure(new Error(privateText,{cause:new Error('nested secret')}))
   assert.equal(text,'operator benefit import failed')
   assert.ok(Buffer.byteLength(text)<=256)
   assert.doesNotMatch(text,/PRIVATE|postgres|private|SELECT|secret/i)
+})
+
+const identityConfig=`project_id = "task10-local"\n[db]\nport = 54322\nmajor_version = 17\n`
+const identityId='a'.repeat(64)
+const identityLive={database:'postgres',user:'postgres',port:5432,version:'170006',system_identifier:'123456789',started_at:'2026-11-27T00:00:00+00:00'}
+function identityFixture(overrides={}){
+  const state={
+    status:JSON.stringify({DB_URL:'postgresql://postgres:postgres@127.0.0.1:54322/postgres'}),
+    ids:identityId.slice(0,12),
+    container:{Id:identityId,Name:'/supabase_db_task10-local',State:{Running:true},Config:{Labels:{'com.supabase.cli.project':'task10-local','com.docker.compose.project':'task10-local','com.supabase.cli.workdir':'/repo'}},HostConfig:{PortBindings:{'5432/tcp':[{HostIp:'127.0.0.1',HostPort:'54322'}]}},NetworkSettings:{Networks:{'supabase_network_task10-local':{}}}},
+    version:'psql (PostgreSQL) 17.6\n',live:identityLive,...overrides,
+  }
+  return {
+    state,
+    read:async()=>state.config??identityConfig,
+    run:async(_executable,args,options)=>{
+      if(options.label===state.failLabel)throw Object.assign(Error(`${state.failLabel} failed`),{exitCode:9,stdout:'',stderr:'hostile'})
+      if(options.label==='supabase status')return{stdout:state.status,stderr:''}
+      if(options.label==='docker ps')return{stdout:`${state.ids}\n`,stderr:''}
+      if(options.label==='docker inspect')return{stdout:JSON.stringify([state.container]),stderr:''}
+      if(options.label==='local psql version')return{stdout:state.version,stderr:''}
+      if(options.label==='local postgres identity')return{stdout:JSON.stringify(state.live),stderr:''}
+      throw Error(`unexpected identity call ${args.join(' ')}`)
+    },
+  }
+}
+
+const identityCases=[
+  ['hosted status URL',{status:JSON.stringify({DB_URL:'postgresql://postgres:x@db.example.com:54322/postgres'})}],
+  ['non-loopback status URL',{status:JSON.stringify({DB_URL:'postgresql://postgres:x@127.0.0.2:54322/postgres'})}],
+  ['wrong status port',{status:JSON.stringify({DB_URL:'postgresql://postgres:x@127.0.0.1:54323/postgres'})}],
+  ['wrong status database',{status:JSON.stringify({DB_URL:'postgresql://postgres:x@127.0.0.1:54322/other'})}],
+  ['malformed status JSON',{status:'not-json'}],
+  ['duplicate status key',{status:'{"DB_URL":"postgresql://postgres:x@127.0.0.1:54322/postgres","DB_URL":"postgresql://postgres:x@127.0.0.1:54322/postgres"}'}],
+  ['config project mismatch',{config:identityConfig.replace('task10-local','other-project')}],
+  ['zero containers',{ids:''}],
+  ['multiple containers',{ids:`${identityId.slice(0,12)}\n${'b'.repeat(12)}`}],
+  ['wrong container name',{}],
+  ['wrong supabase label',{}],
+  ['wrong compose project label',{}],
+  ['wrong container ID',{container:{Id:'wrong'}}],
+  ['malformed psql version',{version:'psql unknown\n'}],
+  ['live database mismatch',{live:{...identityLive,database:'other'}}],
+  ['live port mismatch',{live:{...identityLive,port:5433}}],
+  ['live server version mismatch',{live:{...identityLive,version:'160009'}}],
+]
+
+// Mutators are applied explicitly so every row executes the production verifier.
+for(const row of identityCases){
+  if(row[0]==='wrong container name'){
+    const fixture=identityFixture();fixture.state.container={...fixture.state.container,Name:'/wrong'};row[1]=fixture
+  }
+  if(row[0]==='wrong supabase label'){
+    const fixture=identityFixture();fixture.state.container={...fixture.state.container,Config:{Labels:{...fixture.state.container.Config.Labels,'com.supabase.cli.project':'wrong'}}};row[1]=fixture
+  }
+  if(row[0]==='wrong compose project label'){
+    const fixture=identityFixture();fixture.state.container={...fixture.state.container,Config:{Labels:{...fixture.state.container.Config.Labels,'com.docker.compose.project':'wrong'}}};row[1]=fixture
+  }
+}
+
+test('production local identity verifier rejects the complete target mismatch matrix', async () => {
+  const good=identityFixture()
+  assert.equal((await resolveLocalIdentity({supabase:'/supabase',docker:'/docker'},{repo:'/repo',...good})).containerId,identityId)
+  for(const [name,changes] of identityCases){
+    const fixture=changes.run?changes:identityFixture(changes)
+    await assert.rejects(()=>resolveLocalIdentity({supabase:'/supabase',docker:'/docker'},{repo:'/repo',...fixture}),/local identity invalid/,name)
+  }
+})
+
+test('production local identity verifier classifies psql version and live probe failures before mutation', async () => {
+  for(const failLabel of ['local psql version','local postgres identity']){
+    const fixture=identityFixture({failLabel})
+    await assert.rejects(()=>resolveLocalIdentity({supabase:'/supabase',docker:'/docker'},{repo:'/repo',...fixture}),new RegExp(`${failLabel} failed`))
+  }
+})
+
+test('executable Docker/psql shims exercise production version and live-probe failures', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'operator-identity-shim-'));t.after(()=>rm(root,{recursive:true,force:true}))
+  for(const stage of ['version','probe']){
+    const shim=path.join(root,`shim-${stage}.mjs`)
+    const container=identityFixture().state.container
+    await writeFile(shim,`#!/usr/bin/env node\nconst a=process.argv.slice(2);if(a[0]==='status'){console.log(${JSON.stringify(identityFixture().state.status)});process.exit()}if(a[0]==='ps'){console.log('${identityId.slice(0,12)}');process.exit()}if(a[0]==='inspect'){console.log(${JSON.stringify(JSON.stringify([container]))});process.exit()}if(a.includes('--version')){if('${stage}'==='version'){process.stderr.write('HOSTILE_PSQL_VERSION'.repeat(30000));process.exit(19)}console.log('psql (PostgreSQL) 17.6');process.exit()}if(a[0]==='exec'){if('${stage}'==='probe'){process.stderr.write('HOSTILE_PSQL_PROBE'.repeat(30000));process.exit(20)}console.log(${JSON.stringify(JSON.stringify(identityLive))});process.exit()}process.exit(21)\n`)
+    await chmod(shim,0o700)
+    let failure
+    try{await resolveLocalIdentity({supabase:shim,docker:shim},{repo:'/repo',read:async()=>identityConfig})}catch(error){failure=error}
+    assert.match(failure.message,stage==='version'?/local psql version failed/:/local postgres identity failed/)
+    assert.equal(sanitizeFailure(failure),'operator benefit import failed')
+    assert.doesNotMatch(sanitizeFailure(failure),/HOSTILE|PSQL|repo|postgres/i)
+  }
+})
+
+test('production Docker command path bounds hostile stderr, crash, timeout, and combined streams', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'operator-docker-shim-'));t.after(()=>rm(root,{recursive:true,force:true}))
+  const shim=path.join(root,'shim.mjs')
+  await writeFile(shim,`const mode=process.argv[2];if(mode==='nonzero'){process.stderr.write('HOSTILE_PRIVATE_SENTINEL'.repeat(20000));process.exit(23)}if(mode==='crash'){process.kill(process.pid,'SIGKILL')}if(mode==='timeout'){process.stdout.write(String(process.pid)+'\\n');setInterval(()=>{},1000)}if(mode==='combined'){process.stdout.write('o'.repeat(700000));process.stderr.write('e'.repeat(700000))}`)
+  for(const [mode,pattern,timeoutMs] of [['nonzero',/failed/,2000],['crash',/failed/,2000],['timeout',/timed out/,60],['combined',/output limit/,2000]]){
+    let failure
+    try{await executeCommand(process.execPath,[shim,mode],{label:'docker cli',timeoutMs,stdoutLimitBytes:800000})}catch(error){failure=error}
+    assert.match(failure.message,pattern,mode)
+    assert.equal(sanitizeFailure(failure),'operator benefit import failed')
+    assert.doesNotMatch(sanitizeFailure(failure),/HOSTILE|PRIVATE|docker|path|postgres/i)
+    if(mode==='timeout'){
+      const pid=Number(failure.stdout.trim());assert.ok(pid>0)
+      assert.throws(()=>process.kill(pid,0),error=>error.code==='ESRCH')
+    }
+  }
+})
+
+function bridgeFixture(){
+  return {rpc_arguments:['request','{}',...['1','2','3','4'].map(x=>x.repeat(64))],envelope:{batch_id:'81000000-0000-0000-0000-000000000010',action:'approve',bundle:{import_batch:{counts:{}},reviewed_items:[],operator_publications:[],operator_publication_sources:[]},transitions:[]}}
+}
+function resultOutput(){return `OPERATOR_IMPORT_RESULT=${Buffer.from(JSON.stringify({status:'applied',request_key:'request',batch_id:'81000000-0000-0000-0000-000000000010',request_sha256:'f'.repeat(64),reviewed_item_count:0,publication_count:0,source_count:0})).toString('base64')}\nOPERATOR_IMPORT_COMMITTING\nOPERATOR_IMPORT_COMMITTED\n`}
+function orchestrationFixture({mode='apply',identitySequence=[],psqlFailure=null,cleanupFailure=false,tempFailure=false}={}){
+  const base={containerId:identityId,project:'task10-local',port:54322,live:identityLive}
+  const calls=[],bridge={count:0},custody={closed:false,verify:async()=>calls.push('custody.verify'),close:async()=>{custody.closed=true;calls.push('custody.close')}}
+  let identityCall=0
+  const deps={
+    env:{TMPDIR:'/safe-tmp'},tools:async()=>({}),
+    resolveLocalIdentity:async()=>identitySequence[identityCall++]??base,
+    verifyCatalog:async()=> 'catalog',
+    validateTrustedTempRoot:async()=>{calls.push('temp');if(tempFailure)throw Error('TMPDIR custody invalid');return '/safe-tmp'},
+    openIndependentInputRoots:async()=>{calls.push('custody.open');return custody},
+    createWorkspace:async()=>{calls.push('workspace');return '/safe-tmp/workspace'},
+    runBridge:async()=>{bridge.count++;calls.push('bridge');return bridgeFixture()},
+    psql:async(_tools,_identity,_sql,options)=>{
+      calls.push(options.label)
+      if(psqlFailure?.label===options.label)throw Object.assign(Error(psqlFailure.kind),psqlFailure.error??{})
+      if(options.label==='baseline read'||options.label==='post transaction read')return{stdout:'snapshot\n',stderr:''}
+      if(options.label==='operator import transaction')return{stdout:mode==='apply'?resultOutput():resultOutput().replace('OPERATOR_IMPORT_COMMITTING\nOPERATOR_IMPORT_COMMITTED\n',''),stderr:''}
+      if(options.label==='fresh persisted read-back')return{stdout:'OPERATOR_IMPORT_VERIFIED\n',stderr:''}
+      throw Error(`unexpected psql ${options.label}`)
+    },
+    cleanupWorkspace:async()=>{calls.push('cleanup');if(cleanupFailure)throw Error('unlink denied')},
+  }
+  const args={...Object.fromEntries(['candidate-dir','review-dir','import-dir','retained-root','retained-manifest','public-leads','company-index','source-registry','decisions'].map(key=>[key,`/inputs/${key}`])),mode}
+  return{args,deps,calls,bridge,custody,base}
+}
+
+test('production orchestration classifies psql failures without retry', async () => {
+  const cases=[
+    ['transaction nonzero before COMMIT','operator import transaction',{exitCode:1,stdout:'rolled back'},1],
+    ['psql crash before COMMIT','operator import transaction',{signal:'SIGKILL',stdout:''},1],
+    ['psql timeout before COMMIT','operator import transaction',{code:'timed out',stdout:''},1],
+    ['failure around COMMIT','operator import transaction',{exitCode:1,stdout:'OPERATOR_IMPORT_COMMITTING\n'},2],
+    ['fresh read-back nonzero','fresh persisted read-back',{exitCode:1,stdout:''},3],
+  ]
+  for(const [name,label,error,exit] of cases){
+    const fixture=orchestrationFixture({psqlFailure:{label,kind:name,error}});let failure
+    try{await applyOperatorBenefitImport(fixture.args,fixture.deps)}catch(errorValue){failure=errorValue}
+    assert.equal(exitCodeForFailure(failure),exit,name)
+    assert.equal(fixture.calls.filter(value=>value===label).length,1,`${name} retried`)
+    assert.equal(fixture.custody.closed,true,name)
+  }
+})
+
+test('TMPDIR rejection precedes input custody and bridge execution', async () => {
+  const fixture=orchestrationFixture({tempFailure:true})
+  await assert.rejects(()=>applyOperatorBenefitImport(fixture.args,fixture.deps),/TMPDIR custody/)
+  assert.deepEqual(fixture.calls,['temp'])
+  assert.equal(fixture.bridge.count,0)
+})
+
+test('identity swaps stop before mutation or become committed-but-unverified after commit', async () => {
+  const initial=orchestrationFixture();initial.deps.resolveLocalIdentity=async()=>{throw Error('local identity invalid')}
+  await assert.rejects(()=>applyOperatorBenefitImport(initial.args,initial.deps),/local identity invalid/)
+  assert.deepEqual(initial.calls,[]);assert.equal(initial.bridge.count,0)
+  const changed={containerId:'b'.repeat(64),project:'task10-local',port:54322,live:{...identityLive,system_identifier:'999'}}
+  const afterBridge=orchestrationFixture({identitySequence:[undefined,changed]})
+  await assert.rejects(()=>applyOperatorBenefitImport(afterBridge.args,afterBridge.deps),/local identity changed/)
+  assert.equal(afterBridge.calls.includes('operator import transaction'),false)
+  const beforeTransaction=orchestrationFixture({identitySequence:[undefined,undefined,changed]})
+  await assert.rejects(()=>applyOperatorBenefitImport(beforeTransaction.args,beforeTransaction.deps),/local identity changed/)
+  assert.equal(beforeTransaction.calls.includes('operator import transaction'),false)
+  for(const sequence of [[undefined,undefined,undefined,changed],[undefined,undefined,undefined,undefined,changed]]){
+    const after=orchestrationFixture({identitySequence:sequence});let failure
+    try{await applyOperatorBenefitImport(after.args,after.deps)}catch(error){failure=error}
+    assert.equal(exitCodeForFailure(failure),3)
+    assert.equal(after.calls.filter(value=>value==='operator import transaction').length,1)
+    assert.equal(after.calls.includes('fresh persisted read-back'),false)
+  }
+})
+
+test('workspace creation fs adapter exposes mkdir, marker, marker-fsync, and directory-fsync failures with closed descriptors', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'operator-workspace-fs-'));await chmod(root,0o700);t.after(()=>rm(root,{recursive:true,force:true}))
+  const real={mkdtemp,chmod,open,unlink:async p=>(await import('node:fs/promises')).unlink(p),rmdir:async p=>(await import('node:fs/promises')).rmdir(p)}
+  const cases=['mkdir','marker-open','marker-write','marker-fsync','directory-fsync']
+  for(const failure of cases){
+    let workspacePath
+    const fs={...real,
+      mkdtemp:async prefix=>{if(failure==='mkdir')throw Error('mkdir denied');workspacePath=await mkdtemp(prefix);return workspacePath},
+      open:async (target,...args)=>{
+        if(failure==='marker-open'&&target.endsWith('.owner'))throw Error('marker open denied')
+        const handle=await open(target,...args),isMarker=target.endsWith('.owner')
+        return new Proxy(handle,{get(object,key){
+          if(key==='writeFile'&&failure==='marker-write'&&isMarker)return async()=>{throw Error('marker write denied')}
+          if(key==='sync'&&((failure==='marker-fsync'&&isMarker)||(failure==='directory-fsync'&&!isMarker)))return async()=>{throw Error('fsync denied')}
+          const value=object[key];return typeof value==='function'?value.bind(object):value
+        }})
+      },
+    }
+    await assert.rejects(()=>createWorkspace(root,{fs}),failure==='mkdir'?/mkdir denied/:/denied|residue/)
+    if(workspacePath)assert.equal((await readdir(root)).includes(path.basename(workspacePath)),false,failure)
+  }
+})
+
+test('cleanup unlink/rmdir failures preserve truthful precommit and committed outcomes', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'operator-cleanup-fs-'));await chmod(root,0o700);t.after(()=>rm(root,{recursive:true,force:true}))
+  for(const operation of ['unlink','rmdir']){
+    const workspace=await createWorkspace(root)
+    const base={unlink:async p=>(await import('node:fs/promises')).unlink(p),rmdir:async p=>(await import('node:fs/promises')).rmdir(p),open}
+    const fs={...base,[operation]:async()=>{throw Error(`${operation} denied`)}}
+    await assert.rejects(()=>cleanupWorkspace(workspace,{fs,tempRoot:root}),new RegExp(`${operation} denied`))
+    assert.ok((await stat(workspace)).isDirectory())
+    await rm(workspace,{recursive:true,force:true})
+  }
+  const pre=orchestrationFixture({psqlFailure:{label:'operator import transaction',kind:'precommit',error:{stdout:''}},cleanupFailure:true});let preError
+  try{await applyOperatorBenefitImport(pre.args,pre.deps)}catch(error){preError=error}
+  assert.equal(exitCodeForFailure(preError),5)
+  assert.equal(publicFailureMessage(preError),'operator benefit import failed-with-residue; perform manual cleanup')
+  const post=orchestrationFixture({cleanupFailure:true});let postError
+  try{await applyOperatorBenefitImport(post.args,post.deps)}catch(error){postError=error}
+  assert.equal(exitCodeForFailure(postError),4)
+  assert.equal(publicFailureMessage(postError),'operator benefit import committed-with-residue; perform manual read-only reconciliation and cleanup')
+  assert.equal(post.calls.includes('fresh persisted read-back'),true)
+})
+
+test('bounded runner drains pipes, kills every process-group member, restores listeners, and leaks no descriptors', async () => {
+  if(process.platform==='win32')return
+  const beforeFds=(await readdir('/proc/self/fd')).length
+  const listeners={SIGINT:process.listenerCount('SIGINT'),SIGTERM:process.listenerCount('SIGTERM')}
+  let failure
+  try{await runBoundedProcess({executable:process.execPath,args:['-e',`process.stdout.write(process.pid+'\\n');process.on('SIGTERM',()=>{process.stderr.write('PIPES_DRAINED\\n');setTimeout(()=>process.exit(0),20)});setInterval(()=>{},1000)`],env:{PATH:'/usr/bin:/bin',LANG:'C',LC_ALL:'C'},input:null,timeoutMs:100,termGraceMs:300,pipeDrainMs:300,stdoutLimitBytes:1024,stderrLimitBytes:1024,combinedLimitBytes:2048,label:'cleanup-matrix'})}catch(error){failure=error}
+  assert.match(failure.stderr,/PIPES_DRAINED/)
+  const pids=[Number(failure.stdout.trim())]
+  const deadline=Date.now()+2000
+  for(const pid of pids){
+    while(Date.now()<deadline){try{process.kill(pid,0);await new Promise(resolve=>setTimeout(resolve,10))}catch(error){if(error.code==='ESRCH')break;throw error}}
+    assert.throws(()=>process.kill(pid,0),error=>error.code==='ESRCH')
+  }
+  assert.throws(()=>process.kill(-pids[0],0),error=>error.code==='ESRCH')
+  assert.deepEqual({SIGINT:process.listenerCount('SIGINT'),SIGTERM:process.listenerCount('SIGTERM')},listeners)
+  const afterFds=(await readdir('/proc/self/fd')).length
+  assert.ok(afterFds<=beforeFds+1,`descriptor delta ${afterFds-beforeFds}`)
 })

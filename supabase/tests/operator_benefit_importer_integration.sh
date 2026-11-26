@@ -142,8 +142,13 @@ set +e
 NODE_ENV=test OPERATOR_IMPORT_LOCAL_TEST_AFTER_COMMIT="$hook" run_import --apply >"$apply_tmp/postcommit.out" 2>"$apply_tmp/postcommit.err" &
 apply_pid=$!
 set -e
-for _ in $(seq 1 500); do [[ -f "$hook/committed" ]] && break; sleep 0.01; done
-[[ -f "$hook/committed" ]]
+for _ in $(seq 1 2000); do [[ -f "$hook/committed" ]] && break; sleep 0.01; done
+if [[ ! -f "$hook/committed" ]]; then
+  set +e; wait "$apply_pid"; early_status=$?; set -e
+  cat "$apply_tmp/postcommit.out" >&2; cat "$apply_tmp/postcommit.err" >&2
+  echo "postcommit hook was not reached (status=$early_status)" >&2
+  exit 1
+fi
 q "alter table public.benefit_operator_review_batches force row level security" >/dev/null
 touch "$hook/release"; chmod 600 "$hook/release"
 set +e; wait "$apply_pid"; postcommit_status=$?; set -e
@@ -180,6 +185,30 @@ forged_args=("${common[@]}")
 for ((i=0;i<${#forged_args[@]};i++)); do [[ "${forged_args[$i]}" == --import-dir ]] && forged_args[$((i+1))]="$forged"; done
 if TMPDIR="$apply_tmp" node "$repo/scripts/apply-operator-benefit-import.mjs" "${forged_args[@]}" --apply >/dev/null 2>&1; then echo 'forgery unexpectedly accepted' >&2; exit 1; fi
 [[ "$(q "select count(*) from public.benefit_operator_apply_receipts")" == 1 ]]
+((++tests))
+
+# A real container restart after a replay COMMIT changes live identity. The verified committed state remains unchanged.
+rm -rf -- "$hook"; mkdir -m 700 "$hook"
+set +e
+NODE_ENV=test OPERATOR_IMPORT_LOCAL_TEST_AFTER_COMMIT="$hook" run_import --apply >"$apply_tmp/restart.out" 2>"$apply_tmp/restart.err" &
+restart_pid=$!
+set -e
+for _ in $(seq 1 2000); do [[ -f "$hook/committed" ]] && break; sleep 0.01; done
+if [[ ! -f "$hook/committed" ]]; then
+  set +e; wait "$restart_pid"; restart_early_status=$?; set -e
+  cat "$apply_tmp/restart.out" >&2; cat "$apply_tmp/restart.err" >&2
+  echo "restart hook was not reached (status=$restart_early_status)" >&2
+  exit 1
+fi
+"$docker_cli" restart "$container" >/dev/null
+for _ in $(seq 1 200); do "$docker_cli" exec "$container" pg_isready -U postgres -d postgres >/dev/null 2>&1 && break; sleep 0.05; done
+"$docker_cli" exec "$container" pg_isready -U postgres -d postgres >/dev/null
+touch "$hook/release"; chmod 600 "$hook/release"
+set +e; wait "$restart_pid"; restart_status=$?; set -e
+[[ "$restart_status" == 3 ]]
+[[ "$(cat "$apply_tmp/restart.err")" == 'operator benefit import committed-but-unverified; perform manual read-only reconciliation' ]]
+((++tests))
+[[ "$(q "select encode(extensions.digest(convert_to(jsonb_build_object('b',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_review_batches x where batch_id='81000000-0000-0000-0000-000000000010'),'i',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_reviewed_items x where batch_id='81000000-0000-0000-0000-000000000010'),'p',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publications x where publication_id::text like '83000000-%'),'s',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_sources x where publication_id::text like '83000000-%'),'e',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_events x where publication_id::text like '83000000-%'),'r',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_apply_receipts x where request_key='task10-integration'))::text,'UTF8'),'sha256'),'hex')")" == "$state" ]]
 ((++tests))
 
 # Hosted/arbitrary authority is rejected before status, Docker, or mutation.

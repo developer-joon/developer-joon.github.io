@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { access, chmod, lstat, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises'
+import { access, chmod, lstat, mkdtemp, open, readFile, realpath, rmdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -23,9 +23,11 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const NS=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}$/
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const cleanEnv=()=>({PATH:`${path.dirname(process.execPath)}:/usr/bin:/bin`,LANG:'C.UTF-8',LC_ALL:'C.UTF-8',HOME:process.env.HOME??'/nonexistent',TMPDIR:process.env.TMPDIR??''})
+const realFs={chmod,lstat,mkdtemp,open,readFile,realpath,rmdir,unlink}
 
 export function sanitizeFailure(){ return 'operator benefit import failed' }
 const committedUnverified=()=>Object.assign(Error('operator import committed but unverified'),{code:'committed-unverified'})
+const cleanupResidue=committed=>Object.assign(Error(committed?'operator import committed with cleanup residue':'operator import failed with cleanup residue'),{code:committed?'committed-residue':'cleanup-residue'})
 
 export function rejectTargetAuthority(env=process.env){
   for(const name of Object.keys(env)) if(TARGET_AUTHORITY.has(name)||(/^PG[A-Z0-9_]+$/.test(name)&&name!=='PGDATA')) throw Error('target authority forbidden')
@@ -143,7 +145,17 @@ export function exitCodeForFailure(error){
   if(error?.code==='parent-signal'&&error.signalName==='SIGTERM')return 143
   if(error?.code==='indeterminate')return 2
   if(error?.code==='committed-unverified')return 3
+  if(error?.code==='committed-residue')return 4
+  if(error?.code==='cleanup-residue')return 5
   return 1
+}
+
+export function publicFailureMessage(error){
+  if(error?.code==='indeterminate')return 'operator benefit import indeterminate; perform manual read-only reconciliation'
+  if(error?.code==='committed-unverified')return 'operator benefit import committed-but-unverified; perform manual read-only reconciliation'
+  if(error?.code==='committed-residue')return 'operator benefit import committed-with-residue; perform manual read-only reconciliation and cleanup'
+  if(error?.code==='cleanup-residue')return 'operator benefit import failed-with-residue; perform manual cleanup'
+  return sanitizeFailure(error)
 }
 
 async function trustedExecutable(value,{within=null,owner='either'}={}){
@@ -166,7 +178,8 @@ function parseConfig(text){
 
 function parseSingleJson(text){let value;try{value=JSON.parse(text)}catch{throw Error('local identity invalid')}return value}
 
-async function command(executable,args,{input=null,timeoutMs=30_000,label='command',stdoutLimitBytes=1_048_576}={}){return runBoundedProcess({executable,args,env:cleanEnv(),input,timeoutMs,termGraceMs:1000,pipeDrainMs:250,stdoutLimitBytes,stderrLimitBytes:262_144,combinedLimitBytes:stdoutLimitBytes+262_144,label})}
+export async function executeCommand(executable,args,{input=null,timeoutMs=30_000,label='command',stdoutLimitBytes=1_048_576}={}){return runBoundedProcess({executable,args,env:cleanEnv(),input,timeoutMs,termGraceMs:1000,pipeDrainMs:250,stdoutLimitBytes,stderrLimitBytes:262_144,combinedLimitBytes:stdoutLimitBytes+262_144,label})}
+const command=executeCommand
 
 async function tools(){
   const supabase=await trustedExecutable(path.join(REPO,'community-app','node_modules','.bin','supabase'),{within:path.join(REPO,'community-app','node_modules')})
@@ -175,29 +188,26 @@ async function tools(){
   return{supabase,docker,python}
 }
 
-async function dockerInspect(docker,id){const result=await command(docker,['inspect',id],{label:'docker inspect'});const parsed=parseSingleJson(result.stdout);if(!Array.isArray(parsed)||parsed.length!==1)throw Error('local identity invalid');return parsed[0]}
-
-async function liveIdentity(docker,id){
-  const sql="select json_build_object('database',current_database(),'user',current_user,'port',current_setting('port')::integer,'version',current_setting('server_version_num'),'system_identifier',(select system_identifier::text from pg_control_system()),'started_at',pg_postmaster_start_time())::text;"
-  const result=await command(docker,['exec','-i',id,'psql','-X','-Aqt','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:Buffer.from(sql),label:'local postgres identity'})
-  const value=parseSingleJson(result.stdout.trim())
-  if(value.database!=='postgres'||value.user!=='postgres'||value.port!==5432||!/^\d+$/.test(value.version)||!/^\d+$/.test(value.system_identifier))throw Error('local identity invalid')
-  return value
-}
-
-async function resolveLocalIdentity(toolset){
-  const configPath=path.join(REPO,'supabase','config.toml')
-  const config=parseConfig(await readFile(configPath,'utf8'))
-  const statusResult=await command(toolset.supabase,['status','--workdir',REPO,'-o','json'],{label:'supabase status'})
+export async function resolveLocalIdentity(toolset,{repo=REPO,read=readFile,run=command}={}){
+  const configPath=path.join(repo,'supabase','config.toml')
+  const config=parseConfig(await read(configPath,'utf8'))
+  const statusResult=await run(toolset.supabase,['status','--workdir',repo,'-o','json'],{label:'supabase status'})
+  if((statusResult.stdout.match(/"DB_URL"\s*:/g)??[]).length!==1)throw Error('local identity invalid')
   const status=parseSingleJson(statusResult.stdout),raw=status.DB_URL
   let url;try{url=new URL(raw)}catch{throw Error('local identity invalid')}
   if(!['postgres:','postgresql:'].includes(url.protocol)||url.hostname!=='127.0.0.1'||Number(url.port)!==config.port||url.pathname!=='/postgres'||decodeURIComponent(url.username)!=='postgres'||url.search||url.hash)throw Error('local identity invalid')
   const expected=`supabase_db_${config.project}`
-  const ps=await command(toolset.docker,['ps','--filter','status=running','--filter',`name=^/${expected}$`,'--filter',`label=com.supabase.cli.project=${config.project}`,'--format','{{.ID}}'],{label:'docker ps'})
+  const ps=await run(toolset.docker,['ps','--filter','status=running','--filter',`name=^/${expected}$`,'--filter',`label=com.supabase.cli.project=${config.project}`,'--format','{{.ID}}'],{label:'docker ps'})
   const ids=ps.stdout.trim().split(/\r?\n/).filter(Boolean);if(ids.length!==1||!/^[0-9a-f]{12,64}$/.test(ids[0]))throw Error('local identity invalid')
-  const container=await dockerInspect(toolset.docker,ids[0]),labels=container?.Config?.Labels,bindings=container?.HostConfig?.PortBindings?.['5432/tcp'],networks=Object.keys(container?.NetworkSettings?.Networks??{})
-  if(!/^[0-9a-f]{64}$/.test(container?.Id)||container.Name!==`/${expected}`||container?.State?.Running!==true||labels?.['com.supabase.cli.project']!==config.project||labels?.['com.docker.compose.project']!==config.project||labels?.['com.supabase.cli.workdir']!==REPO||!Array.isArray(bindings)||bindings.length!==1||!['','127.0.0.1'].includes(bindings[0].HostIp)||Number(bindings[0].HostPort)!==config.port||networks.length!==1||networks[0]!==`supabase_network_${config.project}`)throw Error('local identity invalid')
-  const live=await liveIdentity(toolset.docker,container.Id)
+  const inspectResult=await run(toolset.docker,['inspect',ids[0]],{label:'docker inspect'}),parsed=parseSingleJson(inspectResult.stdout)
+  if(!Array.isArray(parsed)||parsed.length!==1)throw Error('local identity invalid')
+  const container=parsed[0],labels=container?.Config?.Labels,bindings=container?.HostConfig?.PortBindings?.['5432/tcp'],networks=Object.keys(container?.NetworkSettings?.Networks??{})
+  if(!/^[0-9a-f]{64}$/.test(container?.Id)||container.Name!==`/${expected}`||container?.State?.Running!==true||labels?.['com.supabase.cli.project']!==config.project||labels?.['com.docker.compose.project']!==config.project||labels?.['com.supabase.cli.workdir']!==repo||!Array.isArray(bindings)||bindings.length!==1||!['','127.0.0.1'].includes(bindings[0].HostIp)||Number(bindings[0].HostPort)!==config.port||networks.length!==1||networks[0]!==`supabase_network_${config.project}`)throw Error('local identity invalid')
+  const version=await run(toolset.docker,['exec','-i',container.Id,'psql','--version'],{label:'local psql version'})
+  if(!/^psql \(PostgreSQL\) \d+(?:\.\d+)*\s*$/.test(version.stdout))throw Error('local identity invalid')
+  const identityResult=await run(toolset.docker,['exec','-i',container.Id,'psql','-X','-Aqt','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:Buffer.from("select json_build_object('database',current_database(),'user',current_user,'port',current_setting('port')::integer,'version',current_setting('server_version_num'),'system_identifier',(select system_identifier::text from pg_control_system()),'started_at',pg_postmaster_start_time())::text;"),label:'local postgres identity'})
+  const live=parseSingleJson(identityResult.stdout.trim())
+  if(live.database!=='postgres'||live.user!=='postgres'||live.port!==5432||!/^\d+$/.test(live.version)||!/^\d+$/.test(live.system_identifier))throw Error('local identity invalid')
   if(Number(live.version.slice(0,-4))!==config.major)throw Error('local identity invalid')
   return{containerId:container.Id,project:config.project,port:config.port,live}
 }
@@ -329,16 +339,28 @@ async function verifyCatalog(toolset,identity){
 
 const SNAPSHOT_SQL=`select encode(extensions.digest(convert_to(jsonb_build_object('batches',(select coalesce(jsonb_agg(to_jsonb(x) order by batch_id),'[]') from public.benefit_operator_review_batches x),'items',(select coalesce(jsonb_agg(to_jsonb(x) order by reviewed_item_id),'[]') from public.benefit_operator_reviewed_items x),'publications',(select coalesce(jsonb_agg(to_jsonb(x) order by publication_id),'[]') from public.benefit_operator_publications x),'sources',(select coalesce(jsonb_agg(to_jsonb(x) order by publication_id,source_id),'[]') from public.benefit_operator_publication_sources x),'events',(select coalesce(jsonb_agg(to_jsonb(x) order by event_id),'[]') from public.benefit_operator_publication_events x),'receipts',(select coalesce(jsonb_agg(to_jsonb(x) order by request_key),'[]') from public.benefit_operator_apply_receipts x))::text,'UTF8'),'sha256'),'hex');`
 
-async function createWorkspace(tempRoot){
-  const workspace=await mkdtemp(path.join(tempRoot,'operator-benefit-import-'))
-  await chmod(workspace,0o700)
+export async function cleanupWorkspace(workspace,{fs=realFs,tempRoot=path.dirname(workspace)}={}){
+  await fs.unlink(path.join(workspace,'.owner'))
+  await fs.rmdir(workspace)
+  const root=await fs.open(tempRoot,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
+  try{await root.sync()}finally{await root.close()}
+}
+
+export async function createWorkspace(tempRoot,{fs=realFs}={}){
+  const workspace=await fs.mkdtemp(path.join(tempRoot,'operator-benefit-import-'))
+  await fs.chmod(workspace,0o700)
   let marker,directory
   try{
-    marker=await open(path.join(workspace,'.owner'),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)
+    marker=await fs.open(path.join(workspace,'.owner'),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)
     await marker.writeFile('operator-benefit-import-v1\n');await marker.sync();await marker.close();marker=null
-    directory=await open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);await directory.sync();await directory.close();directory=null
+    directory=await fs.open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);await directory.sync();await directory.close();directory=null
     return workspace
-  }catch(error){await Promise.allSettled([marker?.close(),directory?.close()]);await rm(workspace,{recursive:true,force:true});throw error}
+  }catch(error){
+    await Promise.allSettled([marker?.close(),directory?.close()])
+    try{await fs.unlink(path.join(workspace,'.owner'))}catch(cleanupError){if(cleanupError.code!=='ENOENT')throw cleanupResidue(false)}
+    try{await fs.rmdir(workspace)}catch{throw cleanupResidue(false)}
+    throw error
+  }
 }
 
 async function afterCommitTestHook(tempRoot){
@@ -354,51 +376,62 @@ async function afterCommitTestHook(tempRoot){
   if(!released)throw committedUnverified()
 }
 
-export async function applyOperatorBenefitImport(args){
+export async function applyOperatorBenefitImport(args,dependencies={}){
+  const deps={tools,resolveLocalIdentity,verifyCatalog,validateTrustedTempRoot,openIndependentInputRoots,createWorkspace,runBridge,psql,cleanupWorkspace,env:process.env,...dependencies}
   rejectTargetAuthority()
-  const toolset=await tools(),first=await resolveLocalIdentity(toolset)
-  const catalogHash=await verifyCatalog(toolset,first)
+  const toolset=await deps.tools(),first=await deps.resolveLocalIdentity(toolset)
+  const catalogHash=await deps.verifyCatalog(toolset,first)
   const allPaths=PATH_OPTIONS.map(key=>args[key])
-  const tempRoot=await validateTrustedTempRoot(process.env.TMPDIR,{repo:REPO,protectedPaths:allPaths})
-  const custody=await openIndependentInputRoots([args['candidate-dir'],args['review-dir'],args['import-dir']])
-  let workspace,primaryError
+  const tempRoot=await deps.validateTrustedTempRoot(deps.env.TMPDIR,{repo:REPO,protectedPaths:allPaths})
+  const custody=await deps.openIndependentInputRoots([args['candidate-dir'],args['review-dir'],args['import-dir']])
+  let workspace,primaryError,committed=false,verified=false
   try{
-    workspace=await createWorkspace(tempRoot)
-    const bridge=await runBridge(toolset,args)
+    workspace=await deps.createWorkspace(tempRoot)
+    const bridge=await deps.runBridge(toolset,args)
     await custody.verify()
-    const beforeIdentity=await resolveLocalIdentity(toolset);if(!sameIdentity(first,beforeIdentity))throw Error('local identity changed')
-    if(await verifyCatalog(toolset,beforeIdentity)!==catalogHash)throw Error('catalog changed')
-    const baseline=(await psql(toolset,beforeIdentity,SNAPSHOT_SQL,{label:'baseline read'})).stdout.trim()
+    const beforeIdentity=await deps.resolveLocalIdentity(toolset);if(!sameIdentity(first,beforeIdentity))throw Error('local identity changed')
+    if(await deps.verifyCatalog(toolset,beforeIdentity)!==catalogHash)throw Error('catalog changed')
+    const baseline=(await deps.psql(toolset,beforeIdentity,SNAPSHOT_SQL,{label:'baseline read'})).stdout.trim()
     await custody.verify()
-    if(await verifyCatalog(toolset,beforeIdentity)!==catalogHash)throw Error('catalog changed')
+    if(await deps.verifyCatalog(toolset,beforeIdentity)!==catalogHash)throw Error('catalog changed')
+    const transactionIdentity=await deps.resolveLocalIdentity(toolset);if(!sameIdentity(first,transactionIdentity))throw Error('local identity changed')
     let transaction
-    try{transaction=await psql(toolset,beforeIdentity,buildApplySql({bridge,mode:args.mode}),{timeoutMs:180_000,label:'operator import transaction'})}
+    try{transaction=await deps.psql(toolset,transactionIdentity,buildApplySql({bridge,mode:args.mode}),{timeoutMs:180_000,label:'operator import transaction'})}
     catch(error){if(args.mode==='apply'&&error.stdout?.includes('OPERATOR_IMPORT_COMMITTING')){const uncertain=Error('operator import indeterminate');uncertain.code='indeterminate';throw uncertain}throw error}
     if(args.mode==='apply'&&!transaction.stdout.includes('OPERATOR_IMPORT_COMMITTED')){const uncertain=Error('operator import indeterminate');uncertain.code='indeterminate';throw uncertain}
+    committed=args.mode==='apply'
     if(args.mode==='apply')await afterCommitTestHook(tempRoot)
     let afterIdentity
-    try{afterIdentity=await resolveLocalIdentity(toolset)}catch(error){if(args.mode==='apply')throw committedUnverified();throw error}
+    try{afterIdentity=await deps.resolveLocalIdentity(toolset)}catch(error){if(args.mode==='apply')throw committedUnverified();throw error}
     if(!sameIdentity(first,afterIdentity))throw args.mode==='apply'?committedUnverified():Error('local identity changed')
     let postCatalog,after
-    try{postCatalog=await verifyCatalog(toolset,afterIdentity);after=(await psql(toolset,afterIdentity,SNAPSHOT_SQL,{label:'post transaction read'})).stdout.trim()}
+    try{postCatalog=await deps.verifyCatalog(toolset,afterIdentity);after=(await deps.psql(toolset,afterIdentity,SNAPSHOT_SQL,{label:'post transaction read'})).stdout.trim()}
     catch(error){if(args.mode==='apply')throw committedUnverified();throw error}
     if(postCatalog!==catalogHash)throw args.mode==='apply'?committedUnverified():Error('catalog changed')
     if(args.mode==='dry-run'&&after!==baseline)throw Error('dry-run persistent delta')
     if(args.mode==='apply'){
-      try{const verification=await psql(toolset,afterIdentity,buildVerifySql(bridge),{label:'fresh persisted read-back'});if(!verification.stdout.includes('OPERATOR_IMPORT_VERIFIED'))throw Error('verify marker missing')}
+      try{
+        const readbackIdentity=await deps.resolveLocalIdentity(toolset);if(!sameIdentity(first,readbackIdentity))throw Error('local identity changed')
+        const verification=await deps.psql(toolset,readbackIdentity,buildVerifySql(bridge),{label:'fresh persisted read-back'});if(!verification.stdout.includes('OPERATOR_IMPORT_VERIFIED'))throw Error('verify marker missing')
+      }
       catch{throw committedUnverified()}
     }
     const resultLine=transaction.stdout.split(/\r?\n/).find(line=>line.startsWith('OPERATOR_IMPORT_RESULT='));if(!resultLine)throw args.mode==='apply'?committedUnverified():Error('result missing')
     let response
     try{response=parseSingleJson(Buffer.from(resultLine.slice('OPERATOR_IMPORT_RESULT='.length),'base64').toString('utf8'))}
     catch(error){if(args.mode==='apply')throw committedUnverified();throw error}
+    verified=true
     return{mode:args.mode,status:response.status,requestKey:response.request_key,batchId:response.batch_id,requestSha256:response.request_sha256,reviewedItemCount:response.reviewed_item_count,publicationCount:response.publication_count,sourceCount:response.source_count,catalogSha256:catalogHash,containerId:first.containerId}
   }catch(error){primaryError=error;throw error}
   finally{
     try{
       await custody.close()
-      if(workspace)await rm(workspace,{recursive:true,force:false})
-    }catch(cleanupError){if(!primaryError)throw cleanupError}
+      if(workspace)await deps.cleanupWorkspace(workspace,{tempRoot})
+    }catch(cleanupError){
+      if(committed)throw cleanupResidue(true)
+      if(!primaryError)throw cleanupResidue(false)
+      if(!committed)throw cleanupResidue(false)
+    }
   }
 }
 
@@ -409,9 +442,7 @@ async function main(){
   }catch(error){
     const exitCode=exitCodeForFailure(error)
     if(exitCode===130||exitCode===143){process.exitCode=exitCode;return}
-    if(error?.code==='indeterminate')console.error('operator benefit import indeterminate; perform manual read-only reconciliation')
-    else if(error?.code==='committed-unverified')console.error('operator benefit import committed-but-unverified; perform manual read-only reconciliation')
-    else console.error(sanitizeFailure(error))
+    console.error(publicFailureMessage(error))
     process.exitCode=exitCode
   }
 }
