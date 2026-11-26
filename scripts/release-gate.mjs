@@ -19,6 +19,7 @@ const DATABASE_TEST_STEPS = new Set([
   'test-benefit-title-upgrade',
   'test-benefit-seed-importer',
   'test-opendart-benefit-importer',
+  'test-operator-benefit-importer',
   'test-storage-upgrade',
   'test-public-listing-upgrade',
   'test-community-snapshot-upgrade',
@@ -29,12 +30,14 @@ const MANDATORY_DATABASE_TEST_STEPS = new Set([
   'test-benefit-title-upgrade',
   'test-benefit-seed-importer',
   'test-opendart-benefit-importer',
+  'test-operator-benefit-importer',
   'test-database',
 ])
 const ORDERED_TRANSCRIPT_DATABASE_STEPS = new Set([
   'test-benefit-title-upgrade',
   'test-benefit-seed-importer',
   'test-opendart-benefit-importer',
+  'test-operator-benefit-importer',
 ])
 const CHILD_ENV_ALLOWLIST = Object.freeze([
   'PATH', 'HOME', 'USER', 'LOGNAME',
@@ -586,6 +589,7 @@ function localCoreSteps(workspace) {
   return [
     step('repository-preflight', 'git', ['status', '--porcelain']),
     step('verify-benefit-claims-release', 'node', ['scripts/verify-benefit-claims-release.mjs']),
+    step('verify-operator-benefit-release', 'node', ['scripts/verify-operator-benefit-release.mjs']),
     step('check-benefit-seed-generation', 'node', ['scripts/generate-benefit-directory-seed.mjs', '--check']),
     step('verify-benefit-seed', 'node', ['scripts/verify-benefit-directory-seed.mjs']),
     step('check-opendart-benefit-generation', 'node', ['scripts/generate-opendart-benefit-directory.mjs', '--check', '--source', 'docs/research/company-benefits/opendart/CORPCODE.zip', '--authority', 'docs/research/company-benefits/opendart/authority.json']),
@@ -595,6 +599,7 @@ function localCoreSteps(workspace) {
     step('test-benefit-title-upgrade', 'npm', ['--prefix', 'community-app', 'run', 'db:test:benefit-title-upgrade']),
     step('test-benefit-seed-importer', 'npm', ['--prefix', 'community-app', 'run', 'db:test:benefit-seed-importer']),
     step('test-opendart-benefit-importer', 'npm', ['--prefix', 'community-app', 'run', 'db:test:opendart-benefit-importer']),
+    step('test-operator-benefit-importer', 'npm', ['--prefix', 'community-app', 'run', 'db:test:operator-benefit-importer']),
     step('test-storage-upgrade', 'npm', ['--prefix', 'community-app', 'run', 'db:test:storage-upgrade']),
     step('test-public-listing-upgrade', 'npm', ['--prefix', 'community-app', 'run', 'db:test:public-listing-upgrade']),
     step('test-community-snapshot-upgrade', 'npm', ['--prefix', 'community-app', 'run', 'db:test:community-snapshot-upgrade']),
@@ -614,6 +619,7 @@ function localCoreSteps(workspace) {
       'scripts/assert-benefit-seed-target.test.mjs',
       'scripts/verify-benefit-directory-seed.test.mjs',
       'scripts/verify-benefit-claims-release.test.mjs',
+      'scripts/verify-operator-benefit-release.test.mjs',
       'scripts/verify-site.test.mjs',
     ]),
     step('build-site-a', './scripts/build-site-docker.sh', [siteA]),

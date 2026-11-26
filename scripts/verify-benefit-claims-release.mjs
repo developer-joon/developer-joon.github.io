@@ -8,6 +8,7 @@ import {
   decodeBenefitCompanyDetailV2,
   decodeBenefitDirectoryPage,
 } from '../community-app/src/data/benefitDirectoryRepository.ts'
+import { verifyOperatorBenefitReleaseRepository } from './verify-operator-benefit-release.mjs'
 
 const DEFAULT_SCAN_LIMITS = Object.freeze({
   maxFileBytes: 32 * 1024 * 1024,
@@ -192,6 +193,12 @@ const SYNTHETIC_FIXTURE_SPANS = fixtureSpans({
   },
   'scripts/tests/test_generate_company_benefits_artifacts.py': {
     'raw business number': ['MTIzLTQ1LTY3ODkw', '7IKs7JeF7J6Q65Ox66Gd67KI7Zi4OiAxMjM0NTY3ODkw'],
+  },
+  'scripts/tests/test_operator_benefit_candidates.py': {
+    'raw business number': ['MTIzLTQ1LTY3ODkw'],
+  },
+  'scripts/tests/test_operator_benefit_import.py': {
+    'raw business number': ['MTIzLTQ1LTY3ODkw'],
   },
   'supabase/functions/verify-benefit-company/index.test.ts': {
     'representative name': ['cmVwcmVzZW50YXRpdmVfbmFtZToi7YWM7Iqk7Yq464yA7ZGc', 'cmVwcmVzZW50YXRpdmVOYW1lIjoiJHtSRVBSRVNFTlRBVElWRQ==', 'cmVwcmVzZW50YXRpdmVOYW1lOiAi66+86rCQXG7rjIDtkZw='],
@@ -388,18 +395,24 @@ export async function verifyBenefitClaimsRelease(repoRoot) {
     ['community-app/benefits/claim-reaction/index.html', [/복지 제보 반응/]],
     ['community-app/admin/benefit-company-requests/index.html', [/기업 추가 요청 검토/]],
     ['community-app/admin/benefit-claims/index.html', [/복지 claim 검토/]],
+    ['scripts/verify-operator-benefit-release.mjs', [/verifyOperatorBenefitReleaseRepository/, /decodeBenefitCompanyDetailV3/, /candidate-receipt-import-database-v3|actual-v3-search-and-detail-decoders/]],
   ])
   for (const [relativePath, patterns] of inventoryContracts) await requireText(root, relativePath, patterns)
   const packageJson = JSON.parse(await readFile(path.join(root, 'community-app/package.json'), 'utf8'))
   if (packageJson.scripts?.['release:check'] !== 'node ../scripts/release-gate.mjs') throw new Error('release:check must thin-forward to the root release gate')
   if (packageJson.scripts?.['db:test:opendart-benefit-importer'] !== 'bash ../supabase/tests/opendart_benefit_importer_integration.sh') throw new Error('OpenDART importer integration package command mismatch')
+  if (packageJson.scripts?.['db:test:operator-benefit-importer'] !== 'bash ../supabase/tests/operator_benefit_importer_integration.sh') throw new Error('operator benefit importer integration package command mismatch')
   const browserProjectionDecoder = verifyActualBrowserProjectionDecoders()
+  const operatorRelease = await verifyOperatorBenefitReleaseRepository(root)
   const scan = await scanSensitiveReleaseFiles(root)
   return {
     checkedFiles: scan.checkedFiles,
     contractFiles: inventoryContracts.size,
     migration: '202611230011_admin_company_review_v2.sql',
     browserProjectionDecoder,
+    operatorPublicationVerifier: operatorRelease.counts.publications > 0
+      ? 'candidate-receipt-import-database-v3'
+      : null,
     databaseProof: 'mandatory-release-gate-test-database-step',
   }
 }

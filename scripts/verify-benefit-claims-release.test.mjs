@@ -13,10 +13,11 @@ const repoRoot = path.resolve(import.meta.dirname, '..')
 test('repository claim release contracts agree', async () => {
   const result = await verifyBenefitClaimsRelease(repoRoot)
   assert.ok(result.checkedFiles > 0)
-  assert.equal(result.contractFiles, 7)
+  assert.equal(result.contractFiles, 8)
   assert.equal(result.checkedFiles, (await scanSensitiveReleaseFiles(repoRoot)).checkedFiles)
   assert.equal(result.migration, '202611230011_admin_company_review_v2.sql')
   assert.equal(result.browserProjectionDecoder, 'actual-v2-detail-and-listing-decoders')
+  assert.equal(result.operatorPublicationVerifier, 'candidate-receipt-import-database-v3')
   assert.equal(result.databaseProof, 'mandatory-release-gate-test-database-step')
 })
 
