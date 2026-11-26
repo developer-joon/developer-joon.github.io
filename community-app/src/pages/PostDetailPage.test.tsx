@@ -309,16 +309,21 @@ describe('PostDetailPage interactions', () => {
       </AuthContext.Provider>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: '게시글 신고하기' }))
-    fireEvent.click(screen.getByRole('button', { name: '신고 제출' }))
-    await screen.findByRole('status', { name: '신고 접수 완료' })
-    expect(createReport.mock.calls[0][0]).toMatchObject({ targetType: 'post', targetId: postId, reasonCode: 'spam', detail: null })
-    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    const postReportTrigger = await screen.findByRole('button', { name: '게시글 신고하기' })
+    const commentReportTrigger = await screen.findByRole('button', { name: '댓글 신고하기' })
 
-    fireEvent.click(screen.getByRole('button', { name: '댓글 신고하기' }))
-    fireEvent.change(screen.getByRole('combobox', { name: '신고 사유' }), { target: { value: 'harassment' } })
-    fireEvent.click(screen.getByRole('button', { name: '신고 제출' }))
-    await screen.findByRole('status', { name: '신고 접수 완료' })
+    fireEvent.click(postReportTrigger)
+    const postDialog = await screen.findByRole('dialog', { name: '게시글 신고' })
+    fireEvent.click(within(postDialog).getByRole('button', { name: '신고 제출' }))
+    await within(postDialog).findByRole('status', { name: '신고 접수 완료' })
+    expect(createReport.mock.calls[0][0]).toMatchObject({ targetType: 'post', targetId: postId, reasonCode: 'spam', detail: null })
+    fireEvent.click(within(postDialog).getByRole('button', { name: '닫기' }))
+
+    fireEvent.click(commentReportTrigger)
+    const commentDialog = await screen.findByRole('dialog', { name: '댓글 신고' })
+    fireEvent.change(within(commentDialog).getByRole('combobox', { name: '신고 사유' }), { target: { value: 'harassment' } })
+    fireEvent.click(within(commentDialog).getByRole('button', { name: '신고 제출' }))
+    await within(commentDialog).findByRole('status', { name: '신고 접수 완료' })
     expect(createReport.mock.calls[1][0]).toMatchObject({ targetType: 'comment', targetId: rootId, reasonCode: 'harassment', detail: null })
   })
 
