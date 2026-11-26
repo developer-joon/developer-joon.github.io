@@ -2,14 +2,14 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { access, chmod, lstat, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises'
+import { access, chmod, lstat, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE=path.dirname(fileURLToPath(import.meta.url))
 const REPO=path.resolve(HERE,'..')
-const IMPORT_MIGRATION='202611250001'
 const IMPORT_MIGRATION_SHA256='37c2a30c396f557264e6454457033d605cdc41d54ae8638352608dc86380bcb4'
+export const EXPECTED_CATALOG_SHA256='71843824584772451f8930aecdcfce76431a1797898e5eb420c75b36b8e3eaf3'
 const TARGET_AUTHORITY=new Set(['DATABASE_URL','DB_URL','PGHOST','PGHOSTADDR','PGPORT','PGDATABASE','PGUSER','PGSERVICE','PGSERVICEFILE','PGPASSFILE','PGPASSWORD','PGOPTIONS','PGSSLMODE','PGREQUIRESSL','PGCONNECT_TIMEOUT','PGCLIENTENCODING','PGAPPNAME','PGTARGETSESSIONATTRS','PGCHANNELBINDING','PGSSLCERT','PGSSLKEY','PGSSLROOTCERT','PGSSLCRL','PGSSLCRLDIR','PGSSLSNI','PGREQUIREPEER','PGKRBSRVNAME','PGGSSLIB','PGSYSCONFDIR','PGLOCALEDIR'])
 const VALUE_OPTIONS=[
   'candidate-dir','review-dir','import-dir','retained-root','retained-manifest','retained-batch-id',
@@ -61,18 +61,50 @@ export async function validateTrustedTempRoot(value,{repo=REPO,protectedPaths=[]
   return resolved
 }
 
-export async function validateIndependentInputs(values){
+export async function openIndependentInputRoots(values){
   if(!Array.isArray(values)||values.length!==3) throw Error('independent input custody invalid')
-  const identities=[]
-  for(const value of values){
-    if(typeof value!=='string'||!path.isAbsolute(value)) throw Error('independent input custody invalid')
-    let raw,resolved,link,info
-    try{raw=path.resolve(value);resolved=await realpath(value);link=await lstat(value);info=await stat(value)}catch{throw Error('independent input custody invalid')}
-    if(raw!==resolved||link.isSymbolicLink()||!info.isDirectory()) throw Error('independent input custody invalid')
-    identities.push({path:resolved,dev:info.dev,ino:info.ino})
-  }
-  for(let i=0;i<identities.length;i++)for(let j=i+1;j<identities.length;j++)if((identities[i].dev===identities[j].dev&&identities[i].ino===identities[j].ino)||inside(identities[i].path,identities[j].path)||inside(identities[j].path,identities[i].path))throw Error('independent input custody invalid')
-  return identities.map(value=>value.path)
+  const identities=[],handles=[]
+  try{
+    for(const value of values){
+      if(typeof value!=='string'||!path.isAbsolute(value)) throw Error('independent input custody invalid')
+      const raw=path.resolve(value),parentPath=path.dirname(raw),name=path.basename(raw)
+      if(!name||name==='.'||name==='..')throw Error('independent input custody invalid')
+      const parent=await open(parentPath,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
+      handles.push(parent)
+      const root=await open(path.join('/proc/self/fd',String(parent.fd),name),constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
+      handles.push(root)
+      const [resolved,link,info,parentInfo]=await Promise.all([realpath(raw),lstat(raw),root.stat(),parent.stat()])
+      if(raw!==resolved||link.isSymbolicLink()||!info.isDirectory()||info.nlink<1||!parentInfo.isDirectory())throw Error('independent input custody invalid')
+      identities.push({path:resolved,parentPath,name,dev:info.dev,ino:info.ino,mode:info.mode,nlink:info.nlink,parentDev:parentInfo.dev,parentIno:parentInfo.ino,parentMode:parentInfo.mode,parentNlink:parentInfo.nlink,parent,root})
+    }
+    for(let i=0;i<identities.length;i++)for(let j=i+1;j<identities.length;j++)if((identities[i].dev===identities[j].dev&&identities[i].ino===identities[j].ino)||inside(identities[i].path,identities[j].path)||inside(identities[j].path,identities[i].path))throw Error('independent input custody invalid')
+    let closed=false
+    return {
+      paths:identities.map(value=>value.path),
+      identities,
+      async verify(){
+        if(closed)throw Error('independent input custody invalid')
+        for(const item of identities){
+          let binding,pathnameBinding,descriptor,currentParent,resolved
+          try{[binding,pathnameBinding,descriptor,currentParent,resolved]=await Promise.all([lstat(path.join('/proc/self/fd',String(item.parent.fd),item.name)),lstat(item.path),item.root.stat(),lstat(item.parentPath),realpath(item.path)])}catch{throw Error('independent input custody invalid')}
+          for(const current of [binding,pathnameBinding,descriptor])if(!current.isDirectory()||current.dev!==item.dev||current.ino!==item.ino||current.mode!==item.mode||current.nlink!==item.nlink)throw Error('independent input custody invalid')
+          if(!currentParent.isDirectory()||currentParent.dev!==item.parentDev||currentParent.ino!==item.parentIno||currentParent.mode!==item.parentMode||currentParent.nlink!==item.parentNlink||resolved!==item.path)throw Error('independent input custody invalid')
+        }
+        return true
+      },
+      async close(){
+        if(closed)return
+        closed=true
+        const results=await Promise.allSettled(handles.reverse().map(handle=>handle.close()))
+        if(results.some(result=>result.status==='rejected'))throw Error('independent input custody invalid')
+      },
+    }
+  }catch(error){await Promise.allSettled(handles.reverse().map(handle=>handle.close()));throw Error('independent input custody invalid')}
+}
+
+export async function validateIndependentInputs(values){
+  const custody=await openIndependentInputRoots(values)
+  try{return custody.paths}finally{await custody.close()}
 }
 
 async function waitUntil(check,maximumMs){const end=Date.now()+maximumMs;do{if(check())return true;await delay(Math.min(10,Math.max(1,end-Date.now())))}while(Date.now()<end);return check()}
@@ -81,13 +113,13 @@ export async function runBoundedProcess({executable,args=[],env={},input=null,ti
   if(typeof executable!=='string'||!path.isAbsolute(executable)||!Array.isArray(args)||args.some(x=>typeof x!=='string')||!env||Object.values(env).some(x=>typeof x!=='string')||!(input===null||Buffer.isBuffer(input))) throw Error(`${label} process contract invalid`)
   for(const n of [timeoutMs,termGraceMs,pipeDrainMs,stdoutLimitBytes,stderrLimitBytes,combinedLimitBytes])if(!Number.isSafeInteger(n)||n<1)throw Error(`${label} process contract invalid`)
   const child=spawn(executable,args,{env,detached:process.platform!=='win32',stdio:['pipe','pipe','pipe']})
-  const pgid=child.pid;let out=[],err=[],outBytes=0,errBytes=0,reason=null,exited=false,groupLost=false,termTimer
+  const pgid=child.pid;let out=[],err=[],outBytes=0,errBytes=0,reason=null,parentSignal=null,exited=false,groupLost=false,termTimer
   const groupAlive=()=>{if(!pgid||groupLost)return false;if(process.platform==='win32')return !exited;try{process.kill(-pgid,0);return true}catch(e){if(e.code==='ESRCH'){groupLost=true;return false}if(e.code==='EPERM')return true;throw e}}
   const signal=s=>{try{process.kill(process.platform==='win32'?pgid:-pgid,s)}catch(e){if(e.code==='ESRCH')groupLost=true}}
   const terminate=why=>{if(reason)return;reason=why;signal('SIGTERM');termTimer=setTimeout(()=>signal('SIGKILL'),termGraceMs)}
   child.stdout.on('data',chunk=>{outBytes+=chunk.length;if(outBytes<=stdoutLimitBytes)out.push(chunk);if(outBytes>stdoutLimitBytes||outBytes+errBytes>combinedLimitBytes)terminate('output limit exceeded')})
   child.stderr.on('data',chunk=>{errBytes+=chunk.length;if(errBytes<=stderrLimitBytes)err.push(chunk);if(errBytes>stderrLimitBytes||outBytes+errBytes>combinedLimitBytes)terminate('output limit exceeded')})
-  const handlers=new Map([['SIGINT',()=>terminate('interrupted by SIGINT')],['SIGTERM',()=>terminate('interrupted by SIGTERM')]])
+  const handlers=new Map([['SIGINT',()=>{parentSignal='SIGINT';terminate('interrupted by SIGINT')}],['SIGTERM',()=>{parentSignal='SIGTERM';terminate('interrupted by SIGTERM')} ]])
   for(const [name,handler] of handlers){process.once(name,handler)}
   const timeout=setTimeout(()=>terminate(`timed out after ${timeoutMs}ms`),timeoutMs)
   if(input===null)child.stdin.end();else child.stdin.end(input)
@@ -100,10 +132,18 @@ export async function runBoundedProcess({executable,args=[],env={},input=null,ti
     if(termTimer)clearTimeout(termTimer)
     const stdout=Buffer.concat(out).toString('utf8'),stderr=Buffer.concat(err).toString('utf8')
     if(spawnError)throw Object.assign(Error(`${label} failed to start`),{stdout,stderr,code:'spawn'})
-    if(reason)throw Object.assign(Error(`${label} ${reason}`),{stdout,stderr,code:reason})
+    if(reason)throw Object.assign(Error(`${label} ${reason}`),{stdout,stderr,code:parentSignal?'parent-signal':reason,signalName:parentSignal})
     if(result.code!==0)throw Object.assign(Error(`${label} failed`),{stdout,stderr,exitCode:result.code,signal:result.signal})
     return{stdout,stderr,stdoutBytes:outBytes,stderrBytes:errBytes}
   }finally{clearTimeout(timeout);if(termTimer)clearTimeout(termTimer);for(const [name,handler] of handlers)process.removeListener(name,handler);child.stdin.destroy();child.stdout.destroy();child.stderr.destroy()}
+}
+
+export function exitCodeForFailure(error){
+  if(error?.code==='parent-signal'&&error.signalName==='SIGINT')return 130
+  if(error?.code==='parent-signal'&&error.signalName==='SIGTERM')return 143
+  if(error?.code==='indeterminate')return 2
+  if(error?.code==='committed-unverified')return 3
+  return 1
 }
 
 async function trustedExecutable(value,{within=null,owner='either'}={}){
@@ -270,40 +310,72 @@ ROLLBACK;
 SELECT 'OPERATOR_IMPORT_VERIFIED';
 `}
 
-const CATALOG_SQL=`select json_build_object('migration',(select count(*) from supabase_migrations.schema_migrations where version='${IMPORT_MIGRATION}'),'tables',(select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname in ('benefit_operator_review_batches','benefit_operator_reviewed_items','benefit_operator_publications','benefit_operator_publication_sources','benefit_operator_publication_events','benefit_operator_apply_receipts') and c.relkind='r'),'rpc',(select json_build_object('args',pg_get_function_identity_arguments(p.oid),'owner',pg_get_userbyid(p.proowner),'language',l.lanname,'security_definer',p.prosecdef,'config',p.proconfig,'acl',p.proacl::text,'definition_sha256',encode(extensions.digest(convert_to(pg_get_functiondef(p.oid),'UTF8'),'sha256'),'hex')) from pg_proc p join pg_namespace n on n.oid=p.pronamespace join pg_language l on l.oid=p.prolang where n.nspname='public' and p.proname='apply_operator_benefit_import_v1'))::text;`
+const CATALOG_QUERY_SHA256='742f3236671760c025d03643efb72fec453c3255ed99025eb571887a8b423f53'
 
 async function psql(toolset,identity,sql,{timeoutMs=180_000,label='local psql'}={}){return command(toolset.docker,['exec','-i',identity.containerId,'psql','-X','-Aqt','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:Buffer.from(sql),timeoutMs,label,stdoutLimitBytes:2_097_152})}
 
 async function verifyCatalog(toolset,identity){
-  const migration=await readFile(path.join(REPO,'supabase','migrations','202611250001_operator_reviewed_benefits.sql'))
-  if(createHash('sha256').update(migration).digest('hex')!==IMPORT_MIGRATION_SHA256)throw Error('catalog invalid')
-  const result=await psql(toolset,identity,CATALOG_SQL,{label:'catalog preflight'}),catalog=parseSingleJson(result.stdout.trim())
-  const rpc=catalog.rpc
-  if(catalog.migration!==1||catalog.tables!==6||!rpc||rpc.args!=='p_request_key text, p_envelope text, p_import_batch_sha256 text, p_reviewed_items_sha256 text, p_operator_publications_sha256 text, p_operator_publication_sources_sha256 text'||rpc.owner!=='postgres'||rpc.language!=='plpgsql'||rpc.security_definer!==true||!Array.isArray(rpc.config)||rpc.config.length!==1||rpc.config[0]!=='search_path=""'||rpc.acl!=='{postgres=X/postgres,service_role=X/postgres}'||rpc.definition_sha256!=='fc72f51892a3832cdcf8d2f65440969b857a08bd5a533d19dc5f29661167d773')throw Error('catalog invalid')
-  return rpc.definition_sha256
+  const [migration,query]=await Promise.all([
+    readFile(path.join(REPO,'supabase','migrations','202611250001_operator_reviewed_benefits.sql')),
+    readFile(path.join(REPO,'scripts','operator-benefit-catalog.sql')),
+  ])
+  if(createHash('sha256').update(migration).digest('hex')!==IMPORT_MIGRATION_SHA256||createHash('sha256').update(query).digest('hex')!==CATALOG_QUERY_SHA256)throw Error('catalog invalid')
+  const raw=(await psql(toolset,identity,query,{label:'catalog preflight'})).stdout.trim()
+  try{JSON.parse(raw)}catch{throw Error('catalog invalid')}
+  const digest=createHash('sha256').update(raw).digest('hex')
+  if(digest!==EXPECTED_CATALOG_SHA256)throw Error('catalog invalid')
+  return digest
 }
 
 const SNAPSHOT_SQL=`select encode(extensions.digest(convert_to(jsonb_build_object('batches',(select coalesce(jsonb_agg(to_jsonb(x) order by batch_id),'[]') from public.benefit_operator_review_batches x),'items',(select coalesce(jsonb_agg(to_jsonb(x) order by reviewed_item_id),'[]') from public.benefit_operator_reviewed_items x),'publications',(select coalesce(jsonb_agg(to_jsonb(x) order by publication_id),'[]') from public.benefit_operator_publications x),'sources',(select coalesce(jsonb_agg(to_jsonb(x) order by publication_id,source_id),'[]') from public.benefit_operator_publication_sources x),'events',(select coalesce(jsonb_agg(to_jsonb(x) order by event_id),'[]') from public.benefit_operator_publication_events x),'receipts',(select coalesce(jsonb_agg(to_jsonb(x) order by request_key),'[]') from public.benefit_operator_apply_receipts x))::text,'UTF8'),'sha256'),'hex');`
 
+async function createWorkspace(tempRoot){
+  const workspace=await mkdtemp(path.join(tempRoot,'operator-benefit-import-'))
+  await chmod(workspace,0o700)
+  let marker,directory
+  try{
+    marker=await open(path.join(workspace,'.owner'),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)
+    await marker.writeFile('operator-benefit-import-v1\n');await marker.sync();await marker.close();marker=null
+    directory=await open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);await directory.sync();await directory.close();directory=null
+    return workspace
+  }catch(error){await Promise.allSettled([marker?.close(),directory?.close()]);await rm(workspace,{recursive:true,force:true});throw error}
+}
+
+async function afterCommitTestHook(tempRoot){
+  const requested=process.env.OPERATOR_IMPORT_LOCAL_TEST_AFTER_COMMIT
+  if(!requested)return
+  if(process.env.NODE_ENV!=='test'||!path.isAbsolute(requested)||!inside(path.resolve(requested),tempRoot))throw Error('test hook invalid')
+  const hookRoot=await validateTrustedTempRoot(requested,{repo:REPO,protectedPaths:[]})
+  const markerPath=path.join(hookRoot,'committed')
+  let marker
+  try{marker=await open(markerPath,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);await marker.writeFile('committed\n');await marker.sync()}finally{await marker?.close()}
+  const end=Date.now()+5000;let released=false
+  do{try{const info=await lstat(path.join(hookRoot,'release'));released=info.isFile()&&!info.isSymbolicLink()&&info.nlink===1}catch{}if(!released)await delay(10)}while(!released&&Date.now()<end)
+  if(!released)throw committedUnverified()
+}
+
 export async function applyOperatorBenefitImport(args){
   rejectTargetAuthority()
-  const inputRoots=await validateIndependentInputs([args['candidate-dir'],args['review-dir'],args['import-dir']])
-  const allPaths=PATH_OPTIONS.map(key=>args[key])
-  const tempRoot=await validateTrustedTempRoot(process.env.TMPDIR,{repo:REPO,protectedPaths:allPaths})
   const toolset=await tools(),first=await resolveLocalIdentity(toolset)
   const catalogHash=await verifyCatalog(toolset,first)
-  const workspace=await mkdtemp(path.join(tempRoot,'operator-benefit-import-'));await chmod(workspace,0o700)
+  const allPaths=PATH_OPTIONS.map(key=>args[key])
+  const tempRoot=await validateTrustedTempRoot(process.env.TMPDIR,{repo:REPO,protectedPaths:allPaths})
+  const custody=await openIndependentInputRoots([args['candidate-dir'],args['review-dir'],args['import-dir']])
+  let workspace,primaryError
   try{
+    workspace=await createWorkspace(tempRoot)
     const bridge=await runBridge(toolset,args)
-    const inputRootsAfter=await validateIndependentInputs([args['candidate-dir'],args['review-dir'],args['import-dir']])
-    if(JSON.stringify(inputRoots)!==JSON.stringify(inputRootsAfter))throw Error('independent input custody invalid')
+    await custody.verify()
     const beforeIdentity=await resolveLocalIdentity(toolset);if(!sameIdentity(first,beforeIdentity))throw Error('local identity changed')
     if(await verifyCatalog(toolset,beforeIdentity)!==catalogHash)throw Error('catalog changed')
     const baseline=(await psql(toolset,beforeIdentity,SNAPSHOT_SQL,{label:'baseline read'})).stdout.trim()
+    await custody.verify()
+    if(await verifyCatalog(toolset,beforeIdentity)!==catalogHash)throw Error('catalog changed')
     let transaction
     try{transaction=await psql(toolset,beforeIdentity,buildApplySql({bridge,mode:args.mode}),{timeoutMs:180_000,label:'operator import transaction'})}
     catch(error){if(args.mode==='apply'&&error.stdout?.includes('OPERATOR_IMPORT_COMMITTING')){const uncertain=Error('operator import indeterminate');uncertain.code='indeterminate';throw uncertain}throw error}
     if(args.mode==='apply'&&!transaction.stdout.includes('OPERATOR_IMPORT_COMMITTED')){const uncertain=Error('operator import indeterminate');uncertain.code='indeterminate';throw uncertain}
+    if(args.mode==='apply')await afterCommitTestHook(tempRoot)
     let afterIdentity
     try{afterIdentity=await resolveLocalIdentity(toolset)}catch(error){if(args.mode==='apply')throw committedUnverified();throw error}
     if(!sameIdentity(first,afterIdentity))throw args.mode==='apply'?committedUnverified():Error('local identity changed')
@@ -321,7 +393,13 @@ export async function applyOperatorBenefitImport(args){
     try{response=parseSingleJson(Buffer.from(resultLine.slice('OPERATOR_IMPORT_RESULT='.length),'base64').toString('utf8'))}
     catch(error){if(args.mode==='apply')throw committedUnverified();throw error}
     return{mode:args.mode,status:response.status,requestKey:response.request_key,batchId:response.batch_id,requestSha256:response.request_sha256,reviewedItemCount:response.reviewed_item_count,publicationCount:response.publication_count,sourceCount:response.source_count,catalogSha256:catalogHash,containerId:first.containerId}
-  }finally{await rm(workspace,{recursive:true,force:true})}
+  }catch(error){primaryError=error;throw error}
+  finally{
+    try{
+      await custody.close()
+      if(workspace)await rm(workspace,{recursive:true,force:false})
+    }catch(cleanupError){if(!primaryError)throw cleanupError}
+  }
 }
 
 async function main(){
@@ -329,9 +407,12 @@ async function main(){
     const args=parseCliArguments(process.argv.slice(2)),result=await applyOperatorBenefitImport(args)
     console.log(`operator-benefit ${result.mode} ${result.status}: request=${result.requestKey} batch=${result.batchId} items=${result.reviewedItemCount} publications=${result.publicationCount} sources=${result.sourceCount} request_sha256=${result.requestSha256}`)
   }catch(error){
-    if(error?.code==='indeterminate'){console.error('operator benefit import indeterminate; perform manual read-only reconciliation');process.exitCode=2}
-    else if(error?.code==='committed-unverified'){console.error('operator benefit import committed-but-unverified; perform manual read-only reconciliation');process.exitCode=3}
-    else{console.error(sanitizeFailure(error));process.exitCode=1}
+    const exitCode=exitCodeForFailure(error)
+    if(exitCode===130||exitCode===143){process.exitCode=exitCode;return}
+    if(error?.code==='indeterminate')console.error('operator benefit import indeterminate; perform manual read-only reconciliation')
+    else if(error?.code==='committed-unverified')console.error('operator benefit import committed-but-unverified; perform manual read-only reconciliation')
+    else console.error(sanitizeFailure(error))
+    process.exitCode=exitCode
   }
 }
 

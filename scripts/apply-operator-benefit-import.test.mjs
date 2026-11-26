@@ -1,11 +1,15 @@
+import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
 import {
   buildApplySql,
+  EXPECTED_CATALOG_SHA256,
+  exitCodeForFailure,
+  openIndependentInputRoots,
   parseCliArguments,
   rejectTargetAuthority,
   runBoundedProcess,
@@ -77,6 +81,20 @@ test('candidate, review, and import roots reject aliasing, nesting, symlinks, an
   await assert.rejects(()=>validateIndependentInputs([dirs[0],dirs[1],file]),/independent input custody/)
 })
 
+test('descriptor-bound input custody rejects rename plus replacement before bridge completion', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'operator-root-race-')); t.after(()=>rm(root,{recursive:true,force:true}))
+  const dirs=[]
+  for(const name of ['candidate','review','import']){const p=path.join(root,name);await mkdir(p);dirs.push(p)}
+  const custody=await openIndependentInputRoots(dirs); t.after(()=>custody.close())
+  await rename(dirs[0],`${dirs[0]}.old`); await mkdir(dirs[0])
+  await assert.rejects(()=>custody.verify(),/independent input custody/)
+})
+
+test('catalog authority is a reviewed immutable hash, not a live-derived expectation', () => {
+  assert.match(EXPECTED_CATALOG_SHA256,/^[0-9a-f]{64}$/)
+  assert.notEqual(EXPECTED_CATALOG_SHA256,'0'.repeat(64))
+})
+
 test('transaction SQL calls only raw-text RPC, sets bounded local timeouts, verifies, and rolls back dry-run', () => {
   const bridge={rpc_arguments:['request','{"raw":"x\\ny"}','1'.repeat(64),'2'.repeat(64),'3'.repeat(64),'4'.repeat(64)],envelope:{batch_id:'81000000-0000-0000-0000-000000000010',action:'approve',bundle:{import_batch:{counts:{approved:1,publications:1,rejected:0,sources:1}},reviewed_items:[{candidate_id:'C'}],operator_publications:[{candidate_id:'C'}],operator_publication_sources:[{candidate_id:'C'}]},transitions:[{candidate_id:'C',reviewed_item_id:'82000000-0000-0000-0000-000000000001',publication_id:'83000000-0000-0000-0000-000000000001',predecessor_publication_id:null,revision:1}]}}
   const sql=buildApplySql({bridge,mode:'dry-run'})
@@ -100,6 +118,34 @@ test('bounded runner enforces timeout, output caps, and rejects a successful chi
   await assert.rejects(()=>runBoundedProcess({executable:node,args:['-e','setTimeout(()=>{},10000)'],env,input:null,timeoutMs:80,termGraceMs:50,pipeDrainMs:50,stdoutLimitBytes:1024,stderrLimitBytes:1024,combinedLimitBytes:2048,label:'timeout'}),/timed out/)
   await assert.rejects(()=>runBoundedProcess({executable:node,args:['-e','process.stdout.write("x".repeat(10000))'],env,input:null,timeoutMs:2000,termGraceMs:50,pipeDrainMs:50,stdoutLimitBytes:128,stderrLimitBytes:128,combinedLimitBytes:256,label:'overflow'}),/output limit/)
   if(process.platform!=='win32') await assert.rejects(()=>runBoundedProcess({executable:node,args:['-e',`require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},10000)'],{stdio:'ignore'});process.exit(0)`],env,input:null,timeoutMs:2000,termGraceMs:50,pipeDrainMs:50,stdoutLimitBytes:1024,stderrLimitBytes:1024,combinedLimitBytes:2048,label:'descendant'}),/lingering process group/)
+})
+
+test('bounded runner enforces stdout, stderr, and combined caps independently and kills TERM-ignoring groups', async () => {
+  const listeners={SIGINT:process.listenerCount('SIGINT'),SIGTERM:process.listenerCount('SIGTERM')}
+  const common={executable:process.execPath,env:{PATH:'/usr/bin:/bin',LANG:'C',LC_ALL:'C'},input:null,timeoutMs:2000,termGraceMs:30,pipeDrainMs:80,label:'matrix'}
+  await assert.rejects(()=>runBoundedProcess({...common,args:['-e','process.stdout.write("o".repeat(200))'],stdoutLimitBytes:64,stderrLimitBytes:512,combinedLimitBytes:576}),/output limit/)
+  await assert.rejects(()=>runBoundedProcess({...common,args:['-e','process.stderr.write("e".repeat(200))'],stdoutLimitBytes:512,stderrLimitBytes:64,combinedLimitBytes:576}),/output limit/)
+  await assert.rejects(()=>runBoundedProcess({...common,args:['-e','process.stdout.write("o".repeat(80));process.stderr.write("e".repeat(80))'],stdoutLimitBytes:128,stderrLimitBytes:128,combinedLimitBytes:120}),/output limit/)
+  await assert.rejects(()=>runBoundedProcess({...common,args:['-e','process.on("SIGTERM",()=>{});setInterval(()=>{},1000)'],timeoutMs:60,stdoutLimitBytes:128,stderrLimitBytes:128,combinedLimitBytes:256}),/timed out/)
+  assert.deepEqual({SIGINT:process.listenerCount('SIGINT'),SIGTERM:process.listenerCount('SIGTERM')},listeners)
+})
+
+test('signal failures preserve conventional SIGINT and SIGTERM outcomes', () => {
+  assert.equal(exitCodeForFailure({code:'parent-signal',signalName:'SIGINT'}),130)
+  assert.equal(exitCodeForFailure({code:'parent-signal',signalName:'SIGTERM'}),143)
+  assert.equal(exitCodeForFailure(new Error('ordinary')),1)
+})
+
+test('production runner forwards parent SIGINT and SIGTERM and exits 130/143', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'operator-signal-runner-'));t.after(()=>rm(root,{recursive:true,force:true}))
+  const moduleUrl=new URL('./apply-operator-benefit-import.mjs',import.meta.url).href
+  const fixture=path.join(root,'runner.mjs')
+  await writeFile(fixture,`import {runBoundedProcess,exitCodeForFailure} from ${JSON.stringify(moduleUrl)};try{await runBoundedProcess({executable:process.execPath,args:['-e','process.on("SIGTERM",()=>{});process.on("SIGINT",()=>{});setInterval(()=>{},1000)'],env:{PATH:'/usr/bin:/bin',LANG:'C',LC_ALL:'C'},input:null,timeoutMs:10000,termGraceMs:30,pipeDrainMs:100,stdoutLimitBytes:128,stderrLimitBytes:128,combinedLimitBytes:256,label:'signal-fixture'})}catch(e){process.exitCode=exitCodeForFailure(e)}`)
+  for(const [signal,expected] of [['SIGINT',130],['SIGTERM',143]]){
+    const child=spawn(process.execPath,[fixture],{stdio:'ignore'});await new Promise(resolve=>setTimeout(resolve,100));child.kill(signal)
+    const outcome=await new Promise(resolve=>child.once('exit',(code,signalCode)=>resolve({code,signalCode})))
+    assert.deepEqual(outcome,{code:expected,signalCode:null})
+  }
 })
 
 test('bounded runner writes exact stdin without shell interpolation', async () => {

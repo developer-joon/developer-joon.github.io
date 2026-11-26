@@ -24,17 +24,35 @@ trap 'cleanup "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-python3 "$repo/scripts/tests/build_operator_task5_compatibility.py" --scratch "$fixture_root/build" --sql "$fixture_root/unused.sql" >/dev/null
-candidate="$fixture_root/build/private-output/candidate"
-review="$fixture_root/build/reviews/receipt"
-import_dir="$fixture_root/build/imports/bundle"
-retained="$fixture_root/build/retained"
-manifest="$retained/retained-manifest.json"
-leads="$fixture_root/build/public-leads.jsonl"
-companies="$fixture_root/build/company-index.json"
-registry="$fixture_root/build/source-registry.jsonl"
-decisions="$fixture_root/build/decisions.jsonl"
 sha(){ sha256sum "$1" | cut -d' ' -f1; }
+build="$fixture_root/build"
+authority="$build/authority"
+outputs="$build/outputs"
+mkdir -m 700 "$build" "$outputs" "$outputs/candidates" "$outputs/reviews" "$outputs/imports"
+python3 "$repo/scripts/tests/build_operator_importer_fixture.py" inputs --root "$authority"
+retained="$authority/retained"
+manifest="$retained/retained-manifest.json"
+leads="$authority/public-leads.jsonl"
+companies="$authority/company-index.json"
+registry="$authority/source-registry.jsonl"
+authority_args=(--retained-root "$retained" --retained-manifest "$manifest" --retained-batch-id synthetic-candidates --public-leads "$leads" --company-index "$companies" --source-registry "$registry" --retained-manifest-sha256 "$(sha "$manifest")" --public-leads-sha256 "$(sha "$leads")" --company-index-sha256 "$(sha "$companies")" --source-registry-sha256 "$(sha "$registry")")
+python3 "$repo/scripts/compile-operator-benefit-candidates.py" "${authority_args[@]}" --output-parent "$outputs/candidates" --output-leaf candidate >/dev/null
+candidate="$outputs/candidates/candidate"
+decisions="$authority/decisions.jsonl"
+python3 "$repo/scripts/tests/build_operator_importer_fixture.py" decisions --root "$authority" --candidate "$candidate" --output "$decisions"
+python3 "$repo/scripts/review-operator-benefit-candidates.py" --candidate-dir "$candidate" "${authority_args[@]}" --decisions "$decisions" --decisions-sha256 "$(sha "$decisions")" --producer-id producer-alpha --reviewer-id reviewer-beta --reviewed-at 2026-11-25T00:00:00Z --output-parent "$outputs/reviews" --output-leaf receipt >/dev/null
+review="$outputs/reviews/receipt"
+# The public import CLI re-verifies the candidate and receipt before publishing.
+python3 "$repo/scripts/build-operator-benefit-import.py" --candidate-dir "$candidate" "${authority_args[@]}" --decisions "$decisions" --decisions-sha256 "$(sha "$decisions")" --producer-id producer-alpha --reviewer-id reviewer-beta --reviewed-at 2026-11-25T00:00:00Z --receipt-dir "$review" --output-parent "$outputs/imports" --output-leaf bundle >/dev/null
+import_dir="$outputs/imports/bundle"
+python3 - "$candidate" "$review" "$import_dir" <<'PY'
+from pathlib import Path
+import sys
+expected=[['SHA256SUMS','candidate.json','exclusions.json','operator-publication-sources.jsonl','operator-publications.jsonl','source-registry.jsonl'],['SHA256SUMS','reviewed-decisions.jsonl','reviewer-receipt.json'],['SHA256SUMS','import-batch.json','operator-publication-sources.jsonl','operator-publications.jsonl','reviewed-items.jsonl']]
+for root,names in zip(map(Path,sys.argv[1:]),expected):
+ actual=sorted(p.name for p in root.iterdir())
+ if actual!=names: raise SystemExit(f'inventory mismatch: {actual!r}')
+PY
 tree_digest(){ python3 - "$1" <<'PY'
 import hashlib,os,sys
 from pathlib import Path
@@ -66,6 +84,39 @@ container="$(python3 "$repo/supabase/tests/operator_benefit_task5_local_identity
 q(){ "$docker_cli" exec -i "$container" psql -X -Aqt -v ON_ERROR_STOP=1 -U postgres -d postgres -c "$1"; }
 q "insert into public.benefit_companies(company_id,identity_class,display_name,normalized_name,is_searchable,source_edition,provenance) values('KR-BIZ-9973000001','registered_business','Task 10 synthetic employer','task 10 synthetic employer',false,'task10-integration','{}')" >/dev/null
 baseline="$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")"
+mutate_reject(){
+  local name="$1" setup="$2" cleanup_sql="$3" before
+  before="$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")"
+  q "$setup" >/dev/null
+  if run_import --dry-run >/dev/null 2>&1; then echo "$name catalog mutation unexpectedly accepted" >&2; exit 1; fi
+  [[ "$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")" == "$before" ]]
+  q "$cleanup_sql" >/dev/null
+  ((++tests))
+}
+
+# Catalog mutation matrix rejects drift before Task 5 custody or SQL apply.
+mutate_reject trigger-disable "alter table public.benefit_operator_review_batches disable trigger benefit_operator_review_batches_append_only" "alter table public.benefit_operator_review_batches enable trigger benefit_operator_review_batches_append_only"
+mutate_reject rpc-acl "grant execute on function public.apply_operator_benefit_import_v1(text,text,text,text,text,text) to authenticated" "revoke execute on function public.apply_operator_benefit_import_v1(text,text,text,text,text,text) from authenticated"
+mutate_reject rpc-overload "create function public.apply_operator_benefit_import_v1(text) returns text language sql as 'select \$1'" "drop function public.apply_operator_benefit_import_v1(text)"
+mutate_reject table-acl "grant select on public.benefit_operator_review_batches to authenticated" "revoke select on public.benefit_operator_review_batches from authenticated"
+mutate_reject force-rls "alter table public.benefit_operator_review_batches force row level security" "alter table public.benefit_operator_review_batches no force row level security"
+mutate_reject policy "create policy task10_drift on public.benefit_operator_review_batches for select to authenticated using (true)" "drop policy task10_drift on public.benefit_operator_review_batches"
+mutate_reject column-default "alter table public.benefit_operator_review_batches alter column producer_id set default 'drift'" "alter table public.benefit_operator_review_batches alter column producer_id set default 'legacy-task6'"
+mutate_reject constraint "alter table public.benefit_operator_review_batches drop constraint benefit_operator_review_batches_import_schema_version_check" "alter table public.benefit_operator_review_batches add constraint benefit_operator_review_batches_import_schema_version_check check (import_schema_version = 'operator-benefit-import-v1'::text)"
+mutate_reject index "drop index public.benefit_operator_publications_reviewed_item_revision_idx" "create index benefit_operator_publications_reviewed_item_revision_idx on public.benefit_operator_publications using btree (reviewed_item_id, revision)"
+mutate_reject extra-before-trigger "create function private.task10_catalog_probe() returns trigger language plpgsql set search_path='' as \$\$begin return new;end\$\$; create trigger task10_catalog_probe before insert on public.benefit_operator_publications for each row execute function private.task10_catalog_probe()" "drop trigger task10_catalog_probe on public.benefit_operator_publications; drop function private.task10_catalog_probe()"
+transitive_def="$(q "select pg_get_functiondef('private.valid_operator_limitation_codes(text[],text)'::regprocedure)")"
+q "create or replace function private.valid_operator_limitation_codes(p_codes text[],p_currentness text) returns boolean language sql immutable set search_path='' as \$\$select false\$\$" >/dev/null
+if run_import --dry-run >/dev/null 2>&1; then echo 'transitive function mutation accepted' >&2; exit 1; fi
+q "$transitive_def" >/dev/null; ((++tests))
+rpc_def="$(q "select pg_get_functiondef('public.apply_operator_benefit_import_v1(text,text,text,text,text,text)'::regprocedure)")"
+q "create or replace function public.apply_operator_benefit_import_v1(p_request_key text,p_envelope text,p_import_batch_sha256 text,p_reviewed_items_sha256 text,p_operator_publications_sha256 text,p_operator_publication_sources_sha256 text) returns jsonb language sql security definer set search_path='' as \$\$select '{}'::jsonb\$\$" >/dev/null
+if run_import --dry-run >/dev/null 2>&1; then echo 'RPC body mutation accepted' >&2; exit 1; fi
+q "$rpc_def" >/dev/null; ((++tests))
+trigger_def="$(q "select pg_get_triggerdef(oid,true) from pg_trigger where tgrelid='public.benefit_operator_review_batches'::regclass and tgname='benefit_operator_review_batches_append_only'")"
+q "drop trigger benefit_operator_review_batches_append_only on public.benefit_operator_review_batches; create trigger benefit_operator_review_batches_append_only before update or delete on public.benefit_operator_review_batches for each row execute function private.reject_benefit_operator_reviewed_item_change()" >/dev/null
+if run_import --dry-run >/dev/null 2>&1; then echo 'trigger repoint mutation accepted' >&2; exit 1; fi
+q "drop trigger benefit_operator_review_batches_append_only on public.benefit_operator_review_batches; $trigger_def" >/dev/null; ((++tests))
 
 # Full dry-run runs the RPC/read-back and leaves no persistent authority rows.
 run_import --dry-run >/dev/null
@@ -86,7 +137,20 @@ if run_import --apply >/dev/null 2>&1; then echo 'trigger rewrite unexpectedly c
 q "drop trigger task10_rewrite on public.benefit_operator_publications; drop function private.task10_rewrite()" >/dev/null
 ((++tests))
 
-run_import --apply >/dev/null
+hook="$apply_tmp/postcommit-hook"; mkdir -m 700 "$hook"
+set +e
+NODE_ENV=test OPERATOR_IMPORT_LOCAL_TEST_AFTER_COMMIT="$hook" run_import --apply >"$apply_tmp/postcommit.out" 2>"$apply_tmp/postcommit.err" &
+apply_pid=$!
+set -e
+for _ in $(seq 1 500); do [[ -f "$hook/committed" ]] && break; sleep 0.01; done
+[[ -f "$hook/committed" ]]
+q "alter table public.benefit_operator_review_batches force row level security" >/dev/null
+touch "$hook/release"; chmod 600 "$hook/release"
+set +e; wait "$apply_pid"; postcommit_status=$?; set -e
+q "alter table public.benefit_operator_review_batches no force row level security" >/dev/null
+[[ "$postcommit_status" == 3 ]]
+[[ "$(cat "$apply_tmp/postcommit.err")" == 'operator benefit import committed-but-unverified; perform manual read-only reconciliation' ]]
+((++tests))
 [[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == '1:1:1:2:1:1' ]]
 ((++tests))
 
