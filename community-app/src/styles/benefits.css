@@ -804,6 +804,33 @@
 .benefits-page .domestic-directory__availability p + p { margin-top: 3px; color: #68766f; font-size: 12px; }
 .benefits-page .domestic-directory__report { min-height: 44px; font-weight: 700; }
 .benefits-page .domestic-directory__availability--available { color: #125545; font-weight: 800; }
+.benefits-page .domestic-directory__total { margin-top: 4px; color: #365449; font-weight: 700; }
+.benefits-page .domestic-directory__authorities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.benefits-page .domestic-directory__authority {
+  display: inline-flex;
+  min-width: 0;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 8px;
+  border: 1px solid #526b5b;
+  background: #fffefa;
+  color: #28483e;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.benefits-page .domestic-directory__authority--official { border-top-width: 3px; }
+.benefits-page .domestic-directory__authority--official-source { border-style: double; border-width: 3px; }
+.benefits-page .domestic-directory__authority--operator { border-style: dashed; border-width: 2px; }
+.benefits-page .domestic-directory__authority--community { border-style: dotted; border-width: 2px; }
 .benefits-page .domestic-directory__record h3 { margin: 0 0 8px; color: #17372e; font-size: 20px; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .benefits-page .domestic-directory__record a { display: inline-flex; min-height: 44px; align-items: center; color: #125545; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .benefits-page .domestic-directory__size { margin: 0; color: #365449; font-size: 13px; }
@@ -849,6 +876,8 @@
 .benefit-company-page__cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .benefit-company-page__card { min-width: 0; padding: 22px; border: 1px solid #c9c3b2; background: #fffefa; overflow-wrap: anywhere; }
 .benefit-company-page__card--official { border-top: 4px solid #1c493c; }
+.benefit-company-page__card--official-source { border-top: 5px double #315b70; }
+.benefit-company-page__card--operator { border-top: 4px dashed #79572b; }
 .benefit-company-page__card--community, .benefit-company-page__claim { border-top: 4px double #79572b; }
 .benefit-company-page__claim--disputed { border-top-style: solid; border-top-color: #8a4635; }
 .benefit-company-page__card h3 { margin: 0 0 10px; color: #17372e; font-size: 20px; }
@@ -856,6 +885,15 @@
 .benefit-company-page__card dt { color: #4b6258; font-weight: 800; }
 .benefit-company-page__card dd { margin: 0; }
 .benefit-company-page__authority { width: fit-content; margin: 0 0 12px; color: #365449; font-size: 12px; font-weight: 900; letter-spacing: .03em; }
+.benefit-company-page__category { width: fit-content; margin: 0 0 8px; padding-bottom: 2px; border-bottom: 2px solid #9bab9f; color: #4b6258; font-size: 12px; font-weight: 800; }
+.benefit-company-page__limitations { margin-top: 18px; padding: 12px 14px; border-left: 3px dashed #79572b; background: #f4f0e6; }
+.benefit-company-page__limitations p, .benefit-company-page__sources > p { margin: 0; color: #365449; font-weight: 900; }
+.benefit-company-page__limitations ul { margin: 8px 0 0; padding-left: 20px; }
+.benefit-company-page__sources { min-width: 0; margin-top: 18px; padding-top: 14px; border-top: 1px solid #ddd8c8; }
+.benefit-company-page__sources ul { display: grid; gap: 12px; min-width: 0; margin: 10px 0 0; padding: 0; list-style: none; }
+.benefit-company-page__sources li { display: grid; min-width: 0; gap: 3px; }
+.benefit-company-page__sources a { display: inline-flex; min-height: 44px; min-width: 0; align-items: center; color: #125545 !important; font-weight: 800; overflow-wrap: anywhere; word-break: break-word; }
+.benefit-company-page__sources span { color: #5d675f; font-size: 12px; overflow-wrap: anywhere; }
 .benefit-company-page__claim-facts { padding-top: 14px; border-top: 1px solid #ddd8c8; }
 .benefit-company-page__disclaimer { color: #5d675f; font-size: 13px; }
 .benefit-company-page__reaction { display: inline-flex; min-height: 44px; align-items: center; margin-top: 8px; color: #125545 !important; font-weight: 800; text-underline-offset: 3px; }

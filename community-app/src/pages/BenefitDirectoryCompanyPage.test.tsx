@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BenefitsApp } from '../BenefitsApp'
-import type { BenefitDirectoryRepository } from '../data/benefitDirectoryRepository'
+import { decodeBenefitCompanyDetailV3, type BenefitDirectoryRepository } from '../data/benefitDirectoryRepository'
 import type { BenefitCompanyDetail, BenefitDirectoryErrorCode, Result } from '../types/benefitDirectory'
 import { BenefitDirectoryCompanyPage } from './BenefitDirectoryCompanyPage'
 
@@ -42,6 +42,29 @@ const detail = (id = CRN_A, publications: BenefitCompanyDetail['publications'] =
   claims,
   operatorPublications: [],
 })
+function decodedOperatorDetail(): BenefitCompanyDetail {
+  return decodeBenefitCompanyDetailV3({
+    company: { company_id: CRN_A, display_name: '가 기업', identity_label: '법인', industry: '소프트웨어', size_label: '중견기업', region: '서울', summary: null },
+    publications: [], claims: [],
+    operator_publications: [
+      {
+        publication_id: '323e4567-e89b-42d3-a456-426614174000', category_id: 'leave', title: '공식 휴가 지원', description: '회사 공개 자료에서 확인한 휴가 지원입니다.',
+        eligibility_text: '정규직 구성원', condition_text: '입사 1년 후', authority: 'official_source_reviewed', revision: 3,
+        observed_at: '2026-11-20T00:00:00Z', reviewed_at: '2026-11-22T00:00:00Z', limitation_codes: ['historical', 'bounded_scope'],
+        sources: [
+          { source_id: 'internal-source-id-a', source_kind: 'company_owned', title: '회사 복지 안내', url: 'https://example.com/benefits/very-long-safe-source', observed_at: '2026-11-19T00:00:00Z', checked_at: '2026-11-21T00:00:00Z' },
+          { source_id: 'internal-source-id-b', source_kind: 'public_agency', title: '공공기관 공개 자료', url: 'https://agency.example/record', observed_at: null, checked_at: '2026-11-21T00:00:00Z' },
+        ],
+      },
+      {
+        publication_id: '423e4567-e89b-42d3-a456-426614174000', category_id: 'health', title: '검토 건강 지원', description: '공개 출처를 바탕으로 검토한 건강 지원입니다.',
+        eligibility_text: null, condition_text: null, authority: 'operator_reviewed', revision: 4,
+        observed_at: null, reviewed_at: '2026-11-23T00:00:00Z', limitation_codes: ['currentness_unknown', 'group_scope', 'conflict_disclosed', 'source_unavailable'],
+        sources: [{ source_id: 'internal-source-id-c', source_kind: 'third_party_public', title: '공개 기사', url: 'https://news.example/benefit', observed_at: null, checked_at: '2026-11-22T00:00:00Z' }],
+      },
+    ],
+  }, CRN_A)
+}
 const ok = (value: BenefitCompanyDetail): Result<BenefitCompanyDetail> => ({ ok: true, data: value })
 const failure = (code: BenefitDirectoryErrorCode, message = 'raw internal message'): Result<BenefitCompanyDetail> => ({ ok: false, error: { code, message } })
 function repository(load: BenefitDirectoryRepository['detail']): BenefitDirectoryRepository {
@@ -106,7 +129,7 @@ describe('BenefitDirectoryCompanyPage', () => {
     expect(screen.queryByText('공개 기업 소개입니다.')).not.toBeInTheDocument()
 
     const headings = screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)
-    expect(headings).toEqual(['공식 확인 혜택', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
+    expect(headings).toEqual(['공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
     const official = screen.getByRole('region', { name: '공식 확인 혜택' })
     expect(within(official).getAllByRole('article').map(node => node.querySelector('h3')?.textContent)).toEqual(['재충전 휴가', '추가 휴가'])
     expect(within(official).getByText('대상')).toBeVisible()
@@ -148,7 +171,7 @@ describe('BenefitDirectoryCompanyPage', () => {
 
     expect(screen.getByText('확인 상태 · 공개 명단에서 확인된 사업체입니다.')).toBeVisible()
     expect(screen.getByRole('link', { name: '이 기업의 혜택 제보' })).toHaveAttribute('href', `/community/benefits/claim/?company=${CRN_A}`)
-    expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual(['공식 확인 혜택', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
+    expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual(['공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
     const community = screen.getByRole('region', { name: '커뮤니티 확인 혜택' })
     expect(within(community).getAllByRole('article')).toHaveLength(1)
     expect(within(community).getByRole('article')).toHaveAttribute('id', `claim-${linkedId}`)
@@ -192,12 +215,51 @@ describe('BenefitDirectoryCompanyPage', () => {
   it('renders every detail group when all authority groups are empty without inferring no benefits', async () => {
     render(<BenefitDirectoryCompanyPage search={`?id=${CRN_A}`} repository={repository(vi.fn(async () => ok(detail(CRN_A, [], []))))} />)
     await screen.findByRole('heading', { name: '가 기업' })
-    expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual(['공식 확인 혜택', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
+    expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual(['공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
     expect(screen.getByRole('region', { name: '공식 확인 혜택' })).toHaveTextContent('게시된 공식 확인 혜택이 아직 없습니다.')
     expect(screen.getByRole('region', { name: '커뮤니티 확인 혜택' })).toHaveTextContent('게시된 커뮤니티 확인 혜택이나 확인 이력이 아직 없습니다.')
     expect(screen.getByRole('region', { name: '제보된 혜택' })).toHaveTextContent('검토 중인 공개 제보가 없습니다.')
     expect(screen.getByRole('region', { name: '재확인 필요' })).toHaveTextContent('재확인이 필요한 공개 제보가 없습니다.')
     expect(document.body.textContent).not.toMatch(/복지 없음/)
+  })
+
+  it('renders decoded operator publications as separate ordered authority groups with complete disclosures', async () => {
+    const { container } = render(<BenefitDirectoryCompanyPage search={`?id=${CRN_A}`} repository={repository(vi.fn(async () => ok(decodedOperatorDetail())))} />)
+    await screen.findByRole('heading', { name: '가 기업' })
+    expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual([
+      '공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요',
+    ])
+    const officialSource = screen.getByRole('region', { name: '공식 출처 확인' })
+    expect(within(officialSource).getByRole('article')).toHaveTextContent('휴가·근무시간')
+    expect(officialSource).toHaveTextContent('공식 휴가 지원')
+    expect(officialSource).toHaveTextContent('정규직 구성원')
+    expect(officialSource).toHaveTextContent('입사 1년 후')
+    expect(officialSource).toHaveTextContent('자료 관찰일')
+    expect(officialSource).toHaveTextContent('검토일')
+    expect(officialSource).toHaveTextContent('과거 시점 자료')
+    expect(officialSource).toHaveTextContent('확인 범위가 제한됨')
+    const links = within(officialSource).getAllByRole('link')
+    expect(links).toHaveLength(2)
+    links.forEach(link => {
+      expect(link).toHaveAttribute('target', '_blank')
+      expect(link).toHaveAttribute('rel', 'noreferrer')
+      expect(link.getAttribute('href')).toMatch(/^https:\/\//)
+    })
+    expect(officialSource).toHaveTextContent('회사 소유 공개 자료')
+    expect(officialSource).toHaveTextContent('공공기관 공개 자료')
+
+    const operator = screen.getByRole('region', { name: '운영자 검토 정보' })
+    expect(operator).toHaveTextContent('건강·보험')
+    expect(operator).toHaveTextContent('현재성 확인 불가')
+    expect(operator).toHaveTextContent('기업집단 범위 자료')
+    expect(operator).toHaveTextContent('상충 정보 공개')
+    expect(operator).toHaveTextContent('일부 출처 이용 불가')
+    expect(operator).toHaveTextContent('제3자 공개 자료')
+    expect(operator).not.toHaveTextContent('대상')
+    expect(operator).not.toHaveTextContent('조건')
+
+    const serialized = container.innerHTML
+    expect(serialized).not.toMatch(/323e4567|423e4567|internal-source-id|revision|quote|private_path|source_digest|candidate_digest|reviewer_identity|provenance/i)
   })
 
   it('focuses a matching rendered claim hash once and ignores invalid claim hashes', async () => {

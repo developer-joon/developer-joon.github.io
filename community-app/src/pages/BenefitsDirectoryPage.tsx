@@ -55,15 +55,28 @@ function mergeItems(current: BenefitDirectorySearchItem[], next: BenefitDirector
 }
 function DirectoryCard({ item }: { item: BenefitDirectorySearchItem }) {
   const facts = [item.industry, item.sizeLabel, item.region].filter(Boolean).join(' · ')
-  return <article className="domestic-directory__record" data-company-id={item.companyId} data-official-count={item.officialCount} data-community-count={item.communityCount} data-categories={item.categories.join(',')}>
+  const authorities = [
+    { label: '공식 확인', count: item.officialCount, kind: 'official' },
+    { label: '공식 출처 확인', count: item.officialSourceReviewedCount, kind: 'official-source' },
+    { label: '운영자 검토 정보', count: item.operatorReviewedCount, kind: 'operator' },
+    { label: '커뮤니티 확인', count: item.communityCount, kind: 'community' },
+  ].filter(authority => authority.count > 0)
+  return <article className="domestic-directory__record">
     <h3><a href={detailLink(item.companyId)}>{item.displayName} <span aria-hidden="true">↗</span></a></h3>
-    {item.benefitCount === 0
+    {item.totalPublicBenefitCount === 0
       ? <div className="domestic-directory__availability domestic-directory__availability--empty">
           <p className="domestic-directory__status">공개 확인된 복지 정보 없음</p>
+          <p>복지가 없다는 뜻은 아닙니다.</p>
           <p><a className="domestic-directory__report" href={benefitClaimHref(item.companyId)}>첫 번째 혜택을 제보해 주세요.</a></p>
         </div>
-      : <p className="domestic-directory__availability domestic-directory__availability--available">공개 확인 혜택 {item.officialCount}개 · 커뮤니티 확인 혜택 {item.communityCount}개</p>}
-    {item.categories.length > 0 && <p className="domestic-directory__categories" aria-label="복지 범주">{item.categories.map(category => categoryLabels[category]).join(' · ')}</p>}
+      : <div className="domestic-directory__availability domestic-directory__availability--available">
+          <p className="domestic-directory__status">공개 확인된 복지 정보 있음</p>
+          <p className="domestic-directory__total">총 {item.totalPublicBenefitCount.toLocaleString('ko-KR')}개 복지 제안</p>
+          <ul className="domestic-directory__authorities" aria-label="확인 권위별 복지 제안 수">
+            {authorities.map(authority => <li key={authority.kind} className={`domestic-directory__authority domestic-directory__authority--${authority.kind}`}><span>{authority.label}</span> <strong>{authority.count.toLocaleString('ko-KR')}개</strong></li>)}
+          </ul>
+        </div>}
+    {item.publicBenefitCategories.length > 0 && <p className="domestic-directory__categories" aria-label="복지 범주">{item.publicBenefitCategories.map(category => categoryLabels[category]).join(' · ')}</p>}
     <p className="domestic-directory__size">{facts}</p>
   </article>
 }
@@ -207,7 +220,7 @@ export function BenefitsDirectoryPage({
           <input type="search" value={draft.q} maxLength={200} placeholder="기업명을 입력하세요" onChange={event => setDraft(current => ({ ...current, q: event.target.value.slice(0, 200) }))} onBlur={() => { applyTextDraft(draft); setDraft(current => ({ ...current, q: canonicalizeBenefitDirectoryQuery(current).q })) }} />
         </label>
       </div>
-      <div className="domestic-directory__scope"><p>공개 명단과 사용자 검증으로 등록된 국내 사업체를 검색합니다.</p><p>국내 전체 사업체 명부는 아닙니다.</p></div>
+      <div className="domestic-directory__scope"><p>공개 명단과 사용자 검증으로 등록된 국내 사업체를 검색합니다.</p><p>40,053개 검색 인덱스이며 전체 기업 명부가 아님을 알려드립니다.</p></div>
       <div className="domestic-directory__filters">
         <fieldset><legend>복지 범주</legend><div className="domestic-directory__chips">
           {BENEFIT_DIRECTORY_CATEGORIES.map(category => <label key={category} className={draft.categories.includes(category) ? 'is-selected' : ''}>
