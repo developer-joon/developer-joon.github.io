@@ -81,9 +81,9 @@ export async function openIndependentInputRoots(values){
       handles.push(parent)
       const root=await open(path.join('/proc/self/fd',String(parent.fd),name),constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
       handles.push(root)
-      const [resolved,link,info,parentInfo,stamp]=await Promise.all([realpath(raw),lstat(raw),root.stat(),parent.stat(),root.stat({bigint:true})])
-      if(raw!==resolved||link.isSymbolicLink()||!info.isDirectory()||info.nlink<1||!parentInfo.isDirectory())throw Error('independent input custody invalid')
-      identities.push({path:resolved,parentPath,name,dev:info.dev,ino:info.ino,mode:info.mode,nlink:info.nlink,ctimeNs:stamp.ctimeNs,parentDev:parentInfo.dev,parentIno:parentInfo.ino,parentMode:parentInfo.mode,parentNlink:parentInfo.nlink,parent,root})
+      const [resolved,link,info,parentInfo,stamp]=await Promise.all([realpath(raw),lstat(raw),root.stat(),parent.stat({bigint:true}),root.stat({bigint:true})])
+      if(raw!==resolved||link.isSymbolicLink()||!info.isDirectory()||info.nlink<1||!parentInfo.isDirectory()||parentInfo.nlink<1n)throw Error('independent input custody invalid')
+      identities.push({path:resolved,parentPath,name,dev:info.dev,ino:info.ino,mode:info.mode,nlink:info.nlink,ctimeNs:stamp.ctimeNs,parentDev:parentInfo.dev,parentIno:parentInfo.ino,parentMode:parentInfo.mode,parentNlink:parentInfo.nlink,parentCtimeNs:parentInfo.ctimeNs,parent,root})
     }
     for(let i=0;i<identities.length;i++)for(let j=i+1;j<identities.length;j++)if((identities[i].dev===identities[j].dev&&identities[i].ino===identities[j].ino)||inside(identities[i].path,identities[j].path)||inside(identities[j].path,identities[i].path))throw Error('independent input custody invalid')
     let closed=false
@@ -93,12 +93,14 @@ export async function openIndependentInputRoots(values){
       async verify(){
         if(closed)throw Error('independent input custody invalid')
         for(const item of identities){
-          let binding,pathnameBinding,descriptor,descriptorStamp,currentParent,resolved
-          try{[binding,pathnameBinding,descriptor,descriptorStamp,currentParent,resolved]=await Promise.all([lstat(path.join('/proc/self/fd',String(item.parent.fd),item.name)),lstat(item.path),item.root.stat(),item.root.stat({bigint:true}),lstat(item.parentPath),realpath(item.path)])}catch{throw Error('independent input custody invalid')}
+          let binding,pathnameBinding,descriptor,descriptorStamp,parentDescriptor,currentParent,resolved
+          try{[binding,pathnameBinding,descriptor,descriptorStamp,parentDescriptor,currentParent,resolved]=await Promise.all([lstat(path.join('/proc/self/fd',String(item.parent.fd),item.name)),lstat(item.path),item.root.stat(),item.root.stat({bigint:true}),item.parent.stat({bigint:true}),lstat(item.parentPath,{bigint:true}),realpath(item.path)])}catch{throw Error('independent input custody invalid')}
           for(const current of [binding,pathnameBinding,descriptor])if(!current.isDirectory()||current.dev!==item.dev||current.ino!==item.ino||current.mode!==item.mode||current.nlink!==item.nlink)throw Error('independent input custody invalid')
-          // Linux ctime records rename-away even when a cooperating process restores the same inode.
+          // In cooperating-process scope, ctime detects swap-back for the root and its dedicated private parent.
+          // Any unrelated mutation in that parent invalidates custody; this is not a same-UID resistance claim.
           if(descriptorStamp.ctimeNs!==item.ctimeNs)throw Error('independent input custody invalid')
-          if(!currentParent.isDirectory()||currentParent.dev!==item.parentDev||currentParent.ino!==item.parentIno||currentParent.mode!==item.parentMode||currentParent.nlink!==item.parentNlink||resolved!==item.path)throw Error('independent input custody invalid')
+          for(const current of [parentDescriptor,currentParent])if(!current.isDirectory()||current.dev!==item.parentDev||current.ino!==item.parentIno||current.mode!==item.parentMode||current.nlink!==item.parentNlink||current.ctimeNs!==item.parentCtimeNs)throw Error('independent input custody invalid')
+          if(resolved!==item.path)throw Error('independent input custody invalid')
         }
         return true
       },

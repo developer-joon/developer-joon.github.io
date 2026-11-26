@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, mkdir, open, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, open, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -90,22 +90,51 @@ test('candidate, review, and import roots reject aliasing, nesting, symlinks, an
   await assert.rejects(()=>validateIndependentInputs([dirs[0],dirs[1],file]),/independent input custody/)
 })
 
-test('descriptor-bound input custody rejects rename plus replacement before bridge completion', async t => {
-  const root=await mkdtemp(path.join(tmpdir(),'operator-root-race-')); t.after(()=>rm(root,{recursive:true,force:true}))
-  const dirs=[]
-  for(const name of ['candidate','review','import']){const p=path.join(root,name);await mkdir(p);dirs.push(p)}
-  const custody=await openIndependentInputRoots(dirs); t.after(()=>custody.close())
-  await rename(dirs[0],`${dirs[0]}.old`); await mkdir(dirs[0])
+async function realCustodyFixture(t,prefix){
+  const root=await mkdtemp(path.join(tmpdir(),prefix));t.after(()=>rm(root,{recursive:true,force:true}))
+  const parents=[],dirs=[]
+  for(const name of ['a','b','c']){
+    const parent=path.join(root,name),input=path.join(parent,'input')
+    await mkdir(parent);await mkdir(input);parents.push(parent);dirs.push(input)
+  }
+  const custody=await openIndependentInputRoots(dirs);t.after(()=>custody.close())
+  return{root,parents,dirs,custody}
+}
+
+test('parent-directory custody rejects reviewer rename-away followed by swap-back', async t => {
+  const {parents,custody}=await realCustodyFixture(t,'operator-parent-swap-back-')
+  await rename(parents[0],`${parents[0]}-away`);await rename(`${parents[0]}-away`,parents[0])
   await assert.rejects(()=>custody.verify(),/independent input custody/)
 })
 
-test('descriptor-bound input custody detects rename-away followed by swap-back', async t => {
-  const root=await mkdtemp(path.join(tmpdir(),'operator-root-swap-back-')); t.after(()=>rm(root,{recursive:true,force:true}))
-  const dirs=[]
-  for(const name of ['candidate','review','import']){const p=path.join(root,name);await mkdir(p);dirs.push(p)}
-  const custody=await openIndependentInputRoots(dirs); t.after(()=>custody.close())
+test('parent-directory custody rejects a replacement parent followed by restoration', async t => {
+  const {parents,custody}=await realCustodyFixture(t,'operator-parent-replace-')
+  const away=`${parents[0]}-away`
+  await rename(parents[0],away);await mkdir(parents[0]);await rm(parents[0],{recursive:true});await rename(away,parents[0])
+  await assert.rejects(()=>custody.verify(),/independent input custody/)
+})
+
+test('descriptor-bound child custody still rejects root rename-away followed by swap-back', async t => {
+  const {dirs,custody}=await realCustodyFixture(t,'operator-root-swap-back-')
   await rename(dirs[0],`${dirs[0]}.away`);await rename(`${dirs[0]}.away`,dirs[0])
   await assert.rejects(()=>custody.verify(),/independent input custody/)
+})
+
+test('unchanged parent custody passes every transaction and fresh-read checkpoint', async t => {
+  const {custody}=await realCustodyFixture(t,'operator-parent-stable-')
+  assert.ok(custody.identities.every(item=>typeof item.parentCtimeNs==='bigint'))
+  for(let checkpoint=0;checkpoint<6;checkpoint++)assert.equal(await custody.verify(),true)
+})
+
+test('parent drift never cleans a replacement tree and custody descriptors close', async t => {
+  const {parents,custody}=await realCustodyFixture(t,'operator-parent-cleanup-')
+  const away=`${parents[0]}-away`,wrong=`${parents[0]}-wrong`,sentinel=path.join(parents[0],'sentinel')
+  await rename(parents[0],away);await mkdir(parents[0]);await writeFile(sentinel,'wrong tree\n');await rename(parents[0],wrong);await rename(away,parents[0])
+  await assert.rejects(()=>custody.verify(),/independent input custody/)
+  assert.equal(await readFile(path.join(wrong,'sentinel'),'utf8'),'wrong tree\n')
+  const handles=custody.identities.flatMap(item=>[item.parent,item.root])
+  await custody.close()
+  for(const handle of handles)await assert.rejects(()=>handle.stat(),error=>error.code==='EBADF')
 })
 
 test('catalog authority is a reviewed immutable hash, not a live-derived expectation', () => {

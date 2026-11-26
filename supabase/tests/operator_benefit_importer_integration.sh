@@ -321,6 +321,23 @@ for race in leave swap-back;do
   [[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == '1:1:1:2:1:1' ]]
   ((++tests))
 done
+
+# The actual CLI rejects parent rename-away/swap-back at its post-transaction custody checkpoint.
+q_admin "set session_replication_role=replica; delete from public.benefit_operator_apply_receipts where request_key='task10-integration'; delete from public.benefit_operator_publication_events where publication_id::text like '83000000-%'; delete from public.benefit_operator_publication_sources where publication_id::text like '83000000-%'; delete from public.benefit_operator_publications where publication_id::text like '83000000-%'; delete from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010'; delete from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010'" >/dev/null
+parent_race_marker="$apply_tmp/race-parent-swap-back.marker";parent_race_shim="$apply_tmp/race-parent-swap-back.sh";make_transaction_shim "$parent_race_marker" "$parent_race_shim"
+set +e
+NODE_ENV=test OPERATOR_IMPORT_LOCAL_TEST_DOCKER="$parent_race_shim" TMPDIR="$apply_tmp" node "$repo/scripts/apply-operator-benefit-import.mjs" "${common[@]}" --apply >"$apply_tmp/race-parent-swap-back.out" 2>"$apply_tmp/race-parent-swap-back.err" &
+parent_race_pid=$!
+set -e
+for _ in $(seq 1 1000);do [[ -f "$parent_race_marker" ]]&&break;sleep 0.01;done
+[[ -f "$parent_race_marker" ]]
+mv "$outputs/candidates" "$outputs/candidates-away";mv "$outputs/candidates-away" "$outputs/candidates"
+set +e;wait "$parent_race_pid";parent_race_status=$?;set -e
+[[ "$parent_race_status" == 3 ]]
+[[ "$(cat "$apply_tmp/race-parent-swap-back.err")" == 'operator benefit import committed-but-unverified; perform manual read-only reconciliation' ]]
+[[ -d "$candidate" && -z "$(find "$apply_tmp" -maxdepth 1 -type d -name 'operator-benefit-import-*' -print -quit)" ]]
+[[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == '1:1:1:2:1:1' ]]
+((++tests))
 state="$(q "select encode(extensions.digest(convert_to(jsonb_build_object('b',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_review_batches x where batch_id='81000000-0000-0000-0000-000000000010'),'i',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_reviewed_items x where batch_id='81000000-0000-0000-0000-000000000010'),'p',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publications x where publication_id::text like '83000000-%'),'s',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_sources x where publication_id::text like '83000000-%'),'e',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_events x where publication_id::text like '83000000-%'),'r',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_apply_receipts x where request_key='task10-integration'))::text,'UTF8'),'sha256'),'hex')")"
 
 post_custody_hook="$apply_tmp/post-custody-hook";mkdir -m 700 "$post_custody_hook"
