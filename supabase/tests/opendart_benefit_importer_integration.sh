@@ -67,7 +67,9 @@ args=(node "$repo/scripts/apply-opendart-benefit-directory.mjs" --source "$root/
 "${args[@]}" --dry-run >/dev/null
 [[ "$(q "select count(*)||':'||(select count(*) from public.benefit_company_identifiers where identifier_type='opendart_corp_code')||':'||(select count(*) from private.benefit_import_receipts)")" == "${base_before%%:*}:0:${base_before##*:}" ]]
 # Catalog drift must fail before COPY/write even when object names are preserved.
-for mutation in trigger_dropped trigger_disabled trigger_repointed trigger_replaced function_body check_definition fk_action unique_definition browser_grant; do
+seed_body_definition="$(q "select pg_catalog.pg_get_functiondef('private.seed_cj_enm_benefit_company_aliases()'::regprocedure)")"
+seed_wrapper_definition="$(q "select pg_catalog.pg_get_functiondef('private.seed_cj_enm_benefit_company_aliases_after_company_insert()'::regprocedure)")"
+for mutation in trigger_dropped trigger_disabled trigger_repointed trigger_replaced function_body seed_body_function_body seed_wrapper_function_body seed_signature_return_drift seed_language_drift seed_security_drift seed_search_path_drift seed_acl_drift check_definition fk_action unique_definition browser_grant; do
   case "$mutation" in
     trigger_dropped)
       mutate="drop trigger benefit_import_receipts_immutable on private.benefit_import_receipts"
@@ -84,6 +86,27 @@ for mutation in trigger_dropped trigger_disabled trigger_repointed trigger_repla
     function_body)
       mutate="create or replace function private.reject_benefit_import_receipt_change() returns trigger language plpgsql set search_path='' as \$\$ begin return new; end \$\$"
       restore="create or replace function private.reject_benefit_import_receipt_change() returns trigger language plpgsql set search_path='' as E'\\nbegin\\n  raise exception ''benefit import receipts are immutable'' using errcode=''23514'';\\nend '" ;;
+    seed_body_function_body)
+      mutate="create or replace function private.seed_cj_enm_benefit_company_aliases() returns void language plpgsql set search_path='' as \$\$ begin null; end \$\$"
+      restore="$seed_body_definition" ;;
+    seed_wrapper_function_body)
+      mutate="create or replace function private.seed_cj_enm_benefit_company_aliases_after_company_insert() returns trigger language plpgsql set search_path='' as \$\$ begin return null; end \$\$"
+      restore="$seed_wrapper_definition" ;;
+    seed_signature_return_drift)
+      mutate="create function private.seed_cj_enm_benefit_company_aliases(integer) returns integer language sql set search_path='' as \$\$ select \$1 \$\$"
+      restore="drop function private.seed_cj_enm_benefit_company_aliases(integer)" ;;
+    seed_language_drift)
+      mutate="create or replace function private.seed_cj_enm_benefit_company_aliases() returns void language sql set search_path='' as \$\$ select null \$\$"
+      restore="$seed_body_definition" ;;
+    seed_security_drift)
+      mutate="alter function private.seed_cj_enm_benefit_company_aliases() security definer"
+      restore="alter function private.seed_cj_enm_benefit_company_aliases() security invoker" ;;
+    seed_search_path_drift)
+      mutate="alter function private.seed_cj_enm_benefit_company_aliases() set search_path=private"
+      restore="alter function private.seed_cj_enm_benefit_company_aliases() set search_path=''" ;;
+    seed_acl_drift)
+      mutate="grant execute on function private.seed_cj_enm_benefit_company_aliases() to anon"
+      restore="revoke all on function private.seed_cj_enm_benefit_company_aliases() from anon" ;;
     check_definition)
       mutate="alter table private.benefit_import_receipts drop constraint benefit_import_receipts_company_count_check, add constraint benefit_import_receipts_company_count_check check (company_count>=-1)"
       restore="alter table private.benefit_import_receipts drop constraint benefit_import_receipts_company_count_check, add constraint benefit_import_receipts_company_count_check check (company_count>=0)" ;;
@@ -99,7 +122,11 @@ for mutation in trigger_dropped trigger_disabled trigger_repointed trigger_repla
   esac
   q "$mutate"
   mutation_before="$(q "select count(*)||':'||(select count(*) from public.benefit_company_identifiers where identifier_type='opendart_corp_code')||':'||(select count(*) from private.benefit_company_sources where source_contract='opendart-corp-code-v1')||':'||(select count(*) from private.benefit_import_receipts)")"
-  if "${args[@]}" --apply >/dev/null 2>&1; then echo "$mutation catalog mutation unexpectedly succeeded" >&2; exit 1; fi
+  mutation_log="$root/$mutation.log"
+  if "${args[@]}" --apply >"$mutation_log" 2>&1; then echo "$mutation catalog mutation unexpectedly succeeded" >&2; exit 1; fi
+  if [[ "$mutation" == seed_*_function_body ]]; then
+    grep -F 'OpenDART function definition/metadata/ACL contract mismatch' "$mutation_log" >/dev/null || { echo "$mutation did not fail in function preflight" >&2; exit 1; }
+  fi
   [[ "$(q "select count(*)||':'||(select count(*) from public.benefit_company_identifiers where identifier_type='opendart_corp_code')||':'||(select count(*) from private.benefit_company_sources where source_contract='opendart-corp-code-v1')||':'||(select count(*) from private.benefit_import_receipts)")" == "$mutation_before" ]]
   q "$restore"
 done
