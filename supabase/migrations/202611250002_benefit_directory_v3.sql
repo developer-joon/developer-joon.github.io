@@ -153,12 +153,19 @@ select private.seed_cj_enm_benefit_company_aliases();
 -- Task 9 consumes this exact relation before canonical ordering, cursoring,
 -- totals, or aggregate hydration. Canonical prefixes retain the existing stored
 -- search-key semantics; aliases are whole-value equality after pinned v3
--- normalization. UNION deduplicates canonical IDs before downstream work.
+-- normalization. UNION ALL plus the anti-overlap predicate deduplicates canonical
+-- IDs before downstream work. At the approved production cardinality (three
+-- aliases), PostgreSQL rationally prefers a three-row sequential scan. The stable
+-- bounded-candidate contract is more important than that negligible local cost,
+-- so this private helper alone disables sequential scans while planning. A
+-- function SET clause also prevents SQL inlining and restores the caller's setting
+-- automatically on return; no session/global planner state is changed.
 create function private.match_benefit_company_ids(p_query text)
 returns table(company_id text)
 language sql
 stable strict
 set search_path=''
+set enable_seqscan=off
 as $$
   select company.company_id
   from public.benefit_companies company

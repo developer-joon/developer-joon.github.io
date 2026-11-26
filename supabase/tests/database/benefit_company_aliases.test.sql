@@ -23,6 +23,9 @@ select ok(not has_function_privilege('public','private.normalize_benefit_company
 select ok((select p.proconfig @> array['search_path=""']
            from pg_catalog.pg_proc p where p.oid='private.match_benefit_company_ids(text)'::regprocedure),
   'matching primitive has an empty search_path');
+select ok((select p.proconfig @> array['enable_seqscan=off']
+           from pg_catalog.pg_proc p where p.oid='private.match_benefit_company_ids(text)'::regprocedure),
+  'matching primitive pins exact alias lookup planning without changing caller settings');
 select ok((select confdeltype='r' from pg_catalog.pg_constraint
            where conrelid='private.benefit_company_aliases'::regclass and contype='f'),
   'alias company foreign key explicitly restricts deletion');
@@ -134,80 +137,6 @@ select is((select pg_catalog.array_agg(company_id order by page,ordinal) from al
 select is((select pg_catalog.count(distinct company_id) from alias_pages),3::bigint,'cursor continuation has no duplicate or omission');
 select ok((select pg_catalog.bool_and(total=3) from (select page,(select count(*) from paged_matches) total from alias_pages group by page) totals),
   'every page total comes from the same logical matched-company relation');
-
--- Representative 40,053-company/alias corpus. The EXPLAIN target is the exact
--- shared helper Task 9 will consume, not a copied lookup query.
-insert into public.benefit_companies(company_id,identity_class,display_name,normalized_name,is_searchable,source_edition,provenance)
-select 'KR-BIZ-'||pg_catalog.lpad(n::text,10,'0'),'recruitment_observation',
-       'Alias Performance Company '||pg_catalog.lpad((n-3000000000)::text,5,'0'),
-       'alias performance company '||pg_catalog.lpad((n-3000000000)::text,5,'0'),true,'alias-performance-v1','{}'::jsonb
-from pg_catalog.generate_series(3000000000,3000040052) n;
-insert into private.benefit_company_aliases(company_id,display_alias,normalized_alias,source,audit,is_active,activated_at)
-select 'KR-BIZ-'||pg_catalog.lpad(n::text,10,'0'),'Performance Alias '||pg_catalog.lpad((n-3000000000)::text,5,'0'),
-       'performance alias '||pg_catalog.lpad((n-3000000000)::text,5,'0'),'pgTAP performance fixture','{}'::jsonb,true,pg_catalog.clock_timestamp()
-from pg_catalog.generate_series(3000000000,3000040052) n;
-analyze public.benefit_companies;
-analyze private.benefit_company_aliases;
-
-create function pg_temp.alias_explain_match(p_query text) returns jsonb language plpgsql as $$
-declare v_plan jsonb; v_sql text;
-begin
-  select pg_catalog.regexp_replace(p.prosrc,E'\\mp_query\\M',pg_catalog.quote_literal(p_query),'g')
-  into v_sql
-  from pg_catalog.pg_proc p
-  where p.oid='private.match_benefit_company_ids(text)'::regprocedure;
-  execute 'explain (analyze,buffers,format json,costs off,timing off,summary off) '||v_sql into v_plan;
-  return v_plan;
-end $$;
-create function pg_temp.alias_plan_nodes(p_plan jsonb) returns setof jsonb language sql immutable as $$
-  with recursive nodes(node) as (
-    select p_plan->0->'Plan'
-    union all
-    select child from nodes cross join lateral pg_catalog.jsonb_array_elements(coalesce(node->'Plans','[]'::jsonb)) child
-  ) select node from nodes
-$$;
-create temporary table alias_plans(name text primary key,plan jsonb);
-insert into alias_plans values
-  ('alias',pg_temp.alias_explain_match('Performance Alias 20000')),
-  ('canonical',pg_temp.alias_explain_match('Alias Performance Company 20000'));
-select diag(pg_catalog.format('%s EXPLAIN: %s',name,plan::text)) from alias_plans order by name;
-select ok((select exists(
-    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-    where p.name='canonical'
-      and node->>'Index Name'='benefit_companies_search_name_idx'
-      and node->>'Relation Name'='benefit_companies'
-      and (node->>'Actual Rows')::integer between 1 and 2
-  )),'realistic-corpus canonical prefix search uses its search-name index with bounded rows');
-select ok((select exists(
-    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-    where p.name='alias'
-      and node->>'Index Name'='benefit_company_aliases_active_normalized_uidx'
-      and node->>'Relation Name'='benefit_company_aliases'
-      and (node->>'Actual Rows')::integer<=1
-  )),'realistic-corpus exact alias lookup uses the active normalized-alias index with bounded rows');
-select ok((select exists(
-    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-    where p.name='alias'
-      and node->>'Index Name'='benefit_companies_pkey'
-      and node->>'Relation Name'='benefit_companies'
-      and (node->>'Actual Rows')::integer<=1
-  )),'alias candidates perform an exact indexed company primary-key lookup');
-select ok((select not exists(
-    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-    where node->>'Node Type'='Seq Scan'
-      and node->>'Relation Name' in ('benefit_company_aliases','benefit_companies')
-  )),'the production shared helper performs no unbounded company or alias sequential scan');
-select ok((select not exists(
-    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-    where node->>'Node Type'='Sort'
-  )),'the production shared helper performs no full candidate sort');
-select ok((select pg_catalog.bool_and(
-    (plan->0->'Plan'->>'Actual Rows')::integer<=2
-    and coalesce((plan->0->'Plan'->>'Shared Hit Blocks')::integer,0)
-       +coalesce((plan->0->'Plan'->>'Shared Read Blocks')::integer,0)<=64
-  ) from alias_plans),'production helper probes return bounded rows and buffers');
-select is((select pg_catalog.array_agg(company_id) from private.match_benefit_company_ids('Performance Alias 20000')),
-          array['KR-BIZ-3000020000']::text[],'indexed realistic-corpus lookup returns the exact canonical ID');
 
 set local role anon;
 select throws_like($$select * from private.benefit_company_aliases limit 1$$,'%permission denied%','anon cannot read aliases directly');

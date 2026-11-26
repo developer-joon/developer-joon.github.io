@@ -174,6 +174,98 @@ fixture_fingerprint="${baseline%%:*}"
 "${apply[@]}" >"$log" 2>&1
 [[ "$(psqlq "select count(*)||':'||(select count(*) from private.benefit_company_sources)||':'||(select count(*) from private.benefit_import_receipts) from public.benefit_companies where company_id<>'KR-BIZ-9999999999'")" == "$first_counts" ]] || fail "replay changed exact counts"
 
+# Plan the SQL body owned by the real private helper against the exact imported
+# production shape. With only three reviewed aliases PostgreSQL would reasonably
+# prefer a three-row Seq Scan, but Task 9 requires stable bounded index lookup.
+psqlq "delete from public.benefit_publications where publication_id='ba000000-0000-0000-0000-000000000001'; delete from public.benefit_companies where company_id='KR-BIZ-9999999999'; analyze public.benefit_companies; analyze private.benefit_company_aliases"
+[[ "$(psqlq "select count(*)||':'||(select count(*) from private.benefit_company_aliases where is_active) from public.benefit_companies")" == '40053:3' ]] || fail "production-shaped plan state is not exactly 40053 companies and three active aliases"
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 <<'SQL' | tee "$log"
+begin;
+create function pg_temp.alias_plan_nodes(p_plan jsonb) returns setof jsonb language sql immutable as $$
+  with recursive nodes(node) as (
+    select p_plan->0->'Plan'
+    union all
+    select child from nodes cross join lateral pg_catalog.jsonb_array_elements(coalesce(node->'Plans','[]'::jsonb)) child
+  ) select node from nodes
+$$;
+create temporary table alias_plan_evidence(name text primary key,plan jsonb);
+do $$
+declare
+  v_body text;
+  v_config text[];
+  v_item text;
+  v_plan jsonb;
+  v_before text:=pg_catalog.current_setting('enable_seqscan');
+begin
+  select p.prosrc,p.proconfig into v_body,v_config
+  from pg_catalog.pg_proc p
+  where p.oid='private.match_benefit_company_ids(text)'::regprocedure;
+  foreach v_item in array v_config loop
+    perform pg_catalog.set_config(pg_catalog.split_part(v_item,'=',1),pg_catalog.split_part(v_item,'=',2),true);
+  end loop;
+  execute 'explain (analyze,buffers,format json,costs off,timing off,summary off) '
+          ||pg_catalog.regexp_replace(v_body,E'\\mp_query\\M',pg_catalog.quote_literal('CJ ENM'),'g')
+    into v_plan;
+  insert into alias_plan_evidence values ('alias',v_plan);
+  execute 'explain (analyze,buffers,format json,costs off,timing off,summary off) '
+          ||pg_catalog.regexp_replace(v_body,E'\\mp_query\\M',pg_catalog.quote_literal('씨제이이엔엠'),'g')
+    into v_plan;
+  insert into alias_plan_evidence values ('canonical',v_plan);
+  perform pg_catalog.set_config('enable_seqscan',v_before,true);
+end $$;
+select pg_catalog.format('%s EXPLAIN: %s',name,plan::text) from alias_plan_evidence order by name;
+do $$
+declare
+  v_alias jsonb:=(select plan from alias_plan_evidence where name='alias');
+  v_canonical jsonb:=(select plan from alias_plan_evidence where name='canonical');
+  v_rows text[];
+  v_config text[]:=(select p.proconfig from pg_catalog.pg_proc p where p.oid='private.match_benefit_company_ids(text)'::regprocedure);
+  v_call_plan jsonb;
+  v_caller_plan jsonb;
+begin
+  if not v_config @> array['search_path=""','enable_seqscan=off'] then
+    raise exception 'helper does not own the required local planner/search_path settings: %',v_config;
+  end if;
+  if pg_catalog.current_setting('enable_seqscan')<>'on' then
+    raise exception 'caller enable_seqscan setting leaked after plan helper';
+  end if;
+  execute $q$explain (format json,costs off) select * from private.match_benefit_company_ids('CJ ENM')$q$ into v_call_plan;
+  if not exists(select 1 from pg_temp.alias_plan_nodes(v_call_plan) n where n->>'Node Type'='Function Scan') then
+    raise exception 'function-local planner setting did not prevent SQL inlining: %',v_call_plan;
+  end if;
+  if not exists(select 1 from pg_temp.alias_plan_nodes(v_alias) n where n->>'Index Name'='benefit_company_aliases_active_normalized_uidx' and n->>'Actual Rows'='1') then
+    raise exception 'actual three-alias helper plan did not use active normalized alias index';
+  end if;
+  if not exists(select 1 from pg_temp.alias_plan_nodes(v_alias) n where n->>'Index Name'='benefit_companies_pkey' and n->>'Actual Rows'='1') then
+    raise exception 'actual alias helper plan did not use company primary key';
+  end if;
+  if not exists(select 1 from pg_temp.alias_plan_nodes(v_canonical) n where n->>'Index Name'='benefit_companies_search_name_idx') then
+    raise exception 'actual canonical helper plan did not use search-name index';
+  end if;
+  if exists(select 1 from alias_plan_evidence p cross join lateral pg_temp.alias_plan_nodes(p.plan) n where n->>'Node Type' in ('Seq Scan','Sort')) then
+    raise exception 'actual helper body contains Seq Scan or Sort: %',alias_plan_evidence;
+  end if;
+  if (select pg_catalog.max(coalesce((plan->0->'Plan'->>'Shared Hit Blocks')::integer,0)+coalesce((plan->0->'Plan'->>'Shared Read Blocks')::integer,0)) from alias_plan_evidence)>64 then
+    raise exception 'actual helper body exceeded bounded buffer budget';
+  end if;
+  select pg_catalog.array_agg(company_id order by company_id) into v_rows from private.match_benefit_company_ids('CJ ENM');
+  if v_rows<>array['KR-CRN-1101111109134']::text[] then
+    raise exception 'actual helper returned wrong alias row: %',v_rows;
+  end if;
+  if pg_catalog.current_setting('enable_seqscan')<>'on' then
+    raise exception 'actual helper leaked enable_seqscan to its caller';
+  end if;
+  execute $q$explain (format json,costs off) select company_id from private.benefit_company_aliases where is_active$q$ into v_caller_plan;
+  if not exists(select 1 from pg_temp.alias_plan_nodes(v_caller_plan) n where n->>'Node Type'='Seq Scan') then
+    raise exception 'caller query did not retain its independent default planner behavior: %',v_caller_plan;
+  end if;
+end $$;
+rollback;
+SQL
+grep -F 'benefit_company_aliases_active_normalized_uidx' "$log" >/dev/null || fail "alias index is absent from actual plan evidence"
+grep -F 'benefit_companies_search_name_idx' "$log" >/dev/null || fail "canonical index is absent from actual plan evidence"
+grep -F 'benefit_companies_pkey' "$log" >/dev/null || fail "company primary key is absent from actual plan evidence"
+
 printf 'benefit seed importer integration PASS: trigger rewrites rolled back; schema, dry-run, receipt, late-failure, apply, replay verified\n'
 set +e
 cleanup 0
