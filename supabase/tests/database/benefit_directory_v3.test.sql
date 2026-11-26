@@ -28,6 +28,38 @@ select is(
   'installed marker function returns its migration-owned definition literal'
 );
 select is(
+  pg_catalog.encode(extensions.digest(
+    pg_catalog.convert_to(pg_catalog.pg_get_functiondef('private.benefit_directory_v3_contract_sha256()'::regprocedure),'UTF8'),
+    'sha256'
+  ),'hex'),
+  -- Definition-authority pin: intentional helper DDL changes must update this
+  -- independently computed catalog hash; this is not the V3 fixture digest.
+  '352620f55352b4e47963c48043fef10743db59d38dba1104ca9e0d59046ee9fb',
+  'installed marker has the exact independently pinned canonical function definition'
+);
+select is(
+  (select pg_catalog.jsonb_build_array(
+    pg_catalog.pg_get_function_identity_arguments(p.oid),
+    pg_catalog.pg_get_userbyid(p.proowner),
+    l.lanname,
+    p.prokind,
+    p.pronargs,
+    p.provolatile,
+    p.proparallel,
+    p.prosecdef,
+    p.proleakproof,
+    p.proisstrict,
+    p.prorettype::pg_catalog.regtype::text,
+    p.proconfig,
+    coalesce(p.proacl::text,'NULL')
+  )
+  from pg_catalog.pg_proc p
+  join pg_catalog.pg_language l on l.oid=p.prolang
+  where p.oid='private.benefit_directory_v3_contract_sha256()'::regprocedure),
+  $json$["", "postgres", "sql", "f", 0, "i", "u", false, false, false, "text", ["search_path=\"\""], "{postgres=X/postgres}"]$json$::jsonb,
+  'installed marker has the exact signature, owner, language, return, execution, configuration, and ACL contract'
+);
+select is(
   obj_description('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure,'pg_proc'),
   'benefit-directory-v3-contract-sha256:'||private.benefit_directory_v3_contract_sha256()||';method:sha256-exact-fixture-bytes',
   'installed search RPC is catalog-bound to the migration-owned marker'
