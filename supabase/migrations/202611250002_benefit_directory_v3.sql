@@ -86,7 +86,8 @@ alter table private.benefit_company_aliases enable row level security;
 revoke all on table private.benefit_company_aliases from public,anon,authenticated,service_role;
 
 -- Audit and lifecycle state remain mutable, but the structural tuple that binds
--- each deterministic migration ID to its approved owner cannot be rewritten.
+-- each deterministic migration ID to its approved owner cannot be inserted under
+-- a foreign tuple, rewritten, or deleted. Alias history is never truncatable.
 -- This is deliberately scoped to the three migration IDs so unrelated operator
 -- aliases retain their existing lifecycle.
 create function private.protect_cj_enm_benefit_company_alias_ownership()
@@ -95,7 +96,32 @@ language plpgsql
 set search_path=''
 as $$
 begin
-  if old.alias_id in (
+  if tg_op='TRUNCATE' then
+    raise exception 'company alias history truncation prohibited' using errcode='23514';
+  end if;
+
+  if tg_op='INSERT' and new.alias_id in (
+       'a8000000-0000-4000-8000-000000000001'::uuid,
+       'a8000000-0000-4000-8000-000000000002'::uuid,
+       'a8000000-0000-4000-8000-000000000003'::uuid
+     ) and (new.alias_id,new.company_id,new.display_alias,new.normalized_alias,new.source)
+         not in (
+           ('a8000000-0000-4000-8000-000000000001'::uuid,'KR-CRN-1101111109134','CJ ENM','cj enm','operator-reviewed-benefits-v1'),
+           ('a8000000-0000-4000-8000-000000000002'::uuid,'KR-CRN-1101111109134','CJENM','cjenm','operator-reviewed-benefits-v1'),
+           ('a8000000-0000-4000-8000-000000000003'::uuid,'KR-CRN-1101111109134','씨제이 ENM','씨제이 enm','operator-reviewed-benefits-v1')
+         ) then
+    raise exception 'company alias ownership conflict' using errcode='23514';
+  end if;
+
+  if tg_op='DELETE' and old.alias_id in (
+       'a8000000-0000-4000-8000-000000000001'::uuid,
+       'a8000000-0000-4000-8000-000000000002'::uuid,
+       'a8000000-0000-4000-8000-000000000003'::uuid
+     ) then
+    raise exception 'company alias ownership conflict' using errcode='23514';
+  end if;
+
+  if tg_op='UPDATE' and old.alias_id in (
        'a8000000-0000-4000-8000-000000000001'::uuid,
        'a8000000-0000-4000-8000-000000000002'::uuid,
        'a8000000-0000-4000-8000-000000000003'::uuid
@@ -106,21 +132,27 @@ begin
     raise exception 'company alias ownership conflict' using errcode='23514';
   end if;
 
-  if new.alias_id in (
+  if tg_op='UPDATE' and new.alias_id in (
        'a8000000-0000-4000-8000-000000000001'::uuid,
        'a8000000-0000-4000-8000-000000000002'::uuid,
        'a8000000-0000-4000-8000-000000000003'::uuid
      ) and old.alias_id is distinct from new.alias_id then
     raise exception 'company alias ownership conflict' using errcode='23514';
   end if;
+  if tg_op='DELETE' then return old; end if;
   return new;
 end
 $$;
 
 create trigger benefit_company_aliases_protect_cj_enm_ownership
-  before update of alias_id,company_id,display_alias,normalized_alias,source
+  before insert or delete or update of alias_id,company_id,display_alias,normalized_alias,source
   on private.benefit_company_aliases
   for each row
+  execute function private.protect_cj_enm_benefit_company_alias_ownership();
+
+create trigger benefit_company_aliases_reject_truncate
+  before truncate on private.benefit_company_aliases
+  for each statement
   execute function private.protect_cj_enm_benefit_company_alias_ownership();
 
 -- The canonical corpus is imported after migrations in some environments. Keep

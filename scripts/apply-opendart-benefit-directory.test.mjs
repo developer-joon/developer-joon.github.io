@@ -22,6 +22,7 @@ test('preflight pins the complete non-internal trigger inventory for every impor
   for(const table of ['benefit_companies','benefit_company_identifiers','benefit_company_sources','benefit_import_receipts']) assert.match(text,new RegExp(`'${table}'`))
   assert.match(text,/pg_get_triggerdef/)
   assert.match(text,/919231c97273f831498ce690575535b562cecca806bad4cff144d90156103a87/)
+  assert.match(text,/83c9ad7c410d62db9da8e27d7c81aafc33865601cb5d4ddfb60118acba15db21/)
   assert.match(text,/complete target trigger inventory mismatch/)
 })
 

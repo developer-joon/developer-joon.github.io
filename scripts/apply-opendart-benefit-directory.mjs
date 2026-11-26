@@ -15,7 +15,10 @@ const CATALOG=Object.freeze({
  constraintsSha256:'98bbed005084723d3d60057337b81f8f7778844c363b522631058a3a6527268b',
  relationsSha256:'d595687672f2210439bbf1c7165d4a0d3f4c2a4b8ab18653a18267de051430cb',
  functions:[['private','reject_benefit_import_receipt_change','postgres','plpgsql','f',0,'v','u',false,false,false,'trigger',['search_path=""'],'32f491306dab4381337ff24015decb02d5529d003e96f21e53bd1897422de347','{postgres=X/postgres}']],
- triggers:[['private','benefit_import_receipts','benefit_import_receipts_immutable','O',27,0,'','private','reject_benefit_import_receipt_change','f',0,'919231c97273f831498ce690575535b562cecca806bad4cff144d90156103a87']],
+ triggers:[
+  ['private','benefit_import_receipts','benefit_import_receipts_immutable','O',27,0,'','private','reject_benefit_import_receipt_change','f',0,'919231c97273f831498ce690575535b562cecca806bad4cff144d90156103a87'],
+  ['public','benefit_companies','benefit_companies_seed_cj_enm_aliases','O',21,0,'','private','seed_cj_enm_benefit_company_aliases_after_company_insert','f',0,'83c9ad7c410d62db9da8e27d7c81aafc33865601cb5d4ddfb60118acba15db21'],
+ ],
 })
 const hasUnpairedSurrogate=value=>{for(let i=0;i<value.length;i++){const code=value.charCodeAt(i);if(code>=0xd800&&code<=0xdbff){const next=value.charCodeAt(i+1);if(!(next>=0xdc00&&next<=0xdfff))return true;i++}else if(code>=0xdc00&&code<=0xdfff)return true}return false}
 export function computeOpenDartRowDigest(fields){const parts=[DOMAIN];for(const value of fields){if(value===null){parts.push(Buffer.from([0]));continue}if(typeof value!=='string'||hasUnpairedSurrogate(value))throw Error('OpenDART row digest value contains invalid Unicode surrogate');const b=Buffer.from(value);const n=Buffer.alloc(8);n.writeBigUInt64BE(BigInt(b.length));parts.push(Buffer.from([1]),n,b)}return createHash('sha256').update(Buffer.concat(parts)).digest('hex')}
