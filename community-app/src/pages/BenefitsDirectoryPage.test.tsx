@@ -56,6 +56,45 @@ afterEach(() => {
 })
 
 describe('dynamic benefit directory search', () => {
+  it('keeps one stable aggregate status and one H1 through loading, error, retry, empty, and nonempty results', async () => {
+    const first = deferred<Result<BenefitDirectoryPage>>()
+    const retry = deferred<Result<BenefitDirectoryPage>>()
+    const replacement = deferred<Result<BenefitDirectoryPage>>()
+    const searchA = vi.fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => retry.promise)
+    const view = render(<BenefitsDirectoryPage search="" repository={repository(searchA)} />)
+    const expectSinglePageStatus = (copy?: string) => {
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+      const statuses = screen.getAllByRole('status')
+      expect(statuses).toHaveLength(1)
+      expect(statuses[0]).toHaveClass('domestic-directory__results-status')
+      expect(statuses[0]).toHaveAttribute('aria-live', 'polite')
+      expect(statuses[0]).toHaveAttribute('aria-atomic', 'true')
+      if (copy) expect(statuses[0]).toHaveTextContent(copy)
+    }
+
+    expectSinglePageStatus('기업을 검색하고 있습니다.')
+    first.resolve(fail())
+    await act(async () => { await first.promise })
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expectSinglePageStatus()
+
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '다시 시도' }))
+    expectSinglePageStatus('기업을 검색하고 있습니다.')
+    retry.resolve(ok(page([])))
+    await act(async () => { await retry.promise })
+    expect(await screen.findByText('등록된 사업체 중 조건에 맞는 결과가 없습니다.')).toBeVisible()
+    expectSinglePageStatus('검색 결과 0개 기업')
+
+    view.rerender(<BenefitsDirectoryPage search="" repository={repository(vi.fn(() => replacement.promise))} />)
+    expectSinglePageStatus('기업을 검색하고 있습니다.')
+    replacement.resolve(ok(page()))
+    await act(async () => { await replacement.promise })
+    expect(await screen.findByText('가나다 공식')).toBeVisible()
+    expectSinglePageStatus('검색 결과 1개 기업')
+  })
+
   it('keeps one page H1 and a search-first accessible control order in loading and ready states', async () => {
     const pending = deferred<Result<BenefitDirectoryPage>>()
     const { container } = render(<BenefitsDirectoryPage search="" repository={repository(vi.fn(() => pending.promise))} />)

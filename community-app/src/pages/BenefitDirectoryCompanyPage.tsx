@@ -81,6 +81,10 @@ function formatDate(value: string) {
   return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric' }).format(date)
 }
 
+function PublicDate({ value }: { value: string }) {
+  return <time dateTime={value}>{formatDate(value)}</time>
+}
+
 function ClaimHistory({ claim, companyId }: { claim: BenefitDirectoryPublicClaim; companyId: string }) {
   return <>
     <p className="benefit-company-page__authority">커뮤니티 확인 이력</p>
@@ -140,8 +144,8 @@ function OperatorPublicationCard({ item }: { item: BenefitDirectoryOperatorPubli
       {item.conditionText && <><dt>조건</dt><dd>{item.conditionText}</dd></>}
     </dl>}
     <dl className="benefit-company-page__review-facts">
-      {item.observedAt && <><dt>자료 관찰일</dt><dd>{formatDate(item.observedAt)}</dd></>}
-      <dt>검토일</dt><dd>{formatDate(item.reviewedAt)}</dd>
+      {item.observedAt && <><dt>자료 관찰일</dt><dd><PublicDate value={item.observedAt} /></dd></>}
+      <dt>검토일</dt><dd><PublicDate value={item.reviewedAt} /></dd>
     </dl>
     {item.limitationCodes.length > 0 && <div className="benefit-company-page__limitations">
       <p>확인 범위와 제한</p>
@@ -152,8 +156,8 @@ function OperatorPublicationCard({ item }: { item: BenefitDirectoryOperatorPubli
       <ul>{item.sources.map(source => <li key={source.sourceId}>
         <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
         <span>{operatorSourceLabels[source.sourceKind]}</span>
-        {source.observedAt && <span>출처 관찰일 {formatDate(source.observedAt)}</span>}
-        <span>출처 확인일 {formatDate(source.checkedAt)}</span>
+        {source.observedAt && <span>출처 관찰일 <PublicDate value={source.observedAt} /></span>}
+        <span>출처 확인일 <PublicDate value={source.checkedAt} /></span>
       </li>)}</ul>
     </div>
   </article>

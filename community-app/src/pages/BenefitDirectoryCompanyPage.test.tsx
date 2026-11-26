@@ -258,6 +258,28 @@ describe('BenefitDirectoryCompanyPage', () => {
     expect(operator).not.toHaveTextContent('대상')
     expect(operator).not.toHaveTextContent('조건')
 
+    const times = Array.from(container.querySelectorAll('time'))
+    expect(times.map(time => time.getAttribute('datetime'))).toEqual([
+      '2026-11-20T00:00:00Z',
+      '2026-11-22T00:00:00Z',
+      '2026-11-19T00:00:00Z',
+      '2026-11-21T00:00:00Z',
+      '2026-11-21T00:00:00Z',
+      '2026-11-23T00:00:00Z',
+      '2026-11-22T00:00:00Z',
+    ])
+    expect(times.map(time => time.textContent)).toEqual([
+      '2026. 11. 20.',
+      '2026. 11. 22.',
+      '2026. 11. 19.',
+      '2026. 11. 21.',
+      '2026. 11. 21.',
+      '2026. 11. 23.',
+      '2026. 11. 22.',
+    ])
+    for (const time of times) expect(time.textContent).not.toContain(time.getAttribute('datetime'))
+    expect(container.textContent).not.toMatch(/2026-11-\d{2}T00:00:00Z/)
+
     const serialized = container.innerHTML
     expect(serialized).not.toMatch(/323e4567|423e4567|internal-source-id|revision|quote|private_path|source_digest|candidate_digest|reviewer_identity|provenance/i)
   })

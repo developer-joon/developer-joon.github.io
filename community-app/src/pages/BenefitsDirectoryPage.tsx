@@ -248,7 +248,7 @@ export function BenefitsDirectoryPage({
       </div>
 
       {activePhase === 'error' && <div className="domestic-directory__error" role="alert"><p>{refreshError}</p><button type="button" onClick={() => setRetry(value => value + 1)}>다시 시도</button></div>}
-      {currentResults && activePhase === 'ready' && activeVisible.items.length === 0 && <div role="status" className="domestic-directory__empty"><p>등록된 사업체 중 조건에 맞는 결과가 없습니다.</p><p>검색 결과는 국내 전체 사업체의 존재 여부를 뜻하지 않습니다.</p><a href={benefitCompanyRequestHref(applied.q)}>기업 추가 요청</a></div>}
+      {currentResults && activePhase === 'ready' && activeVisible.items.length === 0 && <div className="domestic-directory__empty"><p>등록된 사업체 중 조건에 맞는 결과가 없습니다.</p><p>검색 결과는 국내 전체 사업체의 존재 여부를 뜻하지 않습니다.</p><a href={benefitCompanyRequestHref(applied.q)}>기업 추가 요청</a></div>}
       {activeVisible && activeVisible.items.length > 0 && <section className="domestic-directory__result-section" aria-labelledby="directory-results-heading">
         <h2 id="directory-results-heading">기업 검색 결과 목록</h2>
         <div className="domestic-directory__list">{activeVisible.items.map(item => <DirectoryCard key={item.companyId} item={item} />)}</div>
