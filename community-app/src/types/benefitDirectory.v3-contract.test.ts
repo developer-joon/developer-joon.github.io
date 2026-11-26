@@ -34,7 +34,7 @@ type Equal<Left, Right> =
 type Expect<Value extends true> = Value
 
 const fixturePath = fileURLToPath(new URL('../data/fixtures/benefit-directory-v3-contract.json', import.meta.url))
-const canonicalContractSha256 = 'aef46957108cc3fc43104623dcc2636c78c20f99a0f00bdfd6dab5db10c73626'
+const migrationPath = fileURLToPath(new URL('../../../supabase/migrations/202611250002_benefit_directory_v3.sql', import.meta.url))
 const readContract = () => JSON.parse(readFileSync(fixturePath, 'utf8'))
 const categories = ['leave', 'family', 'health', 'growth', 'housing', 'commute', 'remote', 'retirement', 'meals', 'inclusion']
 const required = { required: true, nullable: false }
@@ -375,9 +375,13 @@ function expectExactContract(actual: unknown, expected: unknown, namespace = 'co
 }
 
 describe('benefit directory v3 public contract', () => {
-  it('binds the canonical contract by the SHA-256 of its exact tracked bytes', () => {
+  it('binds the canonical contract raw bytes to the migration-owned marker', () => {
     const fixtureBytes = readFileSync(fixturePath)
-    expect(createHash('sha256').update(fixtureBytes).digest('hex')).toBe(canonicalContractSha256)
+    const migration = readFileSync(migrationPath, 'utf8')
+    const markerMatches = [...migration.matchAll(/create function private\.benefit_directory_v3_contract_sha256\(\)[\s\S]*?select '([a-f0-9]{64})'::text;[\s\S]*?\$\$;/g)]
+
+    expect(markerMatches).toHaveLength(1)
+    expect(createHash('sha256').update(fixtureBytes).digest('hex')).toBe(markerMatches[0][1])
   })
 
   it('freezes every inherited v1/v2 and additive v3 wire boundary exactly', () => {

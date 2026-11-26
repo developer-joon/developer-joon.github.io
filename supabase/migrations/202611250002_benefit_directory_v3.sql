@@ -377,6 +377,16 @@ as $$
         where operator_publication.company_id=company.company_id and operator_publication.status='active'))
 $$;
 
+-- This is the migration-owned binding for the exact raw bytes of
+-- community-app/src/data/fixtures/benefit-directory-v3-contract.json.
+create function private.benefit_directory_v3_contract_sha256()
+returns text
+language sql immutable
+set search_path=''
+as $$
+  select 'aef46957108cc3fc43104623dcc2636c78c20f99a0f00bdfd6dab5db10c73626'::text;
+$$;
+
 alter function private.normalize_benefit_company_alias(text) owner to postgres;
 alter function private.protect_cj_enm_benefit_company_alias_ownership() owner to postgres;
 alter function private.seed_cj_enm_benefit_company_aliases() owner to postgres;
@@ -385,6 +395,7 @@ alter function private.match_benefit_company_ids(text) owner to postgres;
 alter function private.match_benefit_company_alias_ids(text) owner to postgres;
 alter function private.benefit_company_v3_browse_candidates(text[],text,text,text,boolean) owner to postgres;
 alter function private.benefit_company_v3_candidates(text,text[],text,text,text,boolean) owner to postgres;
+alter function private.benefit_directory_v3_contract_sha256() owner to postgres;
 revoke all on function private.normalize_benefit_company_alias(text) from public,anon,authenticated,service_role;
 revoke all on function private.protect_cj_enm_benefit_company_alias_ownership() from public,anon,authenticated,service_role;
 revoke all on function private.seed_cj_enm_benefit_company_aliases() from public,anon,authenticated,service_role;
@@ -393,6 +404,7 @@ revoke all on function private.match_benefit_company_ids(text) from public,anon,
 revoke all on function private.match_benefit_company_alias_ids(text) from public,anon,authenticated,service_role;
 revoke all on function private.benefit_company_v3_browse_candidates(text[],text,text,text,boolean) from public,anon,authenticated,service_role;
 revoke all on function private.benefit_company_v3_candidates(text,text[],text,text,text,boolean) from public,anon,authenticated,service_role;
+revoke all on function private.benefit_directory_v3_contract_sha256() from public,anon,authenticated,service_role;
 
 -- V3 keeps the v1 signature and validation surface, but uses the shared
 -- canonical/alias matcher and hydrates only the bounded page with four-tier
@@ -728,7 +740,21 @@ revoke all on function public.get_benefit_company_v3(text) from public,anon,auth
 grant execute on function public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text) to anon,authenticated;
 grant execute on function public.get_benefit_company_v3(text) to anon,authenticated;
 
-comment on function public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text) is
-  'benefit-directory-v3-contract-sha256:aef46957108cc3fc43104623dcc2636c78c20f99a0f00bdfd6dab5db10c73626;method:sha256-exact-fixture-bytes';
+do $comment$
+declare
+  v_comment text:='benefit-directory-v3-contract-sha256:'
+    ||private.benefit_directory_v3_contract_sha256()
+    ||';method:sha256-exact-fixture-bytes';
+begin
+  execute pg_catalog.format(
+    'comment on function public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text) is %L',
+    v_comment
+  );
+  execute pg_catalog.format(
+    'comment on function public.get_benefit_company_v3(text) is %L',
+    v_comment
+  );
+end
+$comment$;
 
 commit;

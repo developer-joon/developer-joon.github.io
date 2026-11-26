@@ -6,12 +6,37 @@ select has_function('public','get_benefit_company_v3',array['text'],'v3 detail R
 select has_function('private','benefit_company_v3_candidates',array['text','text[]','text','text','text','boolean'],'v3 total and page share one production candidate relation');
 select has_function('private','benefit_company_v3_browse_candidates',array['text[]','text','text','text','boolean'],'v3 null-query browse has an ordered all-corpus relation');
 select has_function('private','match_benefit_company_alias_ids',array['text'],'v3 production candidate path has an exact-alias-only matcher');
+select has_function('private','benefit_directory_v3_contract_sha256',array[]::text[],'v3 migration installs one private contract marker function');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""'] and pg_get_userbyid(p.proowner)='postgres') from pg_proc p where p.oid=any(array['public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure,'public.get_benefit_company_v3(text)'::regprocedure])),'v3 RPCs are fixed-owner SECURITY DEFINER with empty search_path');
 select ok(not has_function_privilege('public','public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)','EXECUTE') and not has_function_privilege('service_role','public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)','EXECUTE') and has_function_privilege('anon','public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)','EXECUTE') and has_function_privilege('authenticated','public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)','EXECUTE'),'v3 search is executable only by browser roles');
 select ok(not has_function_privilege('public','public.get_benefit_company_v3(text)','EXECUTE') and not has_function_privilege('service_role','public.get_benefit_company_v3(text)','EXECUTE') and has_function_privilege('anon','public.get_benefit_company_v3(text)','EXECUTE') and has_function_privilege('authenticated','public.get_benefit_company_v3(text)','EXECUTE'),'v3 detail is executable only by browser roles');
 select ok(not has_function_privilege('public','private.benefit_company_v3_candidates(text,text[],text,text,text,boolean)','EXECUTE') and not has_function_privilege('anon','private.benefit_company_v3_candidates(text,text[],text,text,text,boolean)','EXECUTE') and not has_function_privilege('authenticated','private.benefit_company_v3_candidates(text,text[],text,text,text,boolean)','EXECUTE') and not has_function_privilege('service_role','private.benefit_company_v3_candidates(text,text[],text,text,text,boolean)','EXECUTE'),'shared v3 candidate relation remains private');
 select ok((select p.proconfig @> array['search_path=""','enable_seqscan=off'] from pg_proc p where p.oid='private.match_benefit_company_alias_ids(text)'::regprocedure) and not has_function_privilege('anon','private.match_benefit_company_alias_ids(text)','EXECUTE'),'exact-alias-only matcher pins the approved Task 8 lookup-index plan and remains private');
-select is(obj_description('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure,'pg_proc'),'benefit-directory-v3-contract-sha256:aef46957108cc3fc43104623dcc2636c78c20f99a0f00bdfd6dab5db10c73626;method:sha256-exact-fixture-bytes','database v3 marker is bound to the SHA-256 of the exact canonical fixture bytes');
+select ok(
+  not has_function_privilege('public','private.benefit_directory_v3_contract_sha256()','EXECUTE')
+  and not has_function_privilege('anon','private.benefit_directory_v3_contract_sha256()','EXECUTE')
+  and not has_function_privilege('authenticated','private.benefit_directory_v3_contract_sha256()','EXECUTE')
+  and not has_function_privilege('service_role','private.benefit_directory_v3_contract_sha256()','EXECUTE'),
+  'v3 contract marker remains private'
+);
+select is(
+  (pg_catalog.regexp_match(
+    pg_catalog.pg_get_functiondef('private.benefit_directory_v3_contract_sha256()'::regprocedure),
+    $pattern$select '([a-f0-9]{64})'::text;$pattern$
+  ))[1],
+  private.benefit_directory_v3_contract_sha256(),
+  'installed marker function returns its migration-owned definition literal'
+);
+select is(
+  obj_description('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure,'pg_proc'),
+  'benefit-directory-v3-contract-sha256:'||private.benefit_directory_v3_contract_sha256()||';method:sha256-exact-fixture-bytes',
+  'installed search RPC is catalog-bound to the migration-owned marker'
+);
+select is(
+  obj_description('public.get_benefit_company_v3(text)'::regprocedure,'pg_proc'),
+  obj_description('public.search_benefit_companies_v3(text,text[],text,text,text,boolean,integer,text)'::regprocedure,'pg_proc'),
+  'installed detail and search RPC definitions share the same marker binding'
+);
 
 insert into public.benefit_companies(company_id,identity_class,display_name,normalized_name,industry,size_class,region,summary,is_searchable,source_edition,provenance) values
  ('KR-BIZ-9930000001','registered_business','Four Tier Company','four tier company','software','medium','서울','four tiers',true,'v3-test','{"secret":"company"}'),
