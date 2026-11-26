@@ -15,9 +15,13 @@ begin
   end if;
 
   -- PostgreSQL text has already passed the database encoding boundary. Only
-  -- case, edge legal markers, and explicitly enumerated ASCII whitespace are
-  -- changed here; all other scalar values remain untouched.
-  v_normalized:=pg_catalog.lower(p_value);
+  -- ASCII case, edge legal markers, and explicitly enumerated ASCII whitespace
+  -- are changed here; all non-ASCII scalar values remain untouched.
+  v_normalized:=pg_catalog.translate(
+    p_value,
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    'abcdefghijklmnopqrstuvwxyz'
+  );
   v_normalized:=pg_catalog.regexp_replace(
     v_normalized,
     E'^[ \\t\\n\\v\\f\\r]*(\\(주\\)|㈜|주식회사)[ \\t\\n\\v\\f\\r]*',
@@ -95,6 +99,10 @@ begin
   if not exists(
     select 1 from public.benefit_companies
     where company_id='KR-CRN-1101111109134'
+      and identity_class='legal_corporation'
+      and display_name='(주)씨제이이엔엠'
+      and normalized_name='(주)씨제이이엔엠'
+      and search_name='씨제이이엔엠'
   ) then
     return;
   end if;
@@ -135,7 +143,7 @@ end
 $$;
 
 create trigger benefit_companies_seed_cj_enm_aliases
-  after insert on public.benefit_companies
+  after insert or update of company_id,identity_class,display_name,normalized_name on public.benefit_companies
   for each row
   when (new.company_id='KR-CRN-1101111109134')
   execute function private.seed_cj_enm_benefit_company_aliases_after_company_insert();
@@ -152,28 +160,25 @@ language sql
 stable strict
 set search_path=''
 as $$
-  with input as materialized (
-    select private.normalize_benefit_company_alias(p_query) alias_query,
-           private.normalize_benefit_company_search(p_query) canonical_query
-  ), canonical_candidates as (
-    select company.company_id
-    from input
-    join public.benefit_companies company
-      on company.is_searchable
-     and pg_catalog.starts_with(company.search_name,input.canonical_query)
-  ), alias_candidates as (
-    select alias.company_id
-    from input
-    join private.benefit_company_aliases alias
-      on alias.is_active
-     and alias.normalized_alias=input.alias_query
-    join public.benefit_companies company
-      on company.company_id=alias.company_id
-     and company.is_searchable
-  )
-  select company_id from canonical_candidates
-  union
-  select company_id from alias_candidates
+  select company.company_id
+  from public.benefit_companies company
+  where company.is_searchable
+    and pg_catalog.starts_with(
+        company.search_name,
+        private.normalize_benefit_company_search(p_query)
+    )
+  union all
+  select alias.company_id
+  from private.benefit_company_aliases alias
+  join public.benefit_companies company
+    on company.company_id=alias.company_id
+  where alias.is_active
+    and alias.normalized_alias=private.normalize_benefit_company_alias(p_query)
+    and company.is_searchable
+    and not pg_catalog.starts_with(
+        company.search_name,
+        private.normalize_benefit_company_search(p_query)
+    )
 $$;
 
 alter function private.normalize_benefit_company_alias(text) owner to postgres;

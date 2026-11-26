@@ -33,20 +33,42 @@ select ok((select pg_catalog.pg_get_indexdef(indexrelid) like '%(normalized_alia
 
 select is(private.normalize_benefit_company_alias(E'  (주)\tCJ\n ENM\r '),'cj enm','case, edge legal marker, and enumerated ASCII whitespace normalize');
 select is(private.normalize_benefit_company_alias('CJENM'),'cjenm','normalization does not remove internal spaces globally');
-select is(private.normalize_benefit_company_alias(U&'CJ\00A0ENM'),U&'cj\00A0enm','non-ASCII whitespace is preserved byte-for-byte apart from case');
+select is(private.normalize_benefit_company_alias(U&'CJ\00A0ENM'),U&'cj\00A0enm','non-ASCII whitespace is preserved byte-for-byte');
+select is(private.normalize_benefit_company_alias(U&'\00C9COLE'),U&'\00C9cole','accented Latin scalars are not case-folded');
+select is(private.normalize_benefit_company_alias(U&'\041C\0418\0420 A'),U&'\041C\0418\0420 a','Cyrillic scalars are not case-folded');
+select is(private.normalize_benefit_company_alias('한글 ABC'),'한글 abc','Korean scalars are preserved while ASCII letters fold');
+select is(private.normalize_benefit_company_alias(U&'\00C9 A'),U&'\00C9 a','composed accented scalars are preserved');
+select is(private.normalize_benefit_company_alias(U&'E\0301 A'),U&'e\0301 a','decomposed accented scalars are preserved without Unicode normalization');
+select is(private.normalize_benefit_company_alias(U&'\D83D\DE00 A'),U&'\D83D\DE00 a','supplementary scalars are preserved');
+select is(private.normalize_benefit_company_alias('ASCII Variant'),private.normalize_benefit_company_alias('ascii variant'),'ASCII case variants still collide');
 select is(private.normalize_benefit_company_alias('씨제이이엔엠 스튜디오스(주)'),'씨제이이엔엠 스튜디오스','only an edge legal marker is removed');
 select throws_ok($$select private.normalize_benefit_company_alias(repeat('x',201))$$,'22023','invalid company alias','oversized aliases fail before lookup');
 
+-- The reviewed alias authority is bound to the exact canonical identity state,
+-- not merely to a reusable company ID.
 insert into public.benefit_companies(company_id,identity_class,display_name,normalized_name,is_searchable,source_edition,provenance) values
- ('KR-CRN-1101111109134','legal_corporation','(주)씨제이이엔엠','(주)씨제이이엔엠',true,'alias-fixture-v1','{}'),
+ ('KR-CRN-1101111109134','legal_corporation','동일 아이디의 다른 회사','동일 아이디의 다른 회사',true,'alias-fixture-v1','{}'),
  ('KR-CRN-1101118254544','group_affiliate','씨제이이엔엠 스튜디오스(주)','씨제이이엔엠 스튜디오스(주)',true,'alias-fixture-v1','{}'),
  ('KR-BIZ-9973100001','registered_business','Paged Alias Before','paged alias before',true,'alias-fixture-v1','{}'),
  ('KR-BIZ-9973100002','registered_business','Paged Alias Middle','paged alias middle',true,'alias-fixture-v1','{}'),
  ('KR-BIZ-9973100003','registered_business','Paged Alias Zulu','paged alias zulu',true,'alias-fixture-v1','{}');
 
 select is((select pg_catalog.count(*) from private.benefit_company_aliases
+           where company_id='KR-CRN-1101111109134'),0::bigint,
+  'same company ID with the wrong canonical identity state seeds no aliases');
+update public.benefit_companies
+set display_name='(주)씨제이이엔엠',normalized_name='(주)씨제이이엔엠'
+where company_id='KR-CRN-1101111109134';
+
+select is((select pg_catalog.count(*) from private.benefit_company_aliases
            where company_id='KR-CRN-1101111109134' and is_active),3::bigint,
-  'canonical CJ ENM insertion deterministically seeds only three active aliases');
+  'an allowed correction to the exact canonical identity state seeds three aliases');
+update public.benefit_companies
+set display_name='(주)씨제이이엔엠',normalized_name='(주)씨제이이엔엠'
+where company_id='KR-CRN-1101111109134';
+select is((select pg_catalog.count(*) from private.benefit_company_aliases
+           where company_id='KR-CRN-1101111109134' and is_active),3::bigint,
+  'replaying the exact canonical state remains idempotent');
 select is((select pg_catalog.array_agg(display_alias order by display_alias) from private.benefit_company_aliases
            where company_id='KR-CRN-1101111109134' and is_active),
           array['CJ ENM','CJENM','씨제이 ENM']::text[],
@@ -134,7 +156,7 @@ begin
   into v_sql
   from pg_catalog.pg_proc p
   where p.oid='private.match_benefit_company_ids(text)'::regprocedure;
-  execute 'explain (analyze,format json,costs off,timing off,summary off) '||v_sql into v_plan;
+  execute 'explain (analyze,buffers,format json,costs off,timing off,summary off) '||v_sql into v_plan;
   return v_plan;
 end $$;
 create function pg_temp.alias_plan_nodes(p_plan jsonb) returns setof jsonb language sql immutable as $$
@@ -144,27 +166,46 @@ create function pg_temp.alias_plan_nodes(p_plan jsonb) returns setof jsonb langu
     select child from nodes cross join lateral pg_catalog.jsonb_array_elements(coalesce(node->'Plans','[]'::jsonb)) child
   ) select node from nodes
 $$;
-create temporary table alias_plan(plan jsonb);
-insert into alias_plan values (pg_temp.alias_explain_match('Performance Alias 20000'));
-select diag(pg_catalog.format('alias EXPLAIN: index=%s relation=%s actual_rows=%s alias_seq_scan=%s',
-  coalesce((select node->>'Index Name' from alias_plan p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-            where node->>'Relation Name'='benefit_company_aliases' and node ? 'Index Name' limit 1),'none'),
-  coalesce((select node->>'Relation Name' from alias_plan p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-            where node->>'Relation Name'='benefit_company_aliases' limit 1),'none'),
-  coalesce((select node->>'Actual Rows' from alias_plan p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-            where node->>'Relation Name'='benefit_company_aliases' and node ? 'Index Name' limit 1),'none'),
-  exists(select 1 from alias_plan p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-         where node->>'Node Type'='Seq Scan' and node->>'Relation Name'='benefit_company_aliases')));
+create temporary table alias_plans(name text primary key,plan jsonb);
+insert into alias_plans values
+  ('alias',pg_temp.alias_explain_match('Performance Alias 20000')),
+  ('canonical',pg_temp.alias_explain_match('Alias Performance Company 20000'));
+select diag(pg_catalog.format('%s EXPLAIN: %s',name,plan::text)) from alias_plans order by name;
 select ok((select exists(
-    select 1 from alias_plan p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-    where node->>'Index Name'='benefit_company_aliases_active_normalized_uidx'
+    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
+    where p.name='canonical'
+      and node->>'Index Name'='benefit_companies_search_name_idx'
+      and node->>'Relation Name'='benefit_companies'
+      and (node->>'Actual Rows')::integer between 1 and 2
+  )),'realistic-corpus canonical prefix search uses its search-name index with bounded rows');
+select ok((select exists(
+    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
+    where p.name='alias'
+      and node->>'Index Name'='benefit_company_aliases_active_normalized_uidx'
       and node->>'Relation Name'='benefit_company_aliases'
       and (node->>'Actual Rows')::integer<=1
   )),'realistic-corpus exact alias lookup uses the active normalized-alias index with bounded rows');
+select ok((select exists(
+    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
+    where p.name='alias'
+      and node->>'Index Name'='benefit_companies_pkey'
+      and node->>'Relation Name'='benefit_companies'
+      and (node->>'Actual Rows')::integer<=1
+  )),'alias candidates perform an exact indexed company primary-key lookup');
 select ok((select not exists(
-    select 1 from alias_plan p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
-    where node->>'Node Type'='Seq Scan' and node->>'Relation Name'='benefit_company_aliases'
-  )),'the production shared helper performs no unbounded sequential alias scan');
+    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
+    where node->>'Node Type'='Seq Scan'
+      and node->>'Relation Name' in ('benefit_company_aliases','benefit_companies')
+  )),'the production shared helper performs no unbounded company or alias sequential scan');
+select ok((select not exists(
+    select 1 from alias_plans p cross join lateral pg_temp.alias_plan_nodes(p.plan) node
+    where node->>'Node Type'='Sort'
+  )),'the production shared helper performs no full candidate sort');
+select ok((select pg_catalog.bool_and(
+    (plan->0->'Plan'->>'Actual Rows')::integer<=2
+    and coalesce((plan->0->'Plan'->>'Shared Hit Blocks')::integer,0)
+       +coalesce((plan->0->'Plan'->>'Shared Read Blocks')::integer,0)<=64
+  ) from alias_plans),'production helper probes return bounded rows and buffers');
 select is((select pg_catalog.array_agg(company_id) from private.match_benefit_company_ids('Performance Alias 20000')),
           array['KR-BIZ-3000020000']::text[],'indexed realistic-corpus lookup returns the exact canonical ID');
 
