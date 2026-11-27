@@ -1070,6 +1070,9 @@ function databaseTestCount(stepName, result) {
   })
   const streams = streamValues.map((value) => value.split('\n'))
   const lines = streams.flat()
+  if (stepName === 'test-operator-benefit-importer' && streamValues[1].length !== 0) {
+    throw new ReleaseFailure(stepName, 'evidence', `${stepName} strict protocol forbids every stderr event`)
+  }
   if (ORDERED_TRANSCRIPT_DATABASE_STEPS.has(stepName)) {
     validateMandatoryOrderedTranscript(stepName, result, streamValues)
   }

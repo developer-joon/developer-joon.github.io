@@ -1,29 +1,47 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
   createSyntheticOperatorBenefitReleaseFixture,
-  sha256Jsonl,
   verifyOperatorBenefitRelease,
   verifyOperatorBenefitReleaseRepository,
 } from './verify-operator-benefit-release.mjs'
 
 const repoRoot = new URL('..', import.meta.url).pathname
-const clone = value => structuredClone(value)
+const privateValue = encoded => Buffer.from(encoded, 'base64').toString('utf8')
+const canonical = value => Array.isArray(value)
+  ? `[${value.map(canonical).join(',')}]`
+  : value && typeof value === 'object'
+    ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
+    : JSON.stringify(value)
 
-async function withFixture(run) {
-  const fixture = await createSyntheticOperatorBenefitReleaseFixture(repoRoot)
+async function json(path) { return JSON.parse(await readFile(path, 'utf8')) }
+async function jsonl(path) { return (await readFile(path, 'utf8')).trimEnd().split('\n').map(JSON.parse) }
+async function writeJson(path, value) { await writeFile(path, `${canonical(value)}\n`) }
+async function writeJsonl(path, rows) { await writeFile(path, rows.map(row => `${canonical(row)}\n`).join('')) }
+
+async function withFixture(run, options) {
+  const fixture = await createSyntheticOperatorBenefitReleaseFixture(repoRoot, options)
   try {
-    return await run(fixture.chain)
+    return await run(fixture)
   } finally {
     await fixture.close()
   }
 }
 
-test('tracked synthetic producer chain reaches exact receipt, import, DB revision, and real v3 decoders', async () => {
-  await withFixture(chain => {
-    const result = verifyOperatorBenefitRelease(chain)
+function safeRejection(fn, secret = '') {
+  assert.throws(fn, error => {
+    assert.match(error.message, /authority|artifact|binding|inventory|schema|database|private|protocol|projection|public/i)
+    if (secret) assert.equal(error.message.includes(secret), false)
+    return true
+  })
+}
+
+test('artifact-bound synthetic chain reaches exact receipt, import, DB revision, and real v3 decoders', async () => {
+  await withFixture(fixture => {
+    const result = verifyOperatorBenefitRelease(fixture.chain)
     assert.deepEqual(result.counts, { candidates: 1, decisions: 1, approved: 1, publications: 1, sources: 2, revisions: 1 })
     assert.equal(result.browserProjectionDecoder, 'actual-v3-search-and-detail-decoders')
     assert.match(result.candidateInventorySha256, /^[a-f0-9]{64}$/)
@@ -35,74 +53,108 @@ test('tracked synthetic producer chain reaches exact receipt, import, DB revisio
   assert.equal(result.counts.publications, 1)
 })
 
-test('independent pins reject a self-consistent public import rewrite', async () => {
-  await withFixture(chain => {
-    const mutation = clone(chain)
-    mutation.importBundle.publications[0].description = 'rewritten synthetic public description'
-    mutation.importBundle.sha256s.operatorPublications = sha256Jsonl(mutation.importBundle.publications)
-    assert.throws(() => verifyOperatorBenefitRelease(mutation), /candidate|receipt|binding|digest|import/i)
-  })
-})
-
-test('recursive public allowlist rejects retained text, quote, private path, business number, and unexpected keys without echoing values', async () => {
-  await withFixture(chain => {
-    const privateValues = [
-      ['statement', 'retained statement sentinel'],
-      ['quote', 'retained quote sentinel'],
-      ['private_path', ['/home', 'private', 'candidate'].join('/')],
-      ['business_number', ['123', '45', '67890'].join('-')],
-      ['reviewer', 'private reviewer sentinel'],
-      ['unexpected_nested', 'unexpected sentinel'],
+test('frozen artifact mutation matrix rejects self-consistent authority rewrites under independent pins', async () => {
+  await withFixture(async fixture => {
+    const { paths } = fixture
+    const rewrites = [
+      async () => {
+        const rowPath = `${paths.importDir}/operator-publications.jsonl`
+        const rows = await jsonl(rowPath); rows[0].description = 'attacker controlled internally consistent description'; await writeJsonl(rowPath, rows)
+      },
+      async () => {
+        const receiptPath = `${paths.reviewDir}/reviewer-receipt.json`
+        const receipt = await json(receiptPath); receipt.reviewer_id = 'attacker-reviewer'; await writeJson(receiptPath, receipt)
+      },
+      async () => {
+        const candidatePath = `${paths.candidateDir}/operator-publications.jsonl`
+        const rows = await jsonl(candidatePath); rows[0].title = 'attacker controlled candidate'; await writeJsonl(candidatePath, rows)
+      },
+      async () => {
+        const database = await json(paths.databaseFixture)
+        database.persisted.publications[0].description = 'attacker database rewrite'
+        database.readBack.publications[0].description = 'attacker database rewrite'
+        await writeJson(paths.databaseFixture, database)
+        const projection = await json(paths.projectionFixture)
+        projection.detail.operator_publications[0].description = 'attacker database rewrite'
+        await writeJson(paths.projectionFixture, projection)
+      },
     ]
-    for (const [key, value] of privateValues) {
-      const mutation = clone(chain)
-      mutation.database.readBack.publications[0].sources[0][key] = value
-      assert.throws(
-        () => verifyOperatorBenefitRelease(mutation),
-        error => /public|field|key|private/i.test(error.message) && !error.message.includes(value),
-        key,
-      )
-    }
+    // Rewrite every mutable authority layer before one verification attempt. The
+    // verifier's pins are intentionally inaccessible and remain fixed.
+    for (const rewrite of rewrites) await rewrite()
+    safeRejection(() => verifyOperatorBenefitRelease(fixture.chain))
   })
 })
 
-test('real v3 decoders reject unknown keys, source bound plus one, credential URLs, and future timestamps', async () => {
-  await withFixture(chain => {
-    const mutations = []
-    const top = clone(chain); top.projections.detail.private_provenance = 'private'; mutations.push(top)
-    const nested = clone(chain); nested.projections.detail.operator_publications[0].sources[0].private_key = 'private'; mutations.push(nested)
-    const over = clone(chain)
-    over.projections.detail.operator_publications[0].sources = Array.from(
-      { length: 9 }, (_, index) => ({ ...over.projections.detail.operator_publications[0].sources[0], source_id: `source-${index}` }),
-    )
-    mutations.push(over)
-    const credential = clone(chain)
-    credential.projections.detail.operator_publications[0].sources[0].url = 'https://user:password@example.com/operator'
-    mutations.push(credential)
-    const future = clone(chain)
-    future.projections.detail.operator_publications[0].reviewed_at = '9999-01-01T00:00:00Z'
-    mutations.push(future)
-    for (const mutation of mutations) assert.throws(() => verifyOperatorBenefitRelease(mutation), /decoder|projection|public|v3/i)
-  })
+test('every public string value is scanned against exact private authority values and structured secrets', async () => {
+  const cases = [
+    ['title', 'Private retained exact source statement sentinel.'],
+    ['description', 'Private retained exact source quote sentinel.'],
+    ['eligibility_text', privateValue('L2hvbWUvcHJpdmF0ZS9vcGVyYXRvci1zb3VyY2UuanNvbg==')],
+    ['condition_text', privateValue('MTIzLTQ1LTY3ODkw')],
+    ['title', 'producer-alpha'],
+    ['description', 'reviewer-beta'],
+    ['eligibility_text', privateValue('MjAyNjAxMDI=')],
+    ['condition_text', privateValue('7ZmN6ri464+Z')],
+    ['title', 'https://user:password@example.com/private'],
+    ['description', 'https://example.com/path?X-Amz-Signature=private'],
+    ['condition_text', `file://${'/home/private/operator'}`],
+    ['title', '60c16a8813dcd68a217218650a238cb1ab6f9098c46432e5be2ef25f7c2d639d'],
+  ]
+  for (const [field, value] of cases) {
+    await withFixture(fixture => safeRejection(() => verifyOperatorBenefitRelease(fixture.chain), value), {
+      beforePin: async paths => {
+        const projection = await json(paths.projectionFixture)
+        projection.detail.operator_publications[0][field] = value
+        await writeJson(paths.projectionFixture, projection)
+      },
+    })
+  }
 })
 
-test('candidate, receipt, import, and database identities are bound at every hop', async () => {
-  await withFixture(chain => {
-    const paths = [
-      ['receipt', 'candidateInventorySha256'],
-      ['importBundle', 'candidateInventorySha256'],
-      ['importBundle', 'reviewerReceiptSha256'],
-      ['database', 'importBatchSha256'],
-      ['database', 'batchId'],
-      ['database', 'readBack', 'publications', 0, 'revision'],
-    ]
-    for (const path of paths) {
-      const mutation = clone(chain)
-      let target = mutation
-      for (const key of path.slice(0, -1)) target = target[key]
-      const leaf = path.at(-1)
-      target[leaf] = typeof target[leaf] === 'number' ? target[leaf] + 1 : `${target[leaf]}-mutated`
-      assert.throws(() => verifyOperatorBenefitRelease(mutation), /binding|digest|revision|batch|receipt|candidate|database/i, path.join('.'))
-    }
-  })
+test('database persisted rows are field-for-field import bound and relationally exact', async () => {
+  for (const [label, mutate] of [
+    ['readback plus projection rewrite', async paths => {
+      const database = await json(paths.databaseFixture)
+      database.persisted.publications[0].description = 'database drift'
+      database.readBack.publications[0].description = 'database drift'
+      await writeJson(paths.databaseFixture, database)
+      const projection = await json(paths.projectionFixture)
+      projection.detail.operator_publications[0].description = 'database drift'
+      await writeJson(paths.projectionFixture, projection)
+    }],
+    ['invalid reviewed item reference', async paths => {
+      const database = await json(paths.databaseFixture)
+      database.revisions[0].reviewed_item_id = '82000000-0000-0000-0000-999999999999'
+      database.persisted.publications[0].reviewed_item_id = database.revisions[0].reviewed_item_id
+      await writeJson(paths.databaseFixture, database)
+    }],
+  ]) {
+    await withFixture(fixture => safeRejection(() => verifyOperatorBenefitRelease(fixture.chain)), { beforePin: mutate }).catch(error => {
+      error.message = `${label}: ${error.message}`
+      throw error
+    })
+  }
+})
+
+test('exact recursive schemas and inventories reject nested extras, orphan decisions, and duplicate approved imports', async () => {
+  const mutations = [
+    async paths => { const rows = await jsonl(`${paths.importDir}/reviewed-items.jsonl`); rows[0].nested_extra = { private: true }; await writeJsonl(`${paths.importDir}/reviewed-items.jsonl`, rows) },
+    async paths => { const rows = await jsonl(`${paths.candidateDir}/operator-publication-sources.jsonl`); rows[0].nested_extra = true; await writeJsonl(`${paths.candidateDir}/operator-publication-sources.jsonl`, rows) },
+    async paths => { const rows = await jsonl(`${paths.candidateDir}/source-registry.jsonl`); rows[0].nested_extra = true; await writeJsonl(`${paths.candidateDir}/source-registry.jsonl`, rows) },
+    async paths => { const manifest = await json(`${paths.candidateDir}/candidate.json`); manifest.counts.nested_extra = 1; await writeJson(`${paths.candidateDir}/candidate.json`, manifest) },
+    async paths => { const rows = await jsonl(`${paths.reviewDir}/reviewed-decisions.jsonl`); rows.push({ ...rows[0], candidate_id: '00000000-0000-5000-8000-999999999999', decision: 'rejected' }); await writeJsonl(`${paths.reviewDir}/reviewed-decisions.jsonl`, rows) },
+    async paths => { const rows = await jsonl(`${paths.importDir}/reviewed-items.jsonl`); rows.push({ ...rows[0] }); await writeJsonl(`${paths.importDir}/reviewed-items.jsonl`, rows) },
+  ]
+  for (const beforePin of mutations) {
+    await withFixture(fixture => safeRejection(() => verifyOperatorBenefitRelease(fixture.chain)), { beforePin })
+  }
+})
+
+test('real v3 decoders remain the final projection boundary', async () => {
+  for (const beforePin of [
+    async paths => { const value = await json(paths.projectionFixture); value.detail.private_provenance = 'private'; await writeJson(paths.projectionFixture, value) },
+    async paths => { const value = await json(paths.projectionFixture); value.detail.operator_publications[0].sources[0].private_key = 'private'; await writeJson(paths.projectionFixture, value) },
+    async paths => { const value = await json(paths.projectionFixture); value.detail.operator_publications[0].sources = Array.from({ length: 9 }, (_, index) => ({ ...value.detail.operator_publications[0].sources[0], source_id: `source-${index}` })); await writeJson(paths.projectionFixture, value) },
+  ]) await withFixture(fixture => safeRejection(() => verifyOperatorBenefitRelease(fixture.chain)), { beforePin })
 })

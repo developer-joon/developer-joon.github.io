@@ -2514,6 +2514,11 @@ test('operator importer protocol rejects stderr, unterminated, out-of-order, mal
   const suite = 'test-operator-benefit-importer'
   const cases = [
     ['stderr', { stdout: '', stderr: 'Tests=42\n', orderedTranscript: transcript([{ stream: 'stderr', chunk: 'Tests=42\n' }]) }],
+    ['pre-summary stderr', { stdout: 'Tests=42\n', stderr: 'private diagnostic\n', orderedTranscript: transcript([{ stream: 'stderr', chunk: 'private diagnostic\n' }, { stream: 'stdout', chunk: 'Tests=42\n' }]) }],
+    ['missing', { stdout: '', stderr: '', orderedTranscript: transcript([]) }],
+    ['duplicate', { stdout: 'Tests=42\nTests=42\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=42\nTests=42\n' }]) }],
+    ['zero', { stdout: 'Tests=0\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=0\n' }]) }],
+    ['conflicting', { stdout: 'Tests=42\nTests=43\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=42\nTests=43\n' }]) }],
     ['unterminated', { stdout: 'Tests=42', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=42' }]) }],
     ['out-of-order', { stdout: 'Tests=42\nlate\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=42\n' }, { stream: 'stdout', chunk: 'late\n' }]) }],
     ['malformed', { stdout: 'Tests=forty-two\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=forty-two\n' }]) }],
@@ -2524,7 +2529,7 @@ test('operator importer protocol rejects stderr, unterminated, out-of-order, mal
     try {
       state.dependencies.plan = passingPlan('local', state.evidence, [suite])
       state.dependencies.runner = async ({ name }) => name === suite ? { code: 0, ...result } : passingResult(name)
-      await assert.rejects(runReleaseGate(state.options, state.dependencies), /Tests|summary|stdout|final|truncated|ordered transcript/i, label)
+      await assert.rejects(runReleaseGate(state.options, state.dependencies), /Tests|summary|stdout|stderr|protocol|final|truncated|ordered transcript/i, label)
       assert.equal(state.evidence().databaseTests, null, label)
     } finally {
       state.close()
@@ -3408,7 +3413,9 @@ test('default runner suppresses raw child stdout and stderr from terminal and ev
           'test-database.mjs': 1146,
         }
         const summary = counts[args?.[0]] === undefined ? '' : '\\nTests=' + counts[args[0]] + '\\n'
-        child.stderr.emit('data', Buffer.from(${JSON.stringify(childOutput)}))
+        if (args?.[0] !== 'test-operator-benefit-importer.mjs') {
+          child.stderr.emit('data', Buffer.from(${JSON.stringify(childOutput)}))
+        }
         child.stdout.emit('data', Buffer.from(${JSON.stringify(childOutput)} + summary))
         child.emit('close', 0, null)
       })

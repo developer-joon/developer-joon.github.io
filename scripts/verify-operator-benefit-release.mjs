@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import { createHash } from 'node:crypto'
-import { chmod, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from 'node:fs'
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -14,354 +15,418 @@ const SHA256 = /^[a-f0-9]{64}$/
 const BATCH_ID = '81000000-0000-0000-0000-000000000012'
 const REVIEWED_ITEM_ID = '82000000-0000-0000-0000-000000000001'
 const PUBLICATION_ID = '83000000-0000-0000-0000-000000000001'
-const CANDIDATE_FILES = ['candidate.json', 'operator-publications.jsonl', 'operator-publication-sources.jsonl', 'source-registry.jsonl', 'exclusions.json', 'SHA256SUMS']
-const REVIEW_FILES = ['reviewed-decisions.jsonl', 'reviewer-receipt.json', 'SHA256SUMS']
-const PUBLICATION_KEYS = ['authority', 'candidate_id', 'candidate_inventory_sha256', 'category_id', 'company_id', 'condition_text', 'currentness', 'decision_digest', 'decision_input_sha256', 'description', 'eligibility_text', 'import_schema_version', 'limitation_codes', 'producer_id', 'review_inventory_sha256', 'reviewed_at', 'reviewed_candidate_digest', 'reviewer_id', 'reviewer_receipt_sha256', 'source_binding_digest', 'source_registry_input_sha256', 'title']
-const SOURCE_KEYS = ['candidate_id', 'candidate_inventory_sha256', 'checked_at', 'company_id', 'decision_digest', 'decision_input_sha256', 'import_schema_version', 'ownership_scope', 'producer_id', 'record_digest', 'review_inventory_sha256', 'reviewed_at', 'reviewed_candidate_digest', 'reviewer_id', 'reviewer_receipt_sha256', 'rights_status', 'source_binding_digest', 'source_id', 'source_kind', 'source_registry_input_sha256', 'url']
-const READBACK_PUBLICATION_KEYS = ['authority', 'category_id', 'condition_text', 'description', 'eligibility_text', 'limitation_codes', 'observed_at', 'publication_id', 'reviewed_at', 'revision', 'sources', 'title']
-const READBACK_SOURCE_KEYS = ['checked_at', 'observed_at', 'source_id', 'source_kind', 'title', 'url']
+const FILE_LIMIT = 1024 * 1024
+const TOTAL_LIMIT = 8 * FILE_LIMIT
+const CANDIDATE_FILES = Object.freeze(['SHA256SUMS', 'candidate.json', 'exclusions.json', 'operator-publication-sources.jsonl', 'operator-publications.jsonl', 'source-registry.jsonl'].sort())
+const REVIEW_FILES = Object.freeze(['SHA256SUMS', 'reviewed-decisions.jsonl', 'reviewer-receipt.json'].sort())
+const IMPORT_FILES = Object.freeze(['SHA256SUMS', 'import-batch.json', 'operator-publication-sources.jsonl', 'operator-publications.jsonl', 'reviewed-items.jsonl'].sort())
+const PUBLICATION_KEYS = Object.freeze(['authority', 'candidate_id', 'candidate_inventory_sha256', 'category_id', 'company_id', 'condition_text', 'currentness', 'decision_digest', 'decision_input_sha256', 'description', 'eligibility_text', 'import_schema_version', 'limitation_codes', 'producer_id', 'review_inventory_sha256', 'reviewed_at', 'reviewed_candidate_digest', 'reviewer_id', 'reviewer_receipt_sha256', 'source_binding_digest', 'source_registry_input_sha256', 'title'])
+const SOURCE_KEYS = Object.freeze(['candidate_id', 'candidate_inventory_sha256', 'checked_at', 'company_id', 'decision_digest', 'decision_input_sha256', 'import_schema_version', 'ownership_scope', 'producer_id', 'record_digest', 'review_inventory_sha256', 'reviewed_at', 'reviewed_candidate_digest', 'reviewer_id', 'reviewer_receipt_sha256', 'rights_status', 'source_binding_digest', 'source_id', 'source_kind', 'source_registry_input_sha256', 'url'])
+const ITEM_KEYS = Object.freeze(['candidate_id', 'candidate_inventory_sha256', 'category', 'currentness', 'decision_digest', 'decision_input_sha256', 'final_authority', 'import_schema_version', 'limitation_codes', 'producer_id', 'review_inventory_sha256', 'reviewed_at', 'reviewed_candidate_digest', 'reviewer_id', 'reviewer_receipt_sha256', 'source_binding_digest', 'source_registry_input_sha256'])
+const DECISION_KEYS = Object.freeze(['candidate_id', 'category', 'currentness', 'decision', 'entailment', 'exact_entity_scope', 'limitation_codes', 'paraphrase_safe', 'reason_codes', 'reviewed_candidate_digest', 'source_binding_digest'])
+const CANDIDATE_PUBLICATION_KEYS = Object.freeze(['candidate_id', 'category_id', 'company_id', 'condition_text', 'currentness', 'description', 'eligibility_text', 'limitation_codes', 'source_eligibility', 'status', 'title'])
+const CANDIDATE_BINDING_KEYS = Object.freeze(['candidate_id', 'source_id'])
+const REGISTRY_KEYS = Object.freeze(['checked_at', 'company_id', 'ownership_scope', 'record_digest', 'rights_status', 'source_binding_id', 'source_kind', 'url'])
+const READBACK_PUBLICATION_KEYS = Object.freeze(['authority', 'category_id', 'condition_text', 'description', 'eligibility_text', 'limitation_codes', 'observed_at', 'publication_id', 'reviewed_at', 'revision', 'sources', 'title'])
+const READBACK_SOURCE_KEYS = Object.freeze(['checked_at', 'observed_at', 'source_id', 'source_kind', 'title', 'url'])
+const runtimeAuthority = new WeakMap()
+const privateFixtureValue = encoded => Buffer.from(encoded, 'base64').toString('utf8')
 
-function hash(bytes) {
-  return createHash('sha256').update(bytes).digest('hex')
-}
-
+function hash(bytes) { return createHash('sha256').update(bytes).digest('hex') }
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
-  if (value && typeof value === 'object') {
-    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
-  }
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
   return JSON.stringify(value)
 }
-
-function domainDigest(domain, value) {
-  return hash(Buffer.concat([Buffer.from(domain), Buffer.from([0]), Buffer.from(canonical(value))]))
-}
-
-export function sha256Jsonl(rows) {
-  return hash(Buffer.from(rows.map(row => `${canonical(row)}\n`).join('')))
-}
-
-function sha256Json(value) {
-  return hash(Buffer.from(`${canonical(value)}\n`))
-}
-
+function sha256Json(value) { return hash(Buffer.from(`${canonical(value)}\n`)) }
+function sha256Jsonl(rows) { return hash(Buffer.from(rows.map(row => `${canonical(row)}\n`).join(''))) }
+function domainDigest(domain, value) { return hash(Buffer.concat([Buffer.from(domain), Buffer.from([0]), Buffer.from(canonical(value))])) }
+function fail(reason) { throw new Error(`operator release ${reason}`) }
 function exactKeys(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || JSON.stringify(Object.keys(value).sort()) !== JSON.stringify([...keys].sort())) {
-    throw new Error(`${label} contains an unexpected public field`)
+    || canonical(Object.keys(value).sort()) !== canonical([...keys].sort())) fail(`${label} schema or inventory mismatch`)
+}
+function uniqueIndex(rows, key, label) {
+  const index = new Map()
+  for (const row of rows) {
+    if (typeof row?.[key] !== 'string' || row[key].length === 0 || index.has(row[key])) fail(`${label} inventory has an invalid or duplicate identity`)
+    index.set(row[key], row)
+  }
+  return index
+}
+function same(left, right, label) { if (canonical(left) !== canonical(right)) fail(`${label} binding mismatch`) }
+function requireSha(value, label) { if (!SHA256.test(value ?? '')) fail(`${label} digest binding is invalid`); return value }
+
+function readBounded(file) {
+  let descriptor
+  try {
+    descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    const stat = fstatSync(descriptor)
+    if (!stat.isFile() || stat.size > FILE_LIMIT) fail('artifact custody byte limit or type mismatch')
+    const bytes = Buffer.alloc(stat.size)
+    let offset = 0
+    while (offset < bytes.length) {
+      const count = readSync(descriptor, bytes, offset, bytes.length - offset, null)
+      if (count === 0) break
+      offset += count
+    }
+    if (offset !== bytes.length || fstatSync(descriptor).size !== stat.size) fail('artifact changed during bounded read')
+    return bytes
+  } catch (error) {
+    if (error?.message?.startsWith('operator release ')) throw error
+    fail('artifact custody read failed')
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor)
   }
 }
-
-function requireSha(value, label) {
-  if (!SHA256.test(value ?? '')) throw new Error(`${label} digest binding is invalid`)
-  return value
+function readDirectory(root, expected) {
+  let names
+  try { names = readdirSync(root).sort() } catch { fail('artifact directory inventory could not be read') }
+  same(names, expected, 'artifact directory exact inventory')
+  let total = 0
+  const files = {}
+  for (const name of expected) {
+    const bytes = readBounded(path.join(root, name)); total += bytes.length
+    if (total > TOTAL_LIMIT) fail('artifact aggregate byte limit exceeded')
+    files[name] = bytes
+  }
+  return files
 }
-
-function parseJsonl(raw) {
-  if (!raw.endsWith('\n')) throw new Error('synthetic production artifact is not newline terminated')
-  return raw.slice(0, -1).split('\n').filter(Boolean).map(line => JSON.parse(line))
+function parseJson(bytes, label) { try { return JSON.parse(bytes.toString('utf8')) } catch { fail(`${label} is not canonical JSON`) } }
+function parseJsonl(bytes, label) {
+  const raw = bytes.toString('utf8')
+  if (!raw.endsWith('\n') || raw === '\n') fail(`${label} is not canonical nonempty JSONL`)
+  try { return raw.slice(0, -1).split('\n').map(JSON.parse) } catch { fail(`${label} is not canonical JSONL`) }
 }
+function rootPin(files) {
+  return domainDigest('operator-release-artifact-root-v1', Object.keys(files).sort().map(name => ({ name, bytes: files[name].length, sha256: hash(files[name]) })))
+}
+function assertRootPin(files, expected, label) { if (rootPin(files) !== expected) fail(`${label} immutable authority pin mismatch`) }
 
 function run(executable, args, cwd) {
   const result = spawnSync(executable, args, {
-    cwd,
-    encoding: 'utf8',
-    shell: false,
-    env: Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'].flatMap(name =>
-      typeof process.env[name] === 'string' ? [[name, process.env[name]]] : [])),
-    maxBuffer: 1024 * 1024,
+    cwd, encoding: 'utf8', shell: false,
+    env: Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'].flatMap(name => typeof process.env[name] === 'string' ? [[name, process.env[name]]] : [])),
+    maxBuffer: FILE_LIMIT,
   })
-  if (result.status !== 0) throw new Error('synthetic operator benefit producer validation failed')
+  if (result.status !== 0) fail('production artifact validator rejected the synthetic chain')
 }
-
-async function readArtifacts(root, names) {
-  return Object.fromEntries(await Promise.all(names.map(async name => [name, await readFile(path.join(root, name))])))
-}
-
-function digestArgs(authority) {
+async function digestArgs(authority) {
   const retained = path.join(authority, 'retained')
-  const files = {
-    manifest: path.join(retained, 'retained-manifest.json'),
-    leads: path.join(authority, 'public-leads.jsonl'),
-    companies: path.join(authority, 'company-index.json'),
-    registry: path.join(authority, 'source-registry.jsonl'),
-  }
-  return Promise.all(Object.values(files).map(file => readFile(file))).then(raw => ({
-    files,
-    args: [
-      '--retained-root', retained, '--retained-manifest', files.manifest,
-      '--retained-batch-id', 'synthetic-candidates', '--public-leads', files.leads,
-      '--company-index', files.companies, '--source-registry', files.registry,
-      '--retained-manifest-sha256', hash(raw[0]), '--public-leads-sha256', hash(raw[1]),
-      '--company-index-sha256', hash(raw[2]), '--source-registry-sha256', hash(raw[3]),
-    ],
-  }))
+  const files = { manifest: path.join(retained, 'retained-manifest.json'), leads: path.join(authority, 'public-leads.jsonl'), companies: path.join(authority, 'company-index.json'), registry: path.join(authority, 'source-registry.jsonl') }
+  const raw = await Promise.all(Object.values(files).map(file => readFile(file)))
+  return { files, args: ['--retained-root', retained, '--retained-manifest', files.manifest, '--retained-batch-id', 'synthetic-candidates', '--public-leads', files.leads, '--company-index', files.companies, '--source-registry', files.registry, '--retained-manifest-sha256', hash(raw[0]), '--public-leads-sha256', hash(raw[1]), '--company-index-sha256', hash(raw[2]), '--source-registry-sha256', hash(raw[3])] }
 }
-
 function buildProjection(publication, sources) {
-  const company = {
-    company_id: publication.company_id,
-    display_name: 'Task 12 synthetic employer',
-    identity_label: '등록 사업자',
-    industry: 'software',
-    size_label: '분류 미확인',
-    region: null,
-    summary: null,
-  }
-  const operatorPublication = {
-    publication_id: PUBLICATION_ID,
-    category_id: publication.category_id,
-    title: publication.title,
-    description: publication.description,
-    eligibility_text: publication.eligibility_text,
-    condition_text: publication.condition_text,
-    authority: publication.authority,
-    revision: 1,
-    observed_at: null,
-    reviewed_at: publication.reviewed_at,
-    limitation_codes: publication.limitation_codes,
-    sources: sources.map(source => ({
-      source_id: source.source_id,
-      source_kind: source.source_kind,
-      title: publication.title,
-      url: source.url,
-      observed_at: null,
-      checked_at: source.checked_at,
-    })),
-  }
+  const company = { company_id: publication.company_id, display_name: 'Task 12 synthetic employer', identity_label: '등록 사업자', industry: 'software', size_label: '분류 미확인', region: null, summary: null }
+  const operatorPublication = { publication_id: PUBLICATION_ID, category_id: publication.category_id, title: publication.title, description: publication.description, eligibility_text: publication.eligibility_text, condition_text: publication.condition_text, authority: publication.authority, revision: 1, observed_at: null, reviewed_at: publication.reviewed_at, limitation_codes: publication.limitation_codes, sources: sources.map(source => ({ source_id: source.source_id, source_kind: source.source_kind, title: publication.title, url: source.url, observed_at: null, checked_at: source.checked_at })) }
   return {
-    search: {
-      items: [{
-        ...company,
-        benefit_count: 0, official_count: 0, community_count: 0, categories: [],
-        official_source_reviewed_count: publication.authority === 'official_source_reviewed' ? 1 : 0,
-        operator_reviewed_count: publication.authority === 'operator_reviewed' ? 1 : 0,
-        total_public_benefit_count: 1,
-        public_benefit_categories: [publication.category_id],
-      }],
-      has_more: false, next_cursor: null, total: 1,
-    },
+    search: { items: [{ ...company, benefit_count: 0, official_count: 0, community_count: 0, categories: [], official_source_reviewed_count: publication.authority === 'official_source_reviewed' ? 1 : 0, operator_reviewed_count: publication.authority === 'operator_reviewed' ? 1 : 0, total_public_benefit_count: 1, public_benefit_categories: [publication.category_id] }], has_more: false, next_cursor: null, total: 1 },
     detail: { company, publications: [], claims: [], operator_publications: [operatorPublication] },
   }
 }
 
-export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot) {
-  const root = await mkdtemp(path.join(process.env.TMPDIR, 'operator-benefit-release-'))
-  await chmod(root, 0o700)
+export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, options = {}) {
+  const root = await mkdtemp(path.join(process.env.TMPDIR, 'operator-benefit-release-')); await chmod(root, 0o700)
   try {
     const authority = path.join(root, 'authority')
     run('python3', ['scripts/tests/build_operator_importer_fixture.py', 'inputs', '--root', authority], repoRoot)
-    const { args: authorityArgs } = await digestArgs(authority)
+    const { files: authorityFiles, args: authorityArgs } = await digestArgs(authority)
     const parents = Object.fromEntries(['candidate', 'review', 'import'].map(name => [name, path.join(root, `${name}-parent`)]))
-    for (const parent of Object.values(parents)) {
-      await import('node:fs/promises').then(({ mkdir }) => mkdir(parent, { mode: 0o700 }))
-    }
+    for (const parent of Object.values(parents)) await mkdir(parent, { mode: 0o700 })
     const candidateDir = path.join(parents.candidate, 'candidate')
     run('python3', ['scripts/compile-operator-benefit-candidates.py', ...authorityArgs, '--output-parent', parents.candidate, '--output-leaf', 'candidate'], repoRoot)
     const decisions = path.join(authority, 'decisions.jsonl')
     run('python3', ['scripts/tests/build_operator_importer_fixture.py', 'decisions', '--root', authority, '--candidate', candidateDir, '--output', decisions], repoRoot)
     const decisionSha256 = hash(await readFile(decisions))
     const reviewDir = path.join(parents.review, 'receipt')
-    const reviewArgs = ['--candidate-dir', candidateDir, ...authorityArgs, '--decisions', decisions,
-      '--decisions-sha256', decisionSha256, '--producer-id', 'producer-alpha', '--reviewer-id', 'reviewer-beta',
-      '--reviewed-at', '2026-11-25T00:00:00Z']
+    const reviewArgs = ['--candidate-dir', candidateDir, ...authorityArgs, '--decisions', decisions, '--decisions-sha256', decisionSha256, '--producer-id', 'producer-alpha', '--reviewer-id', 'reviewer-beta', '--reviewed-at', '2026-11-25T00:00:00Z']
     run('python3', ['scripts/review-operator-benefit-candidates.py', ...reviewArgs, '--output-parent', parents.review, '--output-leaf', 'receipt'], repoRoot)
     const importDir = path.join(parents.import, 'bundle')
-    run('python3', ['scripts/build-operator-benefit-import.py', ...reviewArgs, '--receipt-dir', reviewDir,
-      '--output-parent', parents.import, '--output-leaf', 'bundle'], repoRoot)
+    run('python3', ['scripts/build-operator-benefit-import.py', ...reviewArgs, '--receipt-dir', reviewDir, '--output-parent', parents.import, '--output-leaf', 'bundle'], repoRoot)
 
-    const candidateFiles = await readArtifacts(candidateDir, CANDIDATE_FILES)
-    const reviewFiles = await readArtifacts(reviewDir, REVIEW_FILES)
-    const batchRaw = await readFile(path.join(importDir, 'import-batch.json'))
-    const itemsRaw = await readFile(path.join(importDir, 'reviewed-items.jsonl'))
-    const publicationsRaw = await readFile(path.join(importDir, 'operator-publications.jsonl'))
-    const sourcesRaw = await readFile(path.join(importDir, 'operator-publication-sources.jsonl'))
-    const candidate = JSON.parse(candidateFiles['candidate.json'])
-    const receipt = JSON.parse(reviewFiles['reviewer-receipt.json'])
-    const batch = JSON.parse(batchRaw)
-    const items = parseJsonl(itemsRaw.toString('utf8'))
-    const publications = parseJsonl(publicationsRaw.toString('utf8'))
-    const sources = parseJsonl(sourcesRaw.toString('utf8'))
+    const privateValues = path.join(authority, 'release-private-values.json')
+    await writeFile(privateValues, `${canonical({
+      retained_statement: privateFixtureValue('UHJpdmF0ZSByZXRhaW5lZCBleGFjdCBzb3VyY2Ugc3RhdGVtZW50IHNlbnRpbmVsLg=='),
+      retained_quote: privateFixtureValue('UHJpdmF0ZSByZXRhaW5lZCBleGFjdCBzb3VyY2UgcXVvdGUgc2VudGluZWwu'),
+      private_path: privateFixtureValue('L2hvbWUvcHJpdmF0ZS9vcGVyYXRvci1zb3VyY2UuanNvbg=='),
+      business_number: privateFixtureValue('MTIzLTQ1LTY3ODkw'),
+      representative_name: privateFixtureValue('7ZmN6ri464+Z'),
+      opening_date: privateFixtureValue('MjAyNjAxMDI='),
+      provenance_identifier: privateFixtureValue('cHJpdmF0ZS1wcm92ZW5hbmNlLW9wZXJhdG9yLTEy'),
+    })}\n`, { mode: 0o600 })
+
+    const importFiles = Object.fromEntries(await Promise.all(IMPORT_FILES.map(async name => [name, await readFile(path.join(importDir, name))])))
+    const batch = parseJson(importFiles['import-batch.json'], 'import batch')
+    const items = parseJsonl(importFiles['reviewed-items.jsonl'], 'reviewed items')
+    const publications = parseJsonl(importFiles['operator-publications.jsonl'], 'operator publications')
+    const sources = parseJsonl(importFiles['operator-publication-sources.jsonl'], 'operator sources')
     const projection = buildProjection(publications[0], sources)
-    const sha256s = {
-      importBatch: hash(batchRaw), reviewedItems: hash(itemsRaw),
-      operatorPublications: hash(publicationsRaw), operatorPublicationSources: hash(sourcesRaw),
+    const database = {
+      batchId: BATCH_ID,
+      importBatchSha256: hash(importFiles['import-batch.json']),
+      reviewedItemsSha256: hash(importFiles['reviewed-items.jsonl']),
+      operatorPublicationsSha256: hash(importFiles['operator-publications.jsonl']),
+      operatorPublicationSourcesSha256: hash(importFiles['operator-publication-sources.jsonl']),
+      persisted: {
+        reviewedItems: items.map(item => ({ batch_id: BATCH_ID, reviewed_item_id: REVIEWED_ITEM_ID, ...item })),
+        publications: publications.map(publication => ({ publication_id: PUBLICATION_ID, reviewed_item_id: REVIEWED_ITEM_ID, revision: 1, ...publication })),
+        sources: sources.map(source => ({ publication_id: PUBLICATION_ID, ...source })),
+      },
+      revisions: [{ candidate_id: publications[0].candidate_id, reviewed_item_id: REVIEWED_ITEM_ID, publication_id: PUBLICATION_ID, revision: 1 }],
+      readBack: { batch_id: BATCH_ID, publications: projection.detail.operator_publications },
     }
-    const chain = {
-      candidate: {
-        manifest: candidate,
-        publications: parseJsonl(candidateFiles['operator-publications.jsonl'].toString('utf8')),
-        publicationSources: parseJsonl(candidateFiles['operator-publication-sources.jsonl'].toString('utf8')),
-        sourceRegistry: parseJsonl(candidateFiles['source-registry.jsonl'].toString('utf8')),
-        descriptors: receipt.candidate_artifacts,
-      },
-      receipt: {
-        ...receipt,
-        document: receipt,
-        candidateInventorySha256: receipt.candidate_inventory_sha256,
-        reviewerReceiptSha256: hash(reviewFiles['reviewer-receipt.json']),
-        reviewInventorySha256: batch.review_inventory_sha256,
-        decisions: parseJsonl(reviewFiles['reviewed-decisions.jsonl'].toString('utf8')),
-      },
-      importBundle: {
-        batch, items, publications, sources, sha256s,
-        candidateInventorySha256: batch.candidate_inventory_sha256,
-        reviewerReceiptSha256: batch.reviewer_receipt_sha256,
-      },
-      database: {
-        batchId: BATCH_ID,
-        importBatchSha256: sha256s.importBatch,
-        reviewedItemsSha256: sha256s.reviewedItems,
-        operatorPublicationsSha256: sha256s.operatorPublications,
-        operatorPublicationSourcesSha256: sha256s.operatorPublicationSources,
-        revisions: [{ candidate_id: publications[0].candidate_id, reviewed_item_id: REVIEWED_ITEM_ID, publication_id: PUBLICATION_ID, revision: 1 }],
-        readBack: { batch_id: BATCH_ID, publications: projection.detail.operator_publications },
-      },
-      projections: projection,
+    const databaseFixture = path.join(root, 'database-readback.json')
+    const projectionFixture = path.join(root, 'v3-projection.json')
+    await writeFile(databaseFixture, `${canonical(database)}\n`, { mode: 0o600 })
+    await writeFile(projectionFixture, `${canonical(projection)}\n`, { mode: 0o600 })
+    const paths = Object.freeze({ authorityRoot: authority, privateValues, candidateDir, decisions, reviewDir, importDir, databaseFixture, projectionFixture })
+    await options.beforePin?.(paths)
+
+    const authorityBytes = Object.fromEntries(await Promise.all(Object.entries(authorityFiles).map(async ([name, file]) => [name, await readFile(file)])))
+    authorityBytes.decisions = await readFile(decisions)
+    authorityBytes.privateValues = await readFile(privateValues)
+    const retainedManifest = JSON.parse(authorityBytes.manifest)
+    for (const descriptor of retainedManifest.files) {
+      authorityBytes[`retained/${descriptor.path}`] = await readFile(path.join(authority, 'retained', descriptor.path))
     }
-    return { root, chain, close: () => rm(root, { recursive: true, force: true }) }
-  } catch (error) {
-    await rm(root, { recursive: true, force: true })
-    throw error
+    const candidateFiles = Object.fromEntries(await Promise.all(CANDIDATE_FILES.map(async name => [name, await readFile(path.join(candidateDir, name))])))
+    const reviewFiles = Object.fromEntries(await Promise.all(REVIEW_FILES.map(async name => [name, await readFile(path.join(reviewDir, name))])))
+    const finalImportFiles = Object.fromEntries(await Promise.all(IMPORT_FILES.map(async name => [name, await readFile(path.join(importDir, name))])))
+    const chain = Object.freeze({ artifactAuthority: 'private-runtime-bound' })
+    runtimeAuthority.set(chain, Object.freeze({ repoRoot: path.resolve(repoRoot), paths, authorityArgs, reviewArgs, pins: Object.freeze({ authority: rootPin(authorityBytes), candidate: rootPin(candidateFiles), review: rootPin(reviewFiles), import: rootPin(finalImportFiles), database: hash(await readFile(databaseFixture)), projection: hash(await readFile(projectionFixture)) }) }))
+    return { root, chain, paths, close: () => rm(root, { recursive: true, force: true }) }
+  } catch (error) { await rm(root, { recursive: true, force: true }); throw error }
+}
+
+function loadAuthority(chain) {
+  const authority = runtimeAuthority.get(chain)
+  if (!authority) fail('immutable runtime authority is unavailable')
+  const { paths, pins } = authority
+  const authorityFiles = {
+    manifest: readBounded(path.join(paths.authorityRoot, 'retained/retained-manifest.json')),
+    leads: readBounded(path.join(paths.authorityRoot, 'public-leads.jsonl')),
+    companies: readBounded(path.join(paths.authorityRoot, 'company-index.json')),
+    registry: readBounded(path.join(paths.authorityRoot, 'source-registry.jsonl')),
+    decisions: readBounded(paths.decisions),
+    privateValues: readBounded(paths.privateValues),
+  }
+  const retainedManifest = parseJson(authorityFiles.manifest, 'retained manifest')
+  if (!Array.isArray(retainedManifest.files) || retainedManifest.files.length < 1) fail('retained authority inventory mismatch')
+  const retainedNames = retainedManifest.files.map(row => row?.path)
+  if (retainedNames.some(name => typeof name !== 'string' || name.includes('/') || name === '.' || name === '..')) fail('retained authority path inventory mismatch')
+  same(readdirSync(path.join(paths.authorityRoot, 'retained')).sort(), [...retainedNames, 'retained-manifest.json'].sort(), 'retained authority exact inventory')
+  for (const descriptor of retainedManifest.files) {
+    const bytes = readBounded(path.join(paths.authorityRoot, 'retained', descriptor.path))
+    if (bytes.length !== descriptor.size || hash(bytes) !== descriptor.sha256) fail('retained authority descriptor binding mismatch')
+    authorityFiles[`retained/${descriptor.path}`] = bytes
+  }
+  assertRootPin(authorityFiles, pins.authority, 'private input')
+  const candidateFiles = readDirectory(paths.candidateDir, CANDIDATE_FILES); assertRootPin(candidateFiles, pins.candidate, 'candidate')
+  const reviewFiles = readDirectory(paths.reviewDir, REVIEW_FILES); assertRootPin(reviewFiles, pins.review, 'review receipt')
+  const importFiles = readDirectory(paths.importDir, IMPORT_FILES); assertRootPin(importFiles, pins.import, 'import')
+  const databaseBytes = readBounded(paths.databaseFixture); if (hash(databaseBytes) !== pins.database) fail('database read-back immutable authority pin mismatch')
+  const projectionBytes = readBounded(paths.projectionFixture); if (hash(projectionBytes) !== pins.projection) fail('projection fixture immutable authority pin mismatch')
+  return { authority, authorityFiles, candidateFiles, reviewFiles, importFiles, databaseBytes, projectionBytes }
+}
+
+function validateSchemas(loaded) {
+  const candidate = parseJson(loaded.candidateFiles['candidate.json'], 'candidate manifest')
+  exactKeys(candidate, ['artifacts', 'compiler_contract_sha256', 'compiler_contract_version', 'counts', 'input_authority_digests', 'retained_inventory_sha256', 'schema_version', 'status'], 'candidate manifest')
+  exactKeys(candidate.counts, ['exclusions', 'input_records', 'publication_sources', 'publications', 'registry_sources'], 'candidate counts')
+  exactKeys(candidate.input_authority_digests, ['company_index_sha256', 'public_leads_sha256', 'retained_manifest_sha256', 'source_registry_sha256'], 'candidate authority digests')
+  if (!Array.isArray(candidate.artifacts)) fail('candidate artifact descriptors schema or inventory mismatch')
+  for (const row of candidate.artifacts) exactKeys(row, ['byte_count', 'filename', 'row_count', 'sha256'], 'candidate artifact descriptor')
+  const candidatePublications = parseJsonl(loaded.candidateFiles['operator-publications.jsonl'], 'candidate publications')
+  const candidateBindings = parseJsonl(loaded.candidateFiles['operator-publication-sources.jsonl'], 'candidate bindings')
+  const registry = parseJsonl(loaded.candidateFiles['source-registry.jsonl'], 'candidate registry')
+  for (const row of candidatePublications) exactKeys(row, CANDIDATE_PUBLICATION_KEYS, 'candidate publication')
+  for (const row of candidateBindings) exactKeys(row, CANDIDATE_BINDING_KEYS, 'candidate source binding')
+  for (const row of registry) exactKeys(row, REGISTRY_KEYS, 'candidate registry row')
+
+  const receipt = parseJson(loaded.reviewFiles['reviewer-receipt.json'], 'reviewer receipt')
+  exactKeys(receipt, ['approved_ids', 'candidate_artifacts', 'candidate_compiler_contract_sha256', 'candidate_compiler_contract_version', 'candidate_inventory_sha256', 'candidate_manifest_sha256', 'candidate_schema_version', 'counts', 'decision_digests', 'decision_input_sha256', 'input_authority_digests', 'producer_id', 'rejected_ids', 'reviewed_at', 'reviewer_contract_sha256', 'reviewer_contract_version', 'reviewer_id', 'schema_version'], 'reviewer receipt')
+  exactKeys(receipt.counts, ['approved', 'candidates', 'rejected'], 'reviewer receipt counts')
+  const decisions = parseJsonl(loaded.reviewFiles['reviewed-decisions.jsonl'], 'reviewed decisions')
+  for (const row of decisions) exactKeys(row, DECISION_KEYS, 'review decision')
+
+  const batch = parseJson(loaded.importFiles['import-batch.json'], 'import batch')
+  exactKeys(batch, ['approved_ids', 'candidate_inventory_sha256', 'candidate_manifest_sha256', 'counts', 'decision_bindings', 'decision_input_sha256', 'import_contract_sha256', 'import_contract_version', 'producer_id', 'rejected_decisions', 'review_inventory_sha256', 'reviewed_at', 'reviewer_id', 'reviewer_receipt_sha256', 'schema_version', 'source_registry_input_sha256'], 'import batch')
+  exactKeys(batch.counts, ['approved', 'publications', 'rejected', 'sources'], 'import batch counts')
+  for (const row of batch.decision_bindings ?? []) exactKeys(row, ['candidate_id', 'decision', 'decision_digest', 'reviewed_candidate_digest', 'source_binding_digest'], 'import decision binding')
+  const items = parseJsonl(loaded.importFiles['reviewed-items.jsonl'], 'import reviewed items')
+  const publications = parseJsonl(loaded.importFiles['operator-publications.jsonl'], 'import publications')
+  const sources = parseJsonl(loaded.importFiles['operator-publication-sources.jsonl'], 'import sources')
+  for (const row of items) exactKeys(row, ITEM_KEYS, 'import reviewed item')
+  for (const row of publications) exactKeys(row, PUBLICATION_KEYS, 'import publication')
+  for (const row of sources) exactKeys(row, SOURCE_KEYS, 'import source')
+  return { candidate, candidatePublications, candidateBindings, registry, receipt, decisions, batch, items, publications, sources }
+}
+
+function verifyExactInventories(data) {
+  const candidates = uniqueIndex(data.candidatePublications, 'candidate_id', 'candidate')
+  const decisions = uniqueIndex(data.decisions, 'candidate_id', 'decision')
+  const bindings = data.candidateBindings.map(row => `${row.candidate_id}\0${row.source_id}`)
+  if (new Set(bindings).size !== bindings.length) fail('candidate source binding inventory has duplicates')
+  uniqueIndex(data.registry, 'source_binding_id', 'registry')
+  same([...decisions.keys()].sort(), [...candidates.keys()].sort(), 'candidate to decision exact inventory')
+  const approved = data.decisions.filter(row => row.decision === 'approved').map(row => row.candidate_id).sort()
+  const rejected = data.decisions.filter(row => row.decision === 'rejected').map(row => row.candidate_id).sort()
+  if (approved.length + rejected.length !== data.decisions.length) fail('decision value inventory mismatch')
+  same(data.receipt.approved_ids.slice().sort(), approved, 'receipt approved inventory')
+  same(data.receipt.rejected_ids.slice().sort(), rejected, 'receipt rejected inventory')
+  same(data.receipt.counts, { approved: approved.length, candidates: candidates.size, rejected: rejected.length }, 'receipt counts')
+  same(data.batch.approved_ids.slice().sort(), approved, 'import approved inventory')
+  same(data.batch.rejected_decisions.map(row => row.candidate_id).sort(), rejected, 'import rejected inventory')
+  same(data.batch.decision_bindings.map(row => row.candidate_id).sort(), [...candidates.keys()].sort(), 'import decision inventory')
+  const items = uniqueIndex(data.items, 'candidate_id', 'approved import item')
+  const publications = uniqueIndex(data.publications, 'candidate_id', 'import publication')
+  same([...items.keys()].sort(), approved, 'approved reviewed item inventory')
+  same([...publications.keys()].sort(), approved, 'approved publication inventory')
+  for (const source of data.sources) if (!publications.has(source.candidate_id)) fail('import source has an orphan publication')
+  const sourceIdentities = data.sources.map(row => `${row.candidate_id}\0${row.source_id}`)
+  if (new Set(sourceIdentities).size !== sourceIdentities.length) fail('import source inventory has duplicates')
+  same(data.batch.counts, { approved: items.size, publications: publications.size, rejected: rejected.length, sources: data.sources.length }, 'import counts')
+  if (data.candidate.counts.publications !== candidates.size || data.candidate.counts.publication_sources !== data.candidateBindings.length || data.candidate.counts.registry_sources !== data.registry.length) fail('candidate manifest count contradiction')
+  return { candidates, decisions, items, publications }
+}
+
+function verifyLineage(data, loaded, indexes) {
+  if (hash(loaded.reviewFiles['reviewer-receipt.json']) !== data.batch.reviewer_receipt_sha256) fail('receipt document byte binding mismatch')
+  if (hash(loaded.authorityFiles.decisions) !== data.receipt.decision_input_sha256 || data.receipt.decision_input_sha256 !== data.batch.decision_input_sha256) fail('decision input byte binding mismatch')
+  const descriptors = data.receipt.candidate_artifacts
+  const inventory = domainDigest('operator-benefit-inventory-v1', descriptors)
+  if (inventory !== data.receipt.candidate_inventory_sha256 || inventory !== data.batch.candidate_inventory_sha256) fail('candidate inventory digest binding mismatch')
+  for (const candidate of data.candidatePublications) {
+    const registry = new Map(data.registry.map(row => [row.source_binding_id, row]))
+    const linked = data.candidateBindings.filter(row => row.candidate_id === candidate.candidate_id).map(row => registry.get(row.source_id))
+    if (linked.some(row => !row)) fail('candidate source binding references unknown registry source')
+    linked.sort((a, b) => Buffer.compare(Buffer.from(a.source_binding_id), Buffer.from(b.source_binding_id)))
+    const sourceBindingDigest = domainDigest('operator-benefit-source-binding-v1', { source_registry_input_sha256: data.candidate.input_authority_digests.source_registry_sha256, sources: linked.map(row => ({ source_id: row.source_binding_id, record_digest: row.record_digest })) })
+    const sourceRows = linked.map(row => ({ candidate_id: candidate.candidate_id, source_id: row.source_binding_id }))
+    const reviewedCandidateDigest = domainDigest('operator-benefit-reviewed-candidate-v1', { publication: candidate, source_rows: sourceRows, authority: { source_eligibility: candidate.source_eligibility, currentness: candidate.currentness, limitation_codes: candidate.limitation_codes } })
+    const decision = indexes.decisions.get(candidate.candidate_id)
+    if (decision.source_binding_digest !== sourceBindingDigest || decision.reviewed_candidate_digest !== reviewedCandidateDigest) fail('candidate to receipt digest binding mismatch')
+    for (const row of [...data.items, ...data.publications, ...data.sources].filter(row => row.candidate_id === candidate.candidate_id)) {
+      if (row.source_binding_digest !== sourceBindingDigest || row.reviewed_candidate_digest !== reviewedCandidateDigest) fail('receipt to import lineage binding mismatch')
+    }
   }
 }
 
-function verifyCandidateBindings(chain) {
-  const { candidate, receipt, importBundle } = chain
-  exactKeys(candidate.manifest, ['artifacts', 'compiler_contract_sha256', 'compiler_contract_version', 'counts', 'input_authority_digests', 'retained_inventory_sha256', 'schema_version', 'status'], 'candidate manifest')
-  if (candidate.manifest.status !== 'pending_independent_review' || candidate.publications.length < 1) throw new Error('candidate inventory must be nonempty')
-  if (candidate.manifest.counts.publications !== candidate.publications.length
-    || candidate.manifest.counts.publication_sources !== candidate.publicationSources.length
-    || receipt.document.counts.candidates !== candidate.publications.length
-    || receipt.document.counts.approved !== receipt.decisions.filter(row => row.decision === 'approved').length
-    || sha256Json(receipt.document) !== receipt.reviewerReceiptSha256) {
-    throw new Error('candidate and receipt inventory binding failed')
+function verifyDatabase(data, loaded) {
+  const database = parseJson(loaded.databaseBytes, 'database fixture')
+  exactKeys(database, ['batchId', 'importBatchSha256', 'operatorPublicationSourcesSha256', 'operatorPublicationsSha256', 'persisted', 'readBack', 'reviewedItemsSha256', 'revisions'], 'database fixture')
+  exactKeys(database.persisted, ['publications', 'reviewedItems', 'sources'], 'database persisted inventory')
+  exactKeys(database.readBack, ['batch_id', 'publications'], 'database read-back')
+  if (database.batchId !== BATCH_ID || database.readBack.batch_id !== BATCH_ID) fail('database batch identity mismatch')
+  const expectedDigests = { importBatchSha256: hash(loaded.importFiles['import-batch.json']), reviewedItemsSha256: hash(loaded.importFiles['reviewed-items.jsonl']), operatorPublicationsSha256: hash(loaded.importFiles['operator-publications.jsonl']), operatorPublicationSourcesSha256: hash(loaded.importFiles['operator-publication-sources.jsonl']) }
+  for (const [key, value] of Object.entries(expectedDigests)) if (database[key] !== value) fail('import to database declared digest mismatch')
+  if (database.revisions.length !== data.publications.length || database.persisted.reviewedItems.length !== data.items.length || database.persisted.publications.length !== data.publications.length || database.persisted.sources.length !== data.sources.length) fail('database cardinality mismatch')
+  const dbItems = uniqueIndex(database.persisted.reviewedItems, 'reviewed_item_id', 'database reviewed item')
+  const itemByCandidate = uniqueIndex(database.persisted.reviewedItems, 'candidate_id', 'database reviewed item candidate')
+  const dbPublications = uniqueIndex(database.persisted.publications, 'publication_id', 'database publication')
+  const revisions = uniqueIndex(database.revisions, 'publication_id', 'database revision')
+  for (const row of database.revisions) exactKeys(row, ['candidate_id', 'publication_id', 'reviewed_item_id', 'revision'], 'database revision')
+  for (const imported of data.items) {
+    const persisted = itemByCandidate.get(imported.candidate_id)
+    if (!persisted || persisted.batch_id !== BATCH_ID) fail('database reviewed item ownership mismatch')
+    const { reviewed_item_id: _id, batch_id: _batch, ...actual } = persisted
+    same(actual, imported, 'import reviewed item to database field parity')
   }
-  const inventory = domainDigest('operator-benefit-inventory-v1', candidate.descriptors)
-  if (inventory !== receipt.candidateInventorySha256 || receipt.candidateInventorySha256 !== importBundle.candidateInventorySha256) {
-    throw new Error('candidate inventory digest binding failed')
+  for (const imported of data.publications) {
+    const revision = [...revisions.values()].find(row => row.candidate_id === imported.candidate_id)
+    if (!revision || !dbItems.has(revision.reviewed_item_id)) fail('database publication reviewed_item_id reference mismatch')
+    const persisted = dbPublications.get(revision.publication_id)
+    if (!persisted || persisted.reviewed_item_id !== revision.reviewed_item_id || persisted.revision !== revision.revision) fail('database publication relational ownership mismatch')
+    const { publication_id: _publication, reviewed_item_id: _item, revision: _revision, ...actual } = persisted
+    same(actual, imported, 'import publication to database field parity')
   }
-  for (const row of candidate.publications) exactKeys(row, ['candidate_id', 'category_id', 'company_id', 'condition_text', 'currentness', 'description', 'eligibility_text', 'limitation_codes', 'source_eligibility', 'status', 'title'], 'candidate publication')
-  const registry = new Map(candidate.sourceRegistry.map(row => [row.source_binding_id, row]))
-  for (const publication of candidate.publications) {
-    const linked = candidate.publicationSources.filter(row => row.candidate_id === publication.candidate_id)
-      .map(row => registry.get(row.source_id)).sort((a, b) => Buffer.compare(Buffer.from(a.source_binding_id), Buffer.from(b.source_binding_id)))
-    const sourceBindingDigest = domainDigest('operator-benefit-source-binding-v1', {
-      source_registry_input_sha256: candidate.manifest.input_authority_digests.source_registry_sha256,
-      sources: linked.map(row => ({ source_id: row.source_binding_id, record_digest: row.record_digest })),
-    })
-    const reviewedCandidateDigest = domainDigest('operator-benefit-reviewed-candidate-v1', {
-      publication,
-      source_rows: linked.map(row => ({ candidate_id: publication.candidate_id, source_id: row.source_binding_id })),
-      authority: { source_eligibility: publication.source_eligibility, currentness: publication.currentness, limitation_codes: publication.limitation_codes },
-    })
-    const decision = receipt.decisions.find(row => row.candidate_id === publication.candidate_id)
-    if (!decision || decision.source_binding_digest !== sourceBindingDigest || decision.reviewed_candidate_digest !== reviewedCandidateDigest) {
-      throw new Error('candidate to independent receipt binding failed')
-    }
-    for (const row of [...importBundle.items, ...importBundle.publications, ...importBundle.sources].filter(row => row.candidate_id === publication.candidate_id)) {
-      if (row.source_binding_digest !== sourceBindingDigest || row.reviewed_candidate_digest !== reviewedCandidateDigest) {
-        throw new Error('receipt to import binding failed')
-      }
-    }
+  const importedSources = new Map(data.sources.map(row => [`${row.candidate_id}\0${row.source_id}`, row]))
+  const persistedSources = new Map()
+  for (const row of database.persisted.sources) {
+    const publication = dbPublications.get(row.publication_id)
+    if (!publication) fail('database source has orphan publication')
+    const key = `${publication.candidate_id}\0${row.source_id}`
+    if (persistedSources.has(key)) fail('database source uniqueness mismatch')
+    const { publication_id: _publication, ...actual } = row; persistedSources.set(key, actual)
   }
-}
-
-function verifyImportAndDatabase(chain) {
-  const { receipt, importBundle, database } = chain
-  for (const row of importBundle.publications) exactKeys(row, PUBLICATION_KEYS, 'public import publication')
-  for (const row of importBundle.sources) exactKeys(row, SOURCE_KEYS, 'public import source')
-  const computed = {
-    importBatch: sha256Json(importBundle.batch),
-    reviewedItems: sha256Jsonl(importBundle.items),
-    operatorPublications: sha256Jsonl(importBundle.publications),
-    operatorPublicationSources: sha256Jsonl(importBundle.sources),
-  }
-  if (computed.importBatch !== importBundle.sha256s.importBatch
-    || computed.reviewedItems !== importBundle.sha256s.reviewedItems
-    || computed.operatorPublications !== importBundle.sha256s.operatorPublications
-    || computed.operatorPublicationSources !== importBundle.sha256s.operatorPublicationSources
-    || importBundle.reviewerReceiptSha256 !== receipt.reviewerReceiptSha256
-    || importBundle.batch.reviewer_receipt_sha256 !== receipt.reviewerReceiptSha256) {
-    throw new Error('import byte and receipt digest binding failed')
-  }
-  exactKeys(database, ['batchId', 'importBatchSha256', 'operatorPublicationSourcesSha256', 'operatorPublicationsSha256', 'readBack', 'reviewedItemsSha256', 'revisions'], 'database fixture')
-  if (database.batchId !== BATCH_ID || database.importBatchSha256 !== importBundle.sha256s.importBatch
-    || database.reviewedItemsSha256 !== importBundle.sha256s.reviewedItems
-    || database.operatorPublicationsSha256 !== importBundle.sha256s.operatorPublications
-    || database.operatorPublicationSourcesSha256 !== importBundle.sha256s.operatorPublicationSources) {
-    throw new Error('import to database digest binding failed')
-  }
-  if (database.readBack.batch_id !== database.batchId || database.revisions.length !== importBundle.publications.length
-    || database.readBack.publications.length !== database.revisions.length) throw new Error('database revision inventory binding failed')
-  for (const [index, revision] of database.revisions.entries()) {
-    exactKeys(revision, ['candidate_id', 'publication_id', 'reviewed_item_id', 'revision'], 'database revision')
-    const imported = importBundle.publications[index]
-    const readBack = database.readBack.publications[index]
-    if (revision.candidate_id !== imported.candidate_id || revision.publication_id !== readBack.publication_id
-      || revision.revision !== readBack.revision || revision.revision < 1) throw new Error('database revision ID binding failed')
-  }
-}
-
-function verifyPublicProjection(chain) {
-  exactKeys(chain.database.readBack, ['batch_id', 'publications'], 'database read-back')
-  for (const publication of chain.database.readBack.publications) {
+  same([...persistedSources.keys()].sort(), [...importedSources.keys()].sort(), 'database source inventory')
+  for (const [key, imported] of importedSources) same(persistedSources.get(key), imported, 'import source to database field parity')
+  for (const publication of database.readBack.publications) {
     exactKeys(publication, READBACK_PUBLICATION_KEYS, 'database public publication')
     for (const source of publication.sources) exactKeys(source, READBACK_SOURCE_KEYS, 'database public source')
+    const persisted = dbPublications.get(publication.publication_id)
+    if (!persisted) fail('database read-back publication is orphaned')
+    const expected = buildProjection(persisted, database.persisted.sources.filter(row => row.publication_id === publication.publication_id)).detail.operator_publications[0]
+    same(publication, expected, 'database persisted row to public read-back field parity')
   }
-  try {
-    decodeBenefitDirectoryPageV3(chain.projections.search, { pageSize: 20 })
-    decodeBenefitCompanyDetailV3(chain.projections.detail, chain.projections.detail.company.company_id)
-  } catch {
-    throw new Error('actual v3 public projection decoder rejected synthetic read-back')
+  same(database.readBack.publications.map(row => row.publication_id).sort(), [...dbPublications.keys()].sort(), 'database read-back publication inventory')
+  return database
+}
+
+function collectPrivateDenyset(loaded, data) {
+  const denied = new Set([data.receipt.producer_id, data.receipt.reviewer_id])
+  const visit = (value, key = '') => {
+    if (Array.isArray(value)) { for (const item of value) visit(item, key); return }
+    if (value && typeof value === 'object') { for (const [childKey, child] of Object.entries(value)) visit(child, childKey); return }
+    if (typeof value !== 'string') return
+    if (/(?:statement|quote|body|private|origin|path|representative|opening|reviewer|producer)/iu.test(key) || SHA256.test(value) || /^file:/iu.test(value) || path.isAbsolute(value)) denied.add(value)
   }
-  if (canonical(chain.database.readBack.publications) !== canonical(chain.projections.detail.operator_publications)) {
-    throw new Error('database read-back to public projection binding failed')
+  for (const bytes of Object.values(loaded.authorityFiles)) {
+    const text = bytes.toString('utf8')
+    for (const line of text.trim().split('\n')) { try { visit(JSON.parse(line)) } catch { /* manifest can be ordinary JSON already covered per line */ } }
   }
+  return denied
+}
+function scanPublicStrings(value, denied, allowedByKey, key = '') {
+  if (Array.isArray(value)) { for (const item of value) scanPublicStrings(item, denied, allowedByKey, key); return }
+  if (value && typeof value === 'object') { for (const [childKey, child] of Object.entries(value)) { if (/(?:private|statement|quote|body|path|reviewer|producer|digest|credential|secret)/iu.test(childKey)) fail('public projection contains a forbidden field'); scanPublicStrings(child, denied, allowedByKey, childKey) } return }
+  if (typeof value !== 'string') return
+  const urlField = key === 'url'
+  let parsed
+  if (urlField) { try { parsed = new URL(value) } catch { fail('public projection URL is invalid') } }
+  if ((denied.has(value) && allowedByKey.get(key)?.has(value) !== true)
+    || /(?:^|[^0-9])\d{3}-\d{2}-\d{5}(?:$|[^0-9])/u.test(value)
+    || /^file:/iu.test(value)
+    || path.isAbsolute(value)
+    || (urlField && (parsed.protocol !== 'https:' || parsed.username || parsed.password || /(?:x-amz-signature|x-goog-signature|signature|token|credential)=/iu.test(parsed.search)))
+    || (!urlField && /^(?:https?:\/\/[^/]*@|https?:\/\/.*[?&](?:x-amz-signature|x-goog-signature|signature|token|credential)=)/iu.test(value))) fail('public projection contains a private string value')
 }
 
 export function verifyOperatorBenefitRelease(chain) {
-  if (!chain || typeof chain !== 'object') throw new Error('operator release chain is invalid')
-  verifyCandidateBindings(chain)
-  verifyImportAndDatabase(chain)
-  verifyPublicProjection(chain)
-  const counts = {
-    candidates: chain.candidate.publications.length,
-    decisions: chain.receipt.decisions.length,
-    approved: chain.importBundle.items.length,
-    publications: chain.importBundle.publications.length,
-    sources: chain.importBundle.sources.length,
-    revisions: chain.database.revisions.length,
-  }
-  if (Object.values(counts).some(count => !Number.isSafeInteger(count) || count < 1)) throw new Error('operator release recomputed counts must be positive')
-  return {
-    counts,
-    browserProjectionDecoder: 'actual-v3-search-and-detail-decoders',
-    candidateInventorySha256: requireSha(chain.receipt.candidateInventorySha256, 'candidate inventory'),
-    reviewerReceiptSha256: requireSha(chain.receipt.reviewerReceiptSha256, 'reviewer receipt'),
-    importBatchSha256: requireSha(chain.importBundle.sha256s.importBatch, 'import batch'),
-    databaseRevisionIds: chain.database.revisions.map(row => row.publication_id),
-  }
+  const loaded = loadAuthority(chain)
+  const data = validateSchemas(loaded)
+  const projections = parseJson(loaded.projectionBytes, 'v3 projection fixture')
+  const denied = collectPrivateDenyset(loaded, data)
+  const allowedByKey = new Map(['title', 'description', 'eligibility_text', 'condition_text'].map(key => [
+    key,
+    new Set(data.candidatePublications.map(row => row[key]).filter(value => typeof value === 'string')),
+  ]))
+  scanPublicStrings(projections, denied, allowedByKey)
+  const indexes = verifyExactInventories(data)
+  // Re-run the production Task 4/5 validators over the same descriptor-bound artifacts.
+  run('python3', ['scripts/review-operator-benefit-candidates.py', ...loaded.authority.reviewArgs, '--dry-run'], loaded.authority.repoRoot)
+  run('python3', ['scripts/build-operator-benefit-import.py', ...loaded.authority.reviewArgs, '--receipt-dir', loaded.authority.paths.reviewDir, '--dry-run'], loaded.authority.repoRoot)
+  verifyLineage(data, loaded, indexes)
+  const database = verifyDatabase(data, loaded)
+  scanPublicStrings(database.readBack, denied, allowedByKey)
+  try {
+    decodeBenefitDirectoryPageV3(projections.search, { pageSize: 20 })
+    decodeBenefitCompanyDetailV3(projections.detail, projections.detail.company.company_id)
+  } catch { fail('actual v3 public projection decoder rejected synthetic read-back') }
+  same(database.readBack.publications, projections.detail.operator_publications, 'database read-back to public projection')
+  const counts = { candidates: data.candidatePublications.length, decisions: data.decisions.length, approved: data.items.length, publications: data.publications.length, sources: data.sources.length, revisions: database.revisions.length }
+  if (Object.values(counts).some(count => !Number.isSafeInteger(count) || count < 1)) fail('recomputed counts must be positive')
+  return { counts, browserProjectionDecoder: 'actual-v3-search-and-detail-decoders', candidateInventorySha256: requireSha(data.receipt.candidate_inventory_sha256, 'candidate inventory'), reviewerReceiptSha256: requireSha(data.batch.reviewer_receipt_sha256, 'reviewer receipt'), importBatchSha256: requireSha(database.importBatchSha256, 'import batch'), databaseRevisionIds: database.revisions.map(row => row.publication_id) }
 }
 
 export async function verifyOperatorBenefitReleaseRepository(repoRoot) {
   const fixture = await createSyntheticOperatorBenefitReleaseFixture(path.resolve(repoRoot))
-  try {
-    return verifyOperatorBenefitRelease(fixture.chain)
-  } finally {
-    await fixture.close()
-  }
+  try { return verifyOperatorBenefitRelease(fixture.chain) } finally { await fixture.close() }
 }
-
 async function main() {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   const result = await verifyOperatorBenefitReleaseRepository(repoRoot)
   console.log(`Operator publication synthetic chain verified: ${result.counts.candidates} candidate, ${result.counts.approved} approved publication, ${result.counts.sources} public sources, ${result.counts.revisions} database revision; ${result.browserProjectionDecoder}.`)
 }
-
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch(error => {
-    console.error(error.message)
-    process.exitCode = 1
-  })
-}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1 })
