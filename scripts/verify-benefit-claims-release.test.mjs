@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, link, mkdtemp, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -17,7 +17,7 @@ test('repository claim release contracts agree', async () => {
   assert.equal(result.checkedFiles, (await scanSensitiveReleaseFiles(repoRoot)).checkedFiles)
   assert.equal(result.migration, '202611230011_admin_company_review_v2.sql')
   assert.equal(result.browserProjectionDecoder, 'actual-v2-detail-and-listing-decoders')
-  assert.equal(result.operatorPublicationVerifier, 'candidate-receipt-import-database-v3')
+  assert.equal(result.operatorPublicationVerifier, 'mandatory-separate-release-step')
   assert.equal(result.databaseProof, 'mandatory-release-gate-test-database-step')
 })
 
@@ -220,6 +220,34 @@ test('sensitive scanner rejects symlinks and bounds repository inventory', async
     await rm(path.join(root, 'link'))
     await Promise.all(Array.from({ length: 1_001 }, (_, index) => writeFile(path.join(root, `f-${index}`), '')))
     await assert.rejects(scanSensitiveReleaseFiles(root, { maxFiles: 1_000 }), /file count|inventory/i)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('sensitive scanner rejects hardlinks before reading either pathname', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'claims-release-hardlink-'))
+  try {
+    await writeFile(path.join(root, 'first'), 'safe\n')
+    await link(path.join(root, 'first'), path.join(root, 'second'))
+    await assert.rejects(scanSensitiveReleaseFiles(root), /hardlink|link count|custody/i)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('sensitive scanner detects a pathname replacement after its bounded read', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'claims-release-rebind-'))
+  try {
+    const target = path.join(root, 'target')
+    const replacement = path.join(root, 'replacement')
+    await writeFile(target, Buffer.alloc(256 * 1024, 0x61))
+    await writeFile(replacement, 'safe replacement\n')
+    await assert.rejects(scanSensitiveReleaseFiles(root, {
+      afterFileRead: async relative => {
+        if (relative === 'target') await rename(replacement, target)
+      },
+    }), /changed|identity|rebound|custody/i)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

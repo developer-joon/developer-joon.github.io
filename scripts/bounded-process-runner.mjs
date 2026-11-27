@@ -34,20 +34,21 @@ async function waitUntil(check, maximumMs) {
 }
 
 export async function runBoundedProcess({
-  executable, args = [], env = {}, stdin = 'ignore', timeoutMs, termGraceMs = 1000,
+  executable, args = [], env = {}, cwd, stdin = 'ignore', timeoutMs, termGraceMs = 1000,
   pipeDrainMs = 250, stdoutLimitBytes, stderrLimitBytes, combinedLimitBytes,
   diagnosticBytes = 12_000, sensitiveValues = [], label = 'child process',
 }) {
   if (typeof executable !== 'string' || !path.isAbsolute(executable)) throw Error('bounded process executable must be absolute')
+  if (cwd !== undefined && (typeof cwd !== 'string' || !path.isAbsolute(cwd))) throw Error('bounded process cwd must be absolute')
   if (!Array.isArray(args) || args.some(value => typeof value !== 'string')) throw Error('bounded process arguments invalid')
   if (!env || typeof env !== 'object' || Array.isArray(env) || Object.values(env).some(value => typeof value !== 'string')) throw Error('bounded process environment invalid')
   if (stdin !== 'ignore') throw Error('bounded process stdin must be explicitly ignored')
   for (const [name,value] of Object.entries({timeoutMs,termGraceMs,pipeDrainMs,stdoutLimitBytes,stderrLimitBytes,combinedLimitBytes,diagnosticBytes})) positiveInteger(value,name)
   if (combinedLimitBytes < Math.max(stdoutLimitBytes, stderrLimitBytes)) throw Error('combined output limit is impractical')
 
-  const child = spawn(executable,args,{env,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']})
+  const child = spawn(executable,args,{cwd,env,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']})
   const processGroupId = child.pid
-  let stdout=Buffer.alloc(0),stderr=Buffer.alloc(0),stdoutBytes=0,stderrBytes=0
+  let stdout=Buffer.alloc(0),stderr=Buffer.alloc(0),orderedOutput=Buffer.alloc(0),stdoutBytes=0,stderrBytes=0
   let reason=null,parentSignal=null,termTimer=null,timeoutTimer=null,spawnError=null,terminationStarted=false
   let stdoutEnded=false,stderrEnded=false,groupIdentityLost=false
 
@@ -80,6 +81,7 @@ export async function runBoundedProcess({
     termTimer=setTimeout(()=>{ try { killGroup('SIGKILL') } catch {} },termGraceMs)
   }
   const consume = (stream, chunk) => {
+    orderedOutput=appendTail(orderedOutput,chunk,diagnosticBytes)
     if (stream==='stdout') { stdoutBytes+=chunk.length; stdout=appendTail(stdout,chunk,diagnosticBytes) }
     else { stderrBytes+=chunk.length; stderr=appendTail(stderr,chunk,diagnosticBytes) }
     if (!terminationStarted && stdoutBytes>stdoutLimitBytes) terminate(`stdout byte limit ${stdoutLimitBytes} exceeded`)
@@ -124,7 +126,7 @@ export async function runBoundedProcess({
     }
     if(termTimer!==null) clearTimeout(termTimer)
     child.stdout.destroy(); child.stderr.destroy()
-    const detail=redact(stderr.length?stderr:stdout,sensitiveValues,diagnosticBytes).trim()
+    const detail=redact(orderedOutput,sensitiveValues,diagnosticBytes).trim()
     if (spawnError) throw Error(`${label} failed to start: ${redact(spawnError.message,sensitiveValues,diagnosticBytes)}`,{cause:spawnError})
     if (reason!==null) {
       const error=Error(`${label} ${reason}${detail?`: ${detail}`:''}`)
@@ -132,7 +134,7 @@ export async function runBoundedProcess({
       throw error
     }
     if (result.code!==0) throw Error(`${label} failed exit ${result.code ?? `signal ${result.signal ?? 'unknown'}`}${detail?`: ${detail}`:''}`)
-    return {code:result.code,signal:result.signal,stdout:stdout.toString('utf8'),stderr:stderr.toString('utf8'),stdoutBytes,stderrBytes}
+    return {code:result.code,signal:result.signal,stdout:stdout.toString('utf8'),stderr:stderr.toString('utf8'),orderedOutput:orderedOutput.toString('utf8'),stdoutBytes,stderrBytes}
   } finally {
     clearTimeout(timeoutTimer); if(termTimer!==null) clearTimeout(termTimer)
     for(const [signal,handler] of handlers) process.removeListener(signal,handler)

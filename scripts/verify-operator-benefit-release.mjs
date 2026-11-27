@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from 'node:fs'
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs'
+import { access, chmod, lstat, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { runBoundedProcess } from './bounded-process-runner.mjs'
 import {
   decodeBenefitCompanyDetailV3,
   decodeBenefitDirectoryPageV3,
@@ -17,6 +18,7 @@ const REVIEWED_ITEM_ID = '82000000-0000-0000-0000-000000000001'
 const PUBLICATION_ID = '83000000-0000-0000-0000-000000000001'
 const FILE_LIMIT = 1024 * 1024
 const TOTAL_LIMIT = 8 * FILE_LIMIT
+const PROCESS_TIMEOUT_MS = 30_000
 const CANDIDATE_FILES = Object.freeze(['SHA256SUMS', 'candidate.json', 'exclusions.json', 'operator-publication-sources.jsonl', 'operator-publications.jsonl', 'source-registry.jsonl'].sort())
 const REVIEW_FILES = Object.freeze(['SHA256SUMS', 'reviewed-decisions.jsonl', 'reviewer-receipt.json'].sort())
 const IMPORT_FILES = Object.freeze(['SHA256SUMS', 'import-batch.json', 'operator-publication-sources.jsonl', 'operator-publications.jsonl', 'reviewed-items.jsonl'].sort())
@@ -51,7 +53,22 @@ function canonical(value) {
 function sha256Json(value) { return hash(Buffer.from(`${canonical(value)}\n`)) }
 function sha256Jsonl(rows) { return hash(Buffer.from(rows.map(row => `${canonical(row)}\n`).join(''))) }
 function domainDigest(domain, value) { return hash(Buffer.concat([Buffer.from(domain), Buffer.from([0]), Buffer.from(canonical(value))])) }
-function fail(reason) { throw new Error(`operator release ${reason}`) }
+function reasonCode(reason) {
+  if (/process|validator|python|timed out|output/i.test(reason)) return 'OPERATOR_RELEASE_PROCESS'
+  if (/custody|changed during|link count|pathname|workspace|opened identity|byte limit/i.test(reason)) return 'OPERATOR_RELEASE_CUSTODY'
+  if (/immutable authority pin/i.test(reason)) return 'OPERATOR_RELEASE_PIN'
+  if (/schema/i.test(reason)) return 'OPERATOR_RELEASE_SCHEMA'
+  if (/inventory|count|duplicate|orphan/i.test(reason)) return 'OPERATOR_RELEASE_INVENTORY'
+  if (/database/i.test(reason)) return 'OPERATOR_RELEASE_DATABASE'
+  if (/projection|decoded|public/i.test(reason)) return 'OPERATOR_RELEASE_PROJECTION'
+  if (/digest|lineage|binding/i.test(reason)) return 'OPERATOR_RELEASE_LINEAGE'
+  return 'OPERATOR_RELEASE_PROTOCOL'
+}
+function fail(reason) {
+  const error = new Error(`operator release ${reason}`)
+  error.code = reasonCode(reason)
+  throw error
+}
 function exactKeys(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || canonical(Object.keys(value).sort()) !== canonical([...keys].sort())) fail(`${label} schema or inventory mismatch`)
@@ -67,12 +84,48 @@ function uniqueIndex(rows, key, label) {
 function same(left, right, label) { if (canonical(left) !== canonical(right)) fail(`${label} binding mismatch`) }
 function requireSha(value, label) { if (!SHA256.test(value ?? '')) fail(`${label} digest binding is invalid`); return value }
 
-function readBounded(file) {
+// Custody detects cooperating or accidental same-user mutation/rebinding. It is
+// not a sandbox against an arbitrary malicious process with the same UID.
+function statIdentity(stat) {
+  return [stat.dev, stat.ino, stat.mode, stat.uid, stat.size, stat.ctimeMs, stat.nlink].join(':')
+}
+function custodyDirectories(file, custodyRoot) {
+  const root = path.resolve(custodyRoot)
+  const target = path.resolve(file)
+  if (target !== root && !target.startsWith(`${root}${path.sep}`)) fail('artifact custody path escaped invocation workspace')
+  if (realpathSync(root) !== root) fail('artifact custody workspace is not canonical')
+  const rootStat = lstatSync(root)
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink() || rootStat.uid !== process.getuid() || (rootStat.mode & 0o777) !== 0o700) fail('artifact custody workspace is not private')
+  const directories = []
+  let current = path.dirname(target)
+  while (true) {
+    const stat = lstatSync(current)
+    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0) fail('artifact custody parent identity is invalid')
+    directories.push([current, statIdentity(stat)])
+    if (current === root) break
+    const parent = path.dirname(current)
+    if (parent === current || !current.startsWith(`${root}${path.sep}`)) fail('artifact custody parent escaped invocation workspace')
+    current = parent
+  }
+  return directories
+}
+function verifyDirectoryChain(chain) {
+  for (const [directory, identity] of chain) {
+    const stat = lstatSync(directory)
+    if (!stat.isDirectory() || stat.isSymbolicLink() || statIdentity(stat) !== identity) fail('artifact custody parent identity changed')
+  }
+}
+function readBounded(file, custodyRoot) {
   let descriptor
+  const parents = custodyDirectories(file, custodyRoot)
   try {
-    descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    const beforePath = lstatSync(file)
+    if (!beforePath.isFile() || beforePath.isSymbolicLink() || beforePath.nlink !== 1
+      || beforePath.uid !== process.getuid() || (beforePath.mode & 0o022) !== 0
+      || beforePath.size > FILE_LIMIT) fail('artifact custody byte limit, mode, owner, or type mismatch')
+    descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
     const stat = fstatSync(descriptor)
-    if (!stat.isFile() || stat.size > FILE_LIMIT) fail('artifact custody byte limit or type mismatch')
+    if (!stat.isFile() || statIdentity(stat) !== statIdentity(beforePath)) fail('artifact custody opened identity mismatch')
     const bytes = Buffer.alloc(stat.size)
     let offset = 0
     while (offset < bytes.length) {
@@ -80,7 +133,12 @@ function readBounded(file) {
       if (count === 0) break
       offset += count
     }
-    if (offset !== bytes.length || fstatSync(descriptor).size !== stat.size) fail('artifact changed during bounded read')
+    const afterDescriptor = fstatSync(descriptor)
+    const afterPath = lstatSync(file)
+    verifyDirectoryChain(parents)
+    if (offset !== bytes.length || statIdentity(afterDescriptor) !== statIdentity(stat)
+      || !afterPath.isFile() || afterPath.isSymbolicLink() || afterPath.nlink !== 1
+      || statIdentity(afterPath) !== statIdentity(stat)) fail('artifact changed during bounded custody read or pathname rebind')
     return bytes
   } catch (error) {
     if (error?.message?.startsWith('operator release ')) throw error
@@ -89,14 +147,14 @@ function readBounded(file) {
     if (descriptor !== undefined) closeSync(descriptor)
   }
 }
-function readDirectory(root, expected) {
+function readDirectory(root, expected, custodyRoot) {
   let names
   try { names = readdirSync(root).sort() } catch { fail('artifact directory inventory could not be read') }
   same(names, expected, 'artifact directory exact inventory')
   let total = 0
   const files = {}
   for (const name of expected) {
-    const bytes = readBounded(path.join(root, name)); total += bytes.length
+    const bytes = readBounded(path.join(root, name), custodyRoot); total += bytes.length
     if (total > TOTAL_LIMIT) fail('artifact aggregate byte limit exceeded')
     files[name] = bytes
   }
@@ -113,13 +171,82 @@ function rootPin(files) {
 }
 function assertRootPin(files, expected, label) { if (rootPin(files) !== expected) fail(`${label} immutable authority pin mismatch`) }
 
-function run(executable, args, cwd) {
-  const result = spawnSync(executable, args, {
-    cwd, encoding: 'utf8', shell: false,
-    env: Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'].flatMap(name => typeof process.env[name] === 'string' ? [[name, process.env[name]]] : [])),
-    maxBuffer: FILE_LIMIT,
+async function validatePythonExecutable(candidate) {
+  if (typeof candidate !== 'string' || !path.isAbsolute(candidate)) fail('python executable must resolve from an absolute startup path')
+  let resolved
+  let stat
+  try {
+    resolved = await realpath(candidate)
+    stat = await lstat(resolved)
+    await access(resolved, constants.X_OK)
+  } catch { fail('python executable preflight failed') }
+  if (!path.isAbsolute(resolved) || !stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1
+    || ![0, process.getuid()].includes(stat.uid) || (stat.mode & 0o022) !== 0 || (stat.mode & 0o111) === 0) {
+    fail('python executable permission or identity check failed')
+  }
+  return Object.freeze({ path: resolved, identity: statIdentity(stat) })
+}
+
+export async function resolvePythonExecutable(env = process.env) {
+  if (typeof env.PYTHON === 'string' && env.PYTHON.length > 0) {
+    if (!path.isAbsolute(env.PYTHON)) fail('reviewed PYTHON override must be absolute')
+    return validatePythonExecutable(env.PYTHON)
+  }
+  const startupPath = typeof env.PATH === 'string' ? env.PATH : ''
+  for (const directory of startupPath.split(path.delimiter)) {
+    if (!path.isAbsolute(directory)) continue
+    try { return await validatePythonExecutable(path.join(directory, 'python3')) } catch { /* try the next fixed startup PATH entry */ }
+  }
+  fail('python executable could not be resolved from trusted startup PATH')
+}
+
+function processEnvironment(python, workspace) {
+  return Object.freeze({
+    PATH: `${path.dirname(python.path)}:/usr/bin:/bin`,
+    HOME: typeof process.env.HOME === 'string' ? process.env.HOME : '/nonexistent',
+    TMPDIR: workspace,
+    LANG: 'C.UTF-8',
+    LC_ALL: 'C.UTF-8',
+    PYTHONDONTWRITEBYTECODE: '1',
+    PYTHONHASHSEED: '0',
   })
-  if (result.status !== 0) fail('production artifact validator rejected the synthetic chain')
+}
+
+async function run(python, args, cwd, workspace, overrides = {}) {
+  const current = await lstat(python.path).catch(() => null)
+  if (!current || statIdentity(current) !== python.identity) fail('python executable identity changed after preflight')
+  try {
+    await runBoundedProcess({
+      executable: python.path,
+      args,
+      cwd,
+      env: processEnvironment(python, workspace),
+      stdin: 'ignore',
+      timeoutMs: overrides.timeoutMs ?? PROCESS_TIMEOUT_MS,
+      termGraceMs: overrides.termGraceMs ?? 500,
+      pipeDrainMs: 250,
+      stdoutLimitBytes: overrides.stdoutLimitBytes ?? FILE_LIMIT,
+      stderrLimitBytes: overrides.stderrLimitBytes ?? FILE_LIMIT,
+      combinedLimitBytes: overrides.combinedLimitBytes ?? (2 * FILE_LIMIT),
+      diagnosticBytes: 4096,
+      label: 'operator release Python validator',
+    })
+  } catch (error) {
+    const failure = new Error('operator release production artifact validator rejected the synthetic chain')
+    failure.code = 'OPERATOR_RELEASE_PROCESS'
+    failure.reason = /timed out/i.test(error?.message) ? 'timeout'
+      : /stdout byte limit/i.test(error?.message) ? 'stdout_overflow'
+        : /stderr byte limit/i.test(error?.message) ? 'stderr_overflow'
+          : /combined output byte limit/i.test(error?.message) ? 'combined_overflow'
+            : /lingering_process_group/i.test(error?.message) ? 'lingering_process_group'
+              : 'process_failure'
+    throw failure
+  }
+}
+
+export async function runOperatorVerifierProcessForTest(python, args, cwd, workspace, overrides = {}) {
+  if (process.env.NODE_ENV !== 'test') fail('test process injection is unavailable')
+  return run(python, args, cwd, workspace, overrides)
 }
 async function digestArgs(authority) {
   const retained = path.join(authority, 'retained')
@@ -137,23 +264,30 @@ function buildProjection(publication, sources) {
 }
 
 export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, options = {}) {
-  const root = await mkdtemp(path.join(process.env.TMPDIR, 'operator-benefit-release-')); await chmod(root, 0o700)
+  const temporaryRoot = process.env.TMPDIR || tmpdir()
+  const root = await mkdtemp(path.join(temporaryRoot, 'operator-benefit-release-')); await chmod(root, 0o700)
   try {
+    const rootStat = await lstat(root)
+    if (await realpath(root) !== path.resolve(root) || !rootStat.isDirectory() || rootStat.isSymbolicLink()
+      || rootStat.uid !== process.getuid() || (rootStat.mode & 0o777) !== 0o700) fail('invocation workspace custody invalid')
+    const python = await resolvePythonExecutable(process.env)
+    await options.afterPythonPreflight?.(python)
     const authority = path.join(root, 'authority')
-    run('python3', ['scripts/tests/build_operator_importer_fixture.py', 'inputs', '--root', authority], repoRoot)
+    await run(python, ['scripts/build-operator-importer-fixture.py', 'inputs', '--root', authority], repoRoot, root, options.processLimits)
     const { files: authorityFiles, args: authorityArgs } = await digestArgs(authority)
     const parents = Object.fromEntries(['candidate', 'review', 'import'].map(name => [name, path.join(root, `${name}-parent`)]))
     for (const parent of Object.values(parents)) await mkdir(parent, { mode: 0o700 })
     const candidateDir = path.join(parents.candidate, 'candidate')
-    run('python3', ['scripts/compile-operator-benefit-candidates.py', ...authorityArgs, '--output-parent', parents.candidate, '--output-leaf', 'candidate'], repoRoot)
+    await run(python, ['scripts/compile-operator-benefit-candidates.py', ...authorityArgs, '--output-parent', parents.candidate, '--output-leaf', 'candidate'], repoRoot, root, options.processLimits)
     const decisions = path.join(authority, 'decisions.jsonl')
-    run('python3', ['scripts/tests/build_operator_importer_fixture.py', 'decisions', '--root', authority, '--candidate', candidateDir, '--output', decisions], repoRoot)
+    await run(python, ['scripts/build-operator-importer-fixture.py', 'decisions', '--root', authority, '--candidate', candidateDir, '--output', decisions], repoRoot, root, options.processLimits)
     const decisionSha256 = hash(await readFile(decisions))
     const reviewDir = path.join(parents.review, 'receipt')
     const reviewArgs = ['--candidate-dir', candidateDir, ...authorityArgs, '--decisions', decisions, '--decisions-sha256', decisionSha256, '--producer-id', 'producer-alpha', '--reviewer-id', 'reviewer-beta', '--reviewed-at', '2026-11-25T00:00:00Z']
-    run('python3', ['scripts/review-operator-benefit-candidates.py', ...reviewArgs, '--output-parent', parents.review, '--output-leaf', 'receipt'], repoRoot)
+    await run(python, ['scripts/review-operator-benefit-candidates.py', ...reviewArgs, '--output-parent', parents.review, '--output-leaf', 'receipt'], repoRoot, root, options.processLimits)
     const importDir = path.join(parents.import, 'bundle')
-    run('python3', ['scripts/build-operator-benefit-import.py', ...reviewArgs, '--receipt-dir', reviewDir, '--output-parent', parents.import, '--output-leaf', 'bundle'], repoRoot)
+    await run(python, ['scripts/build-operator-benefit-import.py', ...reviewArgs, '--receipt-dir', reviewDir, '--output-parent', parents.import, '--output-leaf', 'bundle'], repoRoot, root, options.processLimits)
+    for (const directory of [authority, path.join(authority, 'retained'), ...Object.values(parents), candidateDir, reviewDir, importDir]) await chmod(directory, 0o700)
 
     const privateValues = path.join(authority, 'release-private-values.json')
     await writeFile(privateValues, `${canonical({
@@ -207,7 +341,7 @@ export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, opt
     const generatedPins = { authority: rootPin(authorityBytes), candidate: rootPin(candidateFiles), review: rootPin(reviewFiles), import: rootPin(finalImportFiles), database: hash(await readFile(databaseFixture)), projection: hash(await readFile(projectionFixture)) }
     for (const [name, expected] of Object.entries(SYNTHETIC_AUTHORITY_PINS)) if (generatedPins[name] !== expected) fail(`${name} immutable authority pin mismatch`)
     const chain = Object.freeze({ artifactAuthority: 'private-runtime-bound' })
-    runtimeAuthority.set(chain, Object.freeze({ repoRoot: path.resolve(repoRoot), paths, authorityArgs, reviewArgs }))
+    runtimeAuthority.set(chain, Object.freeze({ repoRoot: path.resolve(repoRoot), workspace: root, python, paths, authorityArgs, reviewArgs }))
     return { root, chain, paths, close: () => rm(root, { recursive: true, force: true }) }
   } catch (error) { await rm(root, { recursive: true, force: true }); throw error }
 }
@@ -215,15 +349,15 @@ export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, opt
 function loadAuthority(chain) {
   const authority = runtimeAuthority.get(chain)
   if (!authority) fail('immutable runtime authority is unavailable')
-  const { paths } = authority
+  const { paths, workspace } = authority
   const pins = SYNTHETIC_AUTHORITY_PINS
   const authorityFiles = {
-    manifest: readBounded(path.join(paths.authorityRoot, 'retained/retained-manifest.json')),
-    leads: readBounded(path.join(paths.authorityRoot, 'public-leads.jsonl')),
-    companies: readBounded(path.join(paths.authorityRoot, 'company-index.json')),
-    registry: readBounded(path.join(paths.authorityRoot, 'source-registry.jsonl')),
-    decisions: readBounded(paths.decisions),
-    privateValues: readBounded(paths.privateValues),
+    manifest: readBounded(path.join(paths.authorityRoot, 'retained/retained-manifest.json'), workspace),
+    leads: readBounded(path.join(paths.authorityRoot, 'public-leads.jsonl'), workspace),
+    companies: readBounded(path.join(paths.authorityRoot, 'company-index.json'), workspace),
+    registry: readBounded(path.join(paths.authorityRoot, 'source-registry.jsonl'), workspace),
+    decisions: readBounded(paths.decisions, workspace),
+    privateValues: readBounded(paths.privateValues, workspace),
   }
   const retainedManifest = parseJson(authorityFiles.manifest, 'retained manifest')
   if (!Array.isArray(retainedManifest.files) || retainedManifest.files.length < 1) fail('retained authority inventory mismatch')
@@ -231,16 +365,16 @@ function loadAuthority(chain) {
   if (retainedNames.some(name => typeof name !== 'string' || name.includes('/') || name === '.' || name === '..')) fail('retained authority path inventory mismatch')
   same(readdirSync(path.join(paths.authorityRoot, 'retained')).sort(), [...retainedNames, 'retained-manifest.json'].sort(), 'retained authority exact inventory')
   for (const descriptor of retainedManifest.files) {
-    const bytes = readBounded(path.join(paths.authorityRoot, 'retained', descriptor.path))
+    const bytes = readBounded(path.join(paths.authorityRoot, 'retained', descriptor.path), workspace)
     if (bytes.length !== descriptor.size || hash(bytes) !== descriptor.sha256) fail('retained authority descriptor binding mismatch')
     authorityFiles[`retained/${descriptor.path}`] = bytes
   }
   assertRootPin(authorityFiles, pins.authority, 'private input')
-  const candidateFiles = readDirectory(paths.candidateDir, CANDIDATE_FILES); assertRootPin(candidateFiles, pins.candidate, 'candidate')
-  const reviewFiles = readDirectory(paths.reviewDir, REVIEW_FILES); assertRootPin(reviewFiles, pins.review, 'review receipt')
-  const importFiles = readDirectory(paths.importDir, IMPORT_FILES); assertRootPin(importFiles, pins.import, 'import')
-  const databaseBytes = readBounded(paths.databaseFixture); if (hash(databaseBytes) !== pins.database) fail('database read-back immutable authority pin mismatch')
-  const projectionBytes = readBounded(paths.projectionFixture); if (hash(projectionBytes) !== pins.projection) fail('projection fixture immutable authority pin mismatch')
+  const candidateFiles = readDirectory(paths.candidateDir, CANDIDATE_FILES, workspace); assertRootPin(candidateFiles, pins.candidate, 'candidate')
+  const reviewFiles = readDirectory(paths.reviewDir, REVIEW_FILES, workspace); assertRootPin(reviewFiles, pins.review, 'review receipt')
+  const importFiles = readDirectory(paths.importDir, IMPORT_FILES, workspace); assertRootPin(importFiles, pins.import, 'import')
+  const databaseBytes = readBounded(paths.databaseFixture, workspace); if (hash(databaseBytes) !== pins.database) fail('database read-back immutable authority pin mismatch')
+  const projectionBytes = readBounded(paths.projectionFixture, workspace); if (hash(projectionBytes) !== pins.projection) fail('projection fixture immutable authority pin mismatch')
   return { authority, authorityFiles, candidateFiles, reviewFiles, importFiles, databaseBytes, projectionBytes }
 }
 
@@ -520,8 +654,7 @@ function verifySearchProjection(database, projections) {
   same(projections.search, { items: [expectedItem], has_more: false, next_cursor: null, total: 1 }, 'database read-back to search projection')
 }
 
-export function verifyOperatorBenefitRelease(chain) {
-  const loaded = loadAuthority(chain)
+async function verifyLoadedOperatorBenefitRelease(loaded) {
   const data = validateSchemas(loaded)
   const projections = parseJson(loaded.projectionBytes, 'v3 projection fixture')
   const denied = collectPrivateDenyset(loaded, data)
@@ -532,8 +665,8 @@ export function verifyOperatorBenefitRelease(chain) {
   scanPublicStrings(projections, denied, allowedByKey)
   const indexes = verifyExactInventories(data)
   // Re-run the production Task 4/5 validators over the same descriptor-bound artifacts.
-  run('python3', ['scripts/review-operator-benefit-candidates.py', ...loaded.authority.reviewArgs, '--dry-run'], loaded.authority.repoRoot)
-  run('python3', ['scripts/build-operator-benefit-import.py', ...loaded.authority.reviewArgs, '--receipt-dir', loaded.authority.paths.reviewDir, '--dry-run'], loaded.authority.repoRoot)
+  await run(loaded.authority.python, ['scripts/review-operator-benefit-candidates.py', ...loaded.authority.reviewArgs, '--dry-run'], loaded.authority.repoRoot, loaded.authority.workspace)
+  await run(loaded.authority.python, ['scripts/build-operator-benefit-import.py', ...loaded.authority.reviewArgs, '--receipt-dir', loaded.authority.paths.reviewDir, '--dry-run'], loaded.authority.repoRoot, loaded.authority.workspace)
   verifyLineage(data, loaded, indexes)
   const database = verifyDatabase(data, loaded)
   scanPublicStrings(database.readBack, denied, allowedByKey)
@@ -551,9 +684,31 @@ export function verifyOperatorBenefitRelease(chain) {
   return { counts, browserProjectionDecoder: 'actual-v3-search-and-detail-decoders', candidateInventorySha256: requireSha(data.receipt.candidate_inventory_sha256, 'candidate inventory'), reviewerReceiptSha256: requireSha(data.batch.reviewer_receipt_sha256, 'reviewer receipt'), importBatchSha256: requireSha(database.importBatchSha256, 'import batch'), databaseRevisionIds: database.revisions.map(row => row.publication_id) }
 }
 
+export async function verifyOperatorBenefitRelease(chain) {
+  return verifyLoadedOperatorBenefitRelease(loadAuthority(chain))
+}
+
+// Test-only boundary injection occurs only after immutable pins and custody have
+// succeeded. Production orchestration has no mutation, skip, or repin option.
+export async function verifyOperatorBenefitReleaseBoundaryForTest(chain, mutate) {
+  if (process.env.NODE_ENV !== 'test' || typeof mutate !== 'function') fail('test boundary injection is unavailable')
+  const pinned = loadAuthority(chain)
+  const loaded = {
+    ...pinned,
+    authorityFiles: Object.fromEntries(Object.entries(pinned.authorityFiles).map(([name, bytes]) => [name, Buffer.from(bytes)])),
+    candidateFiles: Object.fromEntries(Object.entries(pinned.candidateFiles).map(([name, bytes]) => [name, Buffer.from(bytes)])),
+    reviewFiles: Object.fromEntries(Object.entries(pinned.reviewFiles).map(([name, bytes]) => [name, Buffer.from(bytes)])),
+    importFiles: Object.fromEntries(Object.entries(pinned.importFiles).map(([name, bytes]) => [name, Buffer.from(bytes)])),
+    databaseBytes: Buffer.from(pinned.databaseBytes),
+    projectionBytes: Buffer.from(pinned.projectionBytes),
+  }
+  await mutate(loaded)
+  return verifyLoadedOperatorBenefitRelease(loaded)
+}
+
 export async function verifyOperatorBenefitReleaseRepository(repoRoot) {
   const fixture = await createSyntheticOperatorBenefitReleaseFixture(path.resolve(repoRoot))
-  try { return verifyOperatorBenefitRelease(fixture.chain) } finally { await fixture.close() }
+  try { return await verifyOperatorBenefitRelease(fixture.chain) } finally { await fixture.close() }
 }
 async function main() {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')

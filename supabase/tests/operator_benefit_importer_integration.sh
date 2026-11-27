@@ -29,7 +29,7 @@ build="$fixture_root/build"
 authority="$build/authority"
 outputs="$build/outputs"
 mkdir -m 700 "$build" "$outputs" "$outputs/candidates" "$outputs/reviews" "$outputs/imports"
-python3 "$repo/scripts/tests/build_operator_importer_fixture.py" inputs --root "$authority"
+python3 "$repo/scripts/build-operator-importer-fixture.py" inputs --root "$authority"
 retained="$authority/retained"
 manifest="$retained/retained-manifest.json"
 leads="$authority/public-leads.jsonl"
@@ -39,7 +39,7 @@ authority_args=(--retained-root "$retained" --retained-manifest "$manifest" --re
 python3 "$repo/scripts/compile-operator-benefit-candidates.py" "${authority_args[@]}" --output-parent "$outputs/candidates" --output-leaf candidate >/dev/null
 candidate="$outputs/candidates/candidate"
 decisions="$authority/decisions.jsonl"
-python3 "$repo/scripts/tests/build_operator_importer_fixture.py" decisions --root "$authority" --candidate "$candidate" --output "$decisions"
+python3 "$repo/scripts/build-operator-importer-fixture.py" decisions --root "$authority" --candidate "$candidate" --output "$decisions"
 python3 "$repo/scripts/review-operator-benefit-candidates.py" --candidate-dir "$candidate" "${authority_args[@]}" --decisions "$decisions" --decisions-sha256 "$(sha "$decisions")" --producer-id producer-alpha --reviewer-id reviewer-beta --reviewed-at 2026-11-25T00:00:00Z --output-parent "$outputs/reviews" --output-leaf receipt >/dev/null
 review="$outputs/reviews/receipt"
 # The public import CLI re-verifies the candidate and receipt before publishing.

@@ -4,13 +4,13 @@ from __future__ import annotations
 import argparse, hashlib, sys
 from pathlib import Path
 sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path: sys.path.insert(0, str(ROOT))
 from scripts.operator_benefits.candidates import CandidateInputs
 from scripts.operator_benefits.custody import CustodyPins
 from scripts.operator_benefits.review import build_decision_template
 from scripts.operator_benefits.schema import canonical_json_bytes, expected_source_binding_id
-from scripts.tests.test_operator_benefit_candidates import Fixture, digest, jsonl_bytes
+from scripts.operator_benefits.synthetic_fixture import Fixture, digest, jsonl_bytes
 
 def make_inputs(root: Path) -> None:
     root.mkdir(mode=0o700)

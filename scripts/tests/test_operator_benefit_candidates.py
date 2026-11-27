@@ -17,6 +17,7 @@ from scripts.operator_benefits.candidates import (
 )
 from scripts.operator_benefits.custody import CustodyPins
 from scripts.operator_benefits.schema import canonical_json_bytes, expected_source_binding_id
+from scripts.operator_benefits.synthetic_fixture import SyntheticCandidateFixture as Fixture
 
 
 BATCH_ID = "synthetic-candidates"
@@ -42,7 +43,7 @@ def jsonl_bytes(rows):
     return b"".join(canonical_json_bytes(row) + b"\n" for row in rows)
 
 
-class Fixture:
+class _LegacyFixtureReference:
     def __init__(self, base):
         self.base = Path(base)
         self.retained = self.base / "retained"

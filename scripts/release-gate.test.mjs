@@ -199,6 +199,7 @@ test('operator publication verifier and importer evidence are mandatory in the s
     })
     assert.ok(byName['test-node-scripts'].args.includes('scripts/verify-operator-benefit-release.test.mjs'))
     assert.ok(steps.indexOf(byName['verify-operator-benefit-release']) < steps.indexOf(byName['test-operator-benefit-importer']))
+    assert.equal(steps.filter(step => step.name === 'verify-operator-benefit-release').length, 1)
   }
 })
 

@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 import {
   createSyntheticOperatorBenefitReleaseFixture,
   reconcileDecodedBenefitProjections,
+  resolvePythonExecutable,
+  runOperatorVerifierProcessForTest,
   verifyOperatorBenefitRelease,
+  verifyOperatorBenefitReleaseBoundaryForTest,
   verifyOperatorBenefitReleaseRepository,
 } from './verify-operator-benefit-release.mjs'
 import {
@@ -14,7 +20,7 @@ import {
   decodeBenefitDirectoryPageV3,
 } from '../community-app/src/data/benefitDirectoryRepository.ts'
 
-const repoRoot = new URL('..', import.meta.url).pathname
+const repoRoot = path.resolve(import.meta.dirname, '..')
 const privateValue = encoded => Buffer.from(encoded, 'base64').toString('utf8')
 const canonical = value => Array.isArray(value)
   ? `[${value.map(canonical).join(',')}]`
@@ -37,17 +43,18 @@ async function withFixture(run, options) {
   }
 }
 
-function safeRejection(fn, secret = '') {
-  assert.throws(fn, error => {
+async function safeRejection(fn, secret = '', code = undefined) {
+  await assert.rejects(fn, error => {
     assert.match(error.message, /authority|artifact|binding|inventory|schema|database|private|protocol|projection|public/i)
     if (secret) assert.equal(error.message.includes(secret), false)
+    if (code) assert.equal(error.code, code)
     return true
   })
 }
 
 test('artifact-bound synthetic chain reaches exact receipt, import, DB revision, and real v3 decoders', async () => {
-  await withFixture(fixture => {
-    const result = verifyOperatorBenefitRelease(fixture.chain)
+  await withFixture(async fixture => {
+    const result = await verifyOperatorBenefitRelease(fixture.chain)
     assert.deepEqual(result.counts, { candidates: 2, decisions: 2, approved: 1, rejected: 1, publications: 1, sources: 1, revisions: 1 })
     assert.equal(result.browserProjectionDecoder, 'actual-v3-search-and-detail-decoders')
     assert.match(result.candidateInventorySha256, /^[a-f0-9]{64}$/)
@@ -161,7 +168,7 @@ test('frozen artifact mutation matrix rejects self-consistent authority rewrites
     // Rewrite every mutable authority layer before one verification attempt. The
     // verifier's pins are intentionally inaccessible and remain fixed.
     for (const rewrite of rewrites) await rewrite()
-    safeRejection(() => verifyOperatorBenefitRelease(fixture.chain))
+    await safeRejection(() => verifyOperatorBenefitRelease(fixture.chain))
   })
 })
 
@@ -226,7 +233,7 @@ test('mixed reviewer inventory rejects missing, extra, and reclassified rejected
     await withFixture(async fixture => {
       const file = `${fixture.paths.reviewDir}/reviewed-decisions.jsonl`
       await writeJsonl(file, mutate(await jsonl(file)))
-      safeRejection(() => verifyOperatorBenefitRelease(fixture.chain))
+      await safeRejection(() => verifyOperatorBenefitRelease(fixture.chain))
     })
   }
 })
@@ -276,4 +283,139 @@ test('real v3 decoders remain the final projection boundary', async () => {
     async paths => { const value = await json(paths.projectionFixture); value.detail.operator_publications[0].sources[0].private_key = 'private'; await writeJson(paths.projectionFixture, value) },
     async paths => { const value = await json(paths.projectionFixture); value.detail.operator_publications[0].sources = Array.from({ length: 9 }, (_, index) => ({ ...value.detail.operator_publications[0].sources[0], source_id: `source-${index}` })); await writeJson(paths.projectionFixture, value) },
   ]) await withFixture(fixture => safeRejection(() => verifyOperatorBenefitRelease(fixture.chain)), { beforePin })
+})
+
+test('post-authority mutations reach schema, inventory, database, and decoder boundaries with stable codes', async () => {
+  const prior = process.env.NODE_ENV
+  process.env.NODE_ENV = 'test'
+  try {
+    const cases = [
+      ['OPERATOR_RELEASE_SCHEMA', loaded => {
+        const value = JSON.parse(loaded.candidateFiles['candidate.json'])
+        value.unexpected = true
+        loaded.candidateFiles['candidate.json'] = Buffer.from(`${canonical(value)}\n`)
+      }],
+      ['OPERATOR_RELEASE_INVENTORY', loaded => {
+        const rows = loaded.reviewFiles['reviewed-decisions.jsonl'].toString('utf8').trimEnd().split('\n').map(JSON.parse)
+        loaded.reviewFiles['reviewed-decisions.jsonl'] = Buffer.from(rows.slice(0, 1).map(row => `${canonical(row)}\n`).join(''))
+      }],
+      ['OPERATOR_RELEASE_DATABASE', loaded => {
+        const value = JSON.parse(loaded.databaseBytes)
+        value.persisted.publications[0].description = 'post-pin database drift'
+        loaded.databaseBytes = Buffer.from(`${canonical(value)}\n`)
+      }],
+      ['OPERATOR_RELEASE_PROJECTION', loaded => {
+        const value = JSON.parse(loaded.projectionBytes)
+        value.search.unexpected = true
+        loaded.projectionBytes = Buffer.from(`${canonical(value)}\n`)
+      }],
+    ]
+    for (const [code, mutate] of cases) {
+      await withFixture(async fixture => {
+        await assert.rejects(
+          verifyOperatorBenefitReleaseBoundaryForTest(fixture.chain, mutate),
+          error => {
+            assert.equal(error.code, code)
+            return true
+          },
+        )
+      })
+    }
+  } finally {
+    if (prior === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = prior
+  }
+})
+
+test('artifact custody rejects hardlinked database fixtures before protocol validation', async () => {
+  await withFixture(async fixture => {
+    await link(fixture.paths.databaseFixture, `${fixture.paths.databaseFixture}.hardlink`)
+    await assert.rejects(
+      verifyOperatorBenefitRelease(fixture.chain),
+      error => error.code === 'OPERATOR_RELEASE_CUSTODY',
+    )
+  })
+})
+
+test('Python resolution is frozen before PATH rebinding', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'operator-path-rebind-'))
+  await chmod(root, 0o700)
+  const originalPath = process.env.PATH
+  let fixture
+  try {
+    const resolved = await resolvePythonExecutable(process.env)
+    fixture = await createSyntheticOperatorBenefitReleaseFixture(repoRoot, {
+      afterPythonPreflight: python => {
+        assert.equal(python.path, resolved.path)
+        process.env.PATH = root
+      },
+    })
+    const result = await verifyOperatorBenefitRelease(fixture.chain)
+    assert.equal(result.counts.publications, 1)
+  } finally {
+    process.env.PATH = originalPath
+    await fixture?.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('standalone verifier uses a safe os.tmpdir fallback when TMPDIR is unset', async () => {
+  const isolated = await mkdtemp(path.join(tmpdir(), 'operator-no-tmpdir-'))
+  await chmod(isolated, 0o700)
+  try {
+    const env = { ...process.env, TMP: isolated, TEMP: isolated, PYTHONDONTWRITEBYTECODE: '1' }
+    delete env.TMPDIR
+    const result = spawnSync(process.execPath, ['scripts/verify-operator-benefit-release.mjs'], {
+      cwd: repoRoot,
+      env,
+      encoding: 'utf8',
+      timeout: 120_000,
+    })
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+    assert.match(result.stdout, /synthetic chain verified/i)
+  } finally {
+    await rm(isolated, { recursive: true, force: true })
+  }
+})
+
+test('verifier subprocess boundary times out, kills TERM-ignoring descendants, caps output, and redacts diagnostics', async () => {
+  const prior = process.env.NODE_ENV
+  process.env.NODE_ENV = 'test'
+  const root = await mkdtemp(path.join(tmpdir(), 'operator-process-tree-'))
+  await chmod(root, 0o700)
+  const python = await resolvePythonExecutable(process.env)
+  const pidFile = path.join(root, 'descendant.pid')
+  const alive = pid => { try { process.kill(pid, 0); return true } catch (error) { if (error.code === 'ESRCH') return false; throw error } }
+  try {
+    const childCode = 'import signal,time;signal.signal(signal.SIGTERM, signal.SIG_IGN);time.sleep(30)'
+    const parentCode = `import signal,subprocess,sys,time;signal.signal(signal.SIGTERM, signal.SIG_IGN);p=subprocess.Popen([sys.executable,'-c',${JSON.stringify(childCode)}]);open(${JSON.stringify(pidFile)},'w').write(str(p.pid));sys.stderr.write('private-secret-sentinel\\n');sys.stderr.flush();time.sleep(30)`
+    await assert.rejects(
+      runOperatorVerifierProcessForTest(python, ['-c', parentCode], repoRoot, root, {
+        timeoutMs: 150, termGraceMs: 100, stdoutLimitBytes: 1024,
+        stderrLimitBytes: 1024, combinedLimitBytes: 2048,
+      }),
+      error => {
+        assert.equal(error.code, 'OPERATOR_RELEASE_PROCESS')
+        assert.equal(error.reason, 'timeout')
+        assert.doesNotMatch(error.message, /private-secret-sentinel/)
+        return true
+      },
+    )
+    const descendant = Number(await readFile(pidFile, 'utf8'))
+    const deadline = Date.now() + 2_000
+    while (alive(descendant) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(alive(descendant), false, `descendant ${descendant} survived verifier cleanup`)
+
+    await assert.rejects(
+      runOperatorVerifierProcessForTest(python, ['-c', "import sys;sys.stdout.write('x'*1000000);sys.stdout.flush()"], repoRoot, root, {
+        timeoutMs: 2_000, termGraceMs: 100, stdoutLimitBytes: 1024,
+        stderrLimitBytes: 1024, combinedLimitBytes: 2048,
+      }),
+      error => error.code === 'OPERATOR_RELEASE_PROCESS' && error.reason === 'stdout_overflow',
+    )
+  } finally {
+    if (prior === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = prior
+    await rm(root, { recursive: true, force: true })
+  }
 })
