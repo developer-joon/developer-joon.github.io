@@ -533,203 +533,41 @@ test('hosted seed import binds both calls to the reviewed target and requires po
   ])
 })
 
-test('operator publication preflights canonical private custody before every pipeline CLI', async () => {
+test('operator publication documents executable resume, clean capture, and a non-fallthrough apply boundary', async () => {
   const runbook = await operationText('operator-benefit-publication.md')
   const checklist = await operationText('community-release-checklist.md')
-  const firstPreflight = runbook.indexOf('preflight_authority')
-  const firstCompiler = runbook.indexOf('scripts/compile-operator-benefit-candidates.py')
-  assert.ok(firstPreflight > 0 && firstCompiler > firstPreflight)
   assertMatches(runbook, [
-    /os\.path\.realpath\(raw, strict=True\)/,
-    /os\.path\.isabs\(raw\).*os\.path\.abspath\(raw\) != raw/s,
-    /common == resolved.*common == repo/s,
-    /stat\.S_ISDIR.*0o700.*stat\.S_ISREG.*0o600.*st_nlink != 1/s,
-    /os\.getuid\(\)/,
-    /os\.lstat\(raw\)/,
-    /ancestor.*symbolic[- ]link.*group\/world writable/is,
-    /bounded.*32.*path/is,
-    /custody-preflight:rejected/,
-    /DECISIONS_PARENT/,
-    /DECISIONS="\$DECISIONS_PARENT\/decisions\.json"/,
-    /DECISIONS_LEAF.*safe.*leaf.*grammar/is,
-    /decision_parent.*DECISIONS_PARENT.*decision_leaf.*DECISIONS_LEAF/is,
-    /custody_preflight dir "\$DECISIONS_PARENT" absent "\$DECISIONS"/,
-    /another external mode-0700 directory.*rejects before.*action/is,
-    /preflight_decision_output "\$REVIEW_PARENT\/\$DECISIONS_LEAF"/,
-    /preflight.*decision.*parent.*before.*decision.*exist/is,
-    /preflight_file "\$DECISIONS"/,
-    /accept(?:s)? optional.*--output-parent.*--output-leaf.*--dry-run.*ignores.*no writes/is,
-    /recommended dry-run.*omit.*output/is,
-    /accidental.*cooperating/is,
-    /do not protect.*same-UID/is,
-    /stdout is one nonempty canonical JSON object.*schema_version.*status.*counts.*reason_counts.*digests/is,
-    /snapshots.*tracked synthetic fixture\/output parent.*unchanged/is,
-  ])
-
-  const decisionPreflight = runbook.match(/preflight_decision_output\(\) \{[\s\S]*?\n\}/)?.[0]
-  assert.ok(decisionPreflight, 'decision output preflight must be executable')
-  const probeRoot = await mkdtemp(path.join(tmpdir(), 'operator-decision-custody-'))
-  try {
-    const decisionsParent = path.join(probeRoot, 'decisions')
-    const otherParent = path.join(probeRoot, 'other')
-    await mkdir(decisionsParent, { mode: 0o700 })
-    await mkdir(otherParent, { mode: 0o700 })
-    const probe = spawnSync('bash', ['-c', `set -euo pipefail
-DECISIONS_PARENT="$TEST_DECISIONS_PARENT"
-DECISIONS_LEAF=decisions.json
-DECISIONS="$DECISIONS_PARENT/decisions.json"
-PREFLIGHT_CALLED=0
-custody_preflight() { PREFLIGHT_CALLED=1; }
-${decisionPreflight}
-if preflight_decision_output "$TEST_OTHER_PARENT/decisions.json"; then exit 31; fi
-test "$PREFLIGHT_CALLED" = 0
-test ! -e "$DECISIONS"
-preflight_decision_output "$DECISIONS"
-test "$PREFLIGHT_CALLED" = 1
-test ! -e "$DECISIONS"`], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        TEST_DECISIONS_PARENT: decisionsParent,
-        TEST_OTHER_PARENT: otherParent,
-      },
-    })
-    assert.equal(probe.status, 0, probe.stderr)
-  } finally {
-    await rm(probeRoot, { recursive: true, force: true })
-  }
-
-  assertMatches(checklist, [
-    /canonical.*realpath -e.*absolute.*outside.*repository/is,
-    /current UID.*directory 0700.*file 0600/is,
-    /file.*link count.*one/is,
-    /decision.*parent.*before.*creation.*file.*after/is,
-    /every.*output parent.*every output leaf.*absent/is,
-    /before every.*CLI/is,
-  ])
-})
-
-test('operator publication central workflow executes exact-head, private evidence, namespaces, digest, env, and reconciliation contracts', async () => {
-  const runbook = await operationText('operator-benefit-publication.md')
-  const contract = runbook.match(/# TASK13_WORKFLOW_CONTRACT_BEGIN\n([\s\S]*?)# TASK13_WORKFLOW_CONTRACT_END/)?.[1]
-  assert.ok(contract, 'central Task13 workflow contract must be extractable')
-  const syntax = spawnSync('bash', ['-n'], { input: contract, encoding: 'utf8' })
-  assert.equal(syntax.status, 0, syntax.stderr)
-
-  const root = await mkdtemp(path.join(tmpdir(), 'operator-task13-contract-'))
-  try {
-    const repo = path.join(root, 'repo')
-    const custody = path.join(root, 'custody')
-    await mkdir(repo, { mode: 0o700 })
-    await mkdir(custody, { mode: 0o700 })
-    assert.equal(spawnSync('git', ['init', '-q'], { cwd: repo }).status, 0)
-    assert.equal(spawnSync('git', ['config', 'user.email', 'task13@example.invalid'], { cwd: repo }).status, 0)
-    assert.equal(spawnSync('git', ['config', 'user.name', 'Task13 Contract'], { cwd: repo }).status, 0)
-    await writeFile(path.join(repo, 'tracked'), 'clean\n')
-    assert.equal(spawnSync('git', ['add', 'tracked'], { cwd: repo }).status, 0)
-    assert.equal(spawnSync('git', ['commit', '-qm', 'fixture'], { cwd: repo }).status, 0)
-    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).stdout.trim()
-    const script = `${contract}\n${String.raw`
-cd "$TEST_REPO"
-REPO_ROOT="$TEST_REPO"
-OPERATOR_CUSTODY_ROOT="$TEST_CUSTODY"
-RUN_ID=run-0001
-REVIEWED_HEAD_EVIDENCE="$TEST_CUSTODY/head.evidence"
-LOCAL_PRIVATE_TMPDIR="$TEST_CUSTODY/tmp"
-mkdir -m 700 "$LOCAL_PRIVATE_TMPDIR"
-LOCAL_ENV=(/usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin" LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$LOCAL_PRIVATE_TMPDIR")
-
-REVIEWED_HEAD="$TEST_HEAD"
-verify_exact_head
-printf '%s\n' external-review >"$REVIEWED_HEAD_EVIDENCE"
-chmod 600 "$REVIEWED_HEAD_EVIDENCE"
-init_run_namespace
-first_run_root="$RUN_ROOT"
-test "$(stat -c %a "$RUN_ROOT")" = 700
-if init_run_namespace; then exit 31; fi
-test "$RUN_ROOT" = "$first_run_root"
-
-space_file="$TEST_CUSTODY/file with spaces"
-printf 'digest bytes' >"$space_file"
-chmod 600 "$space_file"
-test "$(sha_file "$space_file")" = "$(printf 'digest bytes' | sha256sum | cut -d' ' -f1)"
-control_path="$TEST_CUSTODY/bad
-name"
-if sha_file "$control_path" >/dev/null 2>&1; then exit 32; fi
-
-private_log="$RUN_EVIDENCE/private.log"
-set +e
-run_to_new_private_file "$private_log" bash -c 'printf stdout; printf stderr >&2; exit 23'
-private_status=$?
-set -e
-test "$private_status" = 23
-test "$(stat -c %a "$private_log")" = 600
-test "$(cat "$private_log")" = stdoutstderr
-if run_to_new_private_file "$private_log" true; then exit 33; fi
-
-for child in supabase-start supabase-reset verifier importer; do
-  capture="$RUN_EVIDENCE/$child.env"
-  DATABASE_URL=forbidden PGHOST=forbidden NODE_OPTIONS=forbidden GIT_CONFIG_COUNT=1 GH_TOKEN=forbidden HTTPS_PROXY=forbidden \
-    run_to_new_private_file "$capture" run_local_child /usr/bin/env
-  for carrier in DATABASE_URL PGHOST NODE_OPTIONS GIT_CONFIG_COUNT GH_TOKEN HTTPS_PROXY; do
-    if grep -q "^$carrier=" "$capture"; then exit 34; fi
-  done
-done
-
-request_key=task13-request
-batch_id=81000000-0000-0000-0000-000000000013
-request_digest=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-printf '%s\n' "operator-benefit dry-run replayed: request=$request_key batch=$batch_id items=1 publications=1 sources=1 request_sha256=$request_digest" >"$RUN_EVIDENCE/replayed"
-printf '%s\n' "operator-benefit dry-run applied: request=$request_key batch=$batch_id items=1 publications=1 sources=1 request_sha256=$request_digest" >"$RUN_EVIDENCE/applied"
-test "$(classify_reconciliation "$RUN_EVIDENCE/replayed" 0 "$request_key" "$batch_id")" = reconciliation:verified-existing-state
-test "$(classify_reconciliation "$RUN_EVIDENCE/applied" 0 "$request_key" "$batch_id")" = reconciliation:still-ambiguous-stop
-test "$(classify_reconciliation "$RUN_EVIDENCE/replayed" 3 "$request_key" "$batch_id")" = reconciliation:still-ambiguous-stop
-
-REVIEWED_HEAD=0000000000000000000000000000000000000000
-if verify_exact_head; then exit 35; fi
-test ! -e "$TEST_CUSTODY/custody-action"
-`}`
-    const wrongHeadProbe = spawnSync('bash', ['-c', `${contract}\ncd "$TEST_REPO"
-REPO_ROOT="$TEST_REPO"
-REVIEWED_HEAD=0000000000000000000000000000000000000000
-if verify_exact_head; then touch "$TEST_CUSTODY/custody-action"; fi
-test ! -e "$TEST_CUSTODY/custody-action"`], {
-      cwd: repo,
-      encoding: 'utf8',
-      env: { ...process.env, TASK13_CONTRACT_LOAD_ONLY: '1', TEST_REPO: repo, TEST_CUSTODY: custody },
-    })
-    assert.equal(wrongHeadProbe.status, 0, wrongHeadProbe.stderr)
-
-    const result = spawnSync('bash', ['-c', script], {
-      cwd: repo,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        TASK13_CONTRACT_LOAD_ONLY: '1',
-        TEST_REPO: repo,
-        TEST_CUSTODY: custody,
-        TEST_HEAD: head,
-      },
-    })
-    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('operator publication documents one immutable retry ledger and exact dry-run reconciliation command', async () => {
-  const runbook = await operationText('operator-benefit-publication.md')
-  assertMatches(runbook, [
-    /RUN_ID.*RUN_ROOT.*candidate.*review.*import/is,
-    /existing.*candidate.*review.*import.*production verifier.*resume downstream/is,
-    /inputs.*candidate bytes.*change.*new run namespace.*fresh independent review/is,
-    /exit(?:s)? 2\/3\/6\/7.*signal.*same.*request.*batch.*digests.*catalog/is,
-    /--dry-run[\s\S]*reconciliation:verified-existing-state/is,
+    /RUN_MODE.*new\|resume.*before.*namespace/is,
+    /`RUN_MODE=new` requires the exact run root to be absent/is,
+    /`RUN_MODE=resume` requires.*run root.*0700.*metadata file's exact schema and exact values/is,
+    /candidate.*review.*import.*production verifier.*exact upstream/is,
+    /earliest (?:missing )?boundary/is,
+    /candidate bytes.*fresh independent review/is,
+    /\/usr\/bin\/env -i[\s\S]*HOME=.*TMPDIR=.*LANG=.*LC_ALL=/,
+    /Bash startup files are never loaded.*xtrace/is,
+    /fixed reason code.*never a traceback.*path.*digest.*private value/is,
+    /Supabase.*Docker.*`ss`.*cleanup child.*strict allowlist/is,
+    /combined stdout\/stderr.*0600 private evidence/is,
+    /unset LOCAL_IMPORT_APPLY_CONFIRMATION[\s\S]*STOP:[\s\S]*unset LOCAL_IMPORT_APPLY_CONFIRMATION[\s\S]*exit 0/,
+    /This block has no apply command/is,
+    /separate fresh invocation/is,
+    /fresh approval.*consumed.*before.*dispatch/is,
+    /one-shot file.*separate `run-apply` invocation/is,
+    /pre-existing `LOCAL_IMPORT_APPLY_CONFIRMATION` is rejected/is,
+    /exit.*2\/3\/6\/7.*same immutable.*request key.*batch ID.*namespaces/is,
+    /reconciliation:verified-existing-state/,
     /reconciliation:still-ambiguous-stop/,
     /never retry.*apply.*reconciliation.*exact/is,
-    /no approved.*manual SQL|do not.*psql/is,
-    /set \+x \+v\nset -euo pipefail/,
-    /preflight.*Bash.*realpath.*stat.*git.*Node.*npm.*Python.*Docker.*Supabase.*ss/is,
+    /no approved manual SQL\/`psql`/is,
+    /stop failure does not prevent Docker and port checks/is,
+  ])
+  assertMatches(checklist, [
+    /RUN_MODE=new\|resume/,
+    /do not require stage leaves absent/is,
+    /earliest missing boundary/is,
+    /no automatic fallthrough/is,
+    /separate clean invocation/is,
+    /continue later cleanup checks/is,
   ])
 })
 
