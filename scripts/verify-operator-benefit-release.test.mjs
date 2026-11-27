@@ -23,8 +23,9 @@ async function writeJson(path, value) { await writeFile(path, `${canonical(value
 async function writeJsonl(path, rows) { await writeFile(path, rows.map(row => `${canonical(row)}\n`).join('')) }
 
 async function withFixture(run, options) {
-  const fixture = await createSyntheticOperatorBenefitReleaseFixture(repoRoot, options)
+  const fixture = await createSyntheticOperatorBenefitReleaseFixture(repoRoot)
   try {
+    await options?.beforePin?.(fixture.paths)
     return await run(fixture)
   } finally {
     await fixture.close()
@@ -42,7 +43,7 @@ function safeRejection(fn, secret = '') {
 test('artifact-bound synthetic chain reaches exact receipt, import, DB revision, and real v3 decoders', async () => {
   await withFixture(fixture => {
     const result = verifyOperatorBenefitRelease(fixture.chain)
-    assert.deepEqual(result.counts, { candidates: 1, decisions: 1, approved: 1, publications: 1, sources: 2, revisions: 1 })
+    assert.deepEqual(result.counts, { candidates: 2, decisions: 2, approved: 1, rejected: 1, publications: 1, sources: 1, revisions: 1 })
     assert.equal(result.browserProjectionDecoder, 'actual-v3-search-and-detail-decoders')
     assert.match(result.candidateInventorySha256, /^[a-f0-9]{64}$/)
     assert.match(result.reviewerReceiptSha256, /^[a-f0-9]{64}$/)
@@ -86,6 +87,27 @@ test('frozen artifact mutation matrix rejects self-consistent authority rewrites
   })
 })
 
+test('coordinated pre-pin rewrite cannot mint synthetic release authority', async () => {
+  await assert.rejects(createSyntheticOperatorBenefitReleaseFixture(repoRoot, {
+    beforePin: async paths => {
+      const projection = await json(paths.projectionFixture)
+      projection.search.items[0].display_name = 'coordinated rewritten employer'
+      await writeJson(paths.projectionFixture, projection)
+    },
+  }), /immutable authority pin/i)
+})
+
+test('search projection is DB-bound and embedded leaks reject before release', async () => {
+  await assert.rejects(createSyntheticOperatorBenefitReleaseFixture(repoRoot, {
+    beforePin: async paths => {
+      const projection = await json(paths.projectionFixture)
+      projection.search.items[0].display_name = 'different employer'
+      projection.search.items[0].summary = '검토 메모 /home/private/operator-source.json 포함'
+      await writeJson(paths.projectionFixture, projection)
+    },
+  }), /immutable authority pin/i)
+})
+
 test('every public string value is scanned against exact private authority values and structured secrets', async () => {
   const cases = [
     ['title', 'Private retained exact source statement sentinel.'],
@@ -99,6 +121,10 @@ test('every public string value is scanned against exact private authority value
     ['title', 'https://user:password@example.com/private'],
     ['description', 'https://example.com/path?X-Amz-Signature=private'],
     ['condition_text', `file://${'/home/private/operator'}`],
+    ['title', '안내 문구에 /home/private/operator-source.json 가 포함됨'],
+    ['description', 'mirror file:///home/private/operator-source.json is forbidden'],
+    ['eligibility_text', 'download https://user:password@example.com/private now'],
+    ['condition_text', 'source https://example.com/path?X-Amz-Signature=private is temporary'],
     ['title', '60c16a8813dcd68a217218650a238cb1ab6f9098c46432e5be2ef25f7c2d639d'],
   ]
   for (const [field, value] of cases) {
@@ -108,6 +134,21 @@ test('every public string value is scanned against exact private authority value
         projection.detail.operator_publications[0][field] = value
         await writeJson(paths.projectionFixture, projection)
       },
+    })
+  }
+})
+
+test('mixed reviewer inventory rejects missing, extra, and reclassified rejected decisions', async () => {
+  const mutations = [
+    rows => rows.filter(row => row.decision !== 'rejected'),
+    rows => [...rows, { ...rows.find(row => row.decision === 'rejected'), candidate_id: '00000000-0000-5000-8000-999999999999' }],
+    rows => rows.map(row => row.decision === 'rejected' ? { ...row, decision: 'approved', reason_codes: [], entailment: true, exact_entity_scope: true, paraphrase_safe: true } : row),
+  ]
+  for (const mutate of mutations) {
+    await withFixture(async fixture => {
+      const file = `${fixture.paths.reviewDir}/reviewed-decisions.jsonl`
+      await writeJsonl(file, mutate(await jsonl(file)))
+      safeRejection(() => verifyOperatorBenefitRelease(fixture.chain))
     })
   }
 })

@@ -16,23 +16,24 @@ def make_inputs(root: Path) -> None:
     root.mkdir(mode=0o700)
     f=Fixture(root)
     public_url='https://example.com/operator-task5/wellness'
-    other='https://example.com/operator-task5/wellness-reference'
+    rejected_url='https://example.com/operator-task5/commute'
     company='KR-BIZ-9973000001'
-    f.add(company=company,category='health',statement=f.observations[0]['statement'],url=other,kind='third_party_public',scope='third_party')
     f.observations[0]['company_id']=company;f.leads[0]['company_id']=company;f.sources[0]['company_id']=company
     f.observations[0]['source_url']=public_url;f.leads[0]['source_url']=public_url;f.sources[0]['url']=public_url
+    f.add(company=company,category='remote',statement='The employer provides a synthetic remote-work allowance pending independent review.',url=rejected_url,kind='third_party_public',scope='third_party')
     for source in f.sources:
         source['checked_at']='2026-11-24T00:00:00Z'
+        source['source_binding_id']=expected_source_binding_id(source['company_id'],source['url'])
         source['record_digest']=digest(canonical_json_bytes({k:v for k,v in source.items() if k!='record_digest'}))
-    f.sources[0]['source_binding_id']=expected_source_binding_id(company,public_url)
-    f.sources[0]['record_digest']=digest(canonical_json_bytes({k:v for k,v in f.sources[0].items() if k!='record_digest'}))
     f.write()
 
 def make_decisions(root: Path,candidate: Path,output: Path) -> None:
     manifest=root/'retained'/'retained-manifest.json'; leads=root/'public-leads.jsonl'; companies=root/'company-index.json'; registry=root/'source-registry.jsonl'
     inputs=CandidateInputs(root/'retained',manifest,'synthetic-candidates',leads,companies,registry,CustodyPins(*(hashlib.sha256(p.read_bytes()).hexdigest() for p in (manifest,leads,companies,registry))))
     rows=build_decision_template(candidate,inputs)
-    for row in rows: row.update(decision='approved',reason_codes=[],entailment=True,exact_entity_scope=True,paraphrase_safe=True)
+    for row in rows:
+        approved=row['category']=='health'
+        row.update(decision='approved' if approved else 'rejected',reason_codes=[] if approved else ['insufficient_entailment'],entailment=approved,exact_entity_scope=approved,paraphrase_safe=approved)
     output.write_bytes(jsonl_bytes(rows))
 
 def main():

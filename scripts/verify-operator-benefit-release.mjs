@@ -30,6 +30,16 @@ const REGISTRY_KEYS = Object.freeze(['checked_at', 'company_id', 'ownership_scop
 const READBACK_PUBLICATION_KEYS = Object.freeze(['authority', 'category_id', 'condition_text', 'description', 'eligibility_text', 'limitation_codes', 'observed_at', 'publication_id', 'reviewed_at', 'revision', 'sources', 'title'])
 const READBACK_SOURCE_KEYS = Object.freeze(['checked_at', 'observed_at', 'source_id', 'source_kind', 'title', 'url'])
 const runtimeAuthority = new WeakMap()
+// Independently maintained authority for the deterministic canonical fixture. These
+// pins are deliberately not exported and are never computed from a generated run.
+const SYNTHETIC_AUTHORITY_PINS = Object.freeze({
+  authority: '5c07804f54e8efae0b05de9a8a933d1907e526f8fb465a45d563e5ec4b6c3512',
+  candidate: '1b67d158676534de139fa672cdb978ff379a54e7002c725f588aaf69ed16c739',
+  review: '3347d9cd720fac27233e63aca1b6ad89cded15663b90460fa1f41307f6b3a23a',
+  import: '10d149492db2d663a746cb6fb77e8104897020e9d59c459151ecf4a35f1ffdd9',
+  database: '839414ce83cc55975ea6834587ca2d7fbdabdd96e7d41436de0a91903427ccd7',
+  projection: '9591b55092c31cfc01fd6e86c733e760ab9ad105148ba5b766a5cc3409187424',
+})
 const privateFixtureValue = encoded => Buffer.from(encoded, 'base64').toString('utf8')
 
 function hash(bytes) { return createHash('sha256').update(bytes).digest('hex') }
@@ -118,7 +128,7 @@ async function digestArgs(authority) {
   return { files, args: ['--retained-root', retained, '--retained-manifest', files.manifest, '--retained-batch-id', 'synthetic-candidates', '--public-leads', files.leads, '--company-index', files.companies, '--source-registry', files.registry, '--retained-manifest-sha256', hash(raw[0]), '--public-leads-sha256', hash(raw[1]), '--company-index-sha256', hash(raw[2]), '--source-registry-sha256', hash(raw[3])] }
 }
 function buildProjection(publication, sources) {
-  const company = { company_id: publication.company_id, display_name: 'Task 12 synthetic employer', identity_label: '등록 사업자', industry: 'software', size_label: '분류 미확인', region: null, summary: null }
+  const company = { company_id: publication.company_id, display_name: 'Task 12 synthetic employer', identity_label: '등록 사업자', industry: 'software', size_label: '분류 미확인', region: null, summary: '공개 검토된 복지 정보입니다.' }
   const operatorPublication = { publication_id: PUBLICATION_ID, category_id: publication.category_id, title: publication.title, description: publication.description, eligibility_text: publication.eligibility_text, condition_text: publication.condition_text, authority: publication.authority, revision: 1, observed_at: null, reviewed_at: publication.reviewed_at, limitation_codes: publication.limitation_codes, sources: sources.map(source => ({ source_id: source.source_id, source_kind: source.source_kind, title: publication.title, url: source.url, observed_at: null, checked_at: source.checked_at })) }
   return {
     search: { items: [{ ...company, benefit_count: 0, official_count: 0, community_count: 0, categories: [], official_source_reviewed_count: publication.authority === 'official_source_reviewed' ? 1 : 0, operator_reviewed_count: publication.authority === 'operator_reviewed' ? 1 : 0, total_public_benefit_count: 1, public_benefit_categories: [publication.category_id] }], has_more: false, next_cursor: null, total: 1 },
@@ -169,12 +179,13 @@ export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, opt
       operatorPublicationsSha256: hash(importFiles['operator-publications.jsonl']),
       operatorPublicationSourcesSha256: hash(importFiles['operator-publication-sources.jsonl']),
       persisted: {
+        company: projection.detail.company,
         reviewedItems: items.map(item => ({ batch_id: BATCH_ID, reviewed_item_id: REVIEWED_ITEM_ID, ...item })),
         publications: publications.map(publication => ({ publication_id: PUBLICATION_ID, reviewed_item_id: REVIEWED_ITEM_ID, revision: 1, ...publication })),
         sources: sources.map(source => ({ publication_id: PUBLICATION_ID, ...source })),
       },
       revisions: [{ candidate_id: publications[0].candidate_id, reviewed_item_id: REVIEWED_ITEM_ID, publication_id: PUBLICATION_ID, revision: 1 }],
-      readBack: { batch_id: BATCH_ID, publications: projection.detail.operator_publications },
+      readBack: { batch_id: BATCH_ID, company: projection.detail.company, publications: projection.detail.operator_publications },
     }
     const databaseFixture = path.join(root, 'database-readback.json')
     const projectionFixture = path.join(root, 'v3-projection.json')
@@ -193,8 +204,10 @@ export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, opt
     const candidateFiles = Object.fromEntries(await Promise.all(CANDIDATE_FILES.map(async name => [name, await readFile(path.join(candidateDir, name))])))
     const reviewFiles = Object.fromEntries(await Promise.all(REVIEW_FILES.map(async name => [name, await readFile(path.join(reviewDir, name))])))
     const finalImportFiles = Object.fromEntries(await Promise.all(IMPORT_FILES.map(async name => [name, await readFile(path.join(importDir, name))])))
+    const generatedPins = { authority: rootPin(authorityBytes), candidate: rootPin(candidateFiles), review: rootPin(reviewFiles), import: rootPin(finalImportFiles), database: hash(await readFile(databaseFixture)), projection: hash(await readFile(projectionFixture)) }
+    for (const [name, expected] of Object.entries(SYNTHETIC_AUTHORITY_PINS)) if (generatedPins[name] !== expected) fail(`${name} immutable authority pin mismatch`)
     const chain = Object.freeze({ artifactAuthority: 'private-runtime-bound' })
-    runtimeAuthority.set(chain, Object.freeze({ repoRoot: path.resolve(repoRoot), paths, authorityArgs, reviewArgs, pins: Object.freeze({ authority: rootPin(authorityBytes), candidate: rootPin(candidateFiles), review: rootPin(reviewFiles), import: rootPin(finalImportFiles), database: hash(await readFile(databaseFixture)), projection: hash(await readFile(projectionFixture)) }) }))
+    runtimeAuthority.set(chain, Object.freeze({ repoRoot: path.resolve(repoRoot), paths, authorityArgs, reviewArgs }))
     return { root, chain, paths, close: () => rm(root, { recursive: true, force: true }) }
   } catch (error) { await rm(root, { recursive: true, force: true }); throw error }
 }
@@ -202,7 +215,8 @@ export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, opt
 function loadAuthority(chain) {
   const authority = runtimeAuthority.get(chain)
   if (!authority) fail('immutable runtime authority is unavailable')
-  const { paths, pins } = authority
+  const { paths } = authority
+  const pins = SYNTHETIC_AUTHORITY_PINS
   const authorityFiles = {
     manifest: readBounded(path.join(paths.authorityRoot, 'retained/retained-manifest.json')),
     leads: readBounded(path.join(paths.authorityRoot, 'public-leads.jsonl')),
@@ -316,9 +330,10 @@ function verifyLineage(data, loaded, indexes) {
 function verifyDatabase(data, loaded) {
   const database = parseJson(loaded.databaseBytes, 'database fixture')
   exactKeys(database, ['batchId', 'importBatchSha256', 'operatorPublicationSourcesSha256', 'operatorPublicationsSha256', 'persisted', 'readBack', 'reviewedItemsSha256', 'revisions'], 'database fixture')
-  exactKeys(database.persisted, ['publications', 'reviewedItems', 'sources'], 'database persisted inventory')
-  exactKeys(database.readBack, ['batch_id', 'publications'], 'database read-back')
+  exactKeys(database.persisted, ['company', 'publications', 'reviewedItems', 'sources'], 'database persisted inventory')
+  exactKeys(database.readBack, ['batch_id', 'company', 'publications'], 'database read-back')
   if (database.batchId !== BATCH_ID || database.readBack.batch_id !== BATCH_ID) fail('database batch identity mismatch')
+  same(database.readBack.company, database.persisted.company, 'database persisted company to public read-back field parity')
   const expectedDigests = { importBatchSha256: hash(loaded.importFiles['import-batch.json']), reviewedItemsSha256: hash(loaded.importFiles['reviewed-items.jsonl']), operatorPublicationsSha256: hash(loaded.importFiles['operator-publications.jsonl']), operatorPublicationSourcesSha256: hash(loaded.importFiles['operator-publication-sources.jsonl']) }
   for (const [key, value] of Object.entries(expectedDigests)) if (database[key] !== value) fail('import to database declared digest mismatch')
   if (database.revisions.length !== data.publications.length || database.persisted.reviewedItems.length !== data.items.length || database.persisted.publications.length !== data.publications.length || database.persisted.sources.length !== data.sources.length) fail('database cardinality mismatch')
@@ -385,12 +400,42 @@ function scanPublicStrings(value, denied, allowedByKey, key = '') {
   const urlField = key === 'url'
   let parsed
   if (urlField) { try { parsed = new URL(value) } catch { fail('public projection URL is invalid') } }
-  if ((denied.has(value) && allowedByKey.get(key)?.has(value) !== true)
+  const containsDenied = [...denied].some(secret => secret.length > 0 && value.includes(secret) && !(value === secret && allowedByKey.get(key)?.has(secret) === true))
+  const embeddedUrls = value.match(/https?:\/\/[^\s<>"'()[\]{}]+/giu) ?? []
+  const unsafeEmbeddedUrl = embeddedUrls.some(raw => {
+    const candidate = raw.replace(/[.,;:!?]+$/u, '')
+    try {
+      const url = new URL(candidate)
+      return url.protocol !== 'https:' || Boolean(url.username) || Boolean(url.password)
+        || /(?:^|[?&])(?:x-amz-signature|x-goog-signature|signature|token|credential)=/iu.test(url.search)
+    } catch { return true }
+  })
+  if (containsDenied
     || /(?:^|[^0-9])\d{3}-\d{2}-\d{5}(?:$|[^0-9])/u.test(value)
-    || /^file:/iu.test(value)
-    || path.isAbsolute(value)
+    || /(?:^|[^a-z])file:\/{1,2}/iu.test(value)
+    || /(?:^|[\s"'([{=])\/(?!\/)[^/\s"'<>]+(?:\/[^/\s"'<>]+)*/u.test(value)
+    || /(?:^|[\s"'([{=])[a-z]:\\[^\\\s"'<>]+(?:\\[^\\\s"'<>]+)*/iu.test(value)
+    || /(?:^|[^a-f0-9])[a-f0-9]{64}(?:$|[^a-f0-9])/iu.test(value)
     || (urlField && (parsed.protocol !== 'https:' || parsed.username || parsed.password || /(?:x-amz-signature|x-goog-signature|signature|token|credential)=/iu.test(parsed.search)))
-    || (!urlField && /^(?:https?:\/\/[^/]*@|https?:\/\/.*[?&](?:x-amz-signature|x-goog-signature|signature|token|credential)=)/iu.test(value))) fail('public projection contains a private string value')
+    || unsafeEmbeddedUrl) fail('public projection contains a private string value')
+}
+
+function verifySearchProjection(database, projections) {
+  same(projections.detail.company, database.persisted.company, 'database company row to detail projection')
+  const publications = database.readBack.publications
+  const categories = [...new Set(publications.map(row => row.category_id))].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+  const expectedItem = {
+    ...database.persisted.company,
+    benefit_count: 0,
+    official_count: 0,
+    community_count: 0,
+    categories: [],
+    official_source_reviewed_count: publications.filter(row => row.authority === 'official_source_reviewed').length,
+    operator_reviewed_count: publications.filter(row => row.authority === 'operator_reviewed').length,
+    total_public_benefit_count: publications.length,
+    public_benefit_categories: categories,
+  }
+  same(projections.search, { items: [expectedItem], has_more: false, next_cursor: null, total: 1 }, 'database read-back to search projection')
 }
 
 export function verifyOperatorBenefitRelease(chain) {
@@ -415,7 +460,8 @@ export function verifyOperatorBenefitRelease(chain) {
     decodeBenefitCompanyDetailV3(projections.detail, projections.detail.company.company_id)
   } catch { fail('actual v3 public projection decoder rejected synthetic read-back') }
   same(database.readBack.publications, projections.detail.operator_publications, 'database read-back to public projection')
-  const counts = { candidates: data.candidatePublications.length, decisions: data.decisions.length, approved: data.items.length, publications: data.publications.length, sources: data.sources.length, revisions: database.revisions.length }
+  verifySearchProjection(database, projections)
+  const counts = { candidates: data.candidatePublications.length, decisions: data.decisions.length, approved: data.items.length, rejected: data.decisions.filter(row => row.decision === 'rejected').length, publications: data.publications.length, sources: data.sources.length, revisions: database.revisions.length }
   if (Object.values(counts).some(count => !Number.isSafeInteger(count) || count < 1)) fail('recomputed counts must be positive')
   return { counts, browserProjectionDecoder: 'actual-v3-search-and-detail-decoders', candidateInventorySha256: requireSha(data.receipt.candidate_inventory_sha256, 'candidate inventory'), reviewerReceiptSha256: requireSha(data.batch.reviewer_receipt_sha256, 'reviewer receipt'), importBatchSha256: requireSha(database.importBatchSha256, 'import batch'), databaseRevisionIds: database.revisions.map(row => row.publication_id) }
 }
