@@ -229,18 +229,32 @@ def _same_stat(left, right) -> bool:
     return all(getattr(left, name) == getattr(right, name) for name in _STABLE_FIELDS)
 
 
-def _read_fd(
+def _validate_fd(
     leaf_fd: int,
     parent_fd: int,
     leaf_name: str,
     *,
     limit: int,
     expected_size: int | None = None,
-) -> bytes:
+    expected_stat=None,
+    private_mode: bool = False,
+) -> os.stat_result:
     before = cast(os.stat_result, _os_call("unsafe-path", lambda: os.fstat(leaf_fd)))
+    named_before = cast(
+        os.stat_result,
+        _os_call(
+            "file-changed",
+            lambda: os.stat(leaf_name, dir_fd=parent_fd, follow_symlinks=False),
+        ),
+    )
+    if not _same_stat(before, named_before):
+        _reject("file-changed")
+    if expected_stat is not None and not _same_stat(before, expected_stat):
+        _reject("file-changed")
     if not stat.S_ISREG(before.st_mode):
         _reject("non-regular")
-    if before.st_uid != os.getuid() or before.st_mode & 0o022:
+    forbidden_mode = 0o077 if private_mode else 0o022
+    if before.st_uid != os.getuid() or before.st_mode & forbidden_mode:
         _reject("unsafe-mode")
     if before.st_nlink != 1:
         _reject("hard-link")
@@ -248,6 +262,28 @@ def _read_fd(
         _reject("file-bounds")
     if expected_size is not None and before.st_size != expected_size:
         _reject("file-size")
+    return before
+
+
+def _read_fd(
+    leaf_fd: int,
+    parent_fd: int,
+    leaf_name: str,
+    *,
+    limit: int,
+    expected_size: int | None = None,
+    expected_stat=None,
+    private_mode: bool = False,
+) -> bytes:
+    before = _validate_fd(
+        leaf_fd,
+        parent_fd,
+        leaf_name,
+        limit=limit,
+        expected_size=expected_size,
+        expected_stat=expected_stat,
+        private_mode=private_mode,
+    )
     chunks = []
     remaining = limit + 1
     while remaining:
@@ -297,6 +333,16 @@ def _read_relative(root_fd: int, relative: str, *, limit: int, expected_size=Non
 
 
 def _read_absolute(path, *, limit: int) -> bytes:
+    leaf_fd, parent_fd, leaf_name, directory_fds = _open_strict_absolute(path)
+    try:
+        return _read_fd(cast(int, leaf_fd), parent_fd, leaf_name, limit=limit)
+    finally:
+        _close(leaf_fd)
+        for descriptor in reversed(directory_fds):
+            _close(descriptor)
+
+
+def _open_strict_absolute(path) -> tuple[int, int, str, list[int]]:
     raw = _path_text(path, "unsafe-path")
     absolute = os.path.abspath(raw)
     parts = absolute.split(os.sep)[1:]
@@ -320,18 +366,77 @@ def _read_absolute(path, *, limit: int) -> bytes:
         leaf_fd = _os_call(
             "unsafe-path", lambda: os.open(parts[-1], file_flags, dir_fd=current)
         )
-        return _read_fd(leaf_fd, current, parts[-1], limit=limit)
-    finally:
+        return cast(int, leaf_fd), cast(int, current), parts[-1], directory_fds
+    except BaseException:
         _close(leaf_fd)
         for descriptor in reversed(directory_fds):
             _close(descriptor)
+        raise
+
+
+def read_strict_files(
+    paths, *, file_limit: int = MAX_FILE_BYTES, aggregate_limit: int = MAX_AGGREGATE_BYTES
+) -> tuple[bytes, ...]:
+    """Preflight and read private authority files under one aggregate budget."""
+    if (
+        not isinstance(file_limit, int)
+        or file_limit < 1
+        or file_limit > MAX_AGGREGATE_BYTES
+        or not isinstance(aggregate_limit, int)
+        or aggregate_limit < 1
+        or aggregate_limit > MAX_AGGREGATE_BYTES
+    ):
+        _reject("file-bounds")
+    try:
+        authority_paths = tuple(paths)
+    except (TypeError, ValueError):
+        _reject("unsafe-path")
+    if not authority_paths or len(authority_paths) > MAX_FILES:
+        _reject("aggregate-bounds")
+
+    opened = []
+    try:
+        aggregate_size = 0
+        for path in authority_paths:
+            leaf_fd, parent_fd, leaf_name, directory_fds = _open_strict_absolute(path)
+            leaf_fd = cast(int, leaf_fd)
+            entry = [leaf_fd, parent_fd, leaf_name, directory_fds, None]
+            opened.append(entry)
+            before = _validate_fd(
+                leaf_fd,
+                parent_fd,
+                leaf_name,
+                limit=file_limit,
+                private_mode=True,
+            )
+            aggregate_size += before.st_size
+            if aggregate_size > aggregate_limit:
+                _reject("aggregate-bounds")
+            entry[4] = before
+
+        return tuple(
+            _read_fd(
+                leaf_fd,
+                parent_fd,
+                leaf_name,
+                limit=file_limit,
+                expected_stat=before,
+                private_mode=True,
+            )
+            for leaf_fd, parent_fd, leaf_name, _directory_fds, before in opened
+        )
+    finally:
+        for leaf_fd, _parent_fd, _leaf_name, directory_fds, _before in reversed(opened):
+            _close(leaf_fd)
+            for descriptor in reversed(directory_fds):
+                _close(descriptor)
 
 
 def read_strict_bytes(path, *, limit: int = MAX_FILE_BYTES) -> bytes:
-    """Bounded no-follow authority read for fixture/orchestration producers."""
+    """Bounded no-follow private authority read for fixture/orchestration producers."""
     if not isinstance(limit, int) or limit < 1 or limit > MAX_AGGREGATE_BYTES:
         _reject("file-bounds")
-    return _read_absolute(path, limit=limit)
+    return read_strict_files((path,), file_limit=limit, aggregate_limit=limit)[0]
 
 
 def _inventory(root_fd: int, manifest_files: set[str]) -> tuple[set[str], set[str]]:

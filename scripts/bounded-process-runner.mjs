@@ -44,7 +44,7 @@ export async function runBoundedProcess({
   if (!env || typeof env !== 'object' || Array.isArray(env) || Object.values(env).some(value => typeof value !== 'string')) throw Error('bounded process environment invalid')
   if (stdin !== 'ignore') throw Error('bounded process stdin must be explicitly ignored')
   for (const [name, value] of Object.entries({ timeoutMs, termGraceMs, pipeDrainMs, stdoutLimitBytes, stderrLimitBytes, combinedLimitBytes, diagnosticBytes })) positiveInteger(value, name)
-  if (readinessText !== undefined && (typeof readinessText !== 'string' || readinessText.length === 0)) throw Error('bounded process readiness text invalid')
+  if (readinessText !== undefined && (typeof readinessText !== 'string' || readinessText.length === 0 || /[\r\n]/u.test(readinessText))) throw Error('bounded process readiness text invalid')
   if (readinessText !== undefined) positiveInteger(readinessTimeoutMs, 'readinessTimeoutMs')
   if (combinedLimitBytes < Math.max(stdoutLimitBytes, stderrLimitBytes)) throw Error('combined output limit is impractical')
 
@@ -55,6 +55,8 @@ export async function runBoundedProcess({
   let resolveCleanupDeadline
   const cleanupDeadline = new Promise(resolve => { resolveCleanupDeadline = resolve })
   let ready = readinessText === undefined
+  let directExited = false
+  const readinessPending = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
   let stdoutEnded = false, stderrEnded = false, groupIdentityLost = false, signalFailure = false
 
   // Scope is cooperating children and accidental replacement. ESRCH permanently
@@ -88,10 +90,20 @@ export async function runBoundedProcess({
     if (!terminationStarted && stdoutBytes > stdoutLimitBytes) terminate(`stdout byte limit ${stdoutLimitBytes} exceeded`)
     else if (!terminationStarted && stderrBytes > stderrLimitBytes) terminate(`stderr byte limit ${stderrLimitBytes} exceeded`)
     else if (!terminationStarted && stdoutBytes + stderrBytes > combinedLimitBytes) terminate(`combined output byte limit ${combinedLimitBytes} exceeded`)
-    if (!ready && orderedOutput.toString('utf8').includes(readinessText)) {
-      ready = true
-      clearTimeout(readinessTimer)
-      timeoutTimer = setTimeout(() => terminate(`timed out after ${timeoutMs}ms`), timeoutMs)
+    if (!ready && !directExited) {
+      let pending = Buffer.concat([readinessPending[stream], chunk])
+      let newline
+      while (!ready && (newline = pending.indexOf(0x0a)) !== -1) {
+        let line = pending.subarray(0, newline)
+        pending = pending.subarray(newline + 1)
+        if (line.at(-1) === 0x0d) line = line.subarray(0, -1)
+        if (line.toString('utf8') === readinessText) {
+          ready = true
+          clearTimeout(readinessTimer)
+          timeoutTimer = setTimeout(() => terminate(`timed out after ${timeoutMs}ms`), timeoutMs)
+        }
+      }
+      readinessPending[stream] = pending
     }
   }
   child.stdout.on('data', chunk => consume('stdout', chunk))
@@ -114,7 +126,7 @@ export async function runBoundedProcess({
     // retaining a pipe or process group cannot satisfy the separate final checks.
     const directExit = new Promise(resolve => {
       let settled = false
-      const finish = (code, signal) => { if (!settled) { settled = true; resolve({ code, signal }) } }
+      const finish = (code, signal) => { if (!settled) { settled = true; directExited = true; resolve({ code, signal, readyAtExit: ready }) } }
       child.once('exit', (code, signal) => finish(code, signal))
       child.once('error', () => finish(null, null))
     })
@@ -155,6 +167,12 @@ export async function runBoundedProcess({
     }
     if (result.code !== 0) {
       const error = Error(`${label} failed exit ${result.code ?? `signal ${result.signal ?? 'unknown'}`}${detail ? `: ${detail}` : ''}`)
+      error.cleanupSafe = true
+      throw error
+    }
+    if (readinessText !== undefined && !result.readyAtExit) {
+      const error = Error(`${label} exited before required readiness event`)
+      error.code = 'PROCESS_READINESS_MISSING'
       error.cleanupSafe = true
       throw error
     }

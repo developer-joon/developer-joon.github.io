@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from scripts.operator_benefits.candidates import CandidateInputs, compile_candidates
-from scripts.operator_benefits.custody import CustodyPins
+from scripts.operator_benefits.custody import CustodyPins, read_strict_files
 from scripts.operator_benefits.schema import canonical_json_bytes, expected_source_binding_id
 
 BATCH_ID = "synthetic-candidates"
@@ -116,10 +116,15 @@ class SyntheticCandidateFixture:
             "schema_version": "operator-benefit-company-index-v1", "company_ids": companies,
         }))
         self.registry.write_bytes(jsonl_bytes(sources))
-        self.pins = CustodyPins(
-            digest(self.manifest.read_bytes()), digest(self.public.read_bytes()),
-            digest(self.companies.read_bytes()), digest(self.registry.read_bytes()),
+        for path in (self.manifest, self.public, self.companies, self.registry):
+            path.chmod(0o600)
+        self.pin_authority()
+
+    def pin_authority(self):
+        authority_bytes = read_strict_files(
+            (self.manifest, self.public, self.companies, self.registry)
         )
+        self.pins = CustodyPins(*(digest(data) for data in authority_bytes))
 
     def compile(self, leaf="candidate", **overrides):
         arguments = {
