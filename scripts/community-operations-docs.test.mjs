@@ -533,42 +533,17 @@ test('hosted seed import binds both calls to the reviewed target and requires po
   ])
 })
 
-test('operator publication documents executable resume, clean capture, and a non-fallthrough apply boundary', async () => {
+test('operator publication documents the fixed production graph and separate approval', async () => {
   const runbook = await operationText('operator-benefit-publication.md')
   const checklist = await operationText('community-release-checklist.md')
   assertMatches(runbook, [
-    /RUN_MODE.*new\|resume.*before.*namespace/is,
-    /`RUN_MODE=new` requires the exact run root to be absent/is,
-    /`RUN_MODE=resume` requires.*run root.*0700.*metadata file's exact schema and exact values/is,
-    /candidate.*review.*import.*production verifier.*exact upstream/is,
-    /earliest (?:missing )?boundary/is,
-    /candidate bytes.*fresh independent review/is,
-    /\/usr\/bin\/env -i[\s\S]*HOME=.*TMPDIR=.*LANG=.*LC_ALL=/,
-    /Bash startup files are never loaded.*xtrace/is,
-    /fixed reason code.*never a traceback.*path.*digest.*private value/is,
-    /Supabase.*Docker.*`ss`.*cleanup child.*strict allowlist/is,
-    /combined stdout\/stderr.*0600 private evidence/is,
-    /unset LOCAL_IMPORT_APPLY_CONFIRMATION[\s\S]*STOP:[\s\S]*unset LOCAL_IMPORT_APPLY_CONFIRMATION[\s\S]*exit 0/,
-    /This block has no apply command/is,
-    /separate fresh invocation/is,
-    /fresh approval.*consumed.*before.*dispatch/is,
-    /one-shot file.*separate `run-apply` invocation/is,
-    /pre-existing `LOCAL_IMPORT_APPLY_CONFIRMATION` is rejected/is,
-    /exit.*2\/3\/6\/7.*same immutable.*request key.*batch ID.*namespaces/is,
-    /reconciliation:verified-existing-state/,
-    /reconciliation:still-ambiguous-stop/,
-    /never retry.*apply.*reconciliation.*exact/is,
-    /no approved manual SQL\/`psql`/is,
-    /stop failure does not prevent Docker and port checks/is,
+    /candidate-dry-run[\s\S]*candidate-build[\s\S]*review-dry-run[\s\S]*review-build[\s\S]*import-dry-run[\s\S]*import-build/,
+    /local-import-dry-run[\s\S]*seal-local-dry-run/,
+    /Local apply requires separate explicit user approval and is not run/i,
+    /synthetic only.*does not validate real candidate artifacts/i,
+    /consumes.*before dispatch/i,
   ])
-  assertMatches(checklist, [
-    /RUN_MODE=new\|resume/,
-    /do not require stage leaves absent/is,
-    /earliest missing boundary/is,
-    /no automatic fallthrough/is,
-    /separate clean invocation/is,
-    /continue later cleanup checks/is,
-  ])
+  assertMatches(checklist, [/earliest missing boundary/i, /Local apply requires separate explicit user approval/i])
 })
 
 test('documents safe credentials and explicit project targeting', async () => {

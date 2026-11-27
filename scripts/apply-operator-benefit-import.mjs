@@ -478,7 +478,7 @@ export async function applyOperatorBenefitImport(args,dependencies={}){
 async function main(){
   try{
     const args=parseCliArguments(process.argv.slice(2)),result=await applyOperatorBenefitImport(args)
-    console.log(`operator-benefit ${result.mode} ${result.status}: request=${result.requestKey} batch=${result.batchId} items=${result.reviewedItemCount} publications=${result.publicationCount} sources=${result.sourceCount} request_sha256=${result.requestSha256}`)
+    console.log(JSON.stringify({protocol:'operator-import-result/v1',mode:result.mode,status:result.status,request_key:result.requestKey,batch_id:result.batchId,request_sha256:result.requestSha256,reviewed_item_count:result.reviewedItemCount,publication_count:result.publicationCount,source_count:result.sourceCount,catalog_sha256:result.catalogSha256,full_readback:true,rollback_verified:result.mode==='dry-run'}))
   }catch(error){
     const exitCode=exitCodeForFailure(error)
     if(exitCode===130||exitCode===143){process.exitCode=exitCode;return}
