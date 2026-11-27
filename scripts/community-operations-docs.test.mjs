@@ -550,13 +550,55 @@ test('operator publication preflights canonical private custody before every pip
     /bounded.*32.*path/is,
     /custody-preflight:rejected/,
     /DECISIONS_PARENT/,
+    /DECISIONS="\$DECISIONS_PARENT\/decisions\.json"/,
+    /DECISIONS_LEAF.*safe.*leaf.*grammar/is,
+    /decision_parent.*DECISIONS_PARENT.*decision_leaf.*DECISIONS_LEAF/is,
+    /custody_preflight dir "\$DECISIONS_PARENT" absent "\$DECISIONS"/,
+    /another external mode-0700 directory.*rejects before.*action/is,
+    /preflight_decision_output "\$REVIEW_PARENT\/\$DECISIONS_LEAF"/,
     /preflight.*decision.*parent.*before.*decision.*exist/is,
     /preflight_file "\$DECISIONS"/,
+    /accept(?:s)? optional.*--output-parent.*--output-leaf.*--dry-run.*ignores.*no writes/is,
+    /recommended dry-run.*omit.*output/is,
     /accidental.*cooperating/is,
     /do not protect.*same-UID/is,
     /stdout is one nonempty canonical JSON object.*schema_version.*status.*counts.*reason_counts.*digests/is,
     /snapshots.*tracked synthetic fixture\/output parent.*unchanged/is,
   ])
+
+  const decisionPreflight = runbook.match(/preflight_decision_output\(\) \{[\s\S]*?\n\}/)?.[0]
+  assert.ok(decisionPreflight, 'decision output preflight must be executable')
+  const probeRoot = await mkdtemp(path.join(tmpdir(), 'operator-decision-custody-'))
+  try {
+    const decisionsParent = path.join(probeRoot, 'decisions')
+    const otherParent = path.join(probeRoot, 'other')
+    await mkdir(decisionsParent, { mode: 0o700 })
+    await mkdir(otherParent, { mode: 0o700 })
+    const probe = spawnSync('bash', ['-c', `set -euo pipefail
+DECISIONS_PARENT="$TEST_DECISIONS_PARENT"
+DECISIONS_LEAF=decisions.json
+DECISIONS="$DECISIONS_PARENT/decisions.json"
+PREFLIGHT_CALLED=0
+custody_preflight() { PREFLIGHT_CALLED=1; }
+${decisionPreflight}
+if preflight_decision_output "$TEST_OTHER_PARENT/decisions.json"; then exit 31; fi
+test "$PREFLIGHT_CALLED" = 0
+test ! -e "$DECISIONS"
+preflight_decision_output "$DECISIONS"
+test "$PREFLIGHT_CALLED" = 1
+test ! -e "$DECISIONS"`], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        TEST_DECISIONS_PARENT: decisionsParent,
+        TEST_OTHER_PARENT: otherParent,
+      },
+    })
+    assert.equal(probe.status, 0, probe.stderr)
+  } finally {
+    await rm(probeRoot, { recursive: true, force: true })
+  }
+
   assertMatches(checklist, [
     /canonical.*realpath -e.*absolute.*outside.*repository/is,
     /current UID.*directory 0700.*file 0600/is,

@@ -67,6 +67,8 @@ test -z "$(git status --porcelain=v1)"
 CANDIDATE_PARENT="$OPERATOR_CUSTODY_ROOT/candidates"
 REVIEW_PARENT="$OPERATOR_CUSTODY_ROOT/reviews"
 IMPORT_PARENT="$OPERATOR_CUSTODY_ROOT/imports"
+DECISIONS_LEAF="decisions.json"
+DECISIONS="$DECISIONS_PARENT/decisions.json"
 CANDIDATE_DIR="$CANDIDATE_PARENT/candidate"
 REVIEW_DIR="$REVIEW_PARENT/receipt"
 IMPORT_DIR="$IMPORT_PARENT/bundle"
@@ -193,6 +195,19 @@ preflight_authority() {
     file "$SOURCE_REGISTRY"
 }
 preflight_file() { custody_preflight file "$1"; }
+preflight_decision_output() {
+  local proposed="$1" decision_parent decision_leaf
+  decision_parent="${proposed%/*}"
+  decision_leaf="${proposed##*/}"
+  # DECISIONS_LEAF has a safe leaf grammar; exact parent equality forbids nesting.
+  case "$decision_leaf" in
+    ''|.*|*[!A-Za-z0-9._-]*) return 1 ;;
+  esac
+  test "$decision_parent" = "$DECISIONS_PARENT" || return 1
+  test "$decision_leaf" = "$DECISIONS_LEAF" || return 1
+  test "$proposed" = "$DECISIONS_PARENT/$DECISIONS_LEAF" || return 1
+  custody_preflight dir "$DECISIONS_PARENT" absent "$DECISIONS"
+}
 run_to_new_private_file() {
   local destination="$1" descriptor status
   shift
@@ -208,12 +223,21 @@ run_to_new_private_file() {
   return "$status"
 }
 
+# Contract probe: a decision path in another external mode-0700 directory
+# rejects before any reviewer action or write, even though that directory is safe.
+if preflight_decision_output "$REVIEW_PARENT/$DECISIONS_LEAF"; then
+  printf '%s\n' 'decision-output:wrong-parent-accepted' >&2
+  exit 1
+fi
+test ! -e "$DECISIONS"
+preflight_decision_output "$DECISIONS"
+
 # First fail-closed gate: no pipeline CLI has run and every output leaf is absent.
 preflight_authority
 custody_preflight \
   dir "$DECISIONS_PARENT" \
   dir "$CANDIDATE_PARENT" dir "$REVIEW_PARENT" dir "$IMPORT_PARENT" \
-  absent "$CANDIDATE_DIR" absent "$REVIEW_DIR" absent "$IMPORT_DIR" \
+  absent "$DECISIONS" absent "$CANDIDATE_DIR" absent "$REVIEW_DIR" absent "$IMPORT_DIR" \
   absent "$CANDIDATE_DRY_RUN" absent "$REVIEW_DRY_RUN" absent "$REVIEW_BUILD" \
   absent "$IMPORT_DRY_RUN" absent "$IMPORT_BUILD"
 
@@ -249,7 +273,7 @@ A missing root, file, lead, company, registry binding, source digest, or pin fai
 
 ## 2. Candidate dry-run, build, and read-back
 
-`--dry-run` is read-only: it does not require or accept an output target. Its stdout is one nonempty canonical JSON object with exactly `schema_version`, `status`, `counts`, `reason_counts`, and `digests`; this aggregate review surface contains no private values. Capture it only in restricted evidence. The no-clobber redirect and mode check below prevent replacement or permissive storage, while the compiler test snapshots the complete tracked synthetic fixture/output parent and proves the real CLI leaves both unchanged.
+The candidate, review, and import CLIs accept optional `--output-parent` and `--output-leaf` arguments with `--dry-run`, but dry-run ignores them and performs no writes. The recommended dry-run commands below omit output arguments; a tracked test may include them intentionally only to prove the no-write contract. Candidate dry-run stdout is one nonempty canonical JSON object with exactly `schema_version`, `status`, `counts`, `reason_counts`, and `digests`; this aggregate review surface contains no private values. Capture it only in restricted evidence. The no-clobber redirect and mode check below prevent replacement or permissive storage, while the compiler test snapshots the complete tracked synthetic fixture/output parent and proves the real CLI leaves both unchanged.
 
 ```bash
 preflight_authority
@@ -285,17 +309,17 @@ The next review command reopens the candidate and deterministically recomputes i
 
 The reviewer must be a different actor from the producer and must receive the immutable candidate inventory plus permitted retained evidence, not only a sanitized summary. The independently authored decision file has exactly one decision for every candidate and binds the candidate/source digests. Approval requires entailment, exact entity scope, a safe paraphrase, reviewed category/currentness, and the exact limitation matrix. Rejection remains in the receipt but never enters public publication rows. `REVIEWED_AT` must be strictly later than every bound source observation/check.
 
-Narrative approval is invalid. Changing any candidate byte, decision byte, registry binding, or pin requires a new candidate and fresh independent review. A decision file may not exist yet: preflight its external private parent and candidate directory first, before the reviewer creates anything.
+Narrative approval is invalid. Changing any candidate byte, decision byte, registry binding, or pin requires a new candidate and fresh independent review. The decision output is not an independently supplied path: it is the fixed safe leaf `decisions.json` derived directly under the already canonical `DECISIONS_PARENT`. Before the reviewer creates anything, require exact dirname equality, no nested path, and an absent leaf under that preflighted external private parent.
 
 ```bash
 preflight_authority
-custody_preflight dir "$DECISIONS_PARENT" dir "$CANDIDATE_DIR"
+preflight_decision_output "$DECISIONS"
+custody_preflight dir "$CANDIDATE_DIR"
 ```
 
-Only after the reviewer has authored and sealed the candidate-specific decision file, bind its identity, preflight the exact regular file after creation and before consumption, and construct the review arguments:
+The independent reviewer must author and seal the candidate-specific decision file at exactly `$DECISIONS`. A path in a different external 0700 directory, a nested path, a different leaf, or a pre-existing entry rejects before reviewer action. Only after creation, preflight that same exact path as a current-UID mode-0600, single-link regular file before hashing or consumption, then construct the review arguments:
 
 ```bash
-: "${DECISIONS:?independently authored canonical decision JSONL}"
 : "${PRODUCER_ID:?bounded producer id}"
 : "${REVIEWER_ID:?different bounded reviewer id}"
 : "${REVIEWED_AT:?canonical UTC RFC 3339 instant}"
