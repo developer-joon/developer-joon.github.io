@@ -21,7 +21,8 @@ function setup() {
   const archive=spawnSync('/usr/bin/git',['archive','HEAD','scripts'],{cwd:source,maxBuffer:100*1024*1024}); assert.equal(archive.status,0)
   ok(spawnSync('/usr/bin/tar',['-x','-C',repo],{input:archive.stdout}))
   cpSync(path.join(source,'scripts/task13-operator-workflow.py'),path.join(repo,'scripts/task13-operator-workflow.py'))
-  mkdirSync(path.join(repo,'scripts/fixtures/task13'),{recursive:true}); cpSync(path.join(source,'scripts/fixtures/task13/importer-adapter.py'),path.join(repo,'scripts/fixtures/task13/importer-adapter.py'))
+  rmSync(path.join(repo,'scripts/fixtures/task13'),{recursive:true,force:true})
+  const childTool=path.join(repo,'scripts/task13-child-tool.py'); writeFileSync(childTool,'#!/usr/bin/python3\n',{mode:0o700})
   ok(cmd('/usr/bin/git',['init','-q'],repo)); ok(cmd('/usr/bin/git',['add','.'],repo)); ok(cmd('/usr/bin/git',['-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','fixture'],repo))
   const head=cmd('/usr/bin/git',['rev-parse','HEAD'],repo).stdout.trim()
   ok(cmd(python,['-I','-B','-s',path.join(repo,'scripts/build-operator-importer-fixture.py'),'inputs','--root',input],repo))
@@ -31,7 +32,14 @@ function setup() {
   const decisions=path.join(input,'decisions.jsonl')
   ok(cmd(python,['-I','-B','-s',path.join(repo,'scripts/build-operator-importer-fixture.py'),'decisions','--root',input,'--candidate',path.join(prep,'candidate'),'--output',decisions],repo)); chmodSync(decisions,0o600)
   const args=['--workspace',work,'--reviewed-head',head,'--actor-id','operator-alpha','--requested-at','2026-11-26T01:00:00Z',...base,'--decisions',decisions,'--decisions-sha256',hash(decisions),'--producer-id','producer-alpha','--reviewer-id','reviewer-beta','--reviewed-at','2026-11-26T00:00:00Z','--request-key','request-1','--batch-id','81000000-0000-0000-0000-000000000010','--reviewed-item-namespace','81000000-0000-0000-0000','--publication-namespace','82000000-0000-0000-0000']
-  return {tmp,repo,work,args,head,run:(command,extra=[])=>cmd(python,['-I','-B','-s',path.join(repo,'scripts/task13-operator-workflow.py'),command,...args,...extra],repo)}
+  return {tmp,repo,work,args,head,childTool,run:(command,extra=[])=>cmd(python,['-I','-B','-s',path.join(repo,'scripts/task13-operator-workflow.py'),command,...args,...extra],repo)}
+}
+
+function runInternalChild(f,{outcome,mutate}) {
+  const controller=path.join(f.repo,'scripts/task13-operator-workflow.py')
+  const payload=JSON.stringify({outcome,mutate,tool:f.childTool})
+  const harness=`import importlib.util,json,sys\np=json.loads(sys.argv[1]);s=importlib.util.spec_from_file_location('controller',${JSON.stringify(controller)});m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.TOOL_IDENTITIES=[m.tool_identity(x) for x in (m.PYTHON,m.GIT,p['tool'])]\ncode="import pathlib,sys,time; p=pathlib.Path("+repr(p['tool'])+"); "+("p.write_bytes(b'changed'); " if p['mutate'] else "")+("time.sleep(10)" if p['outcome']=='timeout' else "sys.exit(23)")\ntry:m.child([m.PYTHON,'-I','-B','-s','-c',code],m.Path(${JSON.stringify(f.work)}),${JSON.stringify(f.head)},timeout_seconds=.12,term_grace_seconds=.05)\nexcept m.Rejected as e: print(e.category);sys.exit(0)\nsys.exit(9)`
+  return cmd(python,['-I','-B','-s','-c',harness,payload],f.repo)
 }
 
 test('fixed graph builds and revalidates a nonempty production-shaped chain',()=>{
@@ -77,22 +85,43 @@ test('private inputs reject symlinks, hardlinks, FIFOs, and oversized files',()=
   }
 })
 
-test('fixed importer boundary binds dry-run, approval and one-time consumption',()=>{
+test('public importer boundary has exact fixed Node argv',()=>{
   const f=setup()
   try {
-    for(const stage of ['candidate','review','import']) ok(f.run(`${stage}-build`))
-    const fake=(command,extra=[],args=f.args)=>cmd(python,['-I','-B','-s',path.join(f.repo,'scripts/fixtures/task13/importer-adapter.py'),command,...args,...extra],f.repo)
-    const approval=path.join(f.tmp,'approval'); mkdirSync(approval,{mode:0o700})
-    assert.notEqual(fake('approve-local-apply',['--approval-parent',approval]).status,0)
-    ok(fake('local-import-dry-run')); ok(fake('seal-local-dry-run'))
-    const changed=[...f.args]; changed[changed.indexOf('--request-key')+1]='changed'
-    assert.notEqual(fake('approve-local-apply',['--approval-parent',approval],changed).status,0)
-    ok(fake('approve-local-apply',['--approval-parent',approval]))
-    assert.notEqual(fake('local-apply',['--approval-parent',approval],changed).status,0)
-    ok(fake('local-apply',['--approval-parent',approval]))
-    unlinkSync(path.join(f.work,'apply-evidence.json'))
-    assert.notEqual(fake('local-apply',['--approval-parent',approval]).status,0)
-    const approval2=path.join(f.tmp,'approval2'); mkdirSync(approval2,{mode:0o700})
-    assert.notEqual(fake('approve-local-apply',['--approval-parent',approval2]).status,0)
+    assert.notEqual(f.run('local-import-dry-run',['--executable','/bin/true']).status,0)
+    assert.notEqual(f.run('local-import-dry-run',['--extra-arg','--apply']).status,0)
+    const controller=path.join(f.repo,'scripts/task13-operator-workflow.py')
+    const harness=`import importlib.util,json,sys\ns=importlib.util.spec_from_file_location('controller',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);a=m.parser().parse_args(['local-import-dry-run',*sys.argv[2:]]);print(json.dumps(m.importer_argv(a,m.Path(a.workspace),'dry-run')))`
+    const planned=cmd(python,['-I','-B','-s','-c',harness,controller,...f.args],f.repo); ok(planned)
+    const names=['retained-root','retained-manifest','retained-batch-id','public-leads','company-index','source-registry','retained-manifest-sha256','public-leads-sha256','company-index-sha256','source-registry-sha256','decisions','decisions-sha256','producer-id','reviewer-id','reviewed-at','request-key','batch-id','reviewed-item-namespace','publication-namespace']
+    const expected=['/usr/bin/node',path.join(f.repo,'scripts/apply-operator-benefit-import.mjs'),'--dry-run','--candidate-dir',path.join(f.work,'candidate'),'--review-dir',path.join(f.work,'review'),'--import-dir',path.join(f.work,'import')]
+    for(const name of names) expected.push(`--${name}`,f.args[f.args.indexOf(`--${name}`)+1])
+    assert.deepEqual(JSON.parse(planned.stdout),expected)
   } finally { rmSync(f.tmp,{recursive:true,force:true}) }
+})
+
+test('final-transition help keeps documented required flags synchronized',()=>{
+  const common=['workspace','reviewed-head','actor-id','requested-at','retained-root','retained-manifest','retained-batch-id','public-leads','company-index','source-registry','retained-manifest-sha256','public-leads-sha256','company-index-sha256','source-registry-sha256','decisions','decisions-sha256','producer-id','reviewer-id','reviewed-at','request-key','batch-id','reviewed-item-namespace','publication-namespace']
+  const harness=`import importlib.util,sys\ns=importlib.util.spec_from_file_location('controller',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(m.parser()._subparsers._group_actions[0].choices[sys.argv[2]].format_help())`
+  for(const command of ['approve-local-apply','local-apply','reconcile']) {
+    const help=cmd(python,['-I','-B','-s','-c',harness,path.join(source,'scripts/task13-operator-workflow.py'),command],source); ok(help)
+    const flags=[...help.stdout.matchAll(/--([a-z][a-z0-9-]*)/g)].map(match=>match[1]).filter(name=>name!=='help')
+    assert.deepEqual(new Set(flags),new Set(command==='reconcile'?common:[...common,'approval-parent']))
+  }
+})
+
+test('post-child revision and tool checks override failure and timeout classifications',()=>{
+  for(const outcome of ['nonzero','timeout']) {
+    const changed=setup()
+    try {
+      const result=runInternalChild(changed,{outcome,mutate:true}); ok(result)
+      assert.equal(result.stdout,'revision-tool-drift\n',`${outcome}: ${result.stdout}${result.stderr}`)
+      assert.doesNotMatch(result.stderr,/Traceback|changed|task13-test/)
+    } finally { rmSync(changed.tmp,{recursive:true,force:true}) }
+    const stable=setup()
+    try {
+      const result=runInternalChild(stable,{outcome,mutate:false}); ok(result)
+      assert.equal(result.stdout,`child-${outcome}\n`,`${outcome}: ${result.stdout}${result.stderr}`)
+    } finally { rmSync(stable.tmp,{recursive:true,force:true}) }
+  }
 })

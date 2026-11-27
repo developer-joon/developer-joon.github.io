@@ -29,7 +29,10 @@ STAGES = ('candidate','review','import')
 SCRIPTS = ('compile-operator-benefit-candidates.py','review-operator-benefit-candidates.py','build-operator-benefit-import.py')
 MAX_FILE = 2 * 1024 * 1024
 
-class Rejected(Exception): pass
+class Rejected(Exception):
+    def __init__(self, category='rejected'):
+        self.category=category
+        super().__init__(category)
 
 def require(ok):
     if not ok: raise Rejected()
@@ -112,31 +115,38 @@ def clean(head):
     git('diff','--no-ext-diff','--quiet'); git('diff','--cached','--no-ext-diff','--quiet')
     require(all(item.startswith(b'H ') for item in git('ls-files','-v','-z').split(b'\0') if item))
 
-def child(argv,root,head):
+def child(argv,root,head,timeout_seconds=300,term_grace_seconds=2):
     clean(head)
     require(all(tool_identity(t['path'])==t for t in TOOL_IDENTITIES))
     env={'HOME':str(root),'TMPDIR':str(root/'tmp'),'PATH':str(Path(NODE).parent)+':/usr/bin:/bin','LANG':'C.UTF-8','LC_ALL':'C.UTF-8'}
     p=subprocess.Popen(argv,cwd=REPO,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
-    sel=selectors.DefaultSelector(); buffers={p.stdout:bytearray(),p.stderr:bytearray()}; deadline=time.monotonic()+300
+    sel=selectors.DefaultSelector(); buffers={p.stdout:bytearray(),p.stderr:bytearray()}; deadline=time.monotonic()+timeout_seconds; failure=None
     for stream in buffers: os.set_blocking(stream.fileno(),False); sel.register(stream,selectors.EVENT_READ)
     try:
         while sel.get_map():
-            require(time.monotonic()<deadline)
+            if time.monotonic()>=deadline:
+                failure=Rejected('child-timeout'); break
             for key,_ in sel.select(.2):
                 b=os.read(key.fd,65536)
                 if not b: sel.unregister(key.fileobj)
-                else: buffers[key.fileobj].extend(b); require(sum(map(len,buffers.values()))<=MAX_FILE)
-        require(p.wait(timeout=2)==0)
-        try: os.killpg(p.pid,0)
-        except ProcessLookupError: pass
-        else: raise Rejected()
-        clean(head)
-        require(all(tool_identity(t['path'])==t for t in TOOL_IDENTITIES))
-        return bytes(buffers[p.stdout]),bytes(buffers[p.stderr])
+                else:
+                    buffers[key.fileobj].extend(b)
+                    if sum(map(len,buffers.values()))>MAX_FILE:
+                        failure=Rejected('child-overflow'); break
+            if failure: break
+        if failure is None:
+            try: code=p.wait(timeout=term_grace_seconds)
+            except subprocess.TimeoutExpired: failure=Rejected('child-timeout')
+            else:
+                if code!=0: failure=Rejected('child-nonzero')
+                else:
+                    try: os.killpg(p.pid,0)
+                    except ProcessLookupError: pass
+                    else: failure=Rejected('child-lingering-group')
     finally:
         try: os.killpg(p.pid,signal.SIGTERM)
         except ProcessLookupError: pass
-        try: p.wait(timeout=2)
+        try: p.wait(timeout=term_grace_seconds)
         except subprocess.TimeoutExpired:
             try: os.killpg(p.pid,signal.SIGKILL)
             except ProcessLookupError: pass
@@ -144,6 +154,13 @@ def child(argv,root,head):
         try: os.killpg(p.pid,signal.SIGKILL)
         except ProcessLookupError: pass
         sel.close(); p.stdout.close(); p.stderr.close()
+    try:
+        clean(head)
+        require(all(tool_identity(t['path'])==t for t in TOOL_IDENTITIES))
+    except BaseException:
+        raise Rejected('revision-tool-drift') from None
+    if failure is not None: raise failure
+    return bytes(buffers[p.stdout]),bytes(buffers[p.stderr])
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
@@ -269,4 +286,5 @@ def main():
 
 if __name__=='__main__':
     try: main()
+    except Rejected as error: print('workflow:'+error.category,file=sys.stderr); raise SystemExit(1)
     except BaseException: print('workflow:rejected',file=sys.stderr); raise SystemExit(1)
