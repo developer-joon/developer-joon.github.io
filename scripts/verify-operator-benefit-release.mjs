@@ -420,6 +420,88 @@ function scanPublicStrings(value, denied, allowedByKey, key = '') {
     || unsafeEmbeddedUrl) fail('public projection contains a private string value')
 }
 
+function decodedCompanyFromDatabase(company) {
+  return {
+    companyId: company.company_id,
+    displayName: company.display_name,
+    identityLabel: company.identity_label,
+    industry: company.industry,
+    sizeLabel: company.size_label,
+    region: company.region,
+    summary: company.summary,
+  }
+}
+
+// The synthetic database fixture intentionally contains no legacy publication or
+// community-claim tables, and pagination is transport state rather than persisted
+// company authority. Pin those decoded-domain values to the canonical fixture;
+// every operator field below is instead derived from persisted/read-back DB rows.
+const CANONICAL_DECODED_FIXTURE_AUTHORITY = Object.freeze({
+  legacyBenefitCount: 0,
+  legacyOfficialCount: 0,
+  legacyCommunityCount: 0,
+  legacyCategories: Object.freeze([]),
+  legacyPublications: Object.freeze([]),
+  communityClaims: Object.freeze([]),
+  hasMore: false,
+  nextCursor: null,
+})
+
+export function reconcileDecodedBenefitProjections(database, decodedSearch, decodedDetail) {
+  const company = decodedCompanyFromDatabase(database.persisted.company)
+  const publications = database.readBack.publications
+  const publicBenefitCategories = [...new Set(publications.map(row => row.category_id))]
+    .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)))
+  const expectedSearch = {
+    items: [{
+      ...company,
+      benefitCount: CANONICAL_DECODED_FIXTURE_AUTHORITY.legacyBenefitCount,
+      officialCount: CANONICAL_DECODED_FIXTURE_AUTHORITY.legacyOfficialCount,
+      communityCount: CANONICAL_DECODED_FIXTURE_AUTHORITY.legacyCommunityCount,
+      categories: [...CANONICAL_DECODED_FIXTURE_AUTHORITY.legacyCategories],
+      officialSourceReviewedCount: publications.filter(row => row.authority === 'official_source_reviewed').length,
+      operatorReviewedCount: publications.filter(row => row.authority === 'operator_reviewed').length,
+      totalPublicBenefitCount: publications.length,
+      publicBenefitCategories,
+    }],
+    hasMore: CANONICAL_DECODED_FIXTURE_AUTHORITY.hasMore,
+    nextCursor: CANONICAL_DECODED_FIXTURE_AUTHORITY.nextCursor,
+    total: new Set([company.companyId]).size,
+  }
+  const expectedOperatorPublications = publications.map(publication => ({
+    publicationId: publication.publication_id,
+    categoryId: publication.category_id,
+    title: publication.title,
+    description: publication.description,
+    eligibilityText: publication.eligibility_text,
+    conditionText: publication.condition_text,
+    authority: publication.authority,
+    revision: publication.revision,
+    observedAt: publication.observed_at,
+    reviewedAt: publication.reviewed_at,
+    limitationCodes: publication.limitation_codes,
+    sources: publication.sources.map(source => ({
+      sourceId: source.source_id,
+      sourceKind: source.source_kind,
+      title: source.title,
+      url: source.url,
+      observedAt: source.observed_at,
+      checkedAt: source.checked_at,
+    })),
+  }))
+  const expectedDetail = {
+    company,
+    publications: [...CANONICAL_DECODED_FIXTURE_AUTHORITY.legacyPublications],
+    claims: [...CANONICAL_DECODED_FIXTURE_AUTHORITY.communityClaims],
+    operatorPublications: expectedOperatorPublications,
+  }
+  // BenefitCompanyDetailV3 has no currentness member. Its persisted currentness
+  // remains import/DB parity checked; the public decoded contract exposes the
+  // corresponding limitationCodes without inventing an extra domain property.
+  same(decodedSearch, expectedSearch, 'decoded search domain to database')
+  same(decodedDetail, expectedDetail, 'decoded detail domain to database')
+}
+
 function verifySearchProjection(database, projections) {
   same(projections.detail.company, database.persisted.company, 'database company row to detail projection')
   const publications = database.readBack.publications
@@ -455,12 +537,15 @@ export function verifyOperatorBenefitRelease(chain) {
   verifyLineage(data, loaded, indexes)
   const database = verifyDatabase(data, loaded)
   scanPublicStrings(database.readBack, denied, allowedByKey)
+  let decodedSearch
+  let decodedDetail
   try {
-    decodeBenefitDirectoryPageV3(projections.search, { pageSize: 20 })
-    decodeBenefitCompanyDetailV3(projections.detail, projections.detail.company.company_id)
+    decodedSearch = decodeBenefitDirectoryPageV3(projections.search, { pageSize: 20 })
+    decodedDetail = decodeBenefitCompanyDetailV3(projections.detail, projections.detail.company.company_id)
   } catch { fail('actual v3 public projection decoder rejected synthetic read-back') }
   same(database.readBack.publications, projections.detail.operator_publications, 'database read-back to public projection')
   verifySearchProjection(database, projections)
+  reconcileDecodedBenefitProjections(database, decodedSearch, decodedDetail)
   const counts = { candidates: data.candidatePublications.length, decisions: data.decisions.length, approved: data.items.length, rejected: data.decisions.filter(row => row.decision === 'rejected').length, publications: data.publications.length, sources: data.sources.length, revisions: database.revisions.length }
   if (Object.values(counts).some(count => !Number.isSafeInteger(count) || count < 1)) fail('recomputed counts must be positive')
   return { counts, browserProjectionDecoder: 'actual-v3-search-and-detail-decoders', candidateInventorySha256: requireSha(data.receipt.candidate_inventory_sha256, 'candidate inventory'), reviewerReceiptSha256: requireSha(data.batch.reviewer_receipt_sha256, 'reviewer receipt'), importBatchSha256: requireSha(database.importBatchSha256, 'import batch'), databaseRevisionIds: database.revisions.map(row => row.publication_id) }

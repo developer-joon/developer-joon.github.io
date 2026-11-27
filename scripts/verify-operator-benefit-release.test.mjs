@@ -5,9 +5,14 @@ import { readFile, writeFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
   createSyntheticOperatorBenefitReleaseFixture,
+  reconcileDecodedBenefitProjections,
   verifyOperatorBenefitRelease,
   verifyOperatorBenefitReleaseRepository,
 } from './verify-operator-benefit-release.mjs'
+import {
+  decodeBenefitCompanyDetailV3,
+  decodeBenefitDirectoryPageV3,
+} from '../community-app/src/data/benefitDirectoryRepository.ts'
 
 const repoRoot = new URL('..', import.meta.url).pathname
 const privateValue = encoded => Buffer.from(encoded, 'base64').toString('utf8')
@@ -52,6 +57,79 @@ test('artifact-bound synthetic chain reaches exact receipt, import, DB revision,
   })
   const result = await verifyOperatorBenefitReleaseRepository(repoRoot)
   assert.equal(result.counts.publications, 1)
+})
+
+test('decoded v3 domain objects are exhaustively reconciled to database authority', async () => {
+  await withFixture(async fixture => {
+    const projection = await json(fixture.paths.projectionFixture)
+    const database = await json(fixture.paths.databaseFixture)
+    const decodedSearch = decodeBenefitDirectoryPageV3(projection.search, { pageSize: 20 })
+    const decodedDetail = decodeBenefitCompanyDetailV3(projection.detail, projection.detail.company.company_id)
+    const rawSnapshot = canonical({ projection, database })
+
+    assert.doesNotThrow(() => reconcileDecodedBenefitProjections(database, decodedSearch, decodedDetail))
+
+    const cases = [
+      ['search companyId', (search, _detail) => { search.items[0].companyId = 'kr-brn-9999999999' }],
+      ['search displayName', (search, _detail) => { search.items[0].displayName = 'decoded drift' }],
+      ['search identityLabel', (search, _detail) => { search.items[0].identityLabel = '법인' }],
+      ['search industry', (search, _detail) => { search.items[0].industry = null }],
+      ['search sizeLabel', (search, _detail) => { search.items[0].sizeLabel = '중소기업' }],
+      ['search region', (search, _detail) => { search.items[0].region = '서울' }],
+      ['search summary', (search, _detail) => { search.items[0].summary = null }],
+      ['legacy benefitCount', (search, _detail) => { search.items[0].benefitCount = 1 }],
+      ['legacy officialCount', (search, _detail) => { search.items[0].officialCount = 1 }],
+      ['legacy communityCount', (search, _detail) => { search.items[0].communityCount = 1 }],
+      ['legacy categories', (search, _detail) => { search.items[0].categories = ['health'] }],
+      ['official-source tier count', (search, _detail) => { search.items[0].officialSourceReviewedCount += 1 }],
+      ['operator tier count', (search, _detail) => { search.items[0].operatorReviewedCount += 1 }],
+      ['total public benefit count', (search, _detail) => { search.items[0].totalPublicBenefitCount += 1 }],
+      ['public benefit categories', (search, _detail) => { search.items[0].publicBenefitCategories = search.items[0].publicBenefitCategories[0] === 'health' ? ['leave'] : ['health'] }],
+      ['page total', (search, _detail) => { search.total += 1 }],
+      ['page hasMore', (search, _detail) => { search.hasMore = true }],
+      ['page nextCursor', (search, _detail) => { search.nextCursor = 'decoded-cursor-drift' }],
+      ['detail companyId', (_search, detail) => { detail.company.companyId = 'kr-brn-9999999999' }],
+      ['detail displayName', (_search, detail) => { detail.company.displayName = 'decoded drift' }],
+      ['detail identityLabel', (_search, detail) => { detail.company.identityLabel = '법인' }],
+      ['detail industry', (_search, detail) => { detail.company.industry = null }],
+      ['detail sizeLabel', (_search, detail) => { detail.company.sizeLabel = '중소기업' }],
+      ['detail region', (_search, detail) => { detail.company.region = '서울' }],
+      ['detail summary', (_search, detail) => { detail.company.summary = null }],
+      ['legacy publications', (_search, detail) => { detail.publications = [{}] }],
+      ['community claims', (_search, detail) => { detail.claims = [{}] }],
+      ['operator publication inventory', (_search, detail) => { detail.operatorPublications = [] }],
+      ['publicationId', (_search, detail) => { detail.operatorPublications[0].publicationId = '83000000-0000-0000-0000-999999999999' }],
+      ['categoryId', (_search, detail) => { detail.operatorPublications[0].categoryId = detail.operatorPublications[0].categoryId === 'health' ? 'leave' : 'health' }],
+      ['title', (_search, detail) => { detail.operatorPublications[0].title = 'decoded drift' }],
+      ['description', (_search, detail) => { detail.operatorPublications[0].description = 'decoded drift' }],
+      ['eligibilityText', (_search, detail) => { detail.operatorPublications[0].eligibilityText = detail.operatorPublications[0].eligibilityText === null ? 'decoded drift' : null }],
+      ['conditionText', (_search, detail) => { detail.operatorPublications[0].conditionText = detail.operatorPublications[0].conditionText === null ? 'decoded drift' : null }],
+      ['authority', (_search, detail) => { detail.operatorPublications[0].authority = detail.operatorPublications[0].authority === 'operator_reviewed' ? 'official_source_reviewed' : 'operator_reviewed' }],
+      ['revision', (_search, detail) => { detail.operatorPublications[0].revision += 1 }],
+      ['observedAt', (_search, detail) => { detail.operatorPublications[0].observedAt = '2026-11-24T00:00:00Z' }],
+      ['reviewedAt', (_search, detail) => { detail.operatorPublications[0].reviewedAt = '2026-11-24T00:00:00Z' }],
+      ['limitationCodes', (_search, detail) => { detail.operatorPublications[0].limitationCodes = detail.operatorPublications[0].limitationCodes[0] === 'historical' ? ['currentness_unknown'] : ['historical'] }],
+      ['non-contract currentness', (_search, detail) => { detail.operatorPublications[0].currentness = 'historical' }],
+      ['source inventory', (_search, detail) => { detail.operatorPublications[0].sources = [] }],
+      ['sourceId', (_search, detail) => { detail.operatorPublications[0].sources[0].sourceId = 'decoded-source-drift' }],
+      ['sourceKind', (_search, detail) => { detail.operatorPublications[0].sources[0].sourceKind = detail.operatorPublications[0].sources[0].sourceKind === 'third_party_public' ? 'company_owned' : 'third_party_public' }],
+      ['source title', (_search, detail) => { detail.operatorPublications[0].sources[0].title = 'decoded drift' }],
+      ['source URL', (_search, detail) => { detail.operatorPublications[0].sources[0].url = 'https://example.com/decoded-drift' }],
+      ['source observedAt', (_search, detail) => { detail.operatorPublications[0].sources[0].observedAt = '2026-11-23T00:00:00Z' }],
+      ['source checkedAt', (_search, detail) => { detail.operatorPublications[0].sources[0].checkedAt = '2026-11-23T00:00:00Z' }],
+    ]
+    for (const [label, mutate] of cases) {
+      const search = structuredClone(decodedSearch)
+      const detail = structuredClone(decodedDetail)
+      mutate(search, detail)
+      assert.throws(
+        () => reconcileDecodedBenefitProjections(database, search, detail),
+        /decoded.*binding/i,
+        label,
+      )
+    }
+    assert.equal(canonical({ projection, database }), rawSnapshot)
+  })
 })
 
 test('frozen artifact mutation matrix rejects self-consistent authority rewrites under independent pins', async () => {
