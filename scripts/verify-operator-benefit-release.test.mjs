@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
-import { chmod, link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -359,6 +359,100 @@ test('Python resolution is frozen before PATH rebinding', async () => {
   }
 })
 
+test('Python children use isolated argv and an explicit environment without caller startup carriers', async () => {
+  const prior = process.env.NODE_ENV
+  process.env.NODE_ENV = 'test'
+  const root = await mkdtemp(path.join(tmpdir(), 'operator-python-identity-'))
+  await chmod(root, 0o700)
+  const home = path.join(root, 'hostile-home')
+  const capture = path.join(root, 'capture.json')
+  const sentinel = path.join(root, 'user-site-pth-executed')
+  const python = await resolvePythonExecutable(process.env)
+  const version = spawnSync(python.path, ['-I', '-B', '-s', '-c', 'import sys;print(f"{sys.version_info.major}.{sys.version_info.minor}")'], { encoding: 'utf8' }).stdout.trim()
+  const userSite = path.join(home, '.local', 'lib', `python${version}`, 'site-packages')
+  await mkdir(userSite, { recursive: true, mode: 0o700 })
+  await writeFile(path.join(userSite, 'hostile.pth'), `import pathlib;pathlib.Path(${JSON.stringify(sentinel)}).write_text('executed')\n`)
+  const inherited = {
+    HOME: home,
+    PYTHONHOME: home,
+    PYTHONPATH: root,
+    PYTHONSTARTUP: path.join(root, 'startup.py'),
+    PYTHONUSERBASE: path.join(root, 'userbase'),
+    PYTHONINSPECT: '1',
+    PYTHONWARNINGS: 'error',
+    PYTHONBREAKPOINT: 'hostile.breakpoint',
+    PYTHONSAFEPATH: '0',
+  }
+  const originals = Object.fromEntries(Object.keys(inherited).map(key => [key, process.env[key]]))
+  Object.assign(process.env, inherited)
+  try {
+    const code = `import json,os,pathlib;pathlib.Path(${JSON.stringify(capture)}).write_text(json.dumps({'env':dict(os.environ),'cmdline':[x.decode() for x in pathlib.Path('/proc/self/cmdline').read_bytes().split(b'\\0')[:-1]]}))`
+    await runOperatorVerifierProcessForTest(python, ['-c', code], repoRoot, root)
+    const observed = JSON.parse(await readFile(capture, 'utf8'))
+    assert.equal(observed.env.HOME, undefined)
+    assert.deepEqual(Object.keys(observed.env).filter(key => key.startsWith('PYTHON')), [])
+    assert.deepEqual(observed.cmdline.slice(1, 4), ['-I', '-B', '-s'])
+    assert.equal(observed.cmdline[4], '-c')
+    await assert.rejects(readFile(sentinel), error => error.code === 'ENOENT')
+  } finally {
+    for (const [key, value] of Object.entries(originals)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    if (prior === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = prior
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('workspace cleanup preserves a replacement root and reports fixed residue', async () => {
+  const fixture = await createSyntheticOperatorBenefitReleaseFixture(repoRoot)
+  const displaced = `${fixture.root}.owned-displaced`
+  try {
+    await rename(fixture.root, displaced)
+    await mkdir(fixture.root, { mode: 0o700 })
+    await writeFile(path.join(fixture.root, 'foreign.txt'), 'foreign')
+    const cleanup = await fixture.close()
+    assert.deepEqual(cleanup, { status: 'residue', code: 'OPERATOR_RELEASE_CLEANUP_RESIDUE' })
+    assert.equal(await readFile(path.join(fixture.root, 'foreign.txt'), 'utf8'), 'foreign')
+  } finally {
+    await rm(fixture.root, { recursive: true, force: true })
+    await rm(displaced, { recursive: true, force: true })
+  }
+})
+
+test('workspace cleanup retains unexpected links and classifies residue', async () => {
+  const fixture = await createSyntheticOperatorBenefitReleaseFixture(repoRoot)
+  const unexpected = path.join(fixture.root, 'unexpected-link')
+  const unexpectedHardlink = path.join(fixture.root, 'unexpected-hardlink')
+  try {
+    await symlink('/nonexistent', unexpected)
+    await link(fixture.paths.databaseFixture, unexpectedHardlink)
+    const cleanup = await fixture.close()
+    assert.deepEqual(cleanup, { status: 'residue', code: 'OPERATOR_RELEASE_CLEANUP_RESIDUE' })
+    assert.equal((await lstat(unexpected)).isSymbolicLink(), true)
+    assert.equal((await lstat(unexpectedHardlink)).isFile(), true)
+  } finally {
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+})
+
+test('authority custody rejects symlinks and FIFOs before reading bytes', async () => {
+  await withFixture(async fixture => {
+    await rm(fixture.paths.projectionFixture)
+    await symlink(fixture.paths.databaseFixture, fixture.paths.projectionFixture)
+    await assert.rejects(verifyOperatorBenefitRelease(fixture.chain), error => error.code === 'OPERATOR_RELEASE_CUSTODY')
+  })
+  await withFixture(async fixture => {
+    await rm(fixture.paths.projectionFixture)
+    const made = spawnSync('/usr/bin/mkfifo', [fixture.paths.projectionFixture], { encoding: 'utf8' })
+    assert.equal(made.status, 0, made.stderr)
+    const started = Date.now()
+    await assert.rejects(verifyOperatorBenefitRelease(fixture.chain), error => error.code === 'OPERATOR_RELEASE_CUSTODY')
+    assert.ok(Date.now() - started < 1000, 'FIFO custody rejection blocked')
+  })
+})
+
 test('standalone verifier uses a safe os.tmpdir fallback when TMPDIR is unset', async () => {
   const isolated = await mkdtemp(path.join(tmpdir(), 'operator-no-tmpdir-'))
   await chmod(isolated, 0o700)
@@ -388,11 +482,12 @@ test('verifier subprocess boundary times out, kills TERM-ignoring descendants, c
   const alive = pid => { try { process.kill(pid, 0); return true } catch (error) { if (error.code === 'ESRCH') return false; throw error } }
   try {
     const childCode = 'import signal,time;signal.signal(signal.SIGTERM, signal.SIG_IGN);time.sleep(30)'
-    const parentCode = `import signal,subprocess,sys,time;signal.signal(signal.SIGTERM, signal.SIG_IGN);p=subprocess.Popen([sys.executable,'-c',${JSON.stringify(childCode)}]);open(${JSON.stringify(pidFile)},'w').write(str(p.pid));sys.stderr.write('private-secret-sentinel\\n');sys.stderr.flush();time.sleep(30)`
+    const parentCode = `import signal,subprocess,sys,time;signal.signal(signal.SIGTERM, signal.SIG_IGN);p=subprocess.Popen([sys.executable,'-c',${JSON.stringify(childCode)}]);open(${JSON.stringify(pidFile)},'w').write(str(p.pid));sys.stdout.write('READY\\n');sys.stdout.flush();sys.stderr.write('private-secret-sentinel\\n');sys.stderr.flush();time.sleep(30)`
     await assert.rejects(
       runOperatorVerifierProcessForTest(python, ['-c', parentCode], repoRoot, root, {
         timeoutMs: 150, termGraceMs: 100, stdoutLimitBytes: 1024,
         stderrLimitBytes: 1024, combinedLimitBytes: 2048,
+        readinessText: 'READY', readinessTimeoutMs: 2_000,
       }),
       error => {
         assert.equal(error.code, 'OPERATOR_RELEASE_PROCESS')
@@ -402,9 +497,23 @@ test('verifier subprocess boundary times out, kills TERM-ignoring descendants, c
       },
     )
     const descendant = Number(await readFile(pidFile, 'utf8'))
-    const deadline = Date.now() + 2_000
-    while (alive(descendant) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25))
     assert.equal(alive(descendant), false, `descendant ${descendant} survived verifier cleanup`)
+
+    for (const mode of ['leader-exits-with-survivor', 'leader-exits-with-pipe-holder']) {
+      const survivorFile = path.join(root, `${mode}.pid`)
+      const stdio = mode === 'leader-exits-with-survivor' ? ',stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL' : ''
+      const earlyExit = `import subprocess,sys,pathlib;p=subprocess.Popen([sys.executable,'-c',${JSON.stringify(childCode)}]${stdio});pathlib.Path(${JSON.stringify(survivorFile)}).write_text(str(p.pid));print('READY',flush=True)`
+      await assert.rejects(
+        runOperatorVerifierProcessForTest(python, ['-c', earlyExit], repoRoot, root, {
+          timeoutMs: 2_000, termGraceMs: 100, stdoutLimitBytes: 1024,
+          stderrLimitBytes: 1024, combinedLimitBytes: 2048,
+          readinessText: 'READY', readinessTimeoutMs: 2_000,
+        }),
+        error => error.code === 'OPERATOR_RELEASE_PROCESS' && error.reason === 'lingering_process_group',
+      )
+      const survivor = Number(await readFile(survivorFile, 'utf8'))
+      assert.equal(alive(survivor), false, `${mode} descendant ${survivor} survived return`)
+    }
 
     await assert.rejects(
       runOperatorVerifierProcessForTest(python, ['-c', "import sys;sys.stdout.write('x'*1000000);sys.stdout.flush()"], repoRoot, root, {

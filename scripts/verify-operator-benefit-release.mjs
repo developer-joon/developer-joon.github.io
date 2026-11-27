@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs'
-import { access, chmod, lstat, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs'
+import { access, chmod, lstat, mkdtemp, mkdir, realpath, rmdir, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -18,6 +18,8 @@ const REVIEWED_ITEM_ID = '82000000-0000-0000-0000-000000000001'
 const PUBLICATION_ID = '83000000-0000-0000-0000-000000000001'
 const FILE_LIMIT = 1024 * 1024
 const TOTAL_LIMIT = 8 * FILE_LIMIT
+const LIFECYCLE_LIMIT = 32 * FILE_LIMIT
+const WORKSPACE_ENTRY_LIMIT = 256
 const PROCESS_TIMEOUT_MS = 30_000
 const CANDIDATE_FILES = Object.freeze(['SHA256SUMS', 'candidate.json', 'exclusions.json', 'operator-publication-sources.jsonl', 'operator-publications.jsonl', 'source-registry.jsonl'].sort())
 const REVIEW_FILES = Object.freeze(['SHA256SUMS', 'reviewed-decisions.jsonl', 'reviewer-receipt.json'].sort())
@@ -32,6 +34,14 @@ const REGISTRY_KEYS = Object.freeze(['checked_at', 'company_id', 'ownership_scop
 const READBACK_PUBLICATION_KEYS = Object.freeze(['authority', 'category_id', 'condition_text', 'description', 'eligibility_text', 'limitation_codes', 'observed_at', 'publication_id', 'reviewed_at', 'revision', 'sources', 'title'])
 const READBACK_SOURCE_KEYS = Object.freeze(['checked_at', 'observed_at', 'source_id', 'source_kind', 'title', 'url'])
 const runtimeAuthority = new WeakMap()
+
+class CustodyBudget {
+  constructor(limit = LIFECYCLE_LIMIT) { this.limit = limit; this.used = 0 }
+  consume(size) {
+    if (!Number.isSafeInteger(size) || size < 0 || this.used + size > this.limit) fail('artifact aggregate byte limit exceeded')
+    this.used += size
+  }
+}
 // Independently maintained authority for the deterministic canonical fixture. These
 // pins are deliberately not exported and are never computed from a generated run.
 const SYNTHETIC_AUTHORITY_PINS = Object.freeze({
@@ -54,6 +64,7 @@ function sha256Json(value) { return hash(Buffer.from(`${canonical(value)}\n`)) }
 function sha256Jsonl(rows) { return hash(Buffer.from(rows.map(row => `${canonical(row)}\n`).join(''))) }
 function domainDigest(domain, value) { return hash(Buffer.concat([Buffer.from(domain), Buffer.from([0]), Buffer.from(canonical(value))])) }
 function reasonCode(reason) {
+  if (/cleanup residue|cleanup_residue/i.test(reason)) return 'OPERATOR_RELEASE_CLEANUP_RESIDUE'
   if (/process|validator|python|timed out|output/i.test(reason)) return 'OPERATOR_RELEASE_PROCESS'
   if (/custody|changed during|link count|pathname|workspace|opened identity|byte limit/i.test(reason)) return 'OPERATOR_RELEASE_CUSTODY'
   if (/immutable authority pin/i.test(reason)) return 'OPERATOR_RELEASE_PIN'
@@ -115,7 +126,8 @@ function verifyDirectoryChain(chain) {
     if (!stat.isDirectory() || stat.isSymbolicLink() || statIdentity(stat) !== identity) fail('artifact custody parent identity changed')
   }
 }
-function readBounded(file, custodyRoot) {
+function readBounded(file, custodyRoot, budget) {
+  if (!(budget instanceof CustodyBudget)) fail('artifact custody budget is unavailable')
   let descriptor
   const parents = custodyDirectories(file, custodyRoot)
   try {
@@ -126,6 +138,7 @@ function readBounded(file, custodyRoot) {
     descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
     const stat = fstatSync(descriptor)
     if (!stat.isFile() || statIdentity(stat) !== statIdentity(beforePath)) fail('artifact custody opened identity mismatch')
+    budget.consume(stat.size)
     const bytes = Buffer.alloc(stat.size)
     let offset = 0
     while (offset < bytes.length) {
@@ -147,14 +160,14 @@ function readBounded(file, custodyRoot) {
     if (descriptor !== undefined) closeSync(descriptor)
   }
 }
-function readDirectory(root, expected, custodyRoot) {
+function readDirectory(root, expected, custodyRoot, budget) {
   let names
   try { names = readdirSync(root).sort() } catch { fail('artifact directory inventory could not be read') }
   same(names, expected, 'artifact directory exact inventory')
   let total = 0
   const files = {}
   for (const name of expected) {
-    const bytes = readBounded(path.join(root, name), custodyRoot); total += bytes.length
+    const bytes = readBounded(path.join(root, name), custodyRoot, budget); total += bytes.length
     if (total > TOTAL_LIMIT) fail('artifact aggregate byte limit exceeded')
     files[name] = bytes
   }
@@ -203,12 +216,9 @@ export async function resolvePythonExecutable(env = process.env) {
 function processEnvironment(python, workspace) {
   return Object.freeze({
     PATH: `${path.dirname(python.path)}:/usr/bin:/bin`,
-    HOME: typeof process.env.HOME === 'string' ? process.env.HOME : '/nonexistent',
     TMPDIR: workspace,
     LANG: 'C.UTF-8',
     LC_ALL: 'C.UTF-8',
-    PYTHONDONTWRITEBYTECODE: '1',
-    PYTHONHASHSEED: '0',
   })
 }
 
@@ -218,7 +228,7 @@ async function run(python, args, cwd, workspace, overrides = {}) {
   try {
     await runBoundedProcess({
       executable: python.path,
-      args,
+      args: ['-I', '-B', '-s', ...args],
       cwd,
       env: processEnvironment(python, workspace),
       stdin: 'ignore',
@@ -230,16 +240,20 @@ async function run(python, args, cwd, workspace, overrides = {}) {
       combinedLimitBytes: overrides.combinedLimitBytes ?? (2 * FILE_LIMIT),
       diagnosticBytes: 4096,
       label: 'operator release Python validator',
+      readinessText: overrides.readinessText,
+      readinessTimeoutMs: overrides.readinessTimeoutMs,
     })
   } catch (error) {
     const failure = new Error('operator release production artifact validator rejected the synthetic chain')
     failure.code = 'OPERATOR_RELEASE_PROCESS'
-    failure.reason = /timed out/i.test(error?.message) ? 'timeout'
+    failure.reason = error?.code === 'PROCESS_CLEANUP_RESIDUE' ? 'cleanup_residue'
+      : /timed out/i.test(error?.message) ? 'timeout'
       : /stdout byte limit/i.test(error?.message) ? 'stdout_overflow'
         : /stderr byte limit/i.test(error?.message) ? 'stderr_overflow'
           : /combined output byte limit/i.test(error?.message) ? 'combined_overflow'
             : /lingering_process_group/i.test(error?.message) ? 'lingering_process_group'
               : 'process_failure'
+    failure.cleanupSafe = error?.cleanupSafe !== false
     throw failure
   }
 }
@@ -248,10 +262,10 @@ export async function runOperatorVerifierProcessForTest(python, args, cwd, works
   if (process.env.NODE_ENV !== 'test') fail('test process injection is unavailable')
   return run(python, args, cwd, workspace, overrides)
 }
-async function digestArgs(authority) {
+async function digestArgs(authority, workspace, budget) {
   const retained = path.join(authority, 'retained')
   const files = { manifest: path.join(retained, 'retained-manifest.json'), leads: path.join(authority, 'public-leads.jsonl'), companies: path.join(authority, 'company-index.json'), registry: path.join(authority, 'source-registry.jsonl') }
-  const raw = await Promise.all(Object.values(files).map(file => readFile(file)))
+  const raw = Object.values(files).map(file => readBounded(file, workspace, budget))
   return { files, args: ['--retained-root', retained, '--retained-manifest', files.manifest, '--retained-batch-id', 'synthetic-candidates', '--public-leads', files.leads, '--company-index', files.companies, '--source-registry', files.registry, '--retained-manifest-sha256', hash(raw[0]), '--public-leads-sha256', hash(raw[1]), '--company-index-sha256', hash(raw[2]), '--source-registry-sha256', hash(raw[3])] }
 }
 function buildProjection(publication, sources) {
@@ -263,9 +277,104 @@ function buildProjection(publication, sources) {
   }
 }
 
+function directoryIdentity(stat) { return [stat.dev, stat.ino, stat.mode, stat.uid].join(':') }
+function workspaceResidue() { return Object.freeze({ status: 'residue', code: 'OPERATOR_RELEASE_CLEANUP_RESIDUE' }) }
+function workspaceClean() { return Object.freeze({ status: 'clean', code: 'OPERATOR_RELEASE_CLEAN' }) }
+
+function snapshotOwnedWorkspace(root, rootIdentity) {
+  const records = []
+  const pending = ['']
+  while (pending.length > 0) {
+    const relative = pending.pop()
+    const directory = relative ? path.join(root, relative) : root
+    const stat = lstatSync(directory)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) fail('invocation workspace inventory contains an unsafe directory')
+    if (relative && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)) fail('invocation workspace inventory contains an unsafe directory')
+    if (relative) records.push(Object.freeze({ relative, type: 'directory', identity: directoryIdentity(stat) }))
+    const names = readdirSync(directory).sort().reverse()
+    for (const name of names) {
+      if (records.length + pending.length >= WORKSPACE_ENTRY_LIMIT) fail('invocation workspace inventory exceeds its bound')
+      const childRelative = relative ? path.join(relative, name) : name
+      const child = path.join(root, childRelative)
+      const childStat = lstatSync(child)
+      if (childStat.isDirectory() && !childStat.isSymbolicLink()) pending.push(childRelative)
+      else if (childStat.isFile() && !childStat.isSymbolicLink() && childStat.uid === process.getuid() && childStat.nlink === 1) records.push(Object.freeze({ relative: childRelative, type: 'file', identity: statIdentity(childStat) }))
+      else fail('invocation workspace inventory contains an unsafe member')
+    }
+  }
+  if (directoryIdentity(lstatSync(root)) !== rootIdentity) fail('invocation workspace identity changed during inventory')
+  return Object.freeze(records)
+}
+
+function workspaceBinding(lifecycle) {
+  try {
+    const pathnameRoot = lstatSync(lifecycle.root)
+    const pathnameParent = lstatSync(lifecycle.parent)
+    const openedRoot = fstatSync(lifecycle.rootDescriptor)
+    const openedParent = fstatSync(lifecycle.parentDescriptor)
+    return pathnameRoot.isDirectory() && !pathnameRoot.isSymbolicLink()
+      && directoryIdentity(pathnameRoot) === lifecycle.rootIdentity
+      && directoryIdentity(openedRoot) === lifecycle.rootIdentity
+      && directoryIdentity(pathnameParent) === lifecycle.parentIdentity
+      && directoryIdentity(openedParent) === lifecycle.parentIdentity
+  } catch { return false }
+}
+
+// Cleanup protects cooperating invocations and accidental pathname replacement.
+// It makes no claim against arbitrary same-UID interposition between validation
+// and Node's pathname-based unlink/rmdir calls; mismatches preserve residue.
+async function cleanupOwnedWorkspace(lifecycle) {
+  let residue = false
+  try {
+    if (!workspaceBinding(lifecycle)) return workspaceResidue()
+    const ordered = [...lifecycle.inventory].sort((left, right) => {
+      const depth = value => value.relative.split(path.sep).length
+      if (left.type !== right.type) return left.type === 'file' ? -1 : 1
+      return depth(right) - depth(left)
+    })
+    for (const record of ordered) {
+      if (!workspaceBinding(lifecycle)) return workspaceResidue()
+      const target = path.join(lifecycle.root, record.relative)
+      let current
+      try { current = await lstat(target) } catch (error) {
+        if (error.code === 'ENOENT') { residue = true; continue }
+        return workspaceResidue()
+      }
+      const matches = record.type === 'file'
+        ? current.isFile() && !current.isSymbolicLink() && current.nlink === 1 && statIdentity(current) === record.identity
+        : current.isDirectory() && !current.isSymbolicLink() && directoryIdentity(current) === record.identity
+      if (!matches) { residue = true; continue }
+      try {
+        if (record.type === 'file') await unlink(target)
+        else await rmdir(target)
+      } catch { residue = true }
+    }
+    if (!workspaceBinding(lifecycle)) return workspaceResidue()
+    let remaining
+    try { remaining = readdirSync(lifecycle.root) } catch { return workspaceResidue() }
+    if (residue || remaining.length !== 0) return workspaceResidue()
+    await rmdir(lifecycle.root)
+    try { fsyncSync(lifecycle.parentDescriptor) } catch (error) {
+      if (!['EINVAL', 'ENOTSUP'].includes(error.code)) return workspaceResidue()
+    }
+    try { lstatSync(lifecycle.root); return workspaceResidue() } catch (error) { if (error.code !== 'ENOENT') return workspaceResidue() }
+    return workspaceClean()
+  } finally {
+    closeSync(lifecycle.rootDescriptor)
+    closeSync(lifecycle.parentDescriptor)
+  }
+}
+
 export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, options = {}) {
   const temporaryRoot = process.env.TMPDIR || tmpdir()
   const root = await mkdtemp(path.join(temporaryRoot, 'operator-benefit-release-')); await chmod(root, 0o700)
+  const parent = path.dirname(root)
+  const rootDescriptor = openSync(root, constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NOFOLLOW ?? 0))
+  const parentDescriptor = openSync(parent, constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NOFOLLOW ?? 0))
+  const rootIdentity = directoryIdentity(fstatSync(rootDescriptor))
+  const parentIdentity = directoryIdentity(fstatSync(parentDescriptor))
+  const budget = new CustodyBudget()
+  let lifecycle
   try {
     const rootStat = await lstat(root)
     if (await realpath(root) !== path.resolve(root) || !rootStat.isDirectory() || rootStat.isSymbolicLink()
@@ -274,14 +383,16 @@ export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, opt
     await options.afterPythonPreflight?.(python)
     const authority = path.join(root, 'authority')
     await run(python, ['scripts/build-operator-importer-fixture.py', 'inputs', '--root', authority], repoRoot, root, options.processLimits)
-    const { files: authorityFiles, args: authorityArgs } = await digestArgs(authority)
+    await chmod(authority, 0o700)
+    await chmod(path.join(authority, 'retained'), 0o700)
+    const { files: authorityFiles, args: authorityArgs } = await digestArgs(authority, root, budget)
     const parents = Object.fromEntries(['candidate', 'review', 'import'].map(name => [name, path.join(root, `${name}-parent`)]))
     for (const parent of Object.values(parents)) await mkdir(parent, { mode: 0o700 })
     const candidateDir = path.join(parents.candidate, 'candidate')
     await run(python, ['scripts/compile-operator-benefit-candidates.py', ...authorityArgs, '--output-parent', parents.candidate, '--output-leaf', 'candidate'], repoRoot, root, options.processLimits)
     const decisions = path.join(authority, 'decisions.jsonl')
     await run(python, ['scripts/build-operator-importer-fixture.py', 'decisions', '--root', authority, '--candidate', candidateDir, '--output', decisions], repoRoot, root, options.processLimits)
-    const decisionSha256 = hash(await readFile(decisions))
+    const decisionSha256 = hash(readBounded(decisions, root, budget))
     const reviewDir = path.join(parents.review, 'receipt')
     const reviewArgs = ['--candidate-dir', candidateDir, ...authorityArgs, '--decisions', decisions, '--decisions-sha256', decisionSha256, '--producer-id', 'producer-alpha', '--reviewer-id', 'reviewer-beta', '--reviewed-at', '2026-11-25T00:00:00Z']
     await run(python, ['scripts/review-operator-benefit-candidates.py', ...reviewArgs, '--output-parent', parents.review, '--output-leaf', 'receipt'], repoRoot, root, options.processLimits)
@@ -300,7 +411,7 @@ export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, opt
       provenance_identifier: privateFixtureValue('cHJpdmF0ZS1wcm92ZW5hbmNlLW9wZXJhdG9yLTEy'),
     })}\n`, { mode: 0o600 })
 
-    const importFiles = Object.fromEntries(await Promise.all(IMPORT_FILES.map(async name => [name, await readFile(path.join(importDir, name))])))
+    const importFiles = Object.fromEntries(IMPORT_FILES.map(name => [name, readBounded(path.join(importDir, name), root, budget)]))
     const batch = parseJson(importFiles['import-batch.json'], 'import batch')
     const items = parseJsonl(importFiles['reviewed-items.jsonl'], 'reviewed items')
     const publications = parseJsonl(importFiles['operator-publications.jsonl'], 'operator publications')
@@ -328,36 +439,66 @@ export async function createSyntheticOperatorBenefitReleaseFixture(repoRoot, opt
     const paths = Object.freeze({ authorityRoot: authority, privateValues, candidateDir, decisions, reviewDir, importDir, databaseFixture, projectionFixture })
     await options.beforePin?.(paths)
 
-    const authorityBytes = Object.fromEntries(await Promise.all(Object.entries(authorityFiles).map(async ([name, file]) => [name, await readFile(file)])))
-    authorityBytes.decisions = await readFile(decisions)
-    authorityBytes.privateValues = await readFile(privateValues)
+    const authorityBytes = Object.fromEntries(Object.entries(authorityFiles).map(([name, file]) => [name, readBounded(file, root, budget)]))
+    authorityBytes.decisions = readBounded(decisions, root, budget)
+    authorityBytes.privateValues = readBounded(privateValues, root, budget)
     const retainedManifest = JSON.parse(authorityBytes.manifest)
     for (const descriptor of retainedManifest.files) {
-      authorityBytes[`retained/${descriptor.path}`] = await readFile(path.join(authority, 'retained', descriptor.path))
+      authorityBytes[`retained/${descriptor.path}`] = readBounded(path.join(authority, 'retained', descriptor.path), root, budget)
     }
-    const candidateFiles = Object.fromEntries(await Promise.all(CANDIDATE_FILES.map(async name => [name, await readFile(path.join(candidateDir, name))])))
-    const reviewFiles = Object.fromEntries(await Promise.all(REVIEW_FILES.map(async name => [name, await readFile(path.join(reviewDir, name))])))
-    const finalImportFiles = Object.fromEntries(await Promise.all(IMPORT_FILES.map(async name => [name, await readFile(path.join(importDir, name))])))
-    const generatedPins = { authority: rootPin(authorityBytes), candidate: rootPin(candidateFiles), review: rootPin(reviewFiles), import: rootPin(finalImportFiles), database: hash(await readFile(databaseFixture)), projection: hash(await readFile(projectionFixture)) }
+    const candidateFiles = Object.fromEntries(CANDIDATE_FILES.map(name => [name, readBounded(path.join(candidateDir, name), root, budget)]))
+    const reviewFiles = Object.fromEntries(REVIEW_FILES.map(name => [name, readBounded(path.join(reviewDir, name), root, budget)]))
+    const finalImportFiles = Object.fromEntries(IMPORT_FILES.map(name => [name, readBounded(path.join(importDir, name), root, budget)]))
+    const generatedPins = { authority: rootPin(authorityBytes), candidate: rootPin(candidateFiles), review: rootPin(reviewFiles), import: rootPin(finalImportFiles), database: hash(readBounded(databaseFixture, root, budget)), projection: hash(readBounded(projectionFixture, root, budget)) }
     for (const [name, expected] of Object.entries(SYNTHETIC_AUTHORITY_PINS)) if (generatedPins[name] !== expected) fail(`${name} immutable authority pin mismatch`)
     const chain = Object.freeze({ artifactAuthority: 'private-runtime-bound' })
-    runtimeAuthority.set(chain, Object.freeze({ repoRoot: path.resolve(repoRoot), workspace: root, python, paths, authorityArgs, reviewArgs }))
-    return { root, chain, paths, close: () => rm(root, { recursive: true, force: true }) }
-  } catch (error) { await rm(root, { recursive: true, force: true }); throw error }
+    lifecycle = Object.freeze({ root, parent, rootDescriptor, parentDescriptor, rootIdentity, parentIdentity, inventory: snapshotOwnedWorkspace(root, rootIdentity) })
+    runtimeAuthority.set(chain, Object.freeze({ repoRoot: path.resolve(repoRoot), workspace: root, python, paths, authorityArgs, reviewArgs, budget, lifecycle }))
+    let closed = false
+    return { root, chain, paths, close: async () => {
+      if (closed) return workspaceResidue()
+      closed = true
+      return cleanupOwnedWorkspace(lifecycle)
+    }, abandon: () => {
+      if (closed) return workspaceResidue()
+      closed = true
+      closeSync(rootDescriptor); closeSync(parentDescriptor)
+      return workspaceResidue()
+    } }
+  } catch (error) {
+    if (error?.cleanupSafe === false) {
+      closeSync(rootDescriptor); closeSync(parentDescriptor)
+      throw error
+    }
+    let cleanupInvoked = false
+    try {
+      lifecycle = Object.freeze({ root, parent, rootDescriptor, parentDescriptor, rootIdentity, parentIdentity, inventory: snapshotOwnedWorkspace(root, rootIdentity) })
+      cleanupInvoked = true
+      const cleanup = await cleanupOwnedWorkspace(lifecycle)
+      if (cleanup.status !== 'clean') fail('cleanup residue after failed orchestration')
+    } catch (cleanupError) {
+      if (!cleanupInvoked) { closeSync(rootDescriptor); closeSync(parentDescriptor) }
+      if (cleanupError?.code === 'OPERATOR_RELEASE_CLEANUP_RESIDUE') throw cleanupError
+      const residue = new Error('operator release cleanup residue after failed orchestration')
+      residue.code = 'OPERATOR_RELEASE_CLEANUP_RESIDUE'
+      throw residue
+    }
+    throw error
+  }
 }
 
 function loadAuthority(chain) {
   const authority = runtimeAuthority.get(chain)
   if (!authority) fail('immutable runtime authority is unavailable')
-  const { paths, workspace } = authority
+  const { paths, workspace, budget } = authority
   const pins = SYNTHETIC_AUTHORITY_PINS
   const authorityFiles = {
-    manifest: readBounded(path.join(paths.authorityRoot, 'retained/retained-manifest.json'), workspace),
-    leads: readBounded(path.join(paths.authorityRoot, 'public-leads.jsonl'), workspace),
-    companies: readBounded(path.join(paths.authorityRoot, 'company-index.json'), workspace),
-    registry: readBounded(path.join(paths.authorityRoot, 'source-registry.jsonl'), workspace),
-    decisions: readBounded(paths.decisions, workspace),
-    privateValues: readBounded(paths.privateValues, workspace),
+    manifest: readBounded(path.join(paths.authorityRoot, 'retained/retained-manifest.json'), workspace, budget),
+    leads: readBounded(path.join(paths.authorityRoot, 'public-leads.jsonl'), workspace, budget),
+    companies: readBounded(path.join(paths.authorityRoot, 'company-index.json'), workspace, budget),
+    registry: readBounded(path.join(paths.authorityRoot, 'source-registry.jsonl'), workspace, budget),
+    decisions: readBounded(paths.decisions, workspace, budget),
+    privateValues: readBounded(paths.privateValues, workspace, budget),
   }
   const retainedManifest = parseJson(authorityFiles.manifest, 'retained manifest')
   if (!Array.isArray(retainedManifest.files) || retainedManifest.files.length < 1) fail('retained authority inventory mismatch')
@@ -365,16 +506,16 @@ function loadAuthority(chain) {
   if (retainedNames.some(name => typeof name !== 'string' || name.includes('/') || name === '.' || name === '..')) fail('retained authority path inventory mismatch')
   same(readdirSync(path.join(paths.authorityRoot, 'retained')).sort(), [...retainedNames, 'retained-manifest.json'].sort(), 'retained authority exact inventory')
   for (const descriptor of retainedManifest.files) {
-    const bytes = readBounded(path.join(paths.authorityRoot, 'retained', descriptor.path), workspace)
+    const bytes = readBounded(path.join(paths.authorityRoot, 'retained', descriptor.path), workspace, budget)
     if (bytes.length !== descriptor.size || hash(bytes) !== descriptor.sha256) fail('retained authority descriptor binding mismatch')
     authorityFiles[`retained/${descriptor.path}`] = bytes
   }
   assertRootPin(authorityFiles, pins.authority, 'private input')
-  const candidateFiles = readDirectory(paths.candidateDir, CANDIDATE_FILES, workspace); assertRootPin(candidateFiles, pins.candidate, 'candidate')
-  const reviewFiles = readDirectory(paths.reviewDir, REVIEW_FILES, workspace); assertRootPin(reviewFiles, pins.review, 'review receipt')
-  const importFiles = readDirectory(paths.importDir, IMPORT_FILES, workspace); assertRootPin(importFiles, pins.import, 'import')
-  const databaseBytes = readBounded(paths.databaseFixture, workspace); if (hash(databaseBytes) !== pins.database) fail('database read-back immutable authority pin mismatch')
-  const projectionBytes = readBounded(paths.projectionFixture, workspace); if (hash(projectionBytes) !== pins.projection) fail('projection fixture immutable authority pin mismatch')
+  const candidateFiles = readDirectory(paths.candidateDir, CANDIDATE_FILES, workspace, budget); assertRootPin(candidateFiles, pins.candidate, 'candidate')
+  const reviewFiles = readDirectory(paths.reviewDir, REVIEW_FILES, workspace, budget); assertRootPin(reviewFiles, pins.review, 'review receipt')
+  const importFiles = readDirectory(paths.importDir, IMPORT_FILES, workspace, budget); assertRootPin(importFiles, pins.import, 'import')
+  const databaseBytes = readBounded(paths.databaseFixture, workspace, budget); if (hash(databaseBytes) !== pins.database) fail('database read-back immutable authority pin mismatch')
+  const projectionBytes = readBounded(paths.projectionFixture, workspace, budget); if (hash(projectionBytes) !== pins.projection) fail('projection fixture immutable authority pin mismatch')
   return { authority, authorityFiles, candidateFiles, reviewFiles, importFiles, databaseBytes, projectionBytes }
 }
 
@@ -708,7 +849,21 @@ export async function verifyOperatorBenefitReleaseBoundaryForTest(chain, mutate)
 
 export async function verifyOperatorBenefitReleaseRepository(repoRoot) {
   const fixture = await createSyntheticOperatorBenefitReleaseFixture(path.resolve(repoRoot))
-  try { return await verifyOperatorBenefitRelease(fixture.chain) } finally { await fixture.close() }
+  let result
+  let primary
+  try { result = await verifyOperatorBenefitRelease(fixture.chain) } catch (error) { primary = error }
+  if (primary?.cleanupSafe === false) {
+    fixture.abandon()
+    throw primary
+  }
+  const cleanup = await fixture.close()
+  if (cleanup.status !== 'clean') {
+    const error = new Error('operator release cleanup residue')
+    error.code = 'OPERATOR_RELEASE_CLEANUP_RESIDUE'
+    throw error
+  }
+  if (primary) throw primary
+  return result
 }
 async function main() {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')

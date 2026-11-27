@@ -7,7 +7,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path: sys.path.insert(0, str(ROOT))
 from scripts.operator_benefits.candidates import CandidateInputs
-from scripts.operator_benefits.custody import CustodyPins
+from scripts.operator_benefits.custody import CustodyPins, MAX_AGGREGATE_BYTES, read_strict_bytes
 from scripts.operator_benefits.review import build_decision_template
 from scripts.operator_benefits.schema import canonical_json_bytes, expected_source_binding_id
 from scripts.operator_benefits.synthetic_fixture import Fixture, digest, jsonl_bytes
@@ -29,7 +29,10 @@ def make_inputs(root: Path) -> None:
 
 def make_decisions(root: Path,candidate: Path,output: Path) -> None:
     manifest=root/'retained'/'retained-manifest.json'; leads=root/'public-leads.jsonl'; companies=root/'company-index.json'; registry=root/'source-registry.jsonl'
-    inputs=CandidateInputs(root/'retained',manifest,'synthetic-candidates',leads,companies,registry,CustodyPins(*(hashlib.sha256(p.read_bytes()).hexdigest() for p in (manifest,leads,companies,registry))))
+    authority_bytes = tuple(read_strict_bytes(path) for path in (manifest, leads, companies, registry))
+    if sum(map(len, authority_bytes)) > MAX_AGGREGATE_BYTES:
+        raise ValueError("fixture authority aggregate exceeds custody budget")
+    inputs=CandidateInputs(root/'retained',manifest,'synthetic-candidates',leads,companies,registry,CustodyPins(*(hashlib.sha256(data).hexdigest() for data in authority_bytes)))
     rows=build_decision_template(candidate,inputs)
     for row in rows:
         approved=row['category']=='health'

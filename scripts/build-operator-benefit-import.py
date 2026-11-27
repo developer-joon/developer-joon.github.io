@@ -4,7 +4,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 sys.dont_write_bytecode = True
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
 
 from operator_benefits.candidates import CandidateInputs
 from operator_benefits.custody import CustodyPins

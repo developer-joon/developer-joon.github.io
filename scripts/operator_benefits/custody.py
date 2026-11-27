@@ -33,7 +33,9 @@ MAX_ROWS = 1000
 MAX_MANIFEST_PATH_BYTES = 1024
 MAX_MANIFEST_PATH_COMPONENTS = 64
 MAX_MANIFEST_COMPONENT_BYTES = 255
-_STABLE_FIELDS = ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns", "st_ctime_ns")
+_STABLE_FIELDS = (
+    "st_dev", "st_ino", "st_mode", "st_uid", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns"
+)
 _OBSERVATION_KEYS = frozenset(
     {
         "category_guess", "company_id", "eligibility_note", "evidence_level", "legal_name",
@@ -235,9 +237,11 @@ def _read_fd(
     limit: int,
     expected_size: int | None = None,
 ) -> bytes:
-    before = _os_call("unsafe-path", lambda: os.fstat(leaf_fd))
+    before = cast(os.stat_result, _os_call("unsafe-path", lambda: os.fstat(leaf_fd)))
     if not stat.S_ISREG(before.st_mode):
         _reject("non-regular")
+    if before.st_uid != os.getuid() or before.st_mode & 0o022:
+        _reject("unsafe-mode")
     if before.st_nlink != 1:
         _reject("hard-link")
     if before.st_size < 1 or before.st_size > limit:
@@ -321,6 +325,13 @@ def _read_absolute(path, *, limit: int) -> bytes:
         _close(leaf_fd)
         for descriptor in reversed(directory_fds):
             _close(descriptor)
+
+
+def read_strict_bytes(path, *, limit: int = MAX_FILE_BYTES) -> bytes:
+    """Bounded no-follow authority read for fixture/orchestration producers."""
+    if not isinstance(limit, int) or limit < 1 or limit > MAX_AGGREGATE_BYTES:
+        _reject("file-bounds")
+    return _read_absolute(path, limit=limit)
 
 
 def _inventory(root_fd: int, manifest_files: set[str]) -> tuple[set[str], set[str]]:

@@ -596,6 +596,11 @@ class CustodyCase(unittest.TestCase):
         os.link(self.retained / "observations.jsonl", self.base / "hardlink")
         self.assertRejected("hard-link")
 
+        self._reset_fixture()
+        target = self.retained / "observations.jsonl"
+        target.chmod(0o666)
+        self.assertRejected("unsafe-mode")
+
         if hasattr(os, "mkfifo"):
             self._reset_fixture()
             (self.retained / "observations.jsonl").unlink()
