@@ -885,7 +885,19 @@ class CandidateCompilerCase(unittest.TestCase):
             )
             self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
             self.assertEqual(dry_run.stderr, "")
-            dry_summary = json.loads(dry_run.stdout)
+            self.assertNotEqual(dry_run.stdout, "")
+
+            def strict_object(pairs):
+                value = {}
+                for key, item in pairs:
+                    self.assertNotIn(key, value, f"duplicate dry-run JSON key: {key}")
+                    value[key] = item
+                return value
+
+            decoder = json.JSONDecoder(object_pairs_hook=strict_object)
+            dry_summary, consumed = decoder.raw_decode(dry_run.stdout)
+            self.assertIsInstance(dry_summary, dict)
+            self.assertEqual(dry_run.stdout[consumed:], "\n")
             self.assertEqual(set(dry_summary), {
                 "counts", "digests", "reason_counts", "schema_version", "status",
             })

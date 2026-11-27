@@ -42,40 +42,186 @@ Candidate generation, independent review, import build, local apply, hosted dry-
 
 ## Restricted shell setup
 
-Run from the repository root on the exact reviewed commit. The custody root must be an absolute, operator-owned mode-0700 directory outside the repository; files containing private inputs are mode 0600. Do not print the values below.
+Run from the repository root on the exact reviewed commit. Provision every private directory before starting: the custody root, retained root, decisions parent, and candidate/review/import output parents must be canonical absolute paths outside Git. Private directories are current-UID mode 0700; private files are current-UID mode 0600 with link count one. Do not print any path, value, or resolved path.
+
+The bounded helper below accepts at most 32 paths as arguments, emits nothing on success, and emits only a fixed reason on rejection. For every existing path it applies the `realpath -e` contract with `os.path.realpath(raw, strict=True)`, requires the caller spelling itself to be canonical and absolute (so `..`, `.`, repeated separators, and ancestor-symlink aliases cannot pass), rejects either side of a repository overlap, and checks the final object with `lstat`. Every ancestor must be a real non-symbolic-link directory owned by the current UID or root and not group/world writable. Exact private endpoints must be current-UID directories at 0700 or single-link regular files at 0600. An absent output leaf is accepted only when its canonical, external, current-UID mode-0700 parent already exists and `lstat` proves that no directory entry, including a dangling symlink, occupies the leaf.
+
+This preflight addresses accidental mutation and cooperating processes while the operator has exclusive custody. Re-run it immediately before every consuming pipeline CLI, stop other writers, and preserve any unexpected residue. Pathname checks are not a kernel transaction and do not protect against arbitrary same-UID interposition between validation and use; use a privilege-separated or descriptor-relative redesign if that actor enters scope.
 
 ```bash
 set -euo pipefail
 umask 077
-REPO_ROOT="$(git rev-parse --show-toplevel)"
+REPO_ROOT="$(realpath -e -- "$(git rev-parse --show-toplevel)")"
 test "$PWD" = "$REPO_ROOT"
 test -z "$(git status --porcelain=v1)"
 
-: "${OPERATOR_CUSTODY_ROOT:?absolute restricted root outside Git}"
-case "$OPERATOR_CUSTODY_ROOT" in /*) ;; *) exit 1 ;; esac
-case "$OPERATOR_CUSTODY_ROOT/" in "$REPO_ROOT/"*) exit 1 ;; esac
-test "$(stat -c '%u:%a' "$OPERATOR_CUSTODY_ROOT")" = "$(id -u):700"
-
-: "${RETAINED_ROOT:?complete retained root}"
-: "${RETAINED_MANIFEST:?retained-manifest.json}"
+: "${OPERATOR_CUSTODY_ROOT:?canonical restricted root outside Git}"
+: "${RETAINED_ROOT:?canonical complete retained root}"
+: "${RETAINED_MANIFEST:?canonical retained-manifest.json}"
 : "${RETAINED_BATCH_ID:?exact retained batch id}"
-: "${PUBLIC_LEADS:?public lead file}"
+: "${PUBLIC_LEADS:?canonical public lead file}"
 : "${COMPANY_INDEX:?canonical company index}"
-: "${SOURCE_REGISTRY:?reviewed source registry}"
-
-sha_file() { sha256sum -- "$1" | cut -d' ' -f1; }
-RETAINED_MANIFEST_SHA256="$(sha_file "$RETAINED_MANIFEST")"
-PUBLIC_LEADS_SHA256="$(sha_file "$PUBLIC_LEADS")"
-COMPANY_INDEX_SHA256="$(sha_file "$COMPANY_INDEX")"
-SOURCE_REGISTRY_SHA256="$(sha_file "$SOURCE_REGISTRY")"
+: "${SOURCE_REGISTRY:?canonical reviewed source registry}"
+: "${DECISIONS_PARENT:?canonical pre-existing private reviewer output parent}"
 
 CANDIDATE_PARENT="$OPERATOR_CUSTODY_ROOT/candidates"
 REVIEW_PARENT="$OPERATOR_CUSTODY_ROOT/reviews"
 IMPORT_PARENT="$OPERATOR_CUSTODY_ROOT/imports"
-mkdir -m 700 -- "$CANDIDATE_PARENT" "$REVIEW_PARENT" "$IMPORT_PARENT"
 CANDIDATE_DIR="$CANDIDATE_PARENT/candidate"
 REVIEW_DIR="$REVIEW_PARENT/receipt"
 IMPORT_DIR="$IMPORT_PARENT/bundle"
+CANDIDATE_DRY_RUN="$OPERATOR_CUSTODY_ROOT/candidate-dry-run.json"
+REVIEW_DRY_RUN="$OPERATOR_CUSTODY_ROOT/review-dry-run.json"
+REVIEW_BUILD="$OPERATOR_CUSTODY_ROOT/review-build.json"
+IMPORT_DRY_RUN="$OPERATOR_CUSTODY_ROOT/import-dry-run.json"
+IMPORT_BUILD="$OPERATOR_CUSTODY_ROOT/import-build.json"
+
+custody_preflight() {
+  python3 - "$REPO_ROOT" "$@" <<'PY'
+import os
+import stat
+import sys
+
+MAX_PATHS = 32
+MAX_PATH_BYTES = 4096
+
+
+def reject():
+    raise ValueError
+
+
+def lexical(raw):
+    if (not raw or len(os.fsencode(raw)) > MAX_PATH_BYTES
+            or not os.path.isabs(raw) or os.path.abspath(raw) != raw
+            or (raw.startswith("//") and raw != "/")):
+        reject()
+
+
+def canonical_existing(raw):
+    lexical(raw)
+    resolved = os.path.realpath(raw, strict=True)
+    if not os.path.isabs(resolved) or resolved != raw:
+        reject()
+    return resolved
+
+
+def outside_repository(resolved, repo):
+    common = os.path.commonpath((resolved, repo))
+    if common == resolved or common == repo:
+        reject()
+
+
+def safe_ancestors(raw, uid):
+    ancestor = os.path.dirname(raw)
+    while True:
+        info = os.lstat(ancestor)
+        if (stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
+                or info.st_uid not in (0, uid) or stat.S_IMODE(info.st_mode) & 0o022):
+            reject()
+        parent = os.path.dirname(ancestor)
+        if parent == ancestor:
+            return
+        ancestor = parent
+
+
+def checked_info(raw, repo, uid):
+    resolved = canonical_existing(raw)
+    outside_repository(resolved, repo)
+    safe_ancestors(raw, uid)
+    info = os.lstat(raw)
+    if stat.S_ISLNK(info.st_mode) or info.st_uid != uid:
+        reject()
+    return info
+
+
+def check_directory(raw, repo, uid):
+    info = checked_info(raw, repo, uid)
+    if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700:
+        reject()
+
+
+def check_file(raw, repo, uid):
+    info = checked_info(raw, repo, uid)
+    if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1):
+        reject()
+
+
+def check_absent(raw, repo, uid):
+    lexical(raw)
+    outside_repository(raw, repo)
+    parent = os.path.dirname(raw)
+    check_directory(parent, repo, uid)
+    try:
+        os.lstat(raw)
+    except FileNotFoundError:
+        return
+    reject()
+
+
+def main(arguments):
+    if len(arguments) < 3 or (len(arguments) - 1) % 2 or (len(arguments) - 1) // 2 > MAX_PATHS:
+        reject()
+    repo = canonical_existing(arguments[0])
+    repo_info = os.lstat(repo)
+    if stat.S_ISLNK(repo_info.st_mode) or not stat.S_ISDIR(repo_info.st_mode):
+        reject()
+    uid = os.getuid()
+    handlers = {"dir": check_directory, "file": check_file, "absent": check_absent}
+    for index in range(1, len(arguments), 2):
+        handler = handlers.get(arguments[index])
+        if handler is None:
+            reject()
+        handler(arguments[index + 1], repo, uid)
+
+
+try:
+    main(sys.argv[1:])
+except BaseException:
+    print("custody-preflight:rejected", file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
+preflight_authority() {
+  custody_preflight \
+    dir "$OPERATOR_CUSTODY_ROOT" \
+    dir "$RETAINED_ROOT" \
+    file "$RETAINED_MANIFEST" \
+    file "$PUBLIC_LEADS" \
+    file "$COMPANY_INDEX" \
+    file "$SOURCE_REGISTRY"
+}
+preflight_file() { custody_preflight file "$1"; }
+run_to_new_private_file() {
+  local destination="$1" descriptor status
+  shift
+  set -C
+  if ! { exec {descriptor}>"$destination"; } 2>/dev/null; then
+    set +C
+    printf '%s\n' 'custody-output:rejected' >&2
+    return 1
+  fi
+  set +C
+  if "$@" >&"$descriptor"; then status=0; else status=$?; fi
+  exec {descriptor}>&-
+  return "$status"
+}
+
+# First fail-closed gate: no pipeline CLI has run and every output leaf is absent.
+preflight_authority
+custody_preflight \
+  dir "$DECISIONS_PARENT" \
+  dir "$CANDIDATE_PARENT" dir "$REVIEW_PARENT" dir "$IMPORT_PARENT" \
+  absent "$CANDIDATE_DIR" absent "$REVIEW_DIR" absent "$IMPORT_DIR" \
+  absent "$CANDIDATE_DRY_RUN" absent "$REVIEW_DRY_RUN" absent "$REVIEW_BUILD" \
+  absent "$IMPORT_DRY_RUN" absent "$IMPORT_BUILD"
+
+sha_file() { sha256sum -- "$1" 2>/dev/null | cut -d' ' -f1; }
+RETAINED_MANIFEST_SHA256="$(sha_file "$RETAINED_MANIFEST")"
+PUBLIC_LEADS_SHA256="$(sha_file "$PUBLIC_LEADS")"
+COMPANY_INDEX_SHA256="$(sha_file "$COMPANY_INDEX")"
+SOURCE_REGISTRY_SHA256="$(sha_file "$SOURCE_REGISTRY")"
 
 authority_args=(
   --retained-root "$RETAINED_ROOT"
@@ -91,7 +237,7 @@ authority_args=(
 )
 ```
 
-Record only aggregate counts by authority/category/outcome and exclusion/duplicate reason. Keep tool-emitted digests and reviewer fields only in the restricted revision-bound handoff, never in public logs.
+The preflight checks path custody, not content authority. The compiler and downstream verifiers still reopen, pin, and validate exact bytes. Record only aggregate counts by authority/category/outcome and exclusion/duplicate reason. Keep tool-emitted digests and reviewer fields only in the restricted revision-bound handoff, never in public logs.
 
 ## 1. Complete retained inventory gate
 
@@ -103,15 +249,21 @@ A missing root, file, lead, company, registry binding, source digest, or pin fai
 
 ## 2. Candidate dry-run, build, and read-back
 
-`--dry-run` is read-only: it does not require or accept an output target. Capture its JSON only in restricted evidence and inspect aggregate counts/reason counts.
+`--dry-run` is read-only: it does not require or accept an output target. Its stdout is one nonempty canonical JSON object with exactly `schema_version`, `status`, `counts`, `reason_counts`, and `digests`; this aggregate review surface contains no private values. Capture it only in restricted evidence. The no-clobber redirect and mode check below prevent replacement or permissive storage, while the compiler test snapshots the complete tracked synthetic fixture/output parent and proves the real CLI leaves both unchanged.
 
 ```bash
-python3 scripts/compile-operator-benefit-candidates.py \
+preflight_authority
+custody_preflight dir "$OPERATOR_CUSTODY_ROOT" absent "$CANDIDATE_DRY_RUN"
+run_to_new_private_file "$CANDIDATE_DRY_RUN" \
+  python3 scripts/compile-operator-benefit-candidates.py \
   "${authority_args[@]}" \
-  --dry-run >"$OPERATOR_CUSTODY_ROOT/candidate-dry-run.json"
-chmod 600 "$OPERATOR_CUSTODY_ROOT/candidate-dry-run.json"
+  --dry-run
+preflight_file "$CANDIDATE_DRY_RUN"
 
-test ! -e "$CANDIDATE_DIR"
+preflight_authority
+custody_preflight \
+  dir "$CANDIDATE_PARENT" \
+  absent "$CANDIDATE_DIR"
 python3 scripts/compile-operator-benefit-candidates.py \
   "${authority_args[@]}" \
   --output-parent "$CANDIDATE_PARENT" \
@@ -133,16 +285,22 @@ The next review command reopens the candidate and deterministically recomputes i
 
 The reviewer must be a different actor from the producer and must receive the immutable candidate inventory plus permitted retained evidence, not only a sanitized summary. The independently authored decision file has exactly one decision for every candidate and binds the candidate/source digests. Approval requires entailment, exact entity scope, a safe paraphrase, reviewed category/currentness, and the exact limitation matrix. Rejection remains in the receipt but never enters public publication rows. `REVIEWED_AT` must be strictly later than every bound source observation/check.
 
-Narrative approval is invalid. Changing any candidate byte, decision byte, registry binding, or pin requires a new candidate and fresh independent review.
-
-Only after the reviewer has authored and sealed the candidate-specific decision file, bind its identity and construct the review arguments:
+Narrative approval is invalid. Changing any candidate byte, decision byte, registry binding, or pin requires a new candidate and fresh independent review. A decision file may not exist yet: preflight its external private parent and candidate directory first, before the reviewer creates anything.
 
 ```bash
-: "${DECISIONS:?independently authored decision JSONL}"
+preflight_authority
+custody_preflight dir "$DECISIONS_PARENT" dir "$CANDIDATE_DIR"
+```
+
+Only after the reviewer has authored and sealed the candidate-specific decision file, bind its identity, preflight the exact regular file after creation and before consumption, and construct the review arguments:
+
+```bash
+: "${DECISIONS:?independently authored canonical decision JSONL}"
 : "${PRODUCER_ID:?bounded producer id}"
 : "${REVIEWER_ID:?different bounded reviewer id}"
 : "${REVIEWED_AT:?canonical UTC RFC 3339 instant}"
 test "$PRODUCER_ID" != "$REVIEWER_ID"
+preflight_file "$DECISIONS"
 DECISIONS_SHA256="$(sha_file "$DECISIONS")"
 review_args=(
   --candidate-dir "$CANDIDATE_DIR"
@@ -154,17 +312,29 @@ review_args=(
   --reviewed-at "$REVIEWED_AT"
 )
 
-python3 scripts/review-operator-benefit-candidates.py \
+preflight_authority
+preflight_file "$DECISIONS"
+custody_preflight \
+  dir "$CANDIDATE_DIR" dir "$REVIEW_PARENT" \
+  absent "$REVIEW_DRY_RUN"
+run_to_new_private_file "$REVIEW_DRY_RUN" \
+  python3 scripts/review-operator-benefit-candidates.py \
   "${review_args[@]}" \
-  --dry-run >"$OPERATOR_CUSTODY_ROOT/review-dry-run.json"
-chmod 600 "$OPERATOR_CUSTODY_ROOT/review-dry-run.json"
+  --dry-run
+preflight_file "$REVIEW_DRY_RUN"
 
-test ! -e "$REVIEW_DIR"
-python3 scripts/review-operator-benefit-candidates.py \
+preflight_authority
+preflight_file "$DECISIONS"
+custody_preflight \
+  dir "$CANDIDATE_DIR" dir "$REVIEW_PARENT" \
+  absent "$REVIEW_DIR" absent "$REVIEW_BUILD"
+run_to_new_private_file "$REVIEW_BUILD" \
+  python3 scripts/review-operator-benefit-candidates.py \
   "${review_args[@]}" \
   --output-parent "$REVIEW_PARENT" \
-  --output-leaf receipt >"$OPERATOR_CUSTODY_ROOT/review-build.json"
-chmod 600 "$OPERATOR_CUSTODY_ROOT/review-build.json"
+  --output-leaf receipt
+preflight_file "$REVIEW_BUILD"
+custody_preflight dir "$REVIEW_DIR"
 ```
 
 Exact review inventory: `reviewed-decisions.jsonl`, `reviewer-receipt.json`, and `SHA256SUMS`. The normal build verifies the stage before publication; the import builder reopens and verifies the receipt again.
@@ -172,19 +342,31 @@ Exact review inventory: `reviewed-decisions.jsonl`, `reviewer-receipt.json`, and
 ## 4. Public-only import dry-run, build, and read-back
 
 ```bash
-python3 scripts/build-operator-benefit-import.py \
+preflight_authority
+preflight_file "$DECISIONS"
+custody_preflight \
+  dir "$CANDIDATE_DIR" dir "$REVIEW_DIR" \
+  dir "$OPERATOR_CUSTODY_ROOT" absent "$IMPORT_DRY_RUN"
+run_to_new_private_file "$IMPORT_DRY_RUN" \
+  python3 scripts/build-operator-benefit-import.py \
   "${review_args[@]}" \
   --receipt-dir "$REVIEW_DIR" \
-  --dry-run >"$OPERATOR_CUSTODY_ROOT/import-dry-run.json"
-chmod 600 "$OPERATOR_CUSTODY_ROOT/import-dry-run.json"
+  --dry-run
+preflight_file "$IMPORT_DRY_RUN"
 
-test ! -e "$IMPORT_DIR"
-python3 scripts/build-operator-benefit-import.py \
+preflight_authority
+preflight_file "$DECISIONS"
+custody_preflight \
+  dir "$CANDIDATE_DIR" dir "$REVIEW_DIR" dir "$IMPORT_PARENT" \
+  absent "$IMPORT_DIR" absent "$IMPORT_BUILD"
+run_to_new_private_file "$IMPORT_BUILD" \
+  python3 scripts/build-operator-benefit-import.py \
   "${review_args[@]}" \
   --receipt-dir "$REVIEW_DIR" \
   --output-parent "$IMPORT_PARENT" \
-  --output-leaf bundle >"$OPERATOR_CUSTODY_ROOT/import-build.json"
-chmod 600 "$OPERATOR_CUSTODY_ROOT/import-build.json"
+  --output-leaf bundle
+preflight_file "$IMPORT_BUILD"
+custody_preflight dir "$IMPORT_DIR"
 ```
 
 Exact import inventory: `import-batch.json`, `reviewed-items.jsonl`, `operator-publications.jsonl`, `operator-publication-sources.jsonl`, and `SHA256SUMS`. It contains approved rows only and maps only `official_source_candidate → official_source_reviewed` and `operator_review_candidate → operator_reviewed`. It forbids retained quote/body/private-origin/path and business-identity fields. The normal build validates staged output; the local importer reopens the candidate, receipt, and import directories independently and verifies them before and after the transaction.
@@ -215,8 +397,8 @@ Create fresh public UUID/request namespaces in restricted evidence; never reuse 
 : "${BATCH_ID:?canonical UUID}"
 : "${REVIEWED_ITEM_NAMESPACE:?UUID first four groups}"
 : "${PUBLICATION_NAMESPACE:?UUID first four groups}"
-: "${OPERATOR_IMPORT_TMPDIR:?absolute private scratch outside inputs and repository}"
-test "$(stat -c '%u:%a' "$OPERATOR_IMPORT_TMPDIR")" = "$(id -u):700"
+: "${OPERATOR_IMPORT_TMPDIR:?canonical private scratch outside inputs and repository}"
+custody_preflight dir "$OPERATOR_IMPORT_TMPDIR"
 
 unset DATABASE_URL DB_URL
 while IFS='=' read -r name _; do
@@ -239,11 +421,21 @@ apply_args=(
   --publication-namespace "$PUBLICATION_NAMESPACE"
 )
 
+preflight_authority
+preflight_file "$DECISIONS"
+custody_preflight \
+  dir "$CANDIDATE_DIR" dir "$REVIEW_DIR" dir "$IMPORT_DIR" \
+  dir "$OPERATOR_IMPORT_TMPDIR"
 TMPDIR="$OPERATOR_IMPORT_TMPDIR" \
   node scripts/apply-operator-benefit-import.mjs "${apply_args[@]}" --dry-run
 printf '%s\n' 'STOP: verify rollback, unchanged full snapshot, and zero owned scratch residue'
 
 : "${LOCAL_IMPORT_APPLY_CONFIRMATION:?fresh confirmation after dry-run review}"
+preflight_authority
+preflight_file "$DECISIONS"
+custody_preflight \
+  dir "$CANDIDATE_DIR" dir "$REVIEW_DIR" dir "$IMPORT_DIR" \
+  dir "$OPERATOR_IMPORT_TMPDIR"
 TMPDIR="$OPERATOR_IMPORT_TMPDIR" \
   node scripts/apply-operator-benefit-import.mjs "${apply_args[@]}" --apply
 ```

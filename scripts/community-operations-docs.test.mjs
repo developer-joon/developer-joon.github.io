@@ -533,6 +533,40 @@ test('hosted seed import binds both calls to the reviewed target and requires po
   ])
 })
 
+test('operator publication preflights canonical private custody before every pipeline CLI', async () => {
+  const runbook = await operationText('operator-benefit-publication.md')
+  const checklist = await operationText('community-release-checklist.md')
+  const firstPreflight = runbook.indexOf('preflight_authority')
+  const firstCompiler = runbook.indexOf('python3 scripts/compile-operator-benefit-candidates.py')
+  assert.ok(firstPreflight > 0 && firstCompiler > firstPreflight)
+  assertMatches(runbook, [
+    /os\.path\.realpath\(raw, strict=True\)/,
+    /os\.path\.isabs\(raw\).*os\.path\.abspath\(raw\) != raw/s,
+    /common == resolved.*common == repo/s,
+    /stat\.S_ISDIR.*0o700.*stat\.S_ISREG.*0o600.*st_nlink != 1/s,
+    /os\.getuid\(\)/,
+    /os\.lstat\(raw\)/,
+    /ancestor.*symbolic[- ]link.*group\/world writable/is,
+    /bounded.*32.*path/is,
+    /custody-preflight:rejected/,
+    /DECISIONS_PARENT/,
+    /preflight.*decision.*parent.*before.*decision.*exist/is,
+    /preflight_file "\$DECISIONS"/,
+    /accidental.*cooperating/is,
+    /do not protect.*same-UID/is,
+    /stdout is one nonempty canonical JSON object.*schema_version.*status.*counts.*reason_counts.*digests/is,
+    /snapshots.*tracked synthetic fixture\/output parent.*unchanged/is,
+  ])
+  assertMatches(checklist, [
+    /canonical.*realpath -e.*absolute.*outside.*repository/is,
+    /current UID.*directory 0700.*file 0600/is,
+    /file.*link count.*one/is,
+    /decision.*parent.*before.*creation.*file.*after/is,
+    /every.*output parent.*every output leaf.*absent/is,
+    /before every.*CLI/is,
+  ])
+})
+
 test('documents safe credentials and explicit project targeting', async () => {
   const text = await allOperationsText()
   assertMatches(text, [
