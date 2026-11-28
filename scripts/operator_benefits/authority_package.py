@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -741,7 +742,7 @@ def _named_identity(path: Path) -> tuple[int, int] | None:
 
 
 def _remove_owned_tree(root: Path, expected_files: set[str], *, partial: bool, expected_identity: tuple[int, int] | None = None) -> None:
-    """Remove only a bounded exact tree owned by this invocation."""
+    """Remove only a bounded exact tree through identity-checked descriptors."""
     identity = _named_identity(root)
     if identity is None:
         return
@@ -750,14 +751,23 @@ def _remove_owned_tree(root: Path, expected_files: set[str], *, partial: bool, e
     allowed_directories = _structural_directories(expected_files)
     files = []
     directories = []
-    stack = [(root, "", 0)]
+    descriptors = []
+    parent_descriptor = None
     entries_seen = 0
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
+        parent_descriptor = os.open(root.parent, flags)
+        root_descriptor = os.open(root.name, flags, dir_fd=parent_descriptor)
+        descriptors.append(root_descriptor)
+        root_info = os.fstat(root_descriptor)
+        if (root_info.st_dev, root_info.st_ino) != identity:
+            _reject("indeterminate")
+        stack = [(root_descriptor, "", 0)]
         while stack:
-            directory, prefix, depth = stack.pop()
+            directory_descriptor, prefix, depth = stack.pop()
             if depth > MAX_DEPTH:
                 _reject("indeterminate")
-            iterator = os.scandir(directory)
+            iterator = os.scandir(directory_descriptor)
             try:
                 for entry in iterator:
                     entries_seen += 1
@@ -765,26 +775,55 @@ def _remove_owned_tree(root: Path, expected_files: set[str], *, partial: bool, e
                         _reject("indeterminate")
                     relative = f"{prefix}/{entry.name}" if prefix else entry.name
                     info = entry.stat(follow_symlinks=False)
+                    entry_identity = (info.st_dev, info.st_ino)
                     if stat.S_ISDIR(info.st_mode) and relative in allowed_directories:
-                        directories.append(Path(entry.path))
-                        stack.append((Path(entry.path), relative, depth + 1))
+                        child_descriptor = os.open(entry.name, flags, dir_fd=directory_descriptor)
+                        descriptors.append(child_descriptor)
+                        child_info = os.fstat(child_descriptor)
+                        if (child_info.st_dev, child_info.st_ino) != entry_identity:
+                            _reject("indeterminate")
+                        directories.append((relative, directory_descriptor, entry.name, child_descriptor, entry_identity))
+                        stack.append((child_descriptor, relative, depth + 1))
                     elif stat.S_ISREG(info.st_mode) and relative in expected_files and info.st_uid == os.getuid() and info.st_nlink == 1:
-                        files.append(Path(entry.path))
+                        files.append((relative, directory_descriptor, entry.name, entry_identity))
                     else:
                         _reject("indeterminate")
             finally:
                 iterator.close()
-        if not partial and {str(path.relative_to(root)) for path in files} != expected_files:
+        if not partial and {relative for relative, *_ in files} != expected_files:
             _reject("indeterminate")
-        for path in files:
-            path.unlink()
-        for path in sorted(directories, key=lambda value: len(value.parts), reverse=True):
-            path.rmdir()
-        root.rmdir()
+        for _, directory_descriptor, name, entry_identity in files:
+            current = os.stat(name, dir_fd=directory_descriptor, follow_symlinks=False)
+            if (current.st_dev, current.st_ino) != entry_identity or not stat.S_ISREG(current.st_mode) or current.st_uid != os.getuid() or current.st_nlink != 1:
+                _reject("indeterminate")
+            os.unlink(name, dir_fd=directory_descriptor)
+        for _, directory_descriptor, name, child_descriptor, entry_identity in sorted(
+            directories, key=lambda value: len(PurePosixPath(value[0]).parts), reverse=True,
+        ):
+            current = os.stat(name, dir_fd=directory_descriptor, follow_symlinks=False)
+            child_info = os.fstat(child_descriptor)
+            if (current.st_dev, current.st_ino) != entry_identity or (child_info.st_dev, child_info.st_ino) != entry_identity:
+                _reject("indeterminate")
+            os.rmdir(name, dir_fd=directory_descriptor)
+        named_root = os.stat(root.name, dir_fd=parent_descriptor, follow_symlinks=False)
+        if (named_root.st_dev, named_root.st_ino) != identity or (root_info.st_dev, root_info.st_ino) != identity:
+            _reject("indeterminate")
+        os.rmdir(root.name, dir_fd=parent_descriptor)
     except AuthorityPackageError:
         raise
     except (OSError, ValueError):
         _reject("indeterminate")
+    finally:
+        for descriptor in reversed(descriptors):
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        if parent_descriptor is not None:
+            try:
+                os.close(parent_descriptor)
+            except OSError:
+                pass
 
 
 def _rename_noreplace(source: Path, destination: Path) -> None:
@@ -793,11 +832,11 @@ def _rename_noreplace(source: Path, destination: Path) -> None:
         operation = libc.renameat2
         operation.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
         operation.restype = ctypes.c_int
-        result = operation(_AT_FDCWD, os.fsencode(source), _AT_FDCWD, os.fsencode(destination), _RENAME_NOREPLACE)
-        if result != 0:
-            raise OSError(ctypes.get_errno(), "renameat2")
     except (AttributeError, OSError):
         _reject("publish")
+    result = operation(_AT_FDCWD, os.fsencode(source), _AT_FDCWD, os.fsencode(destination), _RENAME_NOREPLACE)
+    if result != 0:
+        raise OSError(ctypes.get_errno(), "renameat2")
 
 
 def _sync_directory(path: Path) -> None:
@@ -822,6 +861,18 @@ def _publication_committed(stage: Path, output: Path, stage_identity: tuple[int,
     if stage_now is None and output_now == stage_identity:
         return True
     _reject("indeterminate")
+
+
+def _cleanup_concurrent_loser(stage: Path, output: Path, parent: Path, expected_files: set[str], stage_identity: tuple[int, int]) -> tuple[int, int]:
+    """Delete only our exact stage while preserving a foreign rename winner."""
+    winner_identity = _named_identity(output)
+    if _named_identity(stage) != stage_identity or winner_identity is None or winner_identity == stage_identity:
+        _reject("indeterminate")
+    _remove_owned_tree(stage, expected_files, partial=False, expected_identity=stage_identity)
+    _sync_directory(parent)
+    if _named_identity(stage) is not None or _named_identity(output) != winner_identity:
+        _reject("indeterminate")
+    return winner_identity
 
 
 def _rollback_publication(output: Path, stage: Path, parent: Path, expected_files: set[str], stage_identity: tuple[int, int]) -> None:
@@ -858,6 +909,7 @@ def build_package(input_root, assignment_manifest, assignment_sha256, output_roo
     stage = parent / f".{output.name}.stage-{uuid.uuid4().hex}"
     stage_identity = None
     published = False
+    concurrent_winner_identity = None
     try:
         stage.mkdir(mode=0o700)
         stage_identity = _named_identity(stage)
@@ -872,14 +924,29 @@ def build_package(input_root, assignment_manifest, assignment_sha256, output_roo
             _write_file(stage / relative, data)
         _sync_tree_directories(stage, directories)
         try:
-            _rename_noreplace(stage, output)
+            try:
+                _rename_noreplace(stage, output)
+            except OSError as error:
+                if error.errno == errno.EEXIST:
+                    concurrent_winner_identity = _cleanup_concurrent_loser(
+                        stage, output, parent, set(files), stage_identity,
+                    )
+                    _reject("output-exists")
+                raise
         finally:
-            published = _publication_committed(stage, output, stage_identity)
+            if concurrent_winner_identity is None:
+                published = _publication_committed(stage, output, stage_identity)
         if not published:
             _reject("publish")
         _sync_directory(parent)
         verified = verify_package(output, assignment_manifest, assignment_sha256, input_root, seed_manifest_path, seed_companies_path)
     except BaseException as primary:
+        if concurrent_winner_identity is not None:
+            if _named_identity(stage) is not None or _named_identity(output) != concurrent_winner_identity:
+                _reject("indeterminate")
+            if isinstance(primary, AuthorityPackageError):
+                raise primary
+            _reject("indeterminate")
         try:
             if stage_identity is not None:
                 published = _publication_committed(stage, output, stage_identity)

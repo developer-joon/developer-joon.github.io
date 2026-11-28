@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import shutil
@@ -22,6 +23,25 @@ def write_private(path, data):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.write_bytes(data)
     path.chmod(0o600)
+
+
+def concurrent_build_worker(barrier, results, arguments):
+    """Run the real builder while aligning both processes at rename readiness."""
+    real_rename = ap._rename_noreplace
+    stage_identity = None
+
+    def synchronized_rename(source, destination):
+        nonlocal stage_identity
+        stage_identity = ap._named_identity(source)
+        barrier.wait(timeout=120)
+        real_rename(source, destination)
+
+    ap._rename_noreplace = synchronized_rename
+    try:
+        summary = ap.build_package(*arguments)
+        results.put({"status": "published", "stage_identity": stage_identity, "summary": summary})
+    except BaseException as error:
+        results.put({"status": "rejected", "stage_identity": stage_identity, "error": str(error)})
 
 
 class AuthorityFixture:
@@ -227,6 +247,45 @@ class AuthorityPackageTest(unittest.TestCase):
         first, _ = self.build("first")
         second, _ = self.build("second")
         self.assertEqual(ap.package_content_digest(first), ap.package_content_digest(second))
+
+    def test_two_process_concurrent_publication_cleans_only_loser_stage(self):
+        context = multiprocessing.get_context("fork")
+        barrier = context.Barrier(2)
+        results = context.Queue()
+        output = self.parent / "concurrent"
+        arguments = (
+            self.fixture.input, self.assignment, self.pin, output,
+            self.fixture.seed_manifest, self.fixture.seed_companies,
+        )
+        processes = [
+            context.Process(target=concurrent_build_worker, args=(barrier, results, arguments))
+            for _ in range(2)
+        ]
+        for process in processes:
+            process.start()
+        outcomes = [results.get(timeout=180) for _ in processes]
+        for process in processes:
+            process.join(timeout=180)
+            self.assertEqual(process.exitcode, 0)
+
+        published = [result for result in outcomes if result["status"] == "published"]
+        rejected = [result for result in outcomes if result["status"] == "rejected"]
+        self.assertEqual(len(published), 1, outcomes)
+        self.assertEqual(len(rejected), 1, outcomes)
+        self.assertEqual(rejected[0]["error"], "authority:output-exists")
+        self.assertEqual(ap._named_identity(output), published[0]["stage_identity"])
+        self.assertNotEqual(published[0]["stage_identity"], rejected[0]["stage_identity"])
+        self.assertEqual(list(self.parent.glob(".concurrent.stage-*")), [])
+        verified = ap.verify_package(
+            output, self.assignment, self.pin, self.fixture.input,
+            self.fixture.seed_manifest, self.fixture.seed_companies,
+        )
+        self.assertEqual(verified["package_sha256"], published[0]["summary"]["package_sha256"])
+        for result in outcomes:
+            rendered = json.dumps(result, sort_keys=True)
+            self.assertNotIn(str(self.fixture.input), rendered)
+            self.assertNotIn("private synthetic", rendered)
+            self.assertNotIn("Traceback", rendered)
 
     def test_input_root_and_bundle_trees_are_exact(self):
         extra_top = self.fixture.input / "undeclared"
