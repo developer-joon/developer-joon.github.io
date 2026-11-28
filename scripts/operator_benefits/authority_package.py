@@ -730,10 +730,23 @@ def _checksums_bytes(files: dict[str, bytes]) -> bytes:
     return b"".join(f"{_sha(data)}  {path}\n".encode("ascii") for path, data in sorted(files.items(), key=lambda pair: pair[0].encode()))
 
 
-def _remove_owned_tree(root: Path, expected_files: set[str], *, partial: bool) -> None:
+def _named_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        _reject("indeterminate")
+    return info.st_dev, info.st_ino
+
+
+def _remove_owned_tree(root: Path, expected_files: set[str], *, partial: bool, expected_identity: tuple[int, int] | None = None) -> None:
     """Remove only a bounded exact tree owned by this invocation."""
-    if not root.exists():
+    identity = _named_identity(root)
+    if identity is None:
         return
+    if expected_identity is not None and identity != expected_identity:
+        _reject("indeterminate")
     allowed_directories = _structural_directories(expected_files)
     files = []
     directories = []
@@ -801,16 +814,30 @@ def _sync_tree_directories(stage: Path, directories: list[str]) -> None:
     _sync_directory(stage)
 
 
-def _rollback_publication(output: Path, parent: Path, expected_files: set[str]) -> None:
-    _remove_owned_tree(output, expected_files, partial=False)
-    _sync_directory(parent)
-    try:
-        os.lstat(output)
-    except FileNotFoundError:
-        return
-    except OSError:
-        _reject("indeterminate")
+def _publication_committed(stage: Path, output: Path, stage_identity: tuple[int, int]) -> bool:
+    stage_now = _named_identity(stage)
+    output_now = _named_identity(output)
+    if stage_now == stage_identity and output_now is None:
+        return False
+    if stage_now is None and output_now == stage_identity:
+        return True
     _reject("indeterminate")
+
+
+def _rollback_publication(output: Path, stage: Path, parent: Path, expected_files: set[str], stage_identity: tuple[int, int]) -> None:
+    try:
+        _rename_noreplace(output, stage)
+    except BaseException:
+        if _publication_committed(stage, output, stage_identity):
+            _reject("indeterminate")
+    else:
+        if _publication_committed(stage, output, stage_identity):
+            _reject("indeterminate")
+    _sync_directory(parent)
+    _remove_owned_tree(stage, expected_files, partial=False, expected_identity=stage_identity)
+    _sync_directory(parent)
+    if _named_identity(output) is not None or _named_identity(stage) is not None:
+        _reject("indeterminate")
 
 
 def build_package(input_root, assignment_manifest, assignment_sha256, output_root, seed_manifest_path, seed_companies_path):
@@ -829,9 +856,13 @@ def build_package(input_root, assignment_manifest, assignment_sha256, output_roo
     checksums = _checksums_bytes(files)
     files["SHA256SUMS"] = checksums
     stage = parent / f".{output.name}.stage-{uuid.uuid4().hex}"
+    stage_identity = None
     published = False
     try:
         stage.mkdir(mode=0o700)
+        stage_identity = _named_identity(stage)
+        if stage_identity is None:
+            _reject("indeterminate")
         directories = sorted(_structural_directories(set(files)), key=lambda value: (value.count("/"), value.encode("utf-8")))
         for relative in directories:
             directory = stage / relative
@@ -840,18 +871,26 @@ def build_package(input_root, assignment_manifest, assignment_sha256, output_roo
         for relative, data in sorted(files.items(), key=lambda pair: pair[0].encode()):
             _write_file(stage / relative, data)
         _sync_tree_directories(stage, directories)
-        _rename_noreplace(stage, output)
-        published = True
+        try:
+            _rename_noreplace(stage, output)
+        finally:
+            published = _publication_committed(stage, output, stage_identity)
+        if not published:
+            _reject("publish")
         _sync_directory(parent)
         verified = verify_package(output, assignment_manifest, assignment_sha256, input_root, seed_manifest_path, seed_companies_path)
     except BaseException as primary:
         try:
+            if stage_identity is not None:
+                published = _publication_committed(stage, output, stage_identity)
             if published:
-                _rollback_publication(output, parent, set(files))
+                if stage_identity is None:
+                    _reject("indeterminate")
+                _rollback_publication(output, stage, parent, set(files), stage_identity)
             else:
-                _remove_owned_tree(stage, set(files), partial=True)
+                _remove_owned_tree(stage, set(files), partial=True, expected_identity=stage_identity)
                 _sync_directory(parent)
-                if stage.exists():
+                if _named_identity(stage) is not None or _named_identity(output) is not None:
                     _reject("indeterminate")
         except BaseException:
             _reject("indeterminate")

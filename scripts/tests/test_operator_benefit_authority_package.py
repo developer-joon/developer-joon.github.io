@@ -1,10 +1,12 @@
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -253,6 +255,114 @@ class AuthorityPackageTest(unittest.TestCase):
         self.assertFalse((self.parent / "bad-readback").exists())
         self.assertGreaterEqual(sum(call.args[0] == self.parent for call in synced.call_args_list), 2)
         self.assertIsNotNone(original)
+
+    def test_completed_rename_is_reconciled_before_interrupt_classification(self):
+        real_rename = ap._rename_noreplace
+        cases = (
+            ("keyboard", KeyboardInterrupt(), KeyboardInterrupt),
+            ("system-exit", SystemExit(7), SystemExit),
+            ("os-error", OSError("injected after rename"), ap.AuthorityPackageError),
+        )
+        for leaf, injected, expected in cases:
+            output = self.parent / leaf
+
+            def rename_then_raise(source, destination, error=injected):
+                real_rename(source, destination)
+                raise error
+
+            try:
+                with self.subTest(exception=type(injected).__name__), \
+                     mock.patch.object(ap, "_rename_noreplace", side_effect=rename_then_raise):
+                    with self.assertRaises(expected) as caught:
+                        self.build(leaf)
+                    if isinstance(injected, OSError):
+                        self.assertEqual(str(caught.exception), "authority:publish")
+                    self.assertFalse(output.exists())
+            finally:
+                if output.exists():
+                    shutil.rmtree(output)
+
+    def test_cli_classifies_post_rename_interrupts_without_traceback(self):
+        script = Path(__file__).parents[1] / "build-operator-benefit-authority-package.py"
+        spec = importlib.util.spec_from_file_location("authority_package_cli_test", script)
+        if spec is None or spec.loader is None:
+            self.fail("could not load authority package CLI")
+        cli = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", [str(script.parent), *sys.path]):
+            spec.loader.exec_module(cli)
+        cli_ap = sys.modules[cli.build_package.__module__]
+        real_rename = cli_ap._rename_noreplace
+        cases = (
+            ("cli-keyboard", KeyboardInterrupt(), "authority:internal\n"),
+            ("cli-system-exit", SystemExit(7), "authority:internal\n"),
+            ("cli-os-error", OSError("injected after rename"), "authority:publish\n"),
+        )
+        for leaf, injected, expected_stderr in cases:
+            output = self.parent / leaf
+
+            def rename_then_raise(source, destination, error=injected):
+                real_rename(source, destination)
+                raise error
+
+            argv = [
+                "--input-root", str(self.fixture.input),
+                "--seed-manifest", str(self.fixture.seed_manifest),
+                "--seed-companies", str(self.fixture.seed_companies),
+                "build", "--assignment-manifest", str(self.assignment),
+                "--assignment-sha256", self.pin, "--output-root", str(output),
+            ]
+            stderr = io.StringIO()
+            try:
+                with self.subTest(exception=type(injected).__name__), \
+                     mock.patch.object(cli_ap, "_rename_noreplace", side_effect=rename_then_raise), \
+                     contextlib.redirect_stderr(stderr):
+                    self.assertEqual(cli.main(argv), 2)
+                    self.assertEqual(stderr.getvalue(), expected_stderr)
+                    self.assertNotIn("Traceback", stderr.getvalue())
+                    self.assertFalse(output.exists())
+            finally:
+                if output.exists():
+                    shutil.rmtree(output)
+
+    def test_parent_fsync_interrupt_after_publication_rolls_back(self):
+        real_sync = ap._sync_directory
+        interrupted = False
+
+        def interrupt_first_parent_sync(path):
+            nonlocal interrupted
+            if path == self.parent and not interrupted:
+                interrupted = True
+                raise KeyboardInterrupt()
+            real_sync(path)
+
+        output = self.parent / "fsync-interrupt"
+        with mock.patch.object(ap, "_sync_directory", side_effect=interrupt_first_parent_sync):
+            with self.assertRaises(KeyboardInterrupt):
+                self.build(output.name)
+        self.assertTrue(interrupted)
+        self.assertFalse(output.exists())
+
+    def test_uncertain_rollback_is_indeterminate_and_preserves_residue(self):
+        real_rename = ap._rename_noreplace
+        rename_calls = 0
+
+        def fail_rollback(source, destination):
+            nonlocal rename_calls
+            rename_calls += 1
+            if rename_calls == 1:
+                real_rename(source, destination)
+                raise OSError("injected after publication rename")
+            raise OSError("injected before rollback rename")
+
+        output = self.parent / "indeterminate"
+        try:
+            with mock.patch.object(ap, "_rename_noreplace", side_effect=fail_rollback):
+                with self.assertRaisesRegex(ap.AuthorityPackageError, "authority:indeterminate"):
+                    self.build(output.name)
+            self.assertTrue(output.exists())
+        finally:
+            if output.exists():
+                shutil.rmtree(output)
 
     def test_durability_syncs_every_nested_directory_bottom_up(self):
         with mock.patch.object(ap, "_sync_directory", wraps=ap._sync_directory) as synced:
