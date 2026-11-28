@@ -8,22 +8,62 @@ social_image: /images/revenue-lab/cover.png
 ---
 
 <!-- 상태 대시보드 -->
+<style>
+  @keyframes revenue-progress-reveal {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
+  @keyframes revenue-progress-shine {
+    0% { left: -56px; opacity: 0; }
+    18% { opacity: 0.8; }
+    72%, 100% { left: calc(100% + 56px); opacity: 0; }
+  }
+
+  @keyframes revenue-goal-glow {
+    0%, 100% { text-shadow: 0 0 0 rgba(246, 224, 94, 0); }
+    50% { text-shadow: 0 0 18px rgba(246, 224, 94, 0.38); }
+  }
+
+  .revenue-goal-amount {
+    animation: revenue-goal-glow 2.8s ease-in-out infinite;
+  }
+
+  .revenue-progress-fill {
+    animation: revenue-progress-reveal 1.1s cubic-bezier(0.22, 1, 0.36, 1) both;
+    transform-origin: left center;
+  }
+
+  .revenue-progress-shine {
+    animation: revenue-progress-shine 3.6s 1.1s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .revenue-goal-amount,
+    .revenue-progress-fill,
+    .revenue-progress-shine {
+      animation: none;
+    }
+  }
+</style>
+
 <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); border-radius: 20px; padding: clamp(20px, 6vw, 36px); margin-bottom: 40px; color: #fff;">
   <div style="text-align: center; margin-bottom: 24px;">
     <span style="font-size: 0.85em; text-transform: uppercase; letter-spacing: 3px; color: #94a3b8;">Revenue Experiment Status</span>
     <div style="font-size: 2.2em; font-weight: 800; margin-top: 8px;">현재 수익 실험 상태</div>
-    <div style="color: #cbd5e1; font-size: 0.95em; margin-top: 8px;">확정되지 않은 수익 대신 각 실험의 운영 상태와 검증 결과를 공개합니다.</div>
+    <div style="color: #cbd5e1; font-size: 0.95em; margin-top: 8px;">목표 금액을 모으기 위해 직접 시도한 수익화 카테고리와 현재 상태를 공개합니다.</div>
   </div>
 
   <!-- 장기 목표 -->
   <div style="background: rgba(255,255,255,0.04); border: 1px solid rgba(246,224,94,0.18); border-radius: 16px; padding: clamp(16px, 5vw, 24px); margin-bottom: 8px; min-width: 0;">
     <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px;">
       <span style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 2px;">장기 목표</span>
-      <span style="font-size: clamp(1.05em, 5vw, 1.4em); font-weight: 700; color: #f6e05e; min-width: 0; overflow-wrap: anywhere;">₩10,000,000,000</span>
+      <span class="revenue-goal-amount" style="font-size: clamp(1.05em, 5vw, 1.4em); font-weight: 700; color: #f6e05e; min-width: 0; overflow-wrap: anywhere;">₩10,000,000,000</span>
     </div>
     <div style="color: #f6e05e; font-size: 0.9em; margin-bottom: 14px;">목표 유효 · 수익모델 전환 중</div>
     <div role="progressbar" aria-label="장기 목표 참고 진척도 0.03%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0.03085757" style="background: rgba(255,255,255,0.08); border-radius: 99px; height: 28px; overflow: hidden; position: relative;">
-      <div style="background: linear-gradient(90deg, #f6e05e, #f6ad55); height: 100%; border-radius: 99px; width: 0.03085757%; min-width: 4px;"></div>
+      <div class="revenue-progress-fill" style="background: linear-gradient(90deg, #f6e05e, #f6ad55); height: 100%; border-radius: 99px; width: 0.03085757%; min-width: 4px;"></div>
+      <div class="revenue-progress-shine" aria-hidden="true" style="position: absolute; top: 0; bottom: 0; left: -56px; width: 56px; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.34), transparent); transform: skewX(-18deg);"></div>
     </div>
     <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin-top: 8px; font-size: 0.8em; color: #cbd5e1;">
       <span>참고 진척도 0.03%</span>
@@ -32,32 +72,23 @@ social_image: /images/revenue-lab/cover.png
     <div style="color: #94a3b8; font-size: 0.78em; line-height: 1.5; margin-top: 12px;">2026-05-24 마지막 공개 스냅샷 기준이며 현재 자산이나 최종 정산값이 아닙니다.</div>
   </div>
 
-  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-top: 24px;">
-    <div style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
-      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">트레이딩봇</div>
-      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">종료·보류</div>
-      <div style="color: #cbd5e1; font-size: 0.9em;">상태: 자동매매 중단</div>
-    </div>
-    <div style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
-      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">포지션</div>
-      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">정리 완료</div>
-      <div style="color: #cbd5e1; font-size: 0.9em;">상태: 기존 포지션 없음</div>
-    </div>
-    <div style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
-      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">블로그 수익화</div>
-      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">재심사 중</div>
-      <div style="color: #f6e05e; font-size: 0.9em; line-height: 1.5;">2026-11-29 애드센스 재신청 · 승인·수익 미확정</div>
-    </div>
-    <div style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
-      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">꼬리노트</div>
-      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">개발 중</div>
-      <div style="color: #f6e05e; font-size: 0.9em; line-height: 1.5;">AdMob 광고 등록 중 · App Store 출시 전 · 매출 미검증</div>
-    </div>
-    <div style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
-      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">Nextick</div>
-      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">개발 중</div>
-      <div style="color: #f6e05e; font-size: 0.9em; line-height: 1.5;">루틴 기반 알림 앱 · iPhone·Apple Watch 지원 예정</div>
-    </div>
+  <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1.5px; margin-top: 24px;">목표를 향해 시도한 수익화 카테고리</div>
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-top: 10px;">
+    <article data-revenue-category="자동매매" style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
+      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">자동매매</div>
+      <strong data-revenue-status style="display: block; color: #fff; font-size: 1.6em; font-weight: 700; margin-top: 6px;">중단</strong>
+      <div style="color: #cbd5e1; font-size: 0.9em; line-height: 1.5;">트레이딩봇 운영 종료 · 기존 포지션 정리</div>
+    </article>
+    <article data-revenue-category="블로그·콘텐츠" style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
+      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">블로그·콘텐츠</div>
+      <strong data-revenue-status style="display: block; color: #68d391; font-size: 1.6em; font-weight: 700; margin-top: 6px;">진행 중</strong>
+      <div style="color: #cbd5e1; font-size: 0.9em; line-height: 1.5;">블로그 운영 · 애드센스 재심사 중</div>
+    </article>
+    <article data-revenue-category="모바일 앱" style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
+      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">모바일 앱</div>
+      <strong data-revenue-status style="display: block; color: #f6e05e; font-size: 1.6em; font-weight: 700; margin-top: 6px;">개발 중</strong>
+      <div style="color: #cbd5e1; font-size: 0.9em; line-height: 1.5;">꼬리노트·Nextick · 출시·매출 검증 전</div>
+    </article>
   </div>
 </div>
 
