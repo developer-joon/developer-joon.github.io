@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import shutil
 import stat
 from typing import NoReturn
 from urllib.parse import urlsplit
@@ -26,6 +25,7 @@ MAX_FILES = 400
 MAX_BYTES = 64 * 1024 * 1024
 MAX_FILE_BYTES = 24 * 1024 * 1024
 MAX_DEPTH = 4
+MAX_ENTRIES = 800
 EXPECTED_COMPANIES = 2000
 EXPECTED_DOMESTIC = 1000
 EXPECTED_INTERNATIONAL = 1000
@@ -34,6 +34,17 @@ EXPECTED_COMPATIBLE = 7328
 EXPECTED_BLOCKED = 12
 EXPECTED_BINDINGS = 1205
 EXPECTED_SHARDS = 10
+SOURCE_REVIEW_FLAGS = (
+    "entity_binding_non_proven",
+    "entity_binding_unresolved",
+    "entity_binding_conflict",
+    "historical_marker",
+    "binding_source_missing_or_null",
+    "non_null_reason",
+    "unsafe_transport",
+    "blocked_required_fields",
+    "duplicate_occurrence",
+)
 _AT_FDCWD = -100
 _RENAME_NOREPLACE = 1
 
@@ -169,43 +180,101 @@ def _read_regular(path: Path, *, private: bool, limit: int = MAX_FILE_BYTES) -> 
                 pass
 
 
-def _walk_bundle(bundle: Path) -> dict[str, bytes]:
+def _safe_relative(value: object) -> str:
+    if not isinstance(value, str):
+        _reject("tree-path")
+    path = PurePosixPath(value)
+    if not value or path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts) or "\\" in value:
+        _reject("tree-path")
+    if len(path.parts) > MAX_DEPTH + 1:
+        _reject("tree-bounds")
+    return value
+
+
+def _structural_directories(files: set[str]) -> set[str]:
+    result = set()
+    for filename in files:
+        parts = PurePosixPath(filename).parts[:-1]
+        for depth in range(1, len(parts) + 1):
+            result.add("/".join(parts[:depth]))
+    return result
+
+
+def _walk_exact(root: Path, expected_files: set[str], *, reason: str) -> dict[str, bytes]:
+    if len(expected_files) > MAX_FILES:
+        _reject("tree-bounds")
+    expected_files = {_safe_relative(value) for value in expected_files}
+    expected_directories = _structural_directories(expected_files)
     result = {}
-    stack = [(bundle, "", 0)]
-    count = 0
+    stack = [(root, "", 0)]
+    seen_directories = set()
+    entries_seen = 0
     total = 0
     while stack:
         directory, prefix, depth = stack.pop()
         if depth > MAX_DEPTH:
             _reject("tree-bounds")
         try:
-            entries = sorted(os.scandir(directory), key=lambda entry: entry.name.encode("utf-8"), reverse=True)
+            entries = os.scandir(directory)
         except (OSError, UnicodeError):
             _reject("tree-read")
-        for entry in entries:
-            if entry.name in {"", ".", ".."} or "/" in entry.name or "\\" in entry.name:
-                _reject("tree-path")
-            relative = f"{prefix}/{entry.name}" if prefix else entry.name
-            try:
-                info = entry.stat(follow_symlinks=False)
-            except OSError:
-                _reject("tree-read")
-            if stat.S_ISDIR(info.st_mode):
-                if info.st_uid != os.getuid() or info.st_mode & 0o077:
-                    _reject("unsafe-file")
-                stack.append((Path(entry.path), relative, depth + 1))
-            elif stat.S_ISREG(info.st_mode):
-                count += 1
-                if count > MAX_FILES:
+        try:
+            for entry in entries:
+                entries_seen += 1
+                if entries_seen > MAX_ENTRIES:
                     _reject("tree-bounds")
-                data = _read_regular(Path(entry.path), private=True)
-                total += len(data)
-                if total > MAX_BYTES:
-                    _reject("tree-bounds")
-                result[relative] = data
-            else:
-                _reject("non-regular")
+                if entry.name in {"", ".", ".."} or "/" in entry.name or "\\" in entry.name:
+                    _reject("tree-path")
+                relative = f"{prefix}/{entry.name}" if prefix else entry.name
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    _reject("tree-read")
+                if stat.S_ISDIR(info.st_mode):
+                    if relative not in expected_directories:
+                        _reject(reason)
+                    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                        _reject("unsafe-file")
+                    seen_directories.add(relative)
+                    stack.append((Path(entry.path), relative, depth + 1))
+                elif stat.S_ISREG(info.st_mode):
+                    if relative not in expected_files:
+                        _reject(reason)
+                    if len(result) >= MAX_FILES:
+                        _reject("tree-bounds")
+                    data = _read_regular(Path(entry.path), private=True)
+                    total += len(data)
+                    if total > MAX_BYTES:
+                        _reject("tree-bounds")
+                    result[relative] = data
+                else:
+                    _reject("non-regular")
+        finally:
+            entries.close()
+    if set(result) != expected_files or seen_directories != expected_directories:
+        _reject(reason)
     return dict(sorted(result.items(), key=lambda pair: pair[0].encode("utf-8")))
+
+
+def _manifest_expected_files(manifest: dict) -> set[str]:
+    expected = {"manifest.json"}
+    for name in _declared_digests(manifest):
+        if "." in PurePosixPath(name).name:
+            expected.add(_safe_relative(name))
+    shards = manifest.get("source_shards")
+    if shards is not None:
+        if not isinstance(shards, list):
+            _reject("bundle-files")
+        expected.add("aggregate.py")
+        for shard in shards:
+            if not isinstance(shard, dict):
+                _reject("bundle-files")
+            expected.add(_safe_relative(shard.get("manifest")))
+            digests = shard.get("files_sha256")
+            if not isinstance(digests, dict):
+                _reject("bundle-files")
+            expected.update(_safe_relative(name) for name in digests)
+    return expected
 
 
 def _declared_digests(manifest: dict) -> dict[str, str]:
@@ -313,21 +382,40 @@ def _load_seed(seed_manifest_path, seed_companies_path) -> dict:
 def _scan(input_root, seed_manifest_path, seed_companies_path):
     root = _strict_root(input_root, private=True)
     seed = _load_seed(seed_manifest_path, seed_companies_path)
+    top_names = set()
     try:
-        top = {entry.name: entry for entry in os.scandir(root)}
+        entries = os.scandir(root)
     except OSError:
         _reject("tree-read")
-    if any(batch not in top or not top[batch].is_dir(follow_symlinks=False) for batch in BATCHES):
+    try:
+        for entry in entries:
+            if len(top_names) >= len(BATCHES):
+                _reject("bundle-set")
+            if entry.name not in BATCHES or not entry.is_dir(follow_symlinks=False):
+                _reject("bundle-set")
+            info = entry.stat(follow_symlinks=False)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                _reject("unsafe-file")
+            top_names.add(entry.name)
+    except OSError:
+        _reject("tree-read")
+    finally:
+        entries.close()
+    if top_names != set(BATCHES):
         _reject("bundle-set")
     bundles = []
     coverage_ids = set()
     observations = []
     existing = reconstructed = 0
     for batch_id in BATCHES:
-        tree = _walk_bundle(root / batch_id)
-        if not {"manifest.json", "coverage.jsonl", "observations.jsonl"}.issubset(tree):
+        manifest_data = _read_regular(root / batch_id / "manifest.json", private=True)
+        manifest = _json(manifest_data)
+        if not isinstance(manifest, dict):
+            _reject("batch-id")
+        expected_tree = _manifest_expected_files(manifest)
+        if not {"manifest.json", "coverage.jsonl", "observations.jsonl"}.issubset(expected_tree):
             _reject("bundle-files")
-        manifest = _json(tree["manifest.json"])
+        tree = _walk_exact(root / batch_id, expected_tree, reason="bundle-files")
         if not isinstance(manifest, dict) or manifest.get("batch_id") != batch_id:
             _reject("batch-id")
         declared = _declared_digests(manifest)
@@ -361,7 +449,7 @@ def _scan(input_root, seed_manifest_path, seed_companies_path):
             if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
                 _reject("credential-url")
             observations.append({"namespace": batch_id.split("-", 1)[0], "batch_id": batch_id, "row_number": row_number, "row": row})
-        inventory_status = "validated_historical_inventory" if set(tree) == {"manifest.json", "coverage.jsonl", "observations.jsonl"} else "reconstructed_new_authority"
+        inventory_status = "validated_historical_inventory" if expected_tree == {"manifest.json", "coverage.jsonl", "observations.jsonl"} else "reconstructed_new_authority"
         existing += inventory_status.startswith("validated")
         reconstructed += inventory_status.startswith("reconstructed")
         tree_inventory = [{"path": name, "byte_count": len(data), "sha256": _sha(data)} for name, data in tree.items()]
@@ -439,6 +527,45 @@ def _binding_id(company_id: str, url: str) -> str:
 
 def _jsonl_bytes(rows) -> bytes:
     return b"".join(_canonical(row) for row in rows)
+
+
+def _entity_assertions(row: dict) -> set[str]:
+    result = set()
+    for key in ("entity_binding", "producer_entity_binding"):
+        value = row.get(key)
+        if isinstance(value, dict):
+            value = value.get("legal_entity_binding")
+        if value in {"proven", "proven_exact_legal_name", "proven_report_named_exact_legal_entity"}:
+            result.add("proven")
+        elif value in {"unproven", "historical", "producer_claimed_proven"}:
+            result.add(value)
+    return result
+
+
+def _occurrence_review_flags(origin: dict, compatible_ids: set[str], duplicate_ids: set[str]) -> set[str]:
+    row = origin["row"]
+    assertions = _entity_assertions(row)
+    flags = set()
+    if not assertions:
+        flags.add("entity_binding_unresolved")
+    if any(value != "proven" for value in assertions):
+        flags.add("entity_binding_non_proven")
+    if len(assertions) > 1 or row.get("reason") is not None:
+        flags.add("entity_binding_conflict")
+    if row.get("historical") is True or "historical" in assertions:
+        flags.add("historical_marker")
+    if row.get("binding_source_url") is None:
+        flags.add("binding_source_missing_or_null")
+    if row.get("reason") is not None:
+        flags.add("non_null_reason")
+    if _projected_https(row["source_url"]) is None:
+        flags.add("unsafe_transport")
+    occurrence_id = _occurrence_id(origin)
+    if occurrence_id not in compatible_ids:
+        flags.add("blocked_required_fields")
+    if occurrence_id in duplicate_ids:
+        flags.add("duplicate_occurrence")
+    return flags
 
 
 def _prepare_files(scan, assignment_sha256: str) -> tuple[dict[str, bytes], dict]:
@@ -521,28 +648,25 @@ def _prepare_files(scan, assignment_sha256: str) -> tuple[dict[str, bytes], dict
     files["drafts/company-authority-international.jsonl"] = _jsonl_bytes(international_authority)
 
     source_rows = []
-    explicit_flags = 0
+    duplicate_ids = {row["duplicate_occurrence_id"] for row in duplicate_assignments}
+    aggregate = {flag: {"binding_count": 0, "occurrence_count": 0} for flag in SOURCE_REVIEW_FLAGS}
     for (company_id, url), origins in sorted(by_binding.items(), key=lambda pair: (pair[0][0].encode(), pair[0][1].encode())):
-        flags = []
-        if _projected_https(url) is None:
-            flags.append("unsafe_transport")
+        occurrence_flags = [_occurrence_review_flags(origin, compatible_ids, duplicate_ids) for origin in origins]
+        flags = [flag for flag in SOURCE_REVIEW_FLAGS if any(flag in values for values in occurrence_flags)]
+        flag_counts = {flag: sum(flag in values for values in occurrence_flags) for flag in flags}
+        for flag in flags:
+            aggregate[flag]["binding_count"] += 1
+            aggregate[flag]["occurrence_count"] += flag_counts[flag]
         blocked_count = sum(_occurrence_id(origin) not in compatible_ids for origin in origins)
-        if blocked_count:
-            flags.append("blocked_required_fields")
-            explicit_flags += blocked_count
         duplicate_count = sum(Counter(_sha(_canonical(origin["row"])) for origin in origins).values()) - len({_sha(_canonical(origin["row"])) for origin in origins})
-        if duplicate_count:
-            flags.append("duplicate_occurrence")
-            explicit_flags += duplicate_count
-        if "unsafe_transport" in flags:
-            explicit_flags += 1
         binding_id = _binding_id(company_id, url)
         source_rows.append({
             "schema_version": "operator-benefit-source-review-assignment-v1", "binding_id": binding_id,
             "binding_sha256": _sha((company_id + "\0" + url).encode()), "company_id": company_id,
             "source_url": url, "source_url_sha256": _sha(url.encode()),
             "projected_url": _projected_https(url), "private_origins": [_origin_pointer(origin) for origin in origins],
-            "flags": flags, "blocked_occurrence_count": blocked_count, "duplicate_occurrence_count": duplicate_count,
+            "flags": flags, "flag_occurrence_counts": flag_counts,
+            "blocked_occurrence_count": blocked_count, "duplicate_occurrence_count": duplicate_count,
             "entity_review": "pending", "rights_review": "pending", "source_kind_review": "pending",
             "check_time_review": "pending", "body_integrity_review": "pending",
             "review_status": "pending_independent_authority",
@@ -563,7 +687,9 @@ def _prepare_files(scan, assignment_sha256: str) -> tuple[dict[str, bytes], dict
         "blocked_required_fields_count": len(blocked_rows), "dedupe_review_count": len(duplicate_assignments),
         "company_counts": {"domestic": len(domestic_ids), "international": len(international_ids)},
         "source_binding_count": len(source_rows), "source_review_shard_count": EXPECTED_SHARDS,
-        "explicit_flag_count": explicit_flags, "authority_status": "pending_independent_authority",
+        "explicit_flag_count": sum(value["occurrence_count"] for value in aggregate.values()),
+        "source_review_flag_aggregates": aggregate,
+        "authority_status": "pending_independent_authority",
         "local_apply_eligible": False,
     }
     files["manifest.json"] = _canonical(summary)
@@ -582,8 +708,6 @@ def _read_assignment(path, pin: str) -> bytes:
 
 
 def _write_file(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(path.parent, 0o700)
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         view = memoryview(data)
@@ -606,11 +730,47 @@ def _checksums_bytes(files: dict[str, bytes]) -> bytes:
     return b"".join(f"{_sha(data)}  {path}\n".encode("ascii") for path, data in sorted(files.items(), key=lambda pair: pair[0].encode()))
 
 
-def _remove_stage(stage: Path) -> None:
+def _remove_owned_tree(root: Path, expected_files: set[str], *, partial: bool) -> None:
+    """Remove only a bounded exact tree owned by this invocation."""
+    if not root.exists():
+        return
+    allowed_directories = _structural_directories(expected_files)
+    files = []
+    directories = []
+    stack = [(root, "", 0)]
+    entries_seen = 0
     try:
-        if stage.exists():
-            shutil.rmtree(stage)
-    except OSError:
+        while stack:
+            directory, prefix, depth = stack.pop()
+            if depth > MAX_DEPTH:
+                _reject("indeterminate")
+            iterator = os.scandir(directory)
+            try:
+                for entry in iterator:
+                    entries_seen += 1
+                    if entries_seen > MAX_ENTRIES:
+                        _reject("indeterminate")
+                    relative = f"{prefix}/{entry.name}" if prefix else entry.name
+                    info = entry.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(info.st_mode) and relative in allowed_directories:
+                        directories.append(Path(entry.path))
+                        stack.append((Path(entry.path), relative, depth + 1))
+                    elif stat.S_ISREG(info.st_mode) and relative in expected_files and info.st_uid == os.getuid() and info.st_nlink == 1:
+                        files.append(Path(entry.path))
+                    else:
+                        _reject("indeterminate")
+            finally:
+                iterator.close()
+        if not partial and {str(path.relative_to(root)) for path in files} != expected_files:
+            _reject("indeterminate")
+        for path in files:
+            path.unlink()
+        for path in sorted(directories, key=lambda value: len(value.parts), reverse=True):
+            path.rmdir()
+        root.rmdir()
+    except AuthorityPackageError:
+        raise
+    except (OSError, ValueError):
         _reject("indeterminate")
 
 
@@ -635,6 +795,24 @@ def _sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
+def _sync_tree_directories(stage: Path, directories: list[str]) -> None:
+    for relative in sorted(directories, key=lambda value: (-value.count("/"), value.encode("utf-8"))):
+        _sync_directory(stage / relative)
+    _sync_directory(stage)
+
+
+def _rollback_publication(output: Path, parent: Path, expected_files: set[str]) -> None:
+    _remove_owned_tree(output, expected_files, partial=False)
+    _sync_directory(parent)
+    try:
+        os.lstat(output)
+    except FileNotFoundError:
+        return
+    except OSError:
+        _reject("indeterminate")
+    _reject("indeterminate")
+
+
 def build_package(input_root, assignment_manifest, assignment_sha256, output_root, seed_manifest_path, seed_companies_path):
     assignment_data = _read_assignment(assignment_manifest, assignment_sha256)
     scan = _scan(input_root, seed_manifest_path, seed_companies_path)
@@ -651,49 +829,63 @@ def build_package(input_root, assignment_manifest, assignment_sha256, output_roo
     checksums = _checksums_bytes(files)
     files["SHA256SUMS"] = checksums
     stage = parent / f".{output.name}.stage-{uuid.uuid4().hex}"
+    published = False
     try:
         stage.mkdir(mode=0o700)
-        directory_set = set()
-        for relative in files:
-            parent_parts = PurePosixPath(relative).parent.parts
-            for depth in range(1, len(parent_parts) + 1):
-                directory_set.add("/".join(parent_parts[:depth]))
-        directories = sorted(
-            directory_set,
-            key=lambda value: (value.count("/"), value.encode("utf-8")),
-        )
+        directories = sorted(_structural_directories(set(files)), key=lambda value: (value.count("/"), value.encode("utf-8")))
         for relative in directories:
             directory = stage / relative
             directory.mkdir(mode=0o700)
             os.chmod(directory, 0o700)
         for relative, data in sorted(files.items(), key=lambda pair: pair[0].encode()):
             _write_file(stage / relative, data)
-        _sync_directory(stage)
+        _sync_tree_directories(stage, directories)
         _rename_noreplace(stage, output)
+        published = True
         _sync_directory(parent)
-    except AuthorityPackageError:
-        _remove_stage(stage)
-        raise
-    except BaseException:
-        _remove_stage(stage)
+        verified = verify_package(output, assignment_manifest, assignment_sha256, input_root, seed_manifest_path, seed_companies_path)
+    except BaseException as primary:
+        try:
+            if published:
+                _rollback_publication(output, parent, set(files))
+            else:
+                _remove_owned_tree(stage, set(files), partial=True)
+                _sync_directory(parent)
+                if stage.exists():
+                    _reject("indeterminate")
+        except BaseException:
+            _reject("indeterminate")
+        if isinstance(primary, AuthorityPackageError):
+            raise primary
+        if isinstance(primary, (KeyboardInterrupt, SystemExit)):
+            raise primary
         _reject("publish")
-    verified = verify_package(output, assignment_manifest, assignment_sha256, input_root, seed_manifest_path, seed_companies_path)
     summary = dict(summary)
     summary["package_sha256"] = verified["package_sha256"]
     return summary
 
 
-def _actual_output(root: Path) -> dict[str, bytes]:
-    tree = _walk_bundle(root)
-    return tree
+def _output_inventory_paths(root: Path) -> set[str]:
+    inventory = _json(_read_regular(root / "inventory.json", private=True))
+    if not isinstance(inventory, dict) or inventory.get("schema_version") != "operator-benefit-authority-output-inventory-v1":
+        _reject("output-inventory")
+    rows = inventory.get("files")
+    if not isinstance(rows, list) or inventory.get("file_count") != len(rows) or len(rows) > MAX_FILES:
+        _reject("output-inventory")
+    paths = []
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"path", "byte_count", "sha256"}:
+            _reject("output-inventory")
+        paths.append(_safe_relative(row["path"]))
+    if len(paths) != len(set(paths)):
+        _reject("output-inventory")
+    return set(paths) | {"inventory.json", "SHA256SUMS"}
 
 
 def verify_package(output_root, assignment_manifest, assignment_sha256, input_root, seed_manifest_path, seed_companies_path):
     _read_assignment(assignment_manifest, assignment_sha256)
     output = _strict_root(output_root, private=True)
-    actual = _actual_output(output)
-    if "SHA256SUMS" not in actual or "inventory.json" not in actual:
-        _reject("output-inventory")
+    actual = _walk_exact(output, _output_inventory_paths(output), reason="output-inventory")
     scan = _scan(input_root, seed_manifest_path, seed_companies_path)
     proposed, _ = inventory_assignment(input_root, seed_manifest_path, seed_companies_path)
     if _sha(proposed) != assignment_sha256:

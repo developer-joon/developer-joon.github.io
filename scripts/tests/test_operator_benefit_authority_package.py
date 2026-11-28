@@ -88,6 +88,8 @@ class AuthorityFixture:
                         row = dict(base, category_guess="health", eligibility_note="employees", evidence_level="research_only", quote="synthetic quote", reviewer_needed=True, entity_binding="unproven", producer_shard=0, producer_row_number=j + 1, historical=False)
                     else:
                         row = dict(base, category="health", employee_scope="employees", reason=None, research_only=True, review_needed=True)
+                    if 12 <= binding_index < 22:
+                        row["reason"] = "synthetic conflicting assertion"
                     observations.append(row)
                     company["observation_count"] += 1
                     binding_index += 1
@@ -111,6 +113,10 @@ class AuthorityFixture:
         self._rebalance_occurrences(7340)
         extra = self.input / "international-08" / "historical-extra.txt"
         write_private(extra, b"synthetic historical extra\n")
+        manifest_path = extra.with_name("manifest.json")
+        manifest = json.loads(manifest_path.read_text())
+        manifest["files_sha256"][extra.name] = hashlib.sha256(extra.read_bytes()).hexdigest()
+        write_private(manifest_path, canonical(manifest))
 
     def _rebalance_occurrences(self, target):
         paths = [self.input / f"{p}-{i:02d}" / "observations.jsonl" for p in ("domestic", "international") for i in range(1, 41)]
@@ -177,7 +183,14 @@ class AuthorityPackageTest(unittest.TestCase):
         self.assertTrue(all(row["review_status"] == "pending_independent_authority" for row in rows))
         self.assertEqual(summary["blocked_required_fields_count"], 12)
         self.assertEqual(summary["dedupe_review_count"], 1)
-        self.assertEqual(summary["explicit_flag_count"], 31)  # 18 unsafe + 12 blocked + 1 duplicate
+        self.assertGreater(summary["explicit_flag_count"], 31)
+        self.assertEqual(
+            list(summary["source_review_flag_aggregates"]),
+            list(ap.SOURCE_REVIEW_FLAGS),
+        )
+        self.assertGreater(summary["source_review_flag_aggregates"]["entity_binding_unresolved"]["binding_count"], 0)
+        self.assertGreater(summary["source_review_flag_aggregates"]["binding_source_missing_or_null"]["occurrence_count"], 0)
+        self.assertEqual(summary["source_review_flag_aggregates"]["entity_binding_conflict"]["binding_count"], 10)
         domestic = (output / "retained" / "domestic.jsonl").read_text().splitlines()
         international = (output / "retained" / "international.jsonl").read_text().splitlines()
         self.assertEqual(len(domestic) + len(international), 7328)
@@ -212,6 +225,43 @@ class AuthorityPackageTest(unittest.TestCase):
         first, _ = self.build("first")
         second, _ = self.build("second")
         self.assertEqual(ap.package_content_digest(first), ap.package_content_digest(second))
+
+    def test_input_root_and_bundle_trees_are_exact(self):
+        extra_top = self.fixture.input / "undeclared"
+        extra_top.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ap.AuthorityPackageError, "authority:bundle-set"):
+            ap.inventory_assignment(self.fixture.input, self.fixture.seed_manifest, self.fixture.seed_companies)
+        extra_top.rmdir()
+        empty = self.fixture.input / "domestic-01" / "empty"
+        empty.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ap.AuthorityPackageError, "authority:bundle-files"):
+            ap.inventory_assignment(self.fixture.input, self.fixture.seed_manifest, self.fixture.seed_companies)
+
+    def test_output_tree_rejects_undeclared_empty_directory(self):
+        output, _ = self.build()
+        empty = output / "undeclared-empty"
+        empty.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ap.AuthorityPackageError, "authority:output-inventory"):
+            ap.verify_package(output, self.assignment, self.pin, self.fixture.input, self.fixture.seed_manifest, self.fixture.seed_companies)
+
+    def test_post_publication_readback_failure_durably_restores_absence(self):
+        original = ap.verify_package
+        with mock.patch.object(ap, "verify_package", side_effect=ap.AuthorityPackageError("output-digest")), \
+             mock.patch.object(ap, "_sync_directory", wraps=ap._sync_directory) as synced:
+            with self.assertRaisesRegex(ap.AuthorityPackageError, "authority:output-digest"):
+                self.build("bad-readback")
+        self.assertFalse((self.parent / "bad-readback").exists())
+        self.assertGreaterEqual(sum(call.args[0] == self.parent for call in synced.call_args_list), 2)
+        self.assertIsNotNone(original)
+
+    def test_durability_syncs_every_nested_directory_bottom_up(self):
+        with mock.patch.object(ap, "_sync_directory", wraps=ap._sync_directory) as synced:
+            output, _ = self.build("durable")
+        synced_paths = [call.args[0] for call in synced.call_args_list]
+        for relative in ("sidecars/original/domestic-01", "sidecars/original", "sidecars", "source-review"):
+            # Calls occur against the owned stage before its atomic rename, so compare suffixes.
+            self.assertTrue(any(str(path).endswith(relative) for path in synced_paths))
+        self.assertTrue(any(path.name.startswith(".durable.stage-") for path in synced_paths))
 
     def test_verify_rejects_mutation_and_checks_private_modes(self):
         output, summary = self.build()
