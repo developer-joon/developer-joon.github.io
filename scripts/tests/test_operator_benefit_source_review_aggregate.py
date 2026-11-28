@@ -11,6 +11,8 @@ from scripts.operator_benefits.source_review_aggregate import (
     AggregateError,
     MAX_TOTAL,
     Pins,
+    _canonical_decision,
+    _verify_canonical_registry_parity,
     aggregate_source_reviews,
     analyze_consistency,
     evaluate_registry_rows,
@@ -27,10 +29,10 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def publish_worker(output, start, queue):
+def publish_worker(output, start, boundary, queue):
     start.wait()
     try:
-        publish_immutable_package(Path(output), {"report.json": b"{}\n"})
+        publish_immutable_package(Path(output), {"report.json": b"{}\n"}, publish_barrier=boundary)
     except AggregateError as exc:
         queue.put(exc.code)
     else:
@@ -250,7 +252,138 @@ class AggregateTests(unittest.TestCase):
             "shards": shard_descriptors,
         }
         self._write_private(source_root / "manifest.json", canon(source_manifest))
+        declared = []
+        for path in sorted((item for item in authority.rglob("*") if item.is_file()), key=lambda item: item.relative_to(authority).as_posix()):
+            data = path.read_bytes()
+            declared.append({"byte_count": len(data), "path": path.relative_to(authority).as_posix(), "sha256": digest(data)})
+        inventory_bytes = canon({"schema_version": "operator-benefit-authority-inventory-v1", "file_count": len(declared), "files": declared})
+        self._write_private(authority / "inventory.json", inventory_bytes)
+        sums = [(item["path"], item["sha256"]) for item in declared]
+        sums.append(("inventory.json", digest(inventory_bytes)))
+        self._write_private(authority / "SHA256SUMS", b"".join(
+            f"{sha}  {path}\n".encode() for path, sha in sorted(sums)
+        ))
         return authority, reviewer_roots, Pins(digest(authority_manifest), assignment_sha, tuple(reviewer_pins))
+
+    def _reseal_reviewer(self, reviewers, pins, index, decisions, registry):
+        package = reviewers[index]
+        decisions_bytes = b"".join(canon(row) for row in decisions)
+        registry_bytes = b"".join(canon(row) for row in registry)
+        manifest = json.loads((package / "manifest.json").read_text())
+        manifest["files"]["decisions.jsonl"]["sha256"] = digest(decisions_bytes)
+        manifest["files"]["registry.jsonl"]["sha256"] = digest(registry_bytes)
+        manifest_bytes = canon(manifest)
+        files = {"decisions.jsonl": decisions_bytes, "registry.jsonl": registry_bytes, "manifest.json": manifest_bytes}
+        for name, data in files.items(): self._write_private(package / name, data)
+        self._write_private(package / "SHA256SUMS", b"".join(
+            f"{digest(files[name])}  {name}\n".encode() for name in sorted(files)
+        ))
+        reviewer_pins = list(pins.reviewer_manifest_sha256s)
+        reviewer_pins[index] = digest(manifest_bytes)
+        return Pins(pins.authority_manifest_sha256, pins.assignment_sha256, tuple(reviewer_pins))
+
+    def test_authority_exact_tree_rejects_undeclared_file_empty_dir_link_and_special(self):
+        authority, reviewers, pins = self._build_full_fixture()
+        mutations = ("file", "empty_dir", "link", "fifo")
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                extra = authority / f"extra-{mutation}"
+                if mutation == "file":
+                    self._write_private(extra, b"x")
+                elif mutation == "empty_dir":
+                    extra.mkdir(mode=0o700)
+                elif mutation == "link":
+                    extra.symlink_to(authority / "manifest.json")
+                else:
+                    os.mkfifo(extra, 0o600)
+                with self.assertRaises(AggregateError) as caught:
+                    aggregate_source_reviews(authority, reviewers, self.root / f"out-{mutation}", pins)
+                self.assertEqual(caught.exception.code, "authority-inventory")
+                if mutation == "link": extra.unlink()
+                elif mutation == "empty_dir": extra.rmdir()
+                else: extra.unlink()
+
+    def test_canonical_decision_maps_only_frozen_enums_and_never_echoes_review_prose(self):
+        base = {
+            "binding_id": "BINDING-0001", "input_binding_sha256": "a" * 64,
+            "decision": "registry_row", "http_reachability": "reachable_2xx",
+            "checked_at": "2026-11-28T00:00:00Z", "observed_final_url_sha256": "b" * 64,
+            "observed_content_sha256": "c" * 64, "source_kind": "company_owned",
+            "entity_scope": "exact_entity", "rights_status": "paraphrase_allowed",
+            "retained_span_entailment": "entailed", "entity_evidence_result": "exact_entity",
+            "rights_basis": "explicit_paraphrase_permission", "source_kind_basis": "company_published",
+            "reason_codes": ["exact_company_published_source"],
+        }
+        good = _canonical_decision("00", "independent-shard-00", base)
+        self.assertEqual(good["review_status"], "mechanically_reviewable")
+        for sentinel in (
+            "UNKNOWN_ENUM_SENTINEL", "Q" * 513, "/home/private/sentinel",
+            "token=credential-sentinel", '"verbatim retained quote sentinel"',
+        ):
+            hostile = dict(base, rights_basis=sentinel, reason_codes=[sentinel])
+            row = _canonical_decision("00", "independent-shard-00", hostile)
+            encoded = canon(row)
+            self.assertNotIn(sentinel.encode(), encoded)
+            self.assertEqual(row["review_status"], "rework")
+            self.assertIn("invalid_rights_basis", row["rework_reasons"])
+            self.assertIn("invalid_reason_code", row["rework_reasons"])
+
+    def test_production_entry_sanitizes_unknown_decision_basis_without_echo(self):
+        authority, reviewers, pins = self._build_full_fixture()
+        decisions = [json.loads(line) for line in (reviewers[0] / "decisions.jsonl").read_text().splitlines()]
+        registry = [json.loads(line) for line in (reviewers[0] / "registry.jsonl").read_text().splitlines()]
+        sentinel = "token=PRIVATE_DECISION_SENTINEL"
+        decisions[0].update({
+            "retained_span_entailment": "entailed", "entity_evidence_result": "exact_entity",
+            "rights_basis": sentinel, "source_kind_basis": "company_published", "reason_codes": [sentinel],
+        })
+        pins = self._reseal_reviewer(reviewers, pins, 0, decisions, registry)
+        output = self.root / "sanitized-production"
+        aggregate_source_reviews(authority, reviewers, output, pins)
+        all_bytes = b"".join(path.read_bytes() for path in output.rglob("*") if path.is_file())
+        self.assertNotIn(sentinel.encode(), all_bytes)
+        first = json.loads((output / "canonical-decisions.jsonl").read_text().splitlines()[0])
+        self.assertIn("invalid_rights_basis", first["rework_reasons"])
+        self.assertIn("invalid_reason_code", first["rework_reasons"])
+
+    def test_canonical_registry_row_set_must_equal_authoritative_candidate_set(self):
+        rows = [
+            {"binding_id": "A", "registry_row": True, "review_status": "mechanically_reviewable"},
+            {"binding_id": "B", "registry_row": False, "review_status": "rework"},
+        ]
+        _verify_canonical_registry_parity(rows, {"A"})
+        for candidates in ({"B"}, set(), {"A", "B"}):
+            with self.subTest(candidates=candidates), self.assertRaises(AggregateError):
+                _verify_canonical_registry_parity(rows, candidates)
+
+    def test_production_entry_publishable_registry_parity_is_all_true(self):
+        authority, reviewers, pins = self._build_full_fixture()
+        number = 0
+        for shard_index, package in enumerate(reviewers):
+            original = [json.loads(line) for line in (package / "decisions.jsonl").read_text().splitlines()]
+            decisions, registry = [], []
+            for item in original:
+                row = self._task3_row(number)
+                binding_sha = item["input_binding_sha256"]
+                decisions.append({
+                    "binding_id": item["binding_id"], "input_binding_sha256": binding_sha,
+                    "decision": "registry_row", "http_reachability": "reachable_2xx",
+                    "checked_at": "2026-11-28T00:00:00Z", "observed_final_url_sha256": "b" * 64,
+                    "observed_content_sha256": "c" * 64, "source_kind": "company_owned",
+                    "entity_scope": "exact_entity", "rights_status": "paraphrase_allowed",
+                    "retained_span_entailment": "entailed", "entity_evidence_result": "exact_entity",
+                    "rights_basis": "explicit_paraphrase_permission", "source_kind_basis": "company_published",
+                    "reason_codes": ["exact_company_published_source"],
+                })
+                registry.append(row)
+                number += 1
+            pins = self._reseal_reviewer(reviewers, pins, shard_index, decisions, registry)
+        output = self.root / "publishable-production"
+        result = aggregate_source_reviews(authority, reviewers, output, pins)
+        self.assertEqual(result["status"], "publishable")
+        canonical = [json.loads(line) for line in (output / "canonical-decisions.jsonl").read_text().splitlines()]
+        self.assertEqual({row["binding_id"] for row in canonical if row["registry_row"]}, {row["binding_id"] for row in canonical})
+        self.assertEqual(len((output / "candidate-registry.jsonl").read_text().splitlines()), 1205)
 
     def test_registry_evaluation_invokes_task3_schema_formula_linkage_and_parity(self):
         authority = {}
@@ -400,8 +533,9 @@ class AggregateTests(unittest.TestCase):
         output = self.root / "concurrent"
         context = multiprocessing.get_context("fork")
         start = context.Event()
+        boundary = context.Barrier(2)
         queue = context.Queue()
-        workers = [context.Process(target=publish_worker, args=(str(output), start, queue)) for _ in range(2)]
+        workers = [context.Process(target=publish_worker, args=(str(output), start, boundary, queue)) for _ in range(2)]
         for worker in workers:
             worker.start()
         start.set()
@@ -411,6 +545,15 @@ class AggregateTests(unittest.TestCase):
             self.assertEqual(worker.exitcode, 0)
         self.assertEqual(results, ["output-exists", "success"])
         self.assertFalse(any(self.root.glob(".concurrent.stage-*")))
+
+    def test_cleanup_refuses_foreign_stage_replacement_and_preserves_it(self):
+        output = self.root / "foreign-stage"
+        with self.assertRaises(AggregateError) as caught:
+            publish_immutable_package(output, {"report.json": b"{}\n"}, inject_failure="foreign_stage_replacement")
+        self.assertEqual(caught.exception.code, "indeterminate")
+        residue = list(self.root.glob(".foreign-stage.stage-*"))
+        self.assertEqual(len(residue), 1)
+        self.assertEqual((residue[0] / "foreign").read_bytes(), b"foreign")
 
     def test_base_exception_after_rename_rolls_back_then_reraises(self):
         output = self.root / "interrupt"

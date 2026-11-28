@@ -27,7 +27,10 @@ EXPECTED_FILES = frozenset({"manifest.json", "decisions.jsonl", "registry.jsonl"
 MAX_FILE = 8 * 1024 * 1024
 MAX_TOTAL = 96 * 1024 * 1024
 MAX_DIRECTORY_ENTRIES = 64
+MAX_AUTHORITY_ENTRIES = 1024
+MAX_AUTHORITY_DEPTH = 12
 HEX = re.compile(r"[0-9a-f]{64}\Z")
+RFC3339 = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 RENAME_NOREPLACE = 1
 AT_FDCWD = -100
 
@@ -54,6 +57,14 @@ class InputBudget:
         if not isinstance(amount, int) or amount < 0 or amount > self.limit - self.consumed:
             raise AggregateError("total-bounds")
         self.consumed += amount
+
+
+@dataclass
+class StageCustody:
+    path: Path
+    fd: int
+    identity: tuple[int, int]
+    entries: dict[str, tuple[int, int, int, int, int, int]]
 
 
 def _sha(data: bytes) -> str:
@@ -206,6 +217,97 @@ def _exact_package(root: Path, *, budget: InputBudget | None = None) -> dict[str
     return blobs
 
 
+def _parse_checksums(data: bytes, expected_paths: set[str]) -> dict[str, str]:
+    rows: dict[str, str] = {}
+    try:
+        lines = data.decode("ascii", "strict").splitlines()
+    except UnicodeError as exc:
+        raise AggregateError("authority-checksums") from exc
+    for line in lines:
+        parts = line.split("  ")
+        if len(parts) != 2 or not HEX.fullmatch(parts[0]) or parts[1] in rows:
+            raise AggregateError("authority-checksums")
+        path = _safe_relative(parts[1])
+        if path.as_posix() != parts[1]:
+            raise AggregateError("authority-checksums")
+        rows[parts[1]] = parts[0]
+    if set(rows) != expected_paths:
+        raise AggregateError("authority-checksums")
+    return rows
+
+
+def _verify_authority_exact_tree(root: Path, pins: Pins, *, budget: InputBudget) -> None:
+    """Verify the complete authority package against inventory and checksums."""
+    root = _strict_root(root)
+    manifest = _read(root / "manifest.json", budget=budget)
+    verify_pin(manifest, pins.authority_manifest_sha256, "authority-manifest-pin")
+    inventory_bytes = _read(root / "inventory.json", budget=budget)
+    sums_bytes = _read(root / "SHA256SUMS", budget=budget)
+    inventory = _json(inventory_bytes)
+    if set(inventory) != {"schema_version", "file_count", "files"} or not isinstance(inventory["files"], list):
+        raise AggregateError("authority-inventory")
+    declared: dict[str, tuple[int, str]] = {}
+    for item in inventory["files"]:
+        if not isinstance(item, dict) or set(item) != {"byte_count", "path", "sha256"}:
+            raise AggregateError("authority-inventory")
+        path = item["path"]
+        if not isinstance(path, str) or _safe_relative(path).as_posix() != path:
+            raise AggregateError("authority-inventory")
+        size, sha = item["byte_count"], item["sha256"]
+        if path in declared or not isinstance(size, int) or size < 0 or size > MAX_FILE or not isinstance(sha, str) or not HEX.fullmatch(sha):
+            raise AggregateError("authority-inventory")
+        declared[path] = (size, sha)
+    if inventory["file_count"] != len(declared) or len(declared) > MAX_AUTHORITY_ENTRIES:
+        raise AggregateError("authority-inventory")
+    file_paths = set(declared) | {"inventory.json", "SHA256SUMS"}
+    structural_dirs = {
+        PurePosixPath(*PurePosixPath(path).parts[:index]).as_posix()
+        for path in file_paths
+        for index in range(1, len(PurePosixPath(path).parts))
+    }
+    if any(len(PurePosixPath(path).parts) > MAX_AUTHORITY_DEPTH for path in file_paths):
+        raise AggregateError("authority-inventory")
+    checksums = _parse_checksums(sums_bytes, set(declared) | {"inventory.json"})
+    if checksums["inventory.json"] != _sha(inventory_bytes):
+        raise AggregateError("authority-checksums")
+
+    seen_files: set[str] = set()
+    seen_dirs: set[str] = set()
+    stack = [(root, PurePosixPath())]
+    entries_seen = 0
+    while stack:
+        directory, relative = stack.pop()
+        entries = inventory_directory(directory, max_entries=MAX_AUTHORITY_ENTRIES)
+        for name, info in entries.items():
+            entries_seen += 1
+            if entries_seen > MAX_AUTHORITY_ENTRIES:
+                raise AggregateError("authority-inventory")
+            rel = (relative / name).as_posix()
+            child = directory / name
+            if stat.S_ISDIR(info.st_mode):
+                if rel not in structural_dirs or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                    raise AggregateError("authority-inventory")
+                seen_dirs.add(rel)
+                stack.append((child, relative / name))
+            elif stat.S_ISREG(info.st_mode):
+                if rel not in file_paths:
+                    raise AggregateError("authority-inventory")
+                data = _read(child, allow_empty=True, budget=budget)
+                if rel in declared:
+                    size, expected = declared[rel]
+                    if len(data) != size or _sha(data) != expected or checksums.get(rel) != expected:
+                        raise AggregateError("authority-checksums")
+                elif rel == "inventory.json" and data != inventory_bytes:
+                    raise AggregateError("authority-checksums")
+                elif rel == "SHA256SUMS" and data != sums_bytes:
+                    raise AggregateError("authority-checksums")
+                seen_files.add(rel)
+            else:
+                raise AggregateError("authority-inventory")
+    if seen_files != file_paths or seen_dirs != structural_dirs:
+        raise AggregateError("authority-inventory")
+
+
 def _authority_inputs(root: Path, pins: Pins, *, budget: InputBudget | None = None) -> tuple[dict, dict[str, list[dict]], dict[str, str]]:
     root = _strict_root(root)
     manifest_bytes = _read(root / "manifest.json", budget=budget)
@@ -341,14 +443,21 @@ def analyze_consistency(shards: list[tuple[str, list[dict], list[dict]]]) -> dic
             if binding_id is not None:
                 variants[signature].add(binding_id)
             n = _normalized(row)
-            for key in ("decision", "reachability", "kind", "scope", "rights"):
-                counters[key][str(n[key])] += 1
+            safe_values = {
+                "decision": DECISION_MAP.get(n["decision"], "invalid"),
+                "reachability": n["reachability"] if n["reachability"] in STATUS_ENUM else "invalid",
+                "kind": KIND_MAP.get(n["kind"], "invalid"),
+                "scope": SCOPE_MAP.get(n["scope"], "invalid"),
+                "rights": RIGHTS_MAP.get(n["rights"], "invalid"),
+            }
+            for key, value in safe_values.items():
+                counters[key][value] += 1
             for reason in n["reason_codes"]:
-                counters["reason"][str(reason)] += 1
-            evidence_class = (n["reachability"], n["kind"], n["scope"], n["rights"], bool(n["content"]))
-            evidence_counts[evidence_class][str(n["decision"])] += 1
+                counters["reason"][reason if isinstance(reason, str) and reason in REVIEW_REASON_ENUM else "invalid_reason_code"] += 1
+            evidence_class = (safe_values["reachability"], safe_values["kind"], safe_values["scope"], safe_values["rights"], bool(n["content"]))
+            evidence_counts[evidence_class][safe_values["decision"]] += 1
             if binding_id is not None:
-                evidence_outcomes[evidence_class][str(n["decision"])].add(binding_id)
+                evidence_outcomes[evidence_class][safe_values["decision"]].add(binding_id)
             required = (n["checked_at"], n["final"], n["content"])
             missing_live = n["decision"] == "registry_row" and any(value is None for value in required)
             missing_authority = not all(key in row for key in ("retained_span_entailment", "entity_evidence_result", "rights_basis", "source_kind_basis"))
@@ -438,6 +547,7 @@ def evaluate_registry_rows(decisions: list[dict], registry: list[dict], authorit
     reasons: defaultdict[str, set[str]] = defaultdict(set)
     resolved_ids: list[str] = []
     mechanically_valid = candidate_eligible = discovery_only = 0
+    candidate_binding_ids: set[str] = set()
     candidate_rows: list[dict] = []
     for index, row in enumerate(registry):
         fallback = row.get("binding_id") if isinstance(row, dict) else None
@@ -479,6 +589,9 @@ def evaluate_registry_rows(decisions: list[dict], registry: list[dict], authorit
             if eligibility is not None:
                 candidate_eligible += 1
                 candidate_rows.append(row)
+                if binding_id is None:
+                    raise AggregateError("registry-authority-binding-unresolved")
+                candidate_binding_ids.add(binding_id)
             elif row["rights_status"] == "discovery_only":
                 discovery_only += 1
                 reasons[binding_id].add("accepted_discovery_only_nonpublishable")
@@ -504,6 +617,7 @@ def evaluate_registry_rows(decisions: list[dict], registry: list[dict], authorit
         "reason_counts": dict(sorted(reason_counts.items())),
         "reasons_by_binding": {key: sorted(values) for key, values in sorted(reasons.items())},
         "candidate_rows": sorted(candidate_rows, key=lambda row: row["source_binding_id"].encode("ascii")),
+        "candidate_binding_ids": candidate_binding_ids,
     }
 
 
@@ -532,11 +646,16 @@ def assert_emitted_privacy(value: object, *, allow_registry_urls: bool = False) 
         elif isinstance(item, list):
             for value in item:
                 walk(value)
-        elif isinstance(item, str) and (
-            item.startswith(("/", "file:", "http://", "https://"))
-            or "/home/" in item or "BEGIN PRIVATE KEY" in item
-        ):
-            if not (allow_registry_urls and item.startswith("https://")):
+        elif isinstance(item, str):
+            encoded = item.encode("utf-8", "strict")
+            lowered = item.lower()
+            unsafe = (
+                len(item) > 512 or len(encoded) > 1024
+                or item.startswith(("/", "file:", "http://", "https://"))
+                or "/home/" in item or "begin private key" in lowered
+                or re.search(r"(?:password|credential|authorization|cookie|token)\s*[:=]", lowered)
+            )
+            if unsafe and not (allow_registry_urls and item.startswith("https://")):
                 raise AggregateError("privacy")
     walk(value)
 
@@ -545,31 +664,77 @@ def assert_private_metadata_only(value: object) -> None:
     assert_emitted_privacy(value, allow_registry_urls=False)
 
 
+DECISION_MAP = {"registry_row": "registry_row", "accept_registry": "registry_row", "reject": "reject"}
+STATUS_ENUM = frozenset({
+    "reachable_2xx", "reachable_non_2xx", "network_error", "network_failure", "timeout",
+    "tls_error", "unsafe_transport", "unsafe_redirect", "unsafe", "redirect_cross_host",
+    "http_4xx", "http_5xx", "http_unavailable", "body_too_large", "response_too_large",
+})
+KIND_MAP = {
+    "company_owned": "company_owned", "company_published": "company_owned",
+    "public_agency": "public_agency", "public_agency_published": "public_agency",
+    "third_party_public": "third_party_public", "unresolved": "unresolved", "unproven": "unresolved",
+}
+SCOPE_MAP = {
+    "exact_entity": "exact_entity", "exact": "exact_entity",
+    "public_agency_exact_record": "public_agency_exact_record", "third_party": "third_party",
+    "unresolved": "unresolved", "unproven": "unresolved",
+}
+RIGHTS_MAP = {
+    "paraphrase_allowed": "paraphrase_allowed", "paraphrase_only": "paraphrase_allowed",
+    "quote_allowed": "quote_allowed", "discovery_only": "discovery_only",
+    "prohibited": "prohibited", "not_authorized": "prohibited", "unreviewed": "unreviewed",
+}
+BASIS_ENUMS = {
+    "retained_span_entailment": frozenset({"entailed", "not_entailed", "not_reviewed", "unavailable"}),
+    "entity_evidence_result": frozenset({"exact_entity", "public_agency_exact_record", "third_party", "mismatch", "unresolved"}),
+    "rights_basis": frozenset({"explicit_paraphrase_permission", "explicit_quote_permission", "discovery_only", "prohibited", "unreviewed"}),
+    "source_kind_basis": frozenset({"company_published", "public_agency_published", "third_party_published", "unresolved"}),
+}
+REVIEW_REASON_ENUM = frozenset({
+    "exact_company_published_source", "unsafe_transport", "live_body_did_not_entail_retained_evidence",
+    "inaccessible_live_https", "binding_source_missing", "exact_public_agency_filing_source",
+    "blocked_required_fields", "entity_binding_conflict", "exact_public_agency_record",
+    "third_party_reuse_not_explicit", "exact_entity_not_proven", "entity_not_proven_in_observed_content",
+    "public_source_classified_conservatively", "network_error", "unsafe_redirect", "reachable_non_2xx",
+    "entity_binding_unresolved", "reuse_rights_unproven", "source_kind_unproven", "live_source_not_observed",
+    "entity_binding_non_proven", "entity_authority_unproven", "entity_scope_unproven", "http_unavailable",
+    "exact_public_record_verified", "public_access_paraphrase_only", "response_too_large",
+    "non_substantive_response", "network_failure", "synthetic_fixture",
+})
+
+
+def _mapped_enum(value: object, mapping: dict[str, str], reason: str, reasons: set[str]) -> str | None:
+    if not isinstance(value, str) or value not in mapping:
+        reasons.add(reason)
+        return None
+    return mapping[value]
+
+
 def _canonical_decision(shard_id: str, reviewer: str, row: dict, extra_reasons=()) -> dict:
     n = _normalized(row)
-    reasons = set(extra_reasons)
-    fields = (
-        ("checked_at", n["checked_at"]),
-        ("final_url_sha256", n["final"]),
-        ("content_sha256", n["content"]),
-        ("retained_span_entailment", row.get("retained_span_entailment")),
-        ("entity_evidence_result", row.get("entity_evidence_result")),
-        ("rights_basis", row.get("rights_basis")),
-        ("source_kind_basis", row.get("source_kind_basis")),
-    )
-    for name, value in fields:
-        if value is None:
-            reasons.add(f"missing_{name}")
-        elif not isinstance(value, str):
-            reasons.add(f"invalid_{name}")
+    reasons = {reason for reason in extra_reasons if isinstance(reason, str) and re.fullmatch(r"[a-z0-9_]+", reason)}
+    checked_at = n["checked_at"] if isinstance(n["checked_at"], str) and RFC3339.fullmatch(n["checked_at"]) else None
+    if n["checked_at"] is None: reasons.add("missing_checked_at")
+    elif checked_at is None: reasons.add("invalid_checked_at")
     for name, value in (("final_url_sha256", n["final"]), ("content_sha256", n["content"])):
-        if value is not None and (not isinstance(value, str) or not HEX.fullmatch(value)):
-            reasons.add(f"invalid_{name}")
-    if n["decision"] not in {"registry_row", "reject"}:
-        reasons.add("invalid_decision_disposition")
-    for name in ("kind", "scope", "rights"):
-        if n[name] is None:
-            reasons.add(f"missing_{name}")
+        if value is None: reasons.add(f"missing_{name}")
+        elif not isinstance(value, str) or not HEX.fullmatch(value): reasons.add(f"invalid_{name}")
+    disposition = _mapped_enum(n["decision"], DECISION_MAP, "invalid_decision_disposition", reasons)
+    status = n["reachability"] if isinstance(n["reachability"], str) and n["reachability"] in STATUS_ENUM else None
+    if status is None: reasons.add("invalid_status_category")
+    kind = _mapped_enum(n["kind"], KIND_MAP, "invalid_kind", reasons)
+    scope = _mapped_enum(n["scope"], SCOPE_MAP, "invalid_scope", reasons)
+    rights = _mapped_enum(n["rights"], RIGHTS_MAP, "invalid_rights", reasons)
+    bases = {}
+    for name, allowed in BASIS_ENUMS.items():
+        value = row.get(name)
+        if value is None: reasons.add(f"missing_{name}")
+        elif not isinstance(value, str) or value not in allowed: reasons.add(f"invalid_{name}")
+        else: bases[name] = value
+    raw_reasons = n["reason_codes"]
+    if any(not isinstance(value, str) or value not in REVIEW_REASON_ENUM for value in raw_reasons):
+        reasons.add("invalid_reason_code")
     canonical = {
         "schema_version": CANONICAL_DECISION_SCHEMA,
         "shard_id": shard_id,
@@ -578,21 +743,34 @@ def _canonical_decision(shard_id: str, reviewer: str, row: dict, extra_reasons=(
         "input_binding_sha256": _decision_binding_digest(row),
         "original_decision_sha256": _sha(canonical_json_bytes(row)),
         "schema_variant_sha256": _sha(canonical_json_bytes(sorted((key, type(value).__name__) for key, value in row.items()))),
-        "disposition": n["decision"],
-        "status_category": n["reachability"],
-        "checked_at": n["checked_at"],
-        "final_url_sha256": n["final"],
-        "content_sha256": n["content"],
-        "retained_span_entailment": row.get("retained_span_entailment"),
-        "entity_evidence_result": row.get("entity_evidence_result"),
-        "rights_basis": row.get("rights_basis"),
-        "source_kind_basis": row.get("source_kind_basis"),
+        "disposition": disposition,
+        "status_category": status,
+        "checked_at": checked_at,
+        "final_url_sha256": n["final"] if isinstance(n["final"], str) and HEX.fullmatch(n["final"]) else None,
+        "content_sha256": n["content"] if isinstance(n["content"], str) and HEX.fullmatch(n["content"]) else None,
+        "source_kind": kind,
+        "entity_scope": scope,
+        "rights_status": rights,
+        "retained_span_entailment": bases.get("retained_span_entailment"),
+        "entity_evidence_result": bases.get("entity_evidence_result"),
+        "rights_basis": bases.get("rights_basis"),
+        "source_kind_basis": bases.get("source_kind_basis"),
         "registry_row": False,
         "review_status": "rework" if reasons else "mechanically_reviewable",
         "rework_reasons": sorted(reasons),
     }
     assert_emitted_privacy(canonical, allow_registry_urls=False)
     return canonical
+
+
+def _verify_canonical_registry_parity(canonical: list[dict], candidate_binding_ids: set[str]) -> None:
+    actual = {row.get("binding_id") for row in canonical if row.get("registry_row") is True}
+    if actual != candidate_binding_ids or any(
+        not isinstance(row.get("registry_row"), bool)
+        or (row.get("registry_row") is True and row.get("review_status") != "mechanically_reviewable")
+        for row in canonical
+    ):
+        raise AggregateError("canonical-registry-parity")
 
 
 def _write_file(path: Path, data: bytes) -> None:
@@ -659,6 +837,75 @@ def _remove_tree(root: Path) -> None:
     root.rmdir()
 
 
+def _owned_stat(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink, info.st_size)
+
+
+def _record_stage_entry(custody: StageCustody, relative: str) -> None:
+    info = os.stat(relative, dir_fd=custody.fd, follow_symlinks=False)
+    custody.entries[relative] = _owned_stat(info)
+
+
+def _cleanup_owned_stage(custody: StageCustody) -> None:
+    """Delete only the unchanged descriptor-bound stage inventory."""
+    try:
+        root_now = custody.path.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise AggregateError("cleanup") from exc
+    if (root_now.st_dev, root_now.st_ino) != custody.identity:
+        raise AggregateError("cleanup")
+    descriptor_root = os.fstat(custody.fd)
+    if (descriptor_root.st_dev, descriptor_root.st_ino) != custody.identity:
+        raise AggregateError("cleanup")
+
+    def remove_directory(fd: int, prefix: str) -> None:
+        try:
+            names = []
+            with os.scandir(fd) as iterator:
+                for count, entry in enumerate(iterator, 1):
+                    if count > MAX_DIRECTORY_ENTRIES:
+                        raise AggregateError("cleanup")
+                    names.append(entry.name)
+            expected_names = {
+                path[len(prefix):].split("/", 1)[0]
+                for path in custody.entries
+                if path.startswith(prefix) and path[len(prefix):]
+            }
+            if set(names) != expected_names:
+                raise AggregateError("cleanup")
+            for name in sorted(names):
+                relative = prefix + name
+                current = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if _owned_stat(current) != custody.entries.get(relative):
+                    raise AggregateError("cleanup")
+                if stat.S_ISDIR(current.st_mode):
+                    child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0), dir_fd=fd)
+                    try:
+                        remove_directory(child_fd, relative + "/")
+                    finally:
+                        os.close(child_fd)
+                    os.rmdir(name, dir_fd=fd)
+                elif stat.S_ISREG(current.st_mode) and current.st_uid == os.getuid() and current.st_nlink == 1:
+                    os.unlink(name, dir_fd=fd)
+                else:
+                    raise AggregateError("cleanup")
+        except AggregateError:
+            raise
+        except OSError as exc:
+            raise AggregateError("cleanup") from exc
+
+    remove_directory(custody.fd, "")
+    parent_fd = os.open(custody.path.parent, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        final = os.stat(custody.path.name, dir_fd=parent_fd, follow_symlinks=False)
+        if (final.st_dev, final.st_ino) != custody.identity:
+            raise AggregateError("cleanup")
+        os.rmdir(custody.path.name, dir_fd=parent_fd)
+        os.fsync(parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
 def _rename_noreplace(source: Path, target: Path) -> None:
     libc = ctypes.CDLL(None, use_errno=True)
     result = libc.renameat2(AT_FDCWD, os.fsencode(source), AT_FDCWD, os.fsencode(target), RENAME_NOREPLACE)
@@ -681,6 +928,13 @@ def _expected_output(files: dict[str, bytes]) -> dict[str, bytes]:
             raise AggregateError("total-bounds")
         output[canonical_name] = data
     sums = b"".join(f"{_sha(output[name])}  {name}\n".encode("ascii") for name in sorted(output))
+    structural = {
+        PurePosixPath(*PurePosixPath(name).parts[:index]).as_posix()
+        for name in output
+        for index in range(1, len(PurePosixPath(name).parts))
+    }
+    if len(output) + len(structural) + 1 > MAX_DIRECTORY_ENTRIES:
+        raise AggregateError("entry-bounds")
     if total + len(sums) > MAX_TOTAL:
         raise AggregateError("total-bounds")
     output["SHA256SUMS"] = sums
@@ -737,7 +991,7 @@ def _durable_rollback(output: Path, *, inject_failure: str | None = None) -> Non
         raise AggregateError("indeterminate") from exc
 
 
-def publish_immutable_package(output: Path, files: dict[str, bytes], *, inject_failure: str | None = None) -> None:
+def publish_immutable_package(output: Path, files: dict[str, bytes], *, inject_failure: str | None = None, publish_barrier=None) -> None:
     output = Path(output)
     if not output.is_absolute():
         output = output.resolve(strict=False)
@@ -747,8 +1001,12 @@ def publish_immutable_package(output: Path, files: dict[str, bytes], *, inject_f
     expected = _expected_output(files)
     stage = parent / f".{output.name}.stage-{uuid.uuid4().hex}"
     renamed = False
+    custody = None
     try:
         stage.mkdir(mode=0o700)
+        stage_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+        stage_info = os.fstat(stage_fd)
+        custody = StageCustody(stage, stage_fd, (stage_info.st_dev, stage_info.st_ino), {})
         directories = {PurePosixPath()}
         for name in expected:
             path = _safe_relative(name)
@@ -756,11 +1014,23 @@ def publish_immutable_package(output: Path, files: dict[str, bytes], *, inject_f
                 directories.add(PurePosixPath(*path.parts[:index]))
         for directory in sorted(directories - {PurePosixPath()}, key=lambda value: (len(value.parts), value.as_posix())):
             (stage / directory).mkdir(mode=0o700)
+            _record_stage_entry(custody, directory.as_posix())
         for name, data in expected.items():
             _write_file(stage / name, data)
+            _record_stage_entry(custody, name)
+        for directory in sorted(directories - {PurePosixPath()}, key=lambda value: (len(value.parts), value.as_posix()), reverse=True):
+            _record_stage_entry(custody, directory.as_posix())
         _fsync_tree(stage)
         if inject_failure == "before_publish":
             raise AggregateError("injected")
+        if inject_failure == "foreign_stage_replacement":
+            owned_residue = parent / f".{output.name}.owned-{uuid.uuid4().hex}"
+            stage.rename(owned_residue)
+            stage.mkdir(mode=0o700)
+            _write_file(stage / "foreign", b"foreign")
+            raise AggregateError("injected")
+        if publish_barrier is not None:
+            publish_barrier.wait(timeout=10)
         _rename_noreplace(stage, output)
         renamed = True
         if inject_failure in {"after_rename", "rollback_parent_fsync"}:
@@ -785,8 +1055,8 @@ def publish_immutable_package(output: Path, files: dict[str, bytes], *, inject_f
                     winner_before = output.stat(follow_symlinks=False)
                     if not stat.S_ISDIR(winner_before.st_mode) or winner_before.st_uid != os.getuid():
                         raise AggregateError("indeterminate")
-                if stage.exists():
-                    _remove_tree(stage)
+                if custody is not None:
+                    _cleanup_owned_stage(custody)
                 _fsync_directory(parent)
                 if winner_before is not None:
                     winner_after = output.stat(follow_symlinks=False)
@@ -798,6 +1068,9 @@ def publish_immutable_package(output: Path, files: dict[str, bytes], *, inject_f
         if isinstance(original, (AggregateError, KeyboardInterrupt, SystemExit)):
             raise original
         raise AggregateError("publish") from original
+    finally:
+        if custody is not None:
+            os.close(custody.fd)
 
 
 def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins: Pins, *, inject_failure: str | None = None) -> dict:
@@ -810,6 +1083,7 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
         raise AggregateError("unsafe-output-parent")
 
     budget = InputBudget(MAX_TOTAL)
+    _verify_authority_exact_tree(Path(authority_root), pins, budget=budget)
     _, authority_shards, authority_hashes = _authority_inputs(Path(authority_root), pins, budget=budget)
     decisions: dict[str, list[dict]] = {}
     packages = []
@@ -817,6 +1091,7 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
     registry_reasons: defaultdict[str, set[str]] = defaultdict(set)
     registry_totals = Counter()
     eligible_rows: list[dict] = []
+    eligible_binding_ids: set[str] = set()
     for shard_id, package_root, pin in zip(EXPECTED_SHARDS, reviewer_roots, pins.reviewer_manifest_sha256s, strict=True):
         blobs = _exact_package(Path(package_root), budget=budget)
         verify_pin(blobs["manifest.json"], pin, "reviewer-manifest-pin")
@@ -843,6 +1118,7 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
             registry_totals[key] += registry_result[key]
         registry_totals["exact_parity_shard_count"] += int(registry_result["exact_parity"])
         eligible_rows.extend(registry_result["candidate_rows"])
+        eligible_binding_ids.update(registry_result["candidate_binding_ids"])
         for binding_id, reasons in registry_result["reasons_by_binding"].items():
             registry_reasons[binding_id].update(reasons)
 
@@ -877,6 +1153,10 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
     ]
     status = "rework_required" if analysis["publication_blocked"] or rework_assignments else "publishable"
     candidate_registry = eligible_rows if status == "publishable" else []
+    authoritative_candidate_ids = eligible_binding_ids if status == "publishable" else set()
+    for row in canonical:
+        row["registry_row"] = row["binding_id"] in authoritative_candidate_ids
+    _verify_canonical_registry_parity(canonical, authoritative_candidate_ids)
     reason_counts = Counter(
         reason for assignment in rework_assignments for reason in assignment["reason_codes"]
     )
