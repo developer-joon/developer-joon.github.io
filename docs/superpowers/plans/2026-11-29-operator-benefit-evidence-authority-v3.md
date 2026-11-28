@@ -4,7 +4,7 @@
 
 **Goal:** Build an immutable, evidence-bound v3 authority lane for exactly 235 untrusted company-owned priority leads selected from the 1,205-binding aggregate-v2 baseline, then compile and independently review paraphrase-only candidates and locally apply only fully gated rows.
 
-**Architecture:** Add a new revisioned selector, bounded HTTPS acquisition package, independent evidence adjudicator, and neutral priority-lane aggregator. Preserve v2 unchanged. Keep retained evidence private and minimal; derive a URL/name/text-free public priority registry. Bind the existing candidate/reviewer/import pipeline to exact v3 evidence authority before a local-only Supabase dry-run/apply/read-back.
+**Architecture:** Add a new revisioned selector, bounded HTTPS acquisition package, independent evidence adjudicator, and neutral priority-lane aggregator. Preserve v2 unchanged. Keep exceptional full-response snapshots private and derive a digest/enums-only priority registry; enforce the current import schema’s exact public-field allowlist at import. Bind the existing candidate/reviewer/import pipeline to exact v3 evidence authority before a local-only Supabase dry-run/apply/read-back.
 
 **Tech stack:** Python 3.14 standard library and `unittest`; existing canonical JSON/custody helpers; Node.js 24 ESM importer tests; local Supabase/PostgreSQL; tracked synthetic fixtures; external `0700`/`0600` private custody.
 
@@ -37,17 +37,30 @@
 
 ### Evidence
 
-For every accepted authority row, verify from retained bytes:
+The fetch is transient by default. A row can become permitting only when an exact claim-specific retention-policy decision permits a private snapshot. Then retain and verify:
 
-- minimal retained benefit-span excerpt;
-- minimal exact-legal-entity excerpt;
-- minimal source ownership/public-agency excerpt;
-- minimal rights-policy excerpt when needed;
+- the complete bounded response body bytes, exceptionally and only in this exact 235 lane;
+- deterministic normalized extraction bytes/digest and extraction algorithm/version;
+- exact original-body and normalized offsets/digests for benefit, legal-entity, ownership/public-agency, and rights evidence;
 - response digest and separate transport receipt;
 - canonical locator digest, checked-at, extraction algorithm/version;
-- exact response byte offsets or exact normalized-span binding.
+- exact full-body snapshot and retention-policy bindings.
 
-No unsigned/self-attested response digest is authority. If required bytes cannot be retained and independently reopened, reject/rework.
+When snapshot permission is absent or the full bounded bytes cannot be retained, discard body and excerpts after transient classification and reject/rework. No unsigned/self-attested response digest, excerpt-only capture, or normalized extraction without the full source body is authority. Public quote remains false.
+
+### Frozen bounds
+
+- redirects `4`; DNS answers `16/host`; default HTTPS port `443` only;
+- response headers `64 KiB` and `128` fields;
+- compressed/wire `8 MiB`; decoded/decompressed `16 MiB`; expansion ratio `20:1`;
+- connect `5s`; read idle `10s`; total `30s` starting before DNS;
+- shard cumulative wire `128 MiB`; retained package `256 MiB`;
+- exactly ten shards `00`–`09`, at most `25` rows each, deterministic counts `24,24,24,24,24,23,23,23,23,23` by `index % 10`;
+- tree depth `8`; `128` entries/shard; `1024` aggregate entries;
+- JSONL line `64 KiB`; scalar text `4,096` Unicode scalars and `16 KiB` UTF-8 unless fixed-format ID/digest/timestamp or URL; URL `2,048` UTF-8 bytes;
+- content types exactly HTML, plain text, and PDF; PDF obeys the same byte, ratio, text, time, and package limits.
+
+Overflow rejects rather than truncates. On timeout, parent signal, overflow, or child failure: close sockets/pipes, `SIGTERM` the fixed child process group, wait one second, `SIGKILL` survivors, drain 250 ms, prove group exit, and delete only the identity-checked unpublished stage. Preserve published/indeterminate artifacts for read-only reconciliation and fail separately if cleanup cannot be proved.
 
 ### Authority ceiling
 
@@ -66,9 +79,9 @@ A priority registry row requires all of:
 
 Third-party, group/affiliate/brand-only, public-access-only, unavailable rights, unverifiable bytes, login walls, non-substantive pages, and partial evidence are reject/rework.
 
-### Privacy
+### Schema-aware import and privacy
 
-Public candidate projections, the priority registry, logs, CLI, and database protocol surfaces contain no source URL, final URL, company/legal name, retained statement, excerpt text, paraphrase text, quote, body, private path, credential, header, address, or cookie. The candidate working package is private `0600` custody because it contains the producer-authored paraphrase; only an independently approved paraphrase enters the local import payload as product data. Terminal output is aggregate counts, fixed reason codes, and digests only.
+The priority registry and public pre-import candidate projection are digest/enums only. The reviewed import bundle uses exact allowlists from `operator-benefit-public-import-v1`: publication `candidate_id`, `company_id`, `category_id`, `title`, `description`, `eligibility_text`, `condition_text`, `currentness`, `limitation_codes`, `authority`; publication source `candidate_id`, `source_id`, `company_id`, `url`, `source_kind`, `ownership_scope`, `rights_status`, `record_digest`, `checked_at`; reviewed item `candidate_id`, `category`, `currentness`, `limitation_codes`, `final_authority`. The exact nonpublic envelope bindings consumed by verification may transit the importer but are never persisted or public. Recursively reject all other keys plus evidence text/excerpt/quote/body, response/transport data, private path/origin, and authority/reviewer IDs or digests outside that envelope. Business names come only from the canonical 40,053-company table, never v3 payloads. Terminal output is aggregate counts, fixed reason codes, and digests only and never prints environment values.
 
 ### Threat model
 
@@ -92,7 +105,7 @@ No-follow, exact-tree, ownership/mode, identity-stability, immutable pins, fsync
 
 **Step 1 — RED: add exact fixture-contract tests**
 
-Test exact keys; schema versions; enums; canonical JSON; duplicate-key rejection; lower SHA-256; canonical UTC timestamps; count reconciliation; role inequality; excerpt purpose enums; offset and normalized-span exclusivity; quote publication fixed false; privacy key/value rejection; and exact source/entity/rights policy matrix.
+Test exact keys; schema versions; enums; canonical JSON; duplicate-key rejection; lower SHA-256; canonical UTC timestamps; count reconciliation; role inequality; claim-specific snapshot-permission enum; full-body and deterministic-extraction bindings; exact original/normalized evidence purpose, offset, length, and digest fields; no-snapshot/no-retained-bytes invariant; quote publication fixed false; artifact-specific allowlists/recursive denials; and the exact source/entity/rights policy matrix.
 
 Include negative fixture cases generated in tests rather than committed private-looking files:
 
@@ -101,7 +114,7 @@ Include negative fixture cases generated in tests rather than committed private-
 - group/affiliate ambiguity;
 - public-access-only rights;
 - third-party source kind;
-- URL/name/text/path in a public row;
+- any key outside the exact artifact-specific allowlist, or any forbidden evidence/response/private-origin value in a public row;
 - selected counts other than 235/970/1205.
 
 Run:
@@ -153,13 +166,15 @@ git commit -m "test: freeze evidence authority v3 contracts"
 Build synthetic aggregate/authority packages that exercise:
 
 - selection only when aggregate-v2 says candidate eligible and company-owned;
+- exact 235 private rows carry canonical padded RFC 4648 `canonical_url_utf8_b64`, `company_id_utf8_b64`, and `binding_material_b64` bytes reopened from the pinned authority-v5 shards, with binding material exactly `company_id_utf8 + NUL + canonical_url_utf8`;
+- recomputation of authority-v5 `binding_id`, `binding_sha256`, and `source_url_sha256` from those exact UTF-8 bytes, rejecting every mismatch;
 - exclusion of discovery-only and third-party rows;
 - exact v2 authority binding resolution and input-binding digest;
 - no trust transfer from claimed classification to v3 authority status;
 - exact 1,205/235/970 production cardinality contract, parameterized smaller only for the tracked test fixture;
 - stable UTF-8 byte ordering and ordered selected-set digest;
 - missing/extra/duplicate/cross-bound rows;
-- changed aggregate, authority manifest, assignment, or registry pins;
+- changed authority root/manifest/assignment, aggregate root/manifest/canonical-decisions, or any reviewer `00`–`09` root/manifest pin;
 - v2 tree mutation and self-consistent manifest rewrite attempts;
 - public output privacy and aggregate-only CLI output.
 
@@ -181,7 +196,7 @@ build     # immutable no-clobber selection package
 verify    # independently reopen package plus v2 roots/pins
 ```
 
-Required arguments are fixed paths and pins. Do not accept executables, command manifests, plugins, arbitrary schemas, or caller-supplied status values. The package contains only `priority-selection.jsonl`, `manifest.json`, and `SHA256SUMS`, with exact tree verification and status `untrusted_priority_leads`.
+Every subcommand requires `--authority-root`, `--authority-manifest-sha256`, `--assignment-sha256`, `--aggregate-root`, `--aggregate-manifest-sha256`, `--canonical-decisions-sha256`, and exactly ten ordered pairs `--reviewer-00-root/--reviewer-00-manifest-sha256` through `--reviewer-09-root/--reviewer-09-manifest-sha256`. `build` additionally requires `--output-parent` and `--output-leaf`; `verify` additionally requires `--selection-root` and `--selection-manifest-sha256`. No subcommand may make any pin optional or derive it from package bytes. Do not accept executables, command manifests, plugins, arbitrary schemas, or caller-supplied status values. The private package contains only locator-bearing `priority-selection.jsonl`, `manifest.json`, and `SHA256SUMS`, with exact tree verification and status `untrusted_priority_leads`; stdout remains counts/digests only.
 
 **Step 3 — RED/GREEN publication tests**
 
@@ -244,14 +259,30 @@ Run from a `0700` external workspace with exact real paths/pins:
 
 ```bash
 /usr/bin/python3 -I -B -s scripts/select-operator-benefit-evidence-v3.py inspect \
-  --aggregate-v2-root "$AGGREGATE_V2_ROOT" \
-  --aggregate-v2-manifest-sha256 "$AGGREGATE_V2_MANIFEST_SHA256" \
-  --authority-v2-root "$AUTHORITY_V2_ROOT" \
-  --authority-v2-manifest-sha256 "$AUTHORITY_V2_MANIFEST_SHA256" \
-  --assignment-sha256 "$ASSIGNMENT_SHA256"
+  --authority-root "$AUTHORITY_V5_ROOT" --authority-manifest-sha256 "$AUTHORITY_V5_MANIFEST_SHA256" --assignment-sha256 "$AUTHORITY_V5_ASSIGNMENT_SHA256" \
+  --aggregate-root "$AGGREGATE_V2_ROOT" --aggregate-manifest-sha256 "$AGGREGATE_V2_MANIFEST_SHA256" --canonical-decisions-sha256 "$AGGREGATE_V2_CANONICAL_DECISIONS_SHA256" \
+  --reviewer-00-root "$REVIEWER_V2_00_ROOT" --reviewer-00-manifest-sha256 "$REVIEWER_V2_00_MANIFEST_SHA256" \
+  --reviewer-01-root "$REVIEWER_V2_01_ROOT" --reviewer-01-manifest-sha256 "$REVIEWER_V2_01_MANIFEST_SHA256" \
+  --reviewer-02-root "$REVIEWER_V2_02_ROOT" --reviewer-02-manifest-sha256 "$REVIEWER_V2_02_MANIFEST_SHA256" \
+  --reviewer-03-root "$REVIEWER_V2_03_ROOT" --reviewer-03-manifest-sha256 "$REVIEWER_V2_03_MANIFEST_SHA256" \
+  --reviewer-04-root "$REVIEWER_V2_04_ROOT" --reviewer-04-manifest-sha256 "$REVIEWER_V2_04_MANIFEST_SHA256" \
+  --reviewer-05-root "$REVIEWER_V2_05_ROOT" --reviewer-05-manifest-sha256 "$REVIEWER_V2_05_MANIFEST_SHA256" \
+  --reviewer-06-root "$REVIEWER_V2_06_ROOT" --reviewer-06-manifest-sha256 "$REVIEWER_V2_06_MANIFEST_SHA256" \
+  --reviewer-07-root "$REVIEWER_V2_07_ROOT" --reviewer-07-manifest-sha256 "$REVIEWER_V2_07_MANIFEST_SHA256" \
+  --reviewer-08-root "$REVIEWER_V2_08_ROOT" --reviewer-08-manifest-sha256 "$REVIEWER_V2_08_MANIFEST_SHA256" \
+  --reviewer-09-root "$REVIEWER_V2_09_ROOT" --reviewer-09-manifest-sha256 "$REVIEWER_V2_09_MANIFEST_SHA256"
 ```
 
 Expected: exact 1205/235/970 counts and one selected-set digest, with no path or content in output. This gate is read-only and does not authorize acquisition.
+
+The corresponding production `build` and `verify` invocations are also frozen; they repeat every input rather than trusting the selection package:
+
+```bash
+/usr/bin/python3 -I -B -s scripts/select-operator-benefit-evidence-v3.py build --authority-root "$AUTHORITY_V5_ROOT" --authority-manifest-sha256 "$AUTHORITY_V5_MANIFEST_SHA256" --assignment-sha256 "$AUTHORITY_V5_ASSIGNMENT_SHA256" --aggregate-root "$AGGREGATE_V2_ROOT" --aggregate-manifest-sha256 "$AGGREGATE_V2_MANIFEST_SHA256" --canonical-decisions-sha256 "$AGGREGATE_V2_CANONICAL_DECISIONS_SHA256" --reviewer-00-root "$REVIEWER_V2_00_ROOT" --reviewer-00-manifest-sha256 "$REVIEWER_V2_00_MANIFEST_SHA256" --reviewer-01-root "$REVIEWER_V2_01_ROOT" --reviewer-01-manifest-sha256 "$REVIEWER_V2_01_MANIFEST_SHA256" --reviewer-02-root "$REVIEWER_V2_02_ROOT" --reviewer-02-manifest-sha256 "$REVIEWER_V2_02_MANIFEST_SHA256" --reviewer-03-root "$REVIEWER_V2_03_ROOT" --reviewer-03-manifest-sha256 "$REVIEWER_V2_03_MANIFEST_SHA256" --reviewer-04-root "$REVIEWER_V2_04_ROOT" --reviewer-04-manifest-sha256 "$REVIEWER_V2_04_MANIFEST_SHA256" --reviewer-05-root "$REVIEWER_V2_05_ROOT" --reviewer-05-manifest-sha256 "$REVIEWER_V2_05_MANIFEST_SHA256" --reviewer-06-root "$REVIEWER_V2_06_ROOT" --reviewer-06-manifest-sha256 "$REVIEWER_V2_06_MANIFEST_SHA256" --reviewer-07-root "$REVIEWER_V2_07_ROOT" --reviewer-07-manifest-sha256 "$REVIEWER_V2_07_MANIFEST_SHA256" --reviewer-08-root "$REVIEWER_V2_08_ROOT" --reviewer-08-manifest-sha256 "$REVIEWER_V2_08_MANIFEST_SHA256" --reviewer-09-root "$REVIEWER_V2_09_ROOT" --reviewer-09-manifest-sha256 "$REVIEWER_V2_09_MANIFEST_SHA256" --output-parent "$PRIORITY_V3_WORKSPACE" --output-leaf selection
+/usr/bin/python3 -I -B -s scripts/select-operator-benefit-evidence-v3.py verify --authority-root "$AUTHORITY_V5_ROOT" --authority-manifest-sha256 "$AUTHORITY_V5_MANIFEST_SHA256" --assignment-sha256 "$AUTHORITY_V5_ASSIGNMENT_SHA256" --aggregate-root "$AGGREGATE_V2_ROOT" --aggregate-manifest-sha256 "$AGGREGATE_V2_MANIFEST_SHA256" --canonical-decisions-sha256 "$AGGREGATE_V2_CANONICAL_DECISIONS_SHA256" --reviewer-00-root "$REVIEWER_V2_00_ROOT" --reviewer-00-manifest-sha256 "$REVIEWER_V2_00_MANIFEST_SHA256" --reviewer-01-root "$REVIEWER_V2_01_ROOT" --reviewer-01-manifest-sha256 "$REVIEWER_V2_01_MANIFEST_SHA256" --reviewer-02-root "$REVIEWER_V2_02_ROOT" --reviewer-02-manifest-sha256 "$REVIEWER_V2_02_MANIFEST_SHA256" --reviewer-03-root "$REVIEWER_V2_03_ROOT" --reviewer-03-manifest-sha256 "$REVIEWER_V2_03_MANIFEST_SHA256" --reviewer-04-root "$REVIEWER_V2_04_ROOT" --reviewer-04-manifest-sha256 "$REVIEWER_V2_04_MANIFEST_SHA256" --reviewer-05-root "$REVIEWER_V2_05_ROOT" --reviewer-05-manifest-sha256 "$REVIEWER_V2_05_MANIFEST_SHA256" --reviewer-06-root "$REVIEWER_V2_06_ROOT" --reviewer-06-manifest-sha256 "$REVIEWER_V2_06_MANIFEST_SHA256" --reviewer-07-root "$REVIEWER_V2_07_ROOT" --reviewer-07-manifest-sha256 "$REVIEWER_V2_07_MANIFEST_SHA256" --reviewer-08-root "$REVIEWER_V2_08_ROOT" --reviewer-08-manifest-sha256 "$REVIEWER_V2_08_MANIFEST_SHA256" --reviewer-09-root "$REVIEWER_V2_09_ROOT" --reviewer-09-manifest-sha256 "$REVIEWER_V2_09_MANIFEST_SHA256" --selection-root "$PRIORITY_V3_WORKSPACE/selection" --selection-manifest-sha256 "$SELECTION_MANIFEST_SHA256"
+```
+
+The controller constructs these argv arrays itself and obtains `SELECTION_MANIFEST_SHA256` only from the digest-only successful build result; it never accepts that pin as an unverified package declaration.
 
 **Step 5 — two-stage review and commit**
 
@@ -281,10 +312,10 @@ The synthetic server and injected resolver/connector must cover:
 - DNS rebinding between validation and connect;
 - TLS hostname/SNI mismatch;
 - cross-host safe redirect and every-hop revalidation;
-- HTTPS downgrade, redirect loop, >3 redirects, credential-bearing redirect;
-- header, compressed, decompressed, expansion-ratio, per-response and cumulative limits;
+- HTTPS downgrade, redirect loop, >4 redirects, credential-bearing redirect, and any non-default port;
+- the exact Frozen bounds for DNS answers, headers/fields, wire/decoded bytes, 20:1 expansion, request/shard/package/tree/line/scalar/URL ceilings, and reject-on-overflow;
 - unsupported/missing/ambiguous content type;
-- connect/read/total timeout;
+- connect/read-idle/total timeout with the total clock starting before DNS, plus process-group termination and cleanup-residue outcomes;
 - login/consent/error shell and empty/non-substantive 2xx;
 - no cookies, authorization, proxy command, browser, JavaScript, or credentials;
 - stable fixed reason codes with no locator in errors.
@@ -318,9 +349,9 @@ git commit -m "feat: bound evidence authority https transport"
 
 ---
 
-## Task 5: Build and verify minimal private acquisition packages
+## Task 5: Build and verify exceptional private snapshot packages
 
-**Objective:** Fan out the 235 selected bindings and retain only independently verifiable minimal evidence plus transport receipts.
+**Objective:** Fan out the 235 selected bindings, discard transient bodies by default, and retain an independently verifiable full bounded private snapshot plus transport receipt only when claim-specific policy permits it.
 
 **Files:**
 - Create: `scripts/operator_benefits/evidence_v3_acquisition.py`
@@ -333,15 +364,14 @@ git commit -m "feat: bound evidence authority https transport"
 Test:
 
 - exact selection-row and selected-set binding;
-- fixed deterministic shard assignment `00`–`09` and exact shard union;
+- fixed deterministic shard assignment `00`–`09` with exact counts `24,24,24,24,24,23,23,23,23,23` and exact union;
 - observer ID recording without authority fields;
 - canonical locator digest, response digest, redirect receipt, checked-at, type/length, decoder/extractor version;
-- minimal excerpts for benefit entailment, legal entity, ownership/public-agency relation, and rights basis;
-- overlapping-range deduplication;
-- exact byte-offset verification;
-- normalized-span algorithm/version, normalized response digest, offsets, and excerpt digest;
-- rejection when response bytes cannot independently reproduce response/excerpt bindings;
-- no full body by default, but exact bounded response-body retention is mandatory before a row can become permitting because the verifier must recompute the response digest; otherwise reject/rework;
+- exact retention-policy version and claim-specific private-snapshot decision;
+- full bounded response bytes for every potentially permitting row and no excerpt-only retained artifact;
+- deterministic normalized extraction, algorithm/version, digest, and exact original/normalized offsets and digests for benefit, entity, ownership/public-agency, and rights evidence;
+- rejection when full response bytes cannot independently reproduce response, extraction, and evidence bindings;
+- no snapshot permission means body and excerpts are discarded and the row is reject/rework;
 - no authority disposition in observer output;
 - exact private tree, modes, external pins, no-clobber publication, and aggregate-only stdout/stderr.
 
@@ -362,11 +392,11 @@ acquire-shard  # network-enabled, one fixed selected shard
 verify-shard   # network-free independent byte/package verification
 ```
 
-`acquire-shard` accepts the immutable selection package, exact pin, shard ID, observer ID, and absent output leaf. It does not accept arbitrary headers, executables, commands, plugins, login data, or browser settings. It publishes `manifest.json`, `transport-receipts.jsonl`, `evidence-records.jsonl`, bounded retained byte files, and `SHA256SUMS`.
+`acquire-shard` accepts the immutable selection package, exact pin, shard ID, observer ID, exact retention-policy path/pin, and absent output leaf. It does not accept arbitrary headers, executables, commands, plugins, login data, or browser settings. It publishes `manifest.json`, `transport-receipts.jsonl`, `evidence-records.jsonl`, permitted full bounded response files, deterministic normalized extraction files, and `SHA256SUMS`. A reject/rework row publishes no body or excerpt file.
 
 **Step 3 — RED/GREEN fanout and union tests**
 
-Prove each of 235 synthetic binding IDs maps exactly once to 10 shards; shard sizes reconcile to 235; retry uses a new leaf; and partial fanout cannot be called complete.
+Prove each of 235 synthetic binding IDs maps exactly once by `index % 10`; shard sizes are exactly `24,24,24,24,24,23,23,23,23,23`, sum to 235, and never exceed 25; retry uses a new leaf; and partial fanout cannot be called complete.
 
 Run:
 
@@ -380,7 +410,7 @@ Expected: PASS.
 
 ```bash
 git add scripts/operator_benefits/evidence_v3_acquisition.py scripts/acquire-operator-benefit-evidence-v3.py scripts/tests/test_operator_benefit_evidence_v3_acquisition.py scripts/fixtures/operator-benefits-evidence-v3/acquisition
-git commit -m "feat: acquire minimal priority evidence"
+git commit -m "feat: acquire bounded priority evidence"
 ```
 
 ---
@@ -655,61 +685,70 @@ git commit -m "feat: review and import evidence-bound candidates"
 
 ---
 
-## Task 10: Extend the fixed workflow controller without arbitrary manifests
+## Task 10: Add the fixed priority-authority workflow controller
 
-**Objective:** Run selection, 235 acquisition fanout, adjudication, neutral union, candidate, review, and import through fixed repository commands and immutable stage intents.
+**Objective:** Run the complete lane through one new fixed controller with no executable, argv, command-manifest, or free-form stage input.
 
 **Files:**
-- Modify: `scripts/task13-operator-workflow.py`
-- Modify: `scripts/task13-operator-workflow.test.mjs`
+- Create: `scripts/task14-priority-authority-workflow.py`
+- Create: `scripts/task14-priority-authority-workflow.test.mjs`
 - Modify: `docs/operations/operator-benefit-evidence-v3.md`
 
-**Step 1 — RED: fixed-command controller tests**
+**Step 1 — RED: freeze commands and artifact conventions**
 
-Add fixed stages:
+The only subcommands are exactly:
 
 ```text
-priority-selection
-acquisition-00 ... acquisition-09
-adjudication-00 ... adjudication-09
-priority-union
+preflight
+select
+acquire --shard XX
+adjudicate --shard XX
+aggregate
 candidate
-candidate-review
+review
 import
-local-import-dry-run
+local-dry-run
 local-apply
-readback
+reconcile
+verify-handoff
 ```
 
-Test exact reviewed HEAD, exact tool identities, fixed script paths, fixed stage order, exact external pins, role separation, immutable metadata, no caller-supplied executable/status/command manifest, no shell interpolation, timeout/signal handling, no-clobber ledgers, and resumability only after independent re-verification.
+`XX` is exactly `00`–`09`; no other option accepts an arbitrary value. The controller hardcodes `/usr/bin/python3`, the repository-owned Python/Node scripts, and every argv constructor. It accepts no `--executable`, generic `--arg`, manifest command, shell text, plugin, or environment-selected script.
+
+The controller accepts a `--workspace` option only under its explicit test harness; production reads `PRIORITY_V3_WORKSPACE`, an absolute canonical external `0700` private root. Artifact leaves are fixed: `selection`, `acquisition/XX`, `authority/XX`, `aggregate`, `candidate`, `review`, `import`, `local-dry-run`, `local-apply`, `reconcile`, and `handoff`. Every build targets an absent leaf and every downstream stage independently verifies upstream bytes first.
+
+The only accepted production environment names are explicit private roots/pins: `PRIORITY_V3_WORKSPACE`; `AUTHORITY_V5_ROOT`, `AUTHORITY_V5_MANIFEST_SHA256`, `AUTHORITY_V5_ASSIGNMENT_SHA256`; `AGGREGATE_V2_ROOT`, `AGGREGATE_V2_MANIFEST_SHA256`, `AGGREGATE_V2_CANONICAL_DECISIONS_SHA256`; `REVIEWER_V2_00_ROOT`/`REVIEWER_V2_00_MANIFEST_SHA256` through `REVIEWER_V2_09_ROOT`/`REVIEWER_V2_09_MANIFEST_SHA256`; `RETENTION_POLICY_ROOT`, `RETENTION_POLICY_MANIFEST_SHA256`; and `LOCAL_SUPABASE_ENV_PATH`. No role, command, status, or executable comes from the environment. The controller freezes role IDs `priority-v3-observer`, `priority-v3-adjudicator`, `priority-v3-candidate-producer`, and `priority-v3-candidate-reviewer` and enforces all required inequalities. The local env file is a canonical private `0600` path containing only the existing local importer’s non-secret UUID/request namespaces; it may not contain a database URL or command. The controller never prints any environment value.
+
+Test exact reviewed HEAD, exact tool identities, fixed script paths and argv, exact stage order, full selector pin surface on inspect/build/verify, role separation, immutable metadata, fixed cleanup semantics, no-clobber ledgers, and resumability only after independent re-verification. Test environment-name rejection and value-redaction in stdout/stderr.
 
 Run:
 
 ```bash
-node --test scripts/task13-operator-workflow.test.mjs
+node --test scripts/task14-priority-authority-workflow.test.mjs
 ```
 
 Expected: FAIL.
 
-**Step 2 — GREEN: add a versioned v3 controller path**
+**Step 2 — GREEN: implement the fixed graph**
 
-Prefer a separate `evidence-v3-*` command family or a new fixed `scripts/operator-benefit-evidence-v3-workflow.py` if modifying the v1 workflow would weaken compatibility. Whichever path is chosen, retain a hardcoded command catalog and stage argv constructors. Do not parse arbitrary command manifests.
+`preflight` invokes selector `inspect` with all 26 authority/aggregate/reviewer root-and-pin arguments. `select` invokes selector `build` with the same 26 arguments plus fixed selection output, then selector `verify` with the same 26 arguments plus the selection root/manifest pin read from the digest-only result. `acquire --shard XX` invokes fixed acquisition build then verify for exactly that shard and retention-policy pin. `adjudicate --shard XX` invokes fixed init, seal, and verify. `aggregate` invokes fixed aggregate build and verify over all ten acquisition and authority leaves. `candidate`, `review`, and `import` invoke the existing fixed dry-run/build/verify families with v3 pins. Local commands invoke only the repository-owned importer; `reconcile` is read-only and `verify-handoff` verifies every package and writes digest/count/state-only handoff bytes.
 
-Fanout can run concurrently only for acquisition shards whose inputs are independent. Adjudication begins only after each corresponding acquisition package verifies; union begins only after all 235 adjudication rows verify.
+Acquisition shards may run concurrently only because their inputs are independent. A shard adjudication starts only after that shard verifies. Aggregate starts only after all ten authority shards verify and counts equal `24,24,24,24,24,23,23,23,23,23`.
 
 **Step 3 — verify actual help and tests**
 
 ```bash
-/usr/bin/python3 -I -B -s scripts/task13-operator-workflow.py --help
-node --test scripts/task13-operator-workflow.test.mjs
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py --help
+for command in preflight select acquire adjudicate aggregate candidate review import local-dry-run local-apply reconcile verify-handoff; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py "$command" --help; done
+node --test scripts/task14-priority-authority-workflow.test.mjs
 ```
 
-Expected: fixed commands only and tests PASS.
+Expected: only the frozen subcommands/options above and tests PASS.
 
 **Step 4 — two-stage review and commit**
 
 ```bash
-git add scripts/task13-operator-workflow.py scripts/task13-operator-workflow.test.mjs docs/operations/operator-benefit-evidence-v3.md
+git add scripts/task14-priority-authority-workflow.py scripts/task14-priority-authority-workflow.test.mjs docs/operations/operator-benefit-evidence-v3.md
 git commit -m "feat: orchestrate evidence authority v3"
 ```
 
@@ -729,7 +768,7 @@ git commit -m "feat: orchestrate evidence authority v3"
 
 **Step 1 — RED: importer preflight and privacy tests**
 
-Require independent candidate, candidate-review, import, priority registry, and v3 authority inputs/pins. Reject hosted/non-loopback targets, arbitrary `DATABASE_URL`, project/port/container/migration mismatch, incomplete v3 links, `full_v2_completion: true`, third-party rows, quote publication true, and any URL/name/text/quote/body/path fields.
+Require independent candidate, candidate-review, import, priority registry, and v3 authority inputs/pins. Reject hosted/non-loopback targets, arbitrary `DATABASE_URL`, project/port/container/migration mismatch, incomplete v3 links, `full_v2_completion: true`, third-party rows, and quote publication true. Validate exact schema-aware field sets: allow the named publication, publication-source, and reviewed-item fields frozen above; allow exact nonpublic envelope bindings only in transit; recursively reject every other field and all retained evidence, response/transport, private origin/path, and authority/reviewer data outside that envelope. Assert envelope-only values are absent from persisted/public rows and business names are joined from the canonical 40,053-company table.
 
 Run:
 
@@ -742,7 +781,7 @@ Expected: FAIL.
 
 **Step 2 — GREEN: bind staging and SQL apply**
 
-Extend staging rows with public-safe evidence authority digests and selected-set digest only. Preserve existing public publication fields. Database functions recheck batch/item/source closure and bidirectional staged-versus-persisted equality. Do not store retained excerpts, URLs from the private priority registry, names, quotes, bodies, or paths.
+Extend the nonpublic staging envelope with evidence-authority and selected-set bindings. Preserve existing public publication fields (`title`, `description`, `eligibility_text`, `condition_text`) and permitted source metadata (`url`, `source_kind`, `ownership_scope`, `rights_status`, `record_digest`, `checked_at`). Database functions recheck batch/item/source closure and bidirectional staged-versus-persisted equality, consume but do not persist envelope bindings, reject evidence/response/private fields, and source business names only from the canonical company table.
 
 **Step 3 — RED/GREEN integration tests**
 
@@ -784,7 +823,7 @@ Require:
 - exact selection→acquisition→adjudication→priority union→candidate→candidate review→import→DB bindings;
 - exact 1205/235/970 reconciliation and `full_v2_completion: false`;
 - zero third-party priority rows and quote publication false;
-- no URL/name/text/quote/body/private path in public candidate projections, the priority registry, logs, CLI transcripts, or importer protocol output; DB read-back may contain only independently approved product paraphrases and separately permitted public source metadata, never retained evidence text, excerpts, quotes, response bodies, or private paths;
+- digest/enums-only priority registry and pre-import public projections; exact schema allowlist in reviewed import/DB rows; exact nonpublic envelope bindings consumed but never persisted/public; no retained evidence text/excerpts/quotes/bodies, response/transport data, private origin/path, or out-of-envelope authority/reviewer identifiers/digests; business names resolve only from the canonical 40,053-company table;
 - exact positive test summary and no missing/duplicated/truncated/out-of-order stage evidence;
 - explicit `NOT RUN` states for hosted migration/import, push, PR, merge, deploy, and production release.
 
@@ -852,7 +891,7 @@ Expected: PASS, no public network.
 
 ```bash
 node --test \
-  scripts/task13-operator-workflow.test.mjs \
+  scripts/task14-priority-authority-workflow.test.mjs \
   scripts/apply-operator-benefit-import.test.mjs \
   scripts/verify-operator-benefit-release.test.mjs \
   scripts/release-gate.test.mjs
@@ -862,7 +901,21 @@ Expected: PASS.
 
 **Step 4 — run synthetic artifact chain**
 
-Use only the fixed controller and tracked fixture inputs. Produce selection, all acquisition shards using the local TLS fixture server, all adjudication shards with distinct synthetic roles, exact priority union, candidates, independent candidate review, and import. Independently verify each immutable package after publication.
+Use only the fixed controller and tracked fixture inputs. The controller test harness sets its explicit test-only fixture adapter and `PRIORITY_V3_WORKSPACE` to the fresh external directory; production code has no fixture switch. Run exactly:
+
+```bash
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py preflight
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py select
+for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py acquire --shard "$shard"; done
+for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py adjudicate --shard "$shard"; done
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py aggregate
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py candidate
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py review
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py import
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py verify-handoff
+```
+
+This fixed graph produces selection, all acquisition shards using the local TLS fixture server, all adjudication shards with distinct synthetic roles, exact priority union, candidates, independent candidate review, and import. Each subcommand independently verifies every prerequisite before publication.
 
 Expected aggregate assertions:
 
@@ -888,33 +941,39 @@ Resolve all Critical/Important findings with RED/GREEN tests. Commit fixes in fo
 
 **Tracked files:** None. All inputs, decisions, packages, receipts, and reports remain under external `0700` custody.
 
-**Step 1 — run the private read-only gate**
+**Step 1 — preflight, build, and verify the exact selection**
 
-Run Task 3’s exact `inspect` command. Require baseline 1,205, selected 235, unchanged 970, and the exact selected-set digest recorded from the approved aggregate-v2 input pins. If any differs, stop; do not “repair” the selected set.
+With only the environment allowlist from Task 10 set, run exactly:
 
-**Step 2 — build and verify immutable selection package**
+```bash
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py preflight
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py select
+```
 
-Use fixed `build`, then independent `verify`, with caller-owned aggregate/authority/assignment pins. Record only package digests and counts.
+`preflight` runs selector `inspect`; `select` runs selector `build` and `verify`. All three receive authority root/manifest/assignment, aggregate root/manifest/canonical-decisions, and reviewer `00`–`09` root/manifest pins. Require baseline 1,205, selected 235, unchanged 970, and the exact selected-set digest. If any differs, stop; do not repair the set. Record only package digests and counts.
 
-**Step 3 — acquire 10 fixed shards**
+**Step 2 — acquire and independently adjudicate ten fixed shards**
 
-Run `acquire-shard` for shard IDs `00` through `09`. Each run uses a distinct absent output leaf, fixed observer ID, exact selected package/pin, and bounded credential-free HTTPS. No browser or login fallback is allowed.
+Run exactly:
 
-A failed row becomes a fixed reason-code evidence record for adjudication/rework; do not broaden network policy or retain full bodies merely to increase acceptance.
+```bash
+for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py acquire --shard "$shard"; done
+for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py adjudicate --shard "$shard"; done
+```
 
-After each shard, run `verify-shard` network-free. Reconcile exact shard counts to 235 programmatically.
-
-**Step 4 — independent evidence adjudication**
-
-For each shard, a distinct adjudicator opens the retained bytes and transport receipt. Generate reject-by-default skeletons, record exact enum decisions, seal, and verify immutable authority packages. Observer and adjudicator IDs must differ.
+Each `acquire` uses the fixed absent `acquisition/XX` leaf, fixed observer, exact selection/pin, exact retention-policy root/pin, bounded credential-free HTTPS, and network-free verification. No browser/login fallback is allowed. Without snapshot permission, discard body/excerpts and record reject/rework; do not broaden policy. Reconcile exact counts `24,24,24,24,24,23,23,23,23,23` programmatically. Each `adjudicate` generates reject-by-default decisions, seals, and verifies fixed `authority/XX`; observer and adjudicator IDs must differ.
 
 No narrative approval, hostname inference, or digest-only assertion is accepted. Group/affiliate ambiguity, missing retained bytes, and public-access-only rights remain reject/rework.
 
-**Step 5 — neutral exact union**
+**Step 3 — neutral exact union**
 
-Aggregate all verified shard packages with exact external pins. Require 235 adjudicated rows, accepted + rejected + rework = 235, unselected-v2 rework = 970, and full-v2 completion false. Emit the separately named priority registry only if the 235 union is exact.
+```bash
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py aggregate
+```
 
-**Step 6 — preserve external evidence**
+This verifies and aggregates all fixed leaves and exact external pins. Require 235 adjudicated rows, accepted + rejected + rework = 235, unselected-v2 rework = 970, and full-v2 completion false. Emit the separately named priority registry only if the 235 union is exact.
+
+**Step 4 — preserve external evidence**
 
 Store digest/count-only handoff metadata outside Git. Do not place URLs, names, excerpts, bodies, paths, or decisions in repository files or terminal transcripts.
 
@@ -928,15 +987,34 @@ Store digest/count-only handoff metadata outside Git. Do not place URLs, names, 
 
 **Step 1 — compile with exact v3 pins**
 
-Run candidate dry-run, then immutable build, then independent verify through the fixed controller. Require exact candidate→v2 binding→v3 authority row→retained evidence binding closure. Original sentences and excerpts must not appear in output; each candidate is an explicit concrete employer-action paraphrase.
+Run exactly:
+
+```bash
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py candidate
+```
+
+The command runs candidate dry-run, immutable build, and independent verify. Require exact candidate→v2 binding→v3 authority row→retained evidence binding closure. Original evidence sentences/excerpts must not enter public fields; each candidate is an explicit concrete employer-action paraphrase.
 
 **Step 2 — independent candidate review**
 
-A candidate reviewer distinct from the producer reopens candidate bytes, evidence authority, priority registry, and retained bindings. Every candidate receives an exact decision bound to its digest. Rejected or ambiguous candidates remain outside import.
+A candidate reviewer distinct from the producer reopens candidate bytes, evidence authority, priority registry, and retained bindings. Run exactly:
+
+```bash
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py review
+```
+
+Every candidate receives an exact decision bound to its digest. Rejected or ambiguous candidates remain outside import.
 
 **Step 3 — build and verify import**
 
-Build the import from candidate and candidate-review directories as independent inputs. Recompute all inventories. Verify zero private fields and complete v3 bindings. Do not touch local or hosted DB yet.
+Run exactly:
+
+```bash
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py import
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py verify-handoff
+```
+
+The import command builds from candidate and candidate-review directories as independent inputs and recomputes all inventories. Verify the exact public schema allowlist, zero forbidden private/evidence fields, non-persistence of envelope bindings, and complete v3 closure. `verify-handoff` verifies all fixed leaves and writes digest/count/state-only handoff. Neither command touches a local or hosted DB.
 
 ---
 
@@ -974,11 +1052,23 @@ Expected: PASS with positive test counts.
 
 **Step 3 — dry-run**
 
-Run the fixed controller’s local dry-run. Require successful transaction read-back, verified rollback, and zero residue. Seal the dry-run evidence under the exact HEAD and artifact pins.
+Run exactly:
+
+```bash
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py local-dry-run
+```
+
+Require successful transaction read-back, verified rollback, and zero residue. Seal the dry-run evidence under the exact HEAD and artifact pins.
 
 **Step 4 — apply and bidirectional read-back**
 
-The user has authorized local apply for fully gated rows. Run the fixed local apply once. Require:
+The user has authorized local apply for fully gated rows. Run exactly once:
+
+```bash
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py local-apply
+```
+
+Require:
 
 - status `applied` or exact `replayed`;
 - candidate-review-approved count equals persisted reviewed-item count;
@@ -988,17 +1078,28 @@ The user has authorized local apply for fully gated rows. Run the fixed local ap
 - the other 970 are absent from this lane and remain unchanged rework/discovery;
 - no hosted connection.
 
-If apply is ambiguous, preserve residue and run read-only reconciliation only; never automatically retry.
+If apply is ambiguous, preserve residue and run only this exact read-only command; never automatically retry:
+
+```bash
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py reconcile
+```
 
 **Step 5 — stop local services and verify ports are closed**
 
 ```bash
 cd community-app
-npx supabase stop
+npm run db:stop
 cd ..
 ```
 
-Then run the repository’s existing local-port verification command discovered from `community-app/package.json` or the Supabase status command. Expected: local Supabase services stopped. Do not claim stopped ports from the stop command alone; read back status.
+`npm run db:stop` is the exact existing runbook command pinned from `community-app/package.json` (`db:stop` → `supabase stop`). Then run exactly:
+
+```bash
+ss -H -ltn '( sport = :54321 or sport = :54322 or sport = :54323 or sport = :54324 )'
+docker ps --format '{{.Names}}' | /usr/bin/python3 -c 'import sys; expected={"supabase_analytics_developer-joon-community-design","supabase_auth_developer-joon-community-design","supabase_db_developer-joon-community-design","supabase_edge_runtime_developer-joon-community-design","supabase_imgproxy_developer-joon-community-design","supabase_inbucket_developer-joon-community-design","supabase_kong_developer-joon-community-design","supabase_meta_developer-joon-community-design","supabase_pooler_developer-joon-community-design","supabase_realtime_developer-joon-community-design","supabase_rest_developer-joon-community-design","supabase_storage_developer-joon-community-design","supabase_studio_developer-joon-community-design","supabase_vector_developer-joon-community-design"}; found=sorted(expected.intersection(line.rstrip("\n") for line in sys.stdin)); print("\n".join(found)); raise SystemExit(bool(found))'
+```
+
+Both stdout streams must be empty and both commands must exit zero. The Python filter is intentionally an exact-name set for project ID `developer-joon-community-design`, not a substring/regex match. Do not claim stopped services from the stop command alone.
 
 **Step 6 — final constituent verification**
 
@@ -1007,6 +1108,7 @@ python3 -m unittest discover -s scripts/tests -p 'test_operator_benefit*.py' -v
 mapfile -t NODE_TESTS < <(git ls-files 'scripts/*.test.mjs' | LC_ALL=C sort)
 node --test "${NODE_TESTS[@]}"
 node scripts/verify-operator-benefit-release.mjs
+/usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py verify-handoff
 git diff --check
 test -z "$(git status --porcelain=v1)"
 ```
@@ -1036,7 +1138,7 @@ Record outside Git:
 - [ ] Exactly 970 unselected v2 bindings remain unchanged rework/discovery.
 - [ ] Acquisition is credential-free HTTPS with strict URL, DNS/global-IP, redirect, TLS, content, size, and time bounds.
 - [ ] No browser login, cookies, hosted service, or DB participates in acquisition/adjudication.
-- [ ] Private retention is minimal and every permitting excerpt is independently verifiable from retained bytes.
+- [ ] Fetch bodies are transient by default; every permitting row has claim-specific snapshot permission, full bounded private response bytes, deterministic extraction, and independently verified offsets/digests.
 - [ ] Response digest and transport receipt are separate; no self-attested digest grants authority.
 - [ ] Observer and adjudicator are distinct; candidate review is a later independent gate.
 - [ ] Exact legal entity is proven; hostname/brand/group/affiliate inference cannot pass.
@@ -1045,7 +1147,7 @@ Record outside Git:
 - [ ] Complete rows have explicit ceiling fields, zero flags/counts/blocked/duplicates, substantive 2xx, exact span/entity, allowed source kind, and paraphrase policy.
 - [ ] Third-party rows are excluded from the 235 priority registry.
 - [ ] Priority union is exact and is never represented as completion of all 1,205.
-- [ ] Public registry/candidate/log/CLI/DB protocol has no URL/name/text/quote/body/private path.
+- [ ] Registry/pre-import projections are digest/enums only; reviewed import/DB rows match the exact schema allowlist; envelope bindings are not persisted; evidence/response/transport/private-origin data is absent; canonical company-table names are preserved.
 - [ ] Candidate compiler requires exact candidate-to-evidence bindings and emits concrete employer-action paraphrases only.
 - [ ] Immutable packages use exact trees, external pins, `0700`/`0600`, fsync, atomic no-clobber, and independent read-back.
 - [ ] Threat model is limited to cooperating processes and accidental mutation, not arbitrary same-UID attackers.

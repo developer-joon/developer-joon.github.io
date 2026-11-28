@@ -10,7 +10,7 @@ The original aggregate-v2 population of 1,205 source bindings remains the immuta
 
 1. Select exactly the 235 aggregate-v2 bindings currently classified as company-owned and candidate-eligible, using a deterministic selection digest.
 2. Acquire bounded credential-free HTTPS evidence without treating acquisition as adjudication.
-3. Retain the minimum private bytes needed to prove benefit-span entailment, exact legal-entity scope, source ownership or public-agency relation, and the separately adjudicated reuse basis.
+3. Fetch transiently by default and, only under claim-specific snapshot permission, retain the full bounded response bytes needed to prove benefit-span entailment, exact legal-entity scope, source ownership or public-agency relation, and the separately adjudicated reuse basis.
 4. Produce an independently adjudicated canonical v3 source authority and a public, privacy-safe priority-lane registry.
 5. Allow the existing candidate/reviewer/import chain to consume only v3 rows with exact candidate-to-evidence bindings.
 6. Permit local database dry-run/apply/read-back for rows that pass every authority and candidate-review gate.
@@ -43,9 +43,9 @@ All current v2 authority assignments are pending, so reviewer response digests c
 
 Use three strictly separated artifact classes:
 
-1. **Private acquisition package** — transport receipts and minimal retained evidence excerpts produced by an acquisition observer. It is evidence input, never canonical authority.
+1. **Private acquisition package** — a transport receipt and, only when the claim-specific retention policy permits a private snapshot, the full bounded response bytes plus deterministic extraction records produced by an acquisition observer. It is evidence input, never canonical authority.
 2. **Canonical v3 authority package** — independently adjudicated rows bound to retained private bytes, the selected-set digest, and external immutable pins. This package sets the maximum decision permitted downstream.
-3. **Public priority-lane registry** — a privacy-safe projection derived mechanically from complete v3 authority rows. It contains public source metadata needed by the candidate compiler, but no names, text, quotes, bodies, private paths, or evidence locators.
+3. **Public priority-lane registry** — a privacy-safe projection derived mechanically from complete v3 authority rows. It contains only the schema-aware public allowlist defined below; it is not governed by a generic name/text ban.
 
 This separation prevents a network observer from self-approving evidence and prevents public artifacts from becoming a covert evidence store.
 
@@ -53,7 +53,7 @@ This separation prevents a network observer from self-approving evidence and pre
 
 - **Rewrite v2 in place:** rejected because it destroys the original 1,205-row rework audit and makes later conclusions impossible to attribute to a revision.
 - **Let source reviewers supply live digests and approve:** rejected because a self-consistent reviewer package cannot prove what bytes were observed or retained.
-- **Retain full response bodies by default:** rejected because it exceeds the minimum evidence need and expands private-data and rights risk.
+- **Retain full response bodies by default:** rejected because it exceeds the minimum evidence need and expands private-data and rights risk. Full bounded response retention is exceptional, claim-specific, private, and limited to the exact 235 lane.
 - **Treat company hostname as legal-entity proof:** rejected because brands, groups, subsidiaries, franchises, and regional affiliates can share domains.
 - **Call a partial 235 aggregate “complete”:** rejected because it falsely implies all 1,205 bindings were adjudicated.
 
@@ -61,7 +61,7 @@ This separation prevents a network observer from self-approving evidence and pre
 
 ### Acquisition observer
 
-The acquisition observer receives the exact selected-set manifest and fixed external pins. It may perform bounded HTTPS requests and extract minimal evidence. It records transport facts and retained evidence bytes. It cannot set any canonical authority field, source eligibility, candidate status, or registry disposition.
+The acquisition observer receives the exact selected-set manifest and fixed external pins. It may perform bounded HTTPS requests, apply the claim-specific retention decision, and extract deterministic evidence offsets. It records transport facts and, only when permitted, the full bounded private response plus normalized extraction. It cannot set any canonical authority field, source eligibility, candidate status, or registry disposition.
 
 ### Independent evidence adjudicator
 
@@ -73,12 +73,14 @@ Candidate review remains a later independent role. Evidence adjudication proves 
 
 ## Exact selection of the priority lane
 
-The selector consumes, as separately pinned inputs:
+The selector consumes all of the following as separately opened, externally pinned inputs:
 
-- the immutable aggregate-v2 package;
-- the immutable v2 authority package and assignment pin;
-- the aggregate-v2 canonical decisions and candidate registry projection;
+- authority-v5 root, authority package `manifest.json` SHA-256, and assignment SHA-256;
+- aggregate-v2 root, aggregate `manifest.json` SHA-256, and `canonical-decisions.jsonl` SHA-256;
+- reviewer package roots `00` through `09`, each paired with its own reviewer `manifest.json` SHA-256, in shard order;
 - the expected v2 baseline count of 1,205.
+
+The ten historical reviewer packages are mandatory because selection must recompute, rather than trust, the exact historical policy-v1 candidate-eligible classification and its claimed 235-row company-owned subset. `inspect`, `build`, and `verify` all require the complete authority, aggregate, assignment, canonical-decisions, and ten reviewer root/pin surface; no command may infer a pin from a package or accept only the already-produced aggregate.
 
 It selects only rows whose aggregate-v2 classification currently claims:
 
@@ -87,10 +89,15 @@ It selects only rows whose aggregate-v2 classification currently claims:
 - exact canonical authority binding resolution;
 - no third-party source kind.
 
-The selector does **not** trust the claimed classification as proof. It merely prioritizes acquisition. It emits `priority-selection.jsonl` with exactly 235 digest-only rows and `manifest.json` containing:
+The selector does **not** trust the claimed classification as proof. It merely prioritizes acquisition. Its private `priority-selection.jsonl` contains exactly 235 locator-bearing rows. Each exact-key row stores `canonical_url_utf8_b64`, `company_id_utf8_b64`, and `binding_material_b64` as canonical padded RFC 4648 base64 of the exact bytes (no whitespace), plus `binding_id`, `binding_sha256`, `source_url_sha256`, and the authority-v5 source-review shard/row digest from which those bytes were opened. `binding_material_b64` must decode byte-for-byte to `company_id_utf8 + b"\\0" + canonical_url_utf8`; it is not reconstructed from normalized text. The selector must recompute and compare:
+
+- `binding_id = "binding-" + sha256(b"operator-benefit-source-binding-v1\\0" + company_id_utf8 + b"\\0" + canonical_url_utf8)`; and
+- `binding_sha256 = sha256(company_id_utf8 + b"\\0" + canonical_url_utf8)` and `source_url_sha256 = sha256(canonical_url_utf8)`.
+
+Malformed UTF-8, a URL over 2,048 UTF-8 bytes, any formula mismatch, or a byte/digest disagreement rejects the package. The locator-bearing selection package is private `0600` custody and is a lead-priority input only: it grants no evidence, authority, candidate, import, or publication status. Public projections and every terminal surface expose only counts and digests. `manifest.json` contains:
 
 - schema and policy versions;
-- exact aggregate-v2, authority-v2, assignment, and registry pins;
+- exact authority root/manifest/assignment, aggregate root/manifest/canonical-decisions, and ordered reviewer `00`–`09` root/manifest pins;
 - baseline count `1205`;
 - selected count `235`;
 - unselected count `970`;
@@ -105,42 +112,36 @@ The selected-set digest is the SHA-256 of canonical selection bytes, not a calle
 
 Acquisition uses a new fixed Python CLI and standard-library HTTPS client. It accepts no executable path, arbitrary command manifest, browser profile, cookie jar, header file, proxy command, or plugin.
 
-### URL and network rules
+### Frozen URL, network, parser, and package bounds
 
 - Only canonical credential-free `https://` URLs from the selected authority binding are requested.
 - Reject userinfo, fragments, malformed ports, IP-literal hosts, localhost, single-label hosts, and non-ASCII/control characters.
 - Resolve each hop and reject if any address is loopback, private, link-local, multicast, reserved, unspecified, documentation-only, carrier-grade NAT, or otherwise non-global.
 - Connect only to the validated resolved addresses while preserving TLS SNI and hostname verification.
 - Revalidate every redirect target before following it.
-- Permit at most 3 redirects and reject HTTPS downgrade, credential injection, unsupported schemes, and redirect loops.
-- Use fixed connect/read/total timeouts and a fixed small user agent.
-- Accept only an explicit allowlist of textual HTML/plain/PDF content types required by the extractor. Reject archives, executable content, media, multipart responses, and missing/ambiguous types.
-- Bound headers, compressed and decompressed bytes, expansion ratio, per-response bytes, total bytes, DNS answers, and elapsed time before semantic parsing.
+- Permit at most **4 redirects** and reject HTTPS downgrade, credential injection, unsupported schemes, and redirect loops.
+- Transport is credential-free HTTPS on default port **443 only**. A non-443 explicit port is rejected.
+- Permit at most **16 DNS answers per host**. Response headers are at most **64 KiB total and 128 fields**.
+- Per response, compressed/wire bytes are at most **8 MiB**, decoded/decompressed bytes are at most **16 MiB**, and expansion is at most **20:1**. Overflow at any stage rejects the row; the client never truncates into a permitting result.
+- Per request, connect timeout is **5 s**, read-idle timeout is **10 s**, and total timeout is **30 s starting before DNS** and covering DNS, connect, TLS, redirects, body read, decoding, and cleanup.
+- Per acquisition shard, cumulative wire bytes are at most **128 MiB** and the published retained package is at most **256 MiB**.
+- Accept only `text/html`, `text/plain`, and PDF (`application/pdf`) after unambiguous parameter parsing and sniff consistency. PDF uses the same wire, decoded, ratio, time, text, and package limits. Reject archives, executables, media, multipart, active browser content, missing types, and ambiguous types.
+- JSONL lines are at most **64 KiB** including the newline. Scalar text is at most **4,096 Unicode scalars and 16 KiB UTF-8**, except fixed-format IDs/digests/timestamps and URL fields; URLs are at most **2,048 UTF-8 bytes**.
+- Input/package readers allow tree depth at most **8**, at most **128 entries per shard**, and at most **1,024 entries in an aggregate package**.
 - A 2xx response is substantive only when the permitted decoder yields non-empty evidence-bearing content; login pages, consent walls, generic error shells, and empty documents fail.
 - No browser login, JavaScript execution, credentials, cookies, authorization headers, or hosted/DB service is permitted.
 
-Acquisition fanout uses fixed deterministic shards over the 235 selected binding IDs. The implementation plan uses 10 shards (`00`–`09`) to align with existing review operations, with counts derived from the selected manifest rather than assumed equal. Each shard is independently retryable, but output is immutable and no-clobber; a retry uses a new output leaf.
+Acquisition fanout uses fixed deterministic shards over the ordered 235 selected binding IDs: exactly ten shards (`00`–`09`), no more than 25 rows per shard, with counts `24,24,24,24,24,23,23,23,23,23` in shard order. The assignment is `index % 10`; it sums to 235 and is part of the selected-set digest. Each shard is independently retryable, but output is immutable and no-clobber; a retry uses a new output leaf.
 
-## Minimal private capture policy
+On total/read-idle/connect timeout, parent `SIGINT`/`SIGTERM`, output overflow, parser failure, or child failure, the controller closes sockets and pipes, sends `SIGTERM` to the fixed child process group, waits one second, sends `SIGKILL` if any group member remains, drains for 250 ms, verifies the group is gone, and removes only its identity-checked unpublished stage. A published or indeterminate package is preserved for read-only reconciliation. Failure to prove cleanup is a distinct fail-closed result; it is never reported as a normal rejection.
 
-Full response bodies are not retained by default. For each observed response, the private acquisition package retains only:
+## Exceptional private snapshot policy
 
-1. the exact minimal excerpt bytes needed to determine whether the retained benefit span is entailed;
-2. the exact minimal excerpt bytes needed to prove the selected legal entity and its scope;
-3. the exact minimal excerpt bytes needed to prove company ownership or the public-agency relation;
-4. the exact minimal excerpt bytes needed to adjudicate the rights/reuse basis, when that basis appears in the response;
-5. a response digest and transport receipt.
+The fetcher may hold a bounded response transiently while checking transport, type, and retention policy. A row can become permitting authority only when the claim-specific retention decision, under an exact retention-policy version, explicitly allows a private snapshot. For such a row the package retains the **entire bounded response body bytes**, not merely excerpts, together with the separate transport receipt. This exception exists only for the exact 235 lane and does not establish a general capture policy.
 
-Excerpts may overlap and are deduplicated by byte range. Each excerpt has a purpose enum, byte digest, length, media type/decoder, and either:
+From those retained full bytes, the fixed extractor produces a deterministic normalized extraction and records its algorithm/version and digest. Benefit, exact-entity, ownership/public-agency, and rights evidence each carry exact original-body and normalized-extraction offsets, lengths, and digests. Overlapping spans may share ranges, but no excerpt-only file is authority. The verifier independently reopens the full body, recomputes response and extraction digests, and verifies every original and normalized offset.
 
-- exact byte offsets into independently retained response bytes; or
-- an exact normalized-span binding containing normalization algorithm/version, normalized response digest, start/end offsets, and exact excerpt digest.
-
-The package also records canonical locator, redirect-hop digests, final-locator digest, response digest, status, checked-at timestamp, content type, content length observed, TLS/transport outcome category, and extraction algorithm version.
-
-If the response bytes needed to recompute the response digest and verify the excerpt binding cannot be retained under the applicable policy, the row is rejected or sent to rework. An observer-authored digest without independently reopenable retained bytes is not authority.
-
-The normal acquisition projection retains only the minimal excerpts. A row cannot become permitting, however, unless the verifier can recompute the source response digest from independently retained private bytes. In practice that requires retaining the exact bounded response body privately for a permitting row; if policy or storage constraints prevent that retention, the row is rejected/reworked. A segment set that cannot reproduce the full response digest and a “digest recorded by the fetcher” are never sufficient.
+When snapshot permission is absent, denied, ambiguous, or the full bounded bytes cannot be retained, the fetch body is discarded after the transient decision: no body and no excerpt is retained, and the row is classified reject/rework with a fixed reason code. An observer-authored digest, retained excerpt, normalized text without its full source body, or transport receipt alone is never authority. Public quote remains prohibited: `quote_publication_allowed` is always `false`.
 
 ### Rights and quote policy
 
@@ -171,7 +172,7 @@ A canonical v3 authority row is exact-key and complete. It binds:
 - v2 authority `binding_id`, `binding_sha256`, company ID, and source-URL digest;
 - priority selected-set digest and source selection-row digest;
 - private acquisition package manifest digest, transport-receipt digest, and retained-evidence record digest;
-- response digest, canonical-locator digest, checked-at, excerpt bindings, and extraction version;
+- response digest, canonical-locator digest, checked-at, full-body snapshot binding, deterministic extraction binding, exact evidence offsets/digests, and extraction version;
 - observer ID and distinct adjudicator ID;
 - `review_status`;
 - `body_integrity_review`;
@@ -194,7 +195,7 @@ A row is candidate-permitting only when all of the following hold:
 - blocked and duplicate occurrence counts are both zero;
 - substantive credential-free HTTPS reachability is independently verified as 2xx;
 - the exact retained benefit span is entailed;
-- independently retained bytes and excerpt bindings verify;
+- independently retained full response bytes, deterministic extraction, and all evidence offset/digest bindings verify;
 - legal-entity scope is exact;
 - source kind is `company_owned_page` or `public_agency_record` with the matching exact-entity relation;
 - rights policy permits factual paraphrase;
@@ -233,19 +234,20 @@ It must never name this output as the completion registry for all 1,205. Its man
 
 The other 970 remain unchanged in v2 rework/discovery. The aggregator cannot reinterpret their absence as acceptance, rejection, or completion.
 
-## Public privacy boundary
+## Schema-aware public/import boundary
 
-Public candidate projections, the priority registry, logs, errors, CLI stdout/stderr, and local-import protocol output must not contain:
+The import validator uses exact keys, not a generic ban on words such as “name” or “text.” The current `operator-benefit-public-import-v1` schema permits these approved public product fields and bounded metadata only:
 
-- source URL or final URL;
-- company or legal name;
-- retained statement, excerpt text, source text, quote, or body;
-- private origin or path;
-- credentials, cookies, tokens, headers, or network addresses.
+- publication: `candidate_id`, `company_id`, `category_id`, `title`, `description`, `eligibility_text`, `condition_text`, `currentness`, `limitation_codes`, `authority`;
+- publication source: `candidate_id`, `source_id`, `company_id`, `url`, `source_kind`, `ownership_scope`, `rights_status`, `record_digest`, `checked_at`;
+- reviewed item: `candidate_id`, `category`, `currentness`, `limitation_codes`, `final_authority`;
+- nonpublic import-envelope bindings consumed for verification but never persisted or projected publicly: `candidate_inventory_sha256`, `reviewed_candidate_digest`, `source_registry_input_sha256`, `source_binding_digest`, `decision_digest`, `decision_input_sha256`, `reviewer_receipt_sha256`, `review_inventory_sha256`, `producer_id`, `reviewer_id`, `reviewed_at`, and `import_schema_version`.
 
-The priority registry uses opaque source binding IDs and digests, canonical company IDs, bounded enums, timestamps, and policy/version identifiers only. The candidate working package is private `0600` custody because it contains the producer-authored paraphrase; any public candidate projection before import is digest/enums only and contains no text. Candidate compilation joins the priority registry to separately pinned private working inputs through exact digest bindings and may not leak a locator, name, evidence text, or paraphrase through logs. Only an independently approved paraphrase enters the local import payload as product data.
+`title`, `description`, `eligibility_text`, and `condition_text` are the exact independently approved public paraphrase/product fields. `url`, `source_kind`, `ownership_scope`, `rights_status`, and `checked_at` are the separately permitted bounded public source metadata already required by the current import schema; they may enter only after source policy and candidate review permit their publication. Business display/legal names are never taken from a v3 evidence, candidate, reviewer, or import payload: the importer joins `company_id` to the canonical 40,053-company table and preserves that table’s business name.
 
-Every CLI follows an aggregate-only terminal protocol: fixed status/reason codes, counts, and digests. Exceptions never interpolate input content. Privacy scanners recursively reject forbidden keys and URL/path-like string values.
+The recursive denylist applies to every key not in the exact schema and, regardless of key spelling, forbids source/final locator data outside the permitted public `url`, retained evidence statement/text/excerpt/quote/body, raw or decoded response data, transport receipts/headers/addresses, private origin/path, credentials, and authority/reviewer identifiers or digests. The only digest/identity exception is the exact nonpublic envelope binding set above; those values are consumed by the importer’s verification transaction and must never be persisted in public product/source rows or emitted publicly. The v3 priority registry and any public pre-import candidate projection remain digest/enums only; the schema allowlist applies when constructing the reviewed import bundle.
+
+Every CLI follows an aggregate-only terminal protocol: fixed status/reason codes, counts, and digests. Commands never print private root/pin environment values or input content, and exceptions never interpolate them.
 
 ## Candidate compilation and review
 
@@ -314,7 +316,7 @@ One explicit gate opens the real private v2 authority/aggregate tree read-only, 
 3. Every permitting row proves exact retained span, exact legal entity, permitted company/public-agency kind, explicit paraphrase basis, substantive 2xx reachability, zero blockers/duplicates/flags, and quote publication false.
 4. No observer self-approves; adjudication and later candidate review are distinct gates.
 5. The separately named priority registry never claims completion of all 1,205.
-6. Public candidate projections, the priority registry, logs, and CLI output contain no URL/name/text/quote/body/private path. Local database rows contain only independently approved product paraphrases, separately permitted public source metadata, and opaque authority bindings—never retained evidence text, excerpts, quotes, response bodies, or private paths.
+6. Public candidate projections and the priority registry remain digest/enums only; logs and CLI are aggregate-only. Reviewed import/DB rows contain only the named schema-allowed product fields and permitted public source metadata; nonpublic envelope bindings are consumed but not persisted, business names come only from the canonical 40,053-company table, and retained evidence/response/transport/private-origin data never enters public or persisted rows.
 7. Candidate output contains only concrete employer-action paraphrases exactly bound to v3 evidence authority.
 8. Local Supabase dry-run/apply/read-back succeeds for fully gated rows and local ports are stopped afterward.
 9. Hosted migration/import, push, PR, merge, deploy, and production release remain `NOT RUN`.
