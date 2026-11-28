@@ -12,14 +12,21 @@ import re
 import stat
 import uuid
 
-from .schema import canonical_json_bytes, validate_source_record, SchemaError
+from .schema import (
+    canonical_json_bytes,
+    classify_source_eligibility,
+    expected_source_binding_id,
+    validate_source_record,
+    SchemaError,
+)
 
-SCHEMA = "operator-benefit-source-review-aggregate-v1"
-CANONICAL_DECISION_SCHEMA = "operator-benefit-canonical-source-decision-v1"
+SCHEMA = "operator-benefit-source-review-aggregate-v2"
+CANONICAL_DECISION_SCHEMA = "operator-benefit-canonical-source-decision-v2"
 EXPECTED_SHARDS = tuple(f"{i:02d}" for i in range(10))
 EXPECTED_FILES = frozenset({"manifest.json", "decisions.jsonl", "registry.jsonl", "SHA256SUMS"})
 MAX_FILE = 8 * 1024 * 1024
 MAX_TOTAL = 96 * 1024 * 1024
+MAX_DIRECTORY_ENTRIES = 64
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 RENAME_NOREPLACE = 1
 AT_FDCWD = -100
@@ -36,6 +43,17 @@ class Pins:
     authority_manifest_sha256: str
     assignment_sha256: str
     reviewer_manifest_sha256s: tuple[str, ...]
+
+
+@dataclass
+class InputBudget:
+    limit: int = MAX_TOTAL
+    consumed: int = 0
+
+    def consume(self, amount: int) -> None:
+        if not isinstance(amount, int) or amount < 0 or amount > self.limit - self.consumed:
+            raise AggregateError("total-bounds")
+        self.consumed += amount
 
 
 def _sha(data: bytes) -> str:
@@ -102,7 +120,31 @@ def _strict_root(path: Path) -> Path:
     return path
 
 
-def _read(path: Path, *, allow_empty: bool = False) -> bytes:
+def inventory_directory(path: Path, *, max_entries: int = MAX_DIRECTORY_ENTRIES) -> dict[str, os.stat_result]:
+    """Stream one directory without following entries or allocating an unbounded list."""
+    root = _strict_root(path)
+    before = root.stat(follow_symlinks=False)
+    result: dict[str, os.stat_result] = {}
+    try:
+        with os.scandir(root) as entries:
+            for count, entry in enumerate(entries, 1):
+                if count > max_entries:
+                    raise AggregateError("entry-bounds")
+                if entry.name in result or entry.name in {".", ".."}:
+                    raise AggregateError("package-inventory")
+                result[entry.name] = entry.stat(follow_symlinks=False)
+    except AggregateError:
+        raise
+    except OSError as exc:
+        raise AggregateError("package-inventory") from exc
+    after = root.stat(follow_symlinks=False)
+    fields = ("st_dev", "st_ino", "st_mode", "st_uid", "st_nlink", "st_mtime_ns", "st_ctime_ns")
+    if any(getattr(before, field) != getattr(after, field) for field in fields):
+        raise AggregateError("directory-changed")
+    return result
+
+
+def _read(path: Path, *, allow_empty: bool = False, budget: InputBudget | None = None) -> bytes:
     fd = None
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
@@ -114,6 +156,8 @@ def _read(path: Path, *, allow_empty: bool = False) -> bytes:
             raise AggregateError("unsafe-file")
         if before.st_size > MAX_FILE or (before.st_size == 0 and not allow_empty):
             raise AggregateError("file-bounds")
+        if budget is not None:
+            budget.consume(before.st_size)
         chunks, total = [], 0
         while True:
             chunk = os.read(fd, min(65536, MAX_FILE + 1 - total))
@@ -136,20 +180,21 @@ def _read(path: Path, *, allow_empty: bool = False) -> bytes:
             os.close(fd)
 
 
-def _exact_package(root: Path) -> dict[str, bytes]:
+def _exact_package(root: Path, *, budget: InputBudget | None = None) -> dict[str, bytes]:
     root = _strict_root(root)
-    names = set()
-    with os.scandir(root) as entries:
-        for entry in entries:
-            info = entry.stat(follow_symlinks=False)
-            if not stat.S_ISREG(info.st_mode):
-                raise AggregateError("package-inventory")
-            names.add(entry.name)
+    entries = inventory_directory(root, max_entries=len(EXPECTED_FILES) + 1)
+    names = set(entries)
+    if any(not stat.S_ISREG(info.st_mode) for info in entries.values()):
+        raise AggregateError("package-inventory")
     if names != EXPECTED_FILES:
         raise AggregateError("package-inventory")
-    blobs = {name: _read(root / name, allow_empty=(name == "registry.jsonl")) for name in EXPECTED_FILES}
+    blobs = {name: _read(root / name, allow_empty=(name == "registry.jsonl"), budget=budget) for name in EXPECTED_FILES}
     checksum_rows = {}
-    for line in blobs["SHA256SUMS"].decode("ascii", "strict").splitlines():
+    try:
+        checksum_lines = blobs["SHA256SUMS"].decode("ascii", "strict").splitlines()
+    except UnicodeError as exc:
+        raise AggregateError("checksums") from exc
+    for line in checksum_lines:
         parts = line.split("  ")
         if len(parts) != 2 or not HEX.fullmatch(parts[0]) or PurePosixPath(parts[1]).name != parts[1]:
             raise AggregateError("checksums")
@@ -161,9 +206,9 @@ def _exact_package(root: Path) -> dict[str, bytes]:
     return blobs
 
 
-def _authority_inputs(root: Path, pins: Pins) -> tuple[dict, dict[str, list[dict]], dict[str, str]]:
+def _authority_inputs(root: Path, pins: Pins, *, budget: InputBudget | None = None) -> tuple[dict, dict[str, list[dict]], dict[str, str]]:
     root = _strict_root(root)
-    manifest_bytes = _read(root / "manifest.json")
+    manifest_bytes = _read(root / "manifest.json", budget=budget)
     verify_pin(manifest_bytes, pins.authority_manifest_sha256, "authority-manifest-pin")
     package_manifest = _json(manifest_bytes)
     if package_manifest.get("assignment_sha256") != pins.assignment_sha256:
@@ -171,11 +216,12 @@ def _authority_inputs(root: Path, pins: Pins) -> tuple[dict, dict[str, list[dict
     source_root = root / "source-review"
     if source_root.resolve(strict=True) != source_root or stat.S_IMODE(source_root.stat().st_mode) != 0o700:
         raise AggregateError("unsafe-root")
-    names = {e.name for e in os.scandir(source_root)}
+    source_entries = inventory_directory(source_root, max_entries=12)
+    names = set(source_entries)
     expected_names = {"manifest.json"} | {f"shard-{x}.jsonl" for x in EXPECTED_SHARDS}
     if names != expected_names:
         raise AggregateError("authority-inventory")
-    review_manifest = _json(_read(source_root / "manifest.json"))
+    review_manifest = _json(_read(source_root / "manifest.json", budget=budget))
     if review_manifest.get("binding_count") != 1205 or review_manifest.get("shard_count") != 10:
         raise AggregateError("authority-manifest")
     shards, shard_hashes, ordered = {}, {}, []
@@ -187,7 +233,7 @@ def _authority_inputs(root: Path, pins: Pins) -> tuple[dict, dict[str, list[dict
         expected_path = f"source-review/shard-{shard_id}.jsonl"
         if descriptor != {"count": 121 if int(shard_id) % 2 == 0 else 120, "path": expected_path}:
             raise AggregateError("authority-manifest")
-        data = _read(root / expected_path)
+        data = _read(root / expected_path, budget=budget)
         rows = _jsonl(data)
         if len(rows) != descriptor["count"]:
             raise AggregateError("authority-count")
@@ -263,27 +309,73 @@ def _normalized(row: dict) -> dict:
 
 
 def analyze_consistency(shards: list[tuple[str, list[dict], list[dict]]]) -> dict:
-    variants, findings, by_shard = set(), [], {}
-    evidence_outcomes = defaultdict(lambda: defaultdict(int))
-    rework = 0
+    variants: defaultdict[tuple, set[str]] = defaultdict(set)
+    findings: list[dict] = []
+    by_shard = {}
+    evidence_outcomes: defaultdict[tuple, defaultdict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    evidence_counts: defaultdict[tuple, Counter] = defaultdict(Counter)
+    reason_bindings: defaultdict[str, set[str]] = defaultdict(set)
+    rework_bindings: set[str] = set()
+    rework_count = 0
+    public_access_only_detected = False
+
+    def add_finding(code: str, bindings: set[str], **extra) -> None:
+        ordered = sorted(bindings, key=lambda value: value.encode("utf-8"))
+        finding = {
+            "severity": "Important",
+            "code": code,
+            "affected_binding_count": len(ordered),
+            "affected_binding_ids_sha256": _sha(b"".join((value + "\n").encode("utf-8") for value in ordered)),
+            **extra,
+        }
+        findings.append(finding)
+        reason_bindings[code].update(ordered)
+
+    shard_rows: dict[str, list[dict]] = {}
     for shard_id, decisions, registry in shards:
+        shard_rows[shard_id] = decisions
         counters = {key: Counter() for key in ("decision", "reachability", "reason", "kind", "scope", "rights")}
         for row in decisions:
-            variants.add(tuple(sorted((k, type(v).__name__) for k, v in row.items())))
+            binding_id = row.get("binding_id") if isinstance(row.get("binding_id"), str) else None
+            signature = tuple(sorted((key, type(value).__name__) for key, value in row.items()))
+            if binding_id is not None:
+                variants[signature].add(binding_id)
             n = _normalized(row)
             for key in ("decision", "reachability", "kind", "scope", "rights"):
                 counters[key][str(n[key])] += 1
-            for reason in n["reason_codes"]: counters["reason"][str(reason)] += 1
+            for reason in n["reason_codes"]:
+                counters["reason"][str(reason)] += 1
             evidence_class = (n["reachability"], n["kind"], n["scope"], n["rights"], bool(n["content"]))
-            evidence_outcomes[evidence_class][str(n["decision"])] += 1
+            evidence_counts[evidence_class][str(n["decision"])] += 1
+            if binding_id is not None:
+                evidence_outcomes[evidence_class][str(n["decision"])].add(binding_id)
             required = (n["checked_at"], n["final"], n["content"])
-            missing_live = n["decision"] == "registry_row" and any(x is None for x in required)
-            missing_authority = not all(k in row for k in ("retained_span_entailment", "entity_evidence_result", "rights_basis", "source_kind_basis"))
-            if missing_live or missing_authority: rework += 1
+            missing_live = n["decision"] == "registry_row" and any(value is None for value in required)
+            missing_authority = not all(key in row for key in ("retained_span_entailment", "entity_evidence_result", "rights_basis", "source_kind_basis"))
+            if (missing_live or missing_authority) and binding_id is not None:
+                rework_bindings.add(binding_id)
+            if missing_live or missing_authority:
+                rework_count += 1
             reasons = set(map(str, n["reason_codes"]))
-            if n["decision"] == "registry_row" and ("public_access_paraphrase_only" in reasons or (n["kind"] == "third_party_public" and n["rights"] == "paraphrase_allowed")):
-                findings.append({"severity": "Important", "code": "important_public_access_only_rights", "shard_id": shard_id})
-        by_shard[shard_id] = {key: dict(sorted(value.items())) for key, value in counters.items()} | {"registry_rows": len(registry)}
+            public_access_only = (
+                n["decision"] == "registry_row"
+                and n["kind"] == "third_party_public"
+                and n["rights"] in {"paraphrase_allowed", "quote_allowed"}
+                and "public_access_paraphrase_only" in reasons
+            )
+            if public_access_only and binding_id is not None:
+                reason_bindings["important_public_access_only_rights"].add(binding_id)
+            public_access_only_detected = public_access_only_detected or public_access_only
+        by_shard[shard_id] = {
+            key: dict(sorted(value.items())) for key, value in counters.items()
+        } | {"registry_rows": len(registry)}
+
+    if public_access_only_detected:
+        add_finding(
+            "important_public_access_only_rights",
+            reason_bindings.pop("important_public_access_only_rights", set()),
+        )
+
     rates = []
     for shard_id, values in by_shard.items():
         decision_total = sum(values["decision"].values())
@@ -292,59 +384,200 @@ def analyze_consistency(shards: list[tuple[str, list[dict], list[dict]]]) -> dic
         if decision_total and reachable:
             rates.append((shard_id, accepted / decision_total))
     if rates and min(rate for _, rate in rates) == 0 and max(rate for _, rate in rates) >= 0.20:
-        findings.append({"severity": "Important", "code": "important_blanket_acceptance_divergence", "shard_count": len(rates)})
-    for evidence_class, outcomes in sorted(evidence_outcomes.items(), key=lambda x: repr(x[0])):
-        if outcomes.get("registry_row") and outcomes.get("reject"):
-            findings.append({"severity": "Important", "code": "important_comparable_evidence_policy_divergence", "class_digest": _sha(canonical_json_bytes(evidence_class))})
+        affected = {
+            row["binding_id"] for shard_id, _ in rates for row in shard_rows[shard_id]
+            if isinstance(row.get("binding_id"), str)
+        }
+        add_finding("important_blanket_acceptance_divergence", affected, shard_count=len(rates))
+
+    for evidence_class, counts in sorted(evidence_counts.items(), key=lambda item: repr(item[0])):
+        outcomes = evidence_outcomes[evidence_class]
+        if counts.get("registry_row") and counts.get("reject"):
+            affected = set().union(*outcomes.values())
+            add_finding(
+                "important_comparable_evidence_policy_divergence",
+                affected,
+                class_digest=_sha(canonical_json_bytes(evidence_class)),
+            )
     if len(variants) > 1:
-        findings.append({"severity": "Important", "code": "important_heterogeneous_decision_schemas", "variant_count": len(variants)})
-    findings = sorted({canonical_json_bytes(x): x for x in findings}.values(), key=lambda x: canonical_json_bytes(x))
-    return {"schema_variant_count": len(variants), "rework_row_count": rework, "by_shard": by_shard, "findings": findings, "publication_blocked": any(x["severity"] == "Important" for x in findings) or rework > 0}
+        add_finding(
+            "important_heterogeneous_decision_schemas",
+            set().union(*variants.values()) if variants else set(),
+            variant_count=len(variants),
+        )
+    findings = sorted(
+        {canonical_json_bytes(finding): finding for finding in findings}.values(),
+        key=canonical_json_bytes,
+    )
+    return {
+        "schema_variant_count": len(variants),
+        "rework_row_count": rework_count,
+        "by_shard": by_shard,
+        "findings": findings,
+        "publication_blocked": bool(findings or rework_count),
+        "_reasons_by_binding": {
+            binding_id: sorted(code for code, bindings in reason_bindings.items() if binding_id in bindings)
+            for binding_id in sorted(set().union(*reason_bindings.values()) if reason_bindings else set())
+        },
+    }
+
+
+def evaluate_registry_rows(decisions: list[dict], registry: list[dict], authority: dict[str, dict]) -> dict:
+    """Run the production Task3 validator and bind its derived IDs to authority IDs."""
+    accepted = {
+        row.get("binding_id") for row in decisions
+        if _normalized(row)["decision"] == "registry_row" and isinstance(row.get("binding_id"), str)
+    }
+    by_tuple: dict[tuple[str, str], str] = {}
+    for binding_id, base in authority.items():
+        key = (base.get("company_id"), base.get("source_url"))
+        if not all(isinstance(value, str) for value in key) or key in by_tuple:
+            raise AggregateError("authority-binding-index")
+        by_tuple[key] = binding_id
+
+    reasons: defaultdict[str, set[str]] = defaultdict(set)
+    resolved_ids: list[str] = []
+    mechanically_valid = candidate_eligible = discovery_only = 0
+    candidate_rows: list[dict] = []
+    for index, row in enumerate(registry):
+        fallback = row.get("binding_id") if isinstance(row, dict) else None
+        binding_id = fallback if fallback in authority else None
+        if isinstance(row, dict) and isinstance(row.get("company_id"), str) and isinstance(row.get("url"), str):
+            tuple_binding = by_tuple.get((row["company_id"], row["url"]))
+            if binding_id is not None and tuple_binding != binding_id:
+                reasons[binding_id].add("registry_authority_binding_mismatch")
+            binding_id = tuple_binding or binding_id
+        reason_target = binding_id or (fallback if isinstance(fallback, str) else f"unresolved-registry-row-{index:04d}")
+        if binding_id is not None:
+            resolved_ids.append(binding_id)
+        else:
+            reasons[reason_target].add("registry_authority_binding_unresolved")
+
+        schema_valid = False
+        try:
+            validate_source_record(row)
+            schema_valid = True
+        except SchemaError as exc:
+            reasons[reason_target].add("registry_task3_" + exc.code.replace("-", "_"))
+        if not schema_valid:
+            continue
+
+        row_valid = True
+        if row["source_binding_id"] != expected_source_binding_id(row["company_id"], row["url"]):
+            reasons[reason_target].add("registry_source_binding_id_formula")
+            row_valid = False
+        if binding_id is None:
+            row_valid = False
+        else:
+            base = authority[binding_id]
+            if row["company_id"] != base["company_id"] or row["url"] != base["source_url"]:
+                reasons[binding_id].add("registry_authority_binding_mismatch")
+                row_valid = False
+        if row_valid:
+            mechanically_valid += 1
+            eligibility = classify_source_eligibility(row, row["company_id"], row["url"])
+            if eligibility is not None:
+                candidate_eligible += 1
+                candidate_rows.append(row)
+            elif row["rights_status"] == "discovery_only":
+                discovery_only += 1
+                reasons[binding_id].add("accepted_discovery_only_nonpublishable")
+            else:
+                reasons[binding_id].add("registry_policy_non_candidate")
+
+    registry_set = set(resolved_ids)
+    for binding_id in accepted - registry_set:
+        reasons[binding_id].add("accepted_decision_missing_registry_row")
+    for binding_id in registry_set - accepted:
+        reasons[binding_id].add("registry_row_without_accepted_decision")
+    duplicates = {binding_id for binding_id, count in Counter(resolved_ids).items() if count > 1}
+    for binding_id in duplicates:
+        reasons[binding_id].add("duplicate_registry_binding")
+    exact_parity = accepted == registry_set and len(resolved_ids) == len(registry) == len(registry_set)
+    reason_counts = Counter(reason for values in reasons.values() for reason in values)
+    return {
+        "mechanically_valid_count": mechanically_valid,
+        "candidate_eligible_count": candidate_eligible,
+        "discovery_only_count": discovery_only,
+        "invalid_count": len(registry) - mechanically_valid,
+        "exact_parity": exact_parity,
+        "reason_counts": dict(sorted(reason_counts.items())),
+        "reasons_by_binding": {key: sorted(values) for key, values in sorted(reasons.items())},
+        "candidate_rows": sorted(candidate_rows, key=lambda row: row["source_binding_id"].encode("ascii")),
+    }
 
 
 def validate_registry_set(decisions: list[dict], registry: list[dict], authority: dict[str, dict]) -> None:
-    accepted = {_normalized(row)["decision"] == "registry_row" and row.get("binding_id") or None for row in decisions} - {None}
-    registry_ids = {row.get("source_binding_id", row.get("binding_id")) for row in registry}
-    if accepted != registry_ids or len(registry_ids) != len(registry):
+    result = evaluate_registry_rows(decisions, registry, authority)
+    if not result["exact_parity"]:
         raise AggregateError("registry-set")
-    for row in registry:
-        source_id = row.get("source_binding_id", row.get("binding_id"))
-        base = authority.get(source_id)
-        if base is None:
-            raise AggregateError("registry-binding")
-        # Only the frozen Task3 schema can be authoritative; alternate schemas remain rework.
-        try:
-            validate_source_record(row)
-        except SchemaError as exc:
-            raise AggregateError("registry-task3-schema") from exc
-        if row["company_id"] != base["company_id"] or row["url"] != base["source_url"]:
-            raise AggregateError("registry-binding")
+    if result["invalid_count"] or result["discovery_only_count"]:
+        raise AggregateError("registry-task3-schema")
 
 
-def assert_private_metadata_only(value: object) -> None:
-    forbidden_keys = {"body", "text", "quote", "company_name", "url", "path", "source_url"}
+def assert_emitted_privacy(value: object, *, allow_registry_urls: bool = False) -> None:
+    forbidden_keys = {
+        "body", "raw_body", "statement", "text", "quote", "company_name", "path",
+        "private_path", "credential", "password", "token", "cookie", "authorization",
+    }
+    if not allow_registry_urls:
+        forbidden_keys.update({"url", "source_url", "final_url"})
+
     def walk(item):
         if isinstance(item, dict):
-            if forbidden_keys.intersection(item): raise AggregateError("privacy")
-            for v in item.values(): walk(v)
+            if forbidden_keys.intersection(map(str.lower, item)):
+                raise AggregateError("privacy")
+            for value in item.values():
+                walk(value)
         elif isinstance(item, list):
-            for v in item: walk(v)
-        elif isinstance(item, str) and (item.startswith(("/", "file:", "http://", "https://")) or "/home/" in item):
-            raise AggregateError("privacy")
+            for value in item:
+                walk(value)
+        elif isinstance(item, str) and (
+            item.startswith(("/", "file:", "http://", "https://"))
+            or "/home/" in item or "BEGIN PRIVATE KEY" in item
+        ):
+            if not (allow_registry_urls and item.startswith("https://")):
+                raise AggregateError("privacy")
     walk(value)
 
 
-def _canonical_decision(shard_id: str, reviewer: str, row: dict) -> dict:
+def assert_private_metadata_only(value: object) -> None:
+    assert_emitted_privacy(value, allow_registry_urls=False)
+
+
+def _canonical_decision(shard_id: str, reviewer: str, row: dict, extra_reasons=()) -> dict:
     n = _normalized(row)
-    missing = [name for name, val in (("checked_at", n["checked_at"]), ("final_url_sha256", n["final"]), ("content_sha256", n["content"]), ("retained_span_entailment", row.get("retained_span_entailment")), ("entity_evidence_result", row.get("entity_evidence_result")), ("rights_basis", row.get("rights_basis")), ("source_kind_basis", row.get("source_kind_basis"))) if val is None]
-    return {
+    reasons = set(extra_reasons)
+    fields = (
+        ("checked_at", n["checked_at"]),
+        ("final_url_sha256", n["final"]),
+        ("content_sha256", n["content"]),
+        ("retained_span_entailment", row.get("retained_span_entailment")),
+        ("entity_evidence_result", row.get("entity_evidence_result")),
+        ("rights_basis", row.get("rights_basis")),
+        ("source_kind_basis", row.get("source_kind_basis")),
+    )
+    for name, value in fields:
+        if value is None:
+            reasons.add(f"missing_{name}")
+        elif not isinstance(value, str):
+            reasons.add(f"invalid_{name}")
+    for name, value in (("final_url_sha256", n["final"]), ("content_sha256", n["content"])):
+        if value is not None and (not isinstance(value, str) or not HEX.fullmatch(value)):
+            reasons.add(f"invalid_{name}")
+    if n["decision"] not in {"registry_row", "reject"}:
+        reasons.add("invalid_decision_disposition")
+    for name in ("kind", "scope", "rights"):
+        if n[name] is None:
+            reasons.add(f"missing_{name}")
+    canonical = {
         "schema_version": CANONICAL_DECISION_SCHEMA,
         "shard_id": shard_id,
         "reviewer_id": reviewer,
         "binding_id": row["binding_id"],
         "input_binding_sha256": _decision_binding_digest(row),
         "original_decision_sha256": _sha(canonical_json_bytes(row)),
-        "schema_variant_sha256": _sha(canonical_json_bytes(sorted((k, type(v).__name__) for k, v in row.items()))),
+        "schema_variant_sha256": _sha(canonical_json_bytes(sorted((key, type(value).__name__) for key, value in row.items()))),
         "disposition": n["decision"],
         "status_category": n["reachability"],
         "checked_at": n["checked_at"],
@@ -355,28 +588,75 @@ def _canonical_decision(shard_id: str, reviewer: str, row: dict) -> dict:
         "rights_basis": row.get("rights_basis"),
         "source_kind_basis": row.get("source_kind_basis"),
         "registry_row": False,
-        "review_status": "rework" if missing else "mechanically_reviewable",
-        "rework_reasons": [f"missing_{x}" for x in missing],
+        "review_status": "rework" if reasons else "mechanically_reviewable",
+        "rework_reasons": sorted(reasons),
     }
+    assert_emitted_privacy(canonical, allow_registry_urls=False)
+    return canonical
 
 
 def _write_file(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         view = memoryview(data)
         while view:
-            n = os.write(fd, view); view = view[n:]
+            written = os.write(fd, view)
+            if written <= 0:
+                raise AggregateError("write")
+            view = view[written:]
         os.fsync(fd)
-    finally: os.close(fd)
-    if _read(path, allow_empty=True) != data: raise AggregateError("readback")
+    finally:
+        os.close(fd)
+    if _read(path, allow_empty=True) != data:
+        raise AggregateError("readback")
 
 
-def _remove_stage(stage: Path) -> None:
-    if not stage.exists(): return
-    for child in stage.iterdir():
-        if child.is_dir(): _remove_stage(child)
-        else: child.unlink()
-    stage.rmdir()
+def _safe_relative(name: str) -> PurePosixPath:
+    path = PurePosixPath(name)
+    if not name or path.is_absolute() or ".." in path.parts or "." in path.parts or len(path.parts) > 8:
+        raise AggregateError("output-path")
+    return path
+
+
+def _fsync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_tree(root: Path) -> None:
+    directories = [root]
+    for current, child_dirs, _ in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        for name in child_dirs:
+            child = current_path / name
+            info = child.stat(follow_symlinks=False)
+            if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700:
+                raise AggregateError("output-mode")
+            directories.append(child)
+    for directory in sorted(directories, key=lambda value: len(value.parts), reverse=True):
+        _fsync_directory(directory)
+
+
+def _remove_tree(root: Path) -> None:
+    info = root.stat(follow_symlinks=False)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise AggregateError("cleanup")
+    entries = inventory_directory(root, max_entries=MAX_DIRECTORY_ENTRIES)
+    for name, expected in entries.items():
+        child = root / name
+        current = child.stat(follow_symlinks=False)
+        if (current.st_dev, current.st_ino, current.st_mode) != (expected.st_dev, expected.st_ino, expected.st_mode):
+            raise AggregateError("cleanup")
+        if stat.S_ISDIR(current.st_mode):
+            _remove_tree(child)
+        elif stat.S_ISREG(current.st_mode) and current.st_nlink == 1 and current.st_uid == os.getuid():
+            child.unlink()
+        else:
+            raise AggregateError("cleanup")
+    root.rmdir()
 
 
 def _rename_noreplace(source: Path, target: Path) -> None:
@@ -386,62 +666,262 @@ def _rename_noreplace(source: Path, target: Path) -> None:
         raise AggregateError("output-exists" if ctypes.get_errno() == 17 else "publish")
 
 
+def _expected_output(files: dict[str, bytes]) -> dict[str, bytes]:
+    if "SHA256SUMS" in files:
+        raise AggregateError("output-inventory")
+    output: dict[str, bytes] = {}
+    total = 0
+    for name, data in files.items():
+        path = _safe_relative(name)
+        canonical_name = path.as_posix()
+        if canonical_name in output or not isinstance(data, bytes) or len(data) > MAX_FILE:
+            raise AggregateError("output-inventory")
+        total += len(data)
+        if total > MAX_TOTAL:
+            raise AggregateError("total-bounds")
+        output[canonical_name] = data
+    sums = b"".join(f"{_sha(output[name])}  {name}\n".encode("ascii") for name in sorted(output))
+    if total + len(sums) > MAX_TOTAL:
+        raise AggregateError("total-bounds")
+    output["SHA256SUMS"] = sums
+    return output
+
+
+def _readback_output(root: Path, expected: dict[str, bytes]) -> None:
+    root_info = root.stat(follow_symlinks=False)
+    if not stat.S_ISDIR(root_info.st_mode) or stat.S_IMODE(root_info.st_mode) != 0o700 or root_info.st_uid != os.getuid():
+        raise AggregateError("readback")
+    seen: set[str] = set()
+    stack = [(root, PurePosixPath())]
+    entry_count = 0
+    while stack:
+        directory, relative = stack.pop()
+        entries = inventory_directory(directory, max_entries=MAX_DIRECTORY_ENTRIES)
+        for name, info in entries.items():
+            entry_count += 1
+            if entry_count > MAX_DIRECTORY_ENTRIES:
+                raise AggregateError("entry-bounds")
+            child = directory / name
+            rel = relative / name
+            if stat.S_ISDIR(info.st_mode):
+                if stat.S_IMODE(info.st_mode) != 0o700 or info.st_uid != os.getuid():
+                    raise AggregateError("readback")
+                stack.append((child, rel))
+            elif stat.S_ISREG(info.st_mode):
+                key = rel.as_posix()
+                if key not in expected or stat.S_IMODE(info.st_mode) != 0o600:
+                    raise AggregateError("readback")
+                if _read(child, allow_empty=True) != expected[key]:
+                    raise AggregateError("readback")
+                seen.add(key)
+            else:
+                raise AggregateError("readback")
+    if seen != set(expected):
+        raise AggregateError("readback")
+
+
+def _durable_rollback(output: Path, *, inject_failure: str | None = None) -> None:
+    rollback = output.parent / f".{output.name}.rollback-{uuid.uuid4().hex}"
+    try:
+        _rename_noreplace(output, rollback)
+        if inject_failure == "rollback_parent_fsync":
+            raise OSError("injected rollback parent fsync")
+        _fsync_directory(output.parent)
+        if output.exists():
+            raise OSError("target remains")
+        _remove_tree(rollback)
+        _fsync_directory(output.parent)
+        if rollback.exists() or output.exists():
+            raise OSError("rollback residue")
+    except BaseException as exc:
+        raise AggregateError("indeterminate") from exc
+
+
+def publish_immutable_package(output: Path, files: dict[str, bytes], *, inject_failure: str | None = None) -> None:
+    output = Path(output)
+    if not output.is_absolute():
+        output = output.resolve(strict=False)
+    parent = _strict_root(output.parent)
+    if output.parent != parent or output.exists():
+        raise AggregateError("output-exists" if output.exists() else "unsafe-output-parent")
+    expected = _expected_output(files)
+    stage = parent / f".{output.name}.stage-{uuid.uuid4().hex}"
+    renamed = False
+    try:
+        stage.mkdir(mode=0o700)
+        directories = {PurePosixPath()}
+        for name in expected:
+            path = _safe_relative(name)
+            for index in range(1, len(path.parts)):
+                directories.add(PurePosixPath(*path.parts[:index]))
+        for directory in sorted(directories - {PurePosixPath()}, key=lambda value: (len(value.parts), value.as_posix())):
+            (stage / directory).mkdir(mode=0o700)
+        for name, data in expected.items():
+            _write_file(stage / name, data)
+        _fsync_tree(stage)
+        if inject_failure == "before_publish":
+            raise AggregateError("injected")
+        _rename_noreplace(stage, output)
+        renamed = True
+        if inject_failure in {"after_rename", "rollback_parent_fsync"}:
+            raise AggregateError("injected")
+        if inject_failure == "keyboard_after_rename":
+            raise KeyboardInterrupt()
+        if inject_failure == "parent_fsync":
+            raise OSError("injected parent fsync")
+        _fsync_directory(parent)
+        if inject_failure == "readback":
+            raise AggregateError("readback")
+        _readback_output(output, expected)
+        _fsync_tree(output)
+        _fsync_directory(parent)
+    except BaseException as original:
+        if renamed:
+            _durable_rollback(output, inject_failure=inject_failure)
+        else:
+            try:
+                winner_before = None
+                if isinstance(original, AggregateError) and original.code == "output-exists" and output.exists():
+                    winner_before = output.stat(follow_symlinks=False)
+                    if not stat.S_ISDIR(winner_before.st_mode) or winner_before.st_uid != os.getuid():
+                        raise AggregateError("indeterminate")
+                if stage.exists():
+                    _remove_tree(stage)
+                _fsync_directory(parent)
+                if winner_before is not None:
+                    winner_after = output.stat(follow_symlinks=False)
+                    fields = ("st_dev", "st_ino", "st_mode", "st_uid", "st_ctime_ns")
+                    if any(getattr(winner_before, field) != getattr(winner_after, field) for field in fields):
+                        raise AggregateError("indeterminate")
+            except BaseException as cleanup_error:
+                raise AggregateError("indeterminate") from cleanup_error
+        if isinstance(original, (AggregateError, KeyboardInterrupt, SystemExit)):
+            raise original
+        raise AggregateError("publish") from original
+
+
 def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins: Pins, *, inject_failure: str | None = None) -> dict:
     output = Path(output)
-    if output.exists(): raise AggregateError("output-exists")
+    if output.exists():
+        raise AggregateError("output-exists")
     if authority_root is None or len(reviewer_roots) != 10 or len(pins.reviewer_manifest_sha256s) != 10:
         raise AggregateError("input-count")
-    if output.parent.resolve(strict=True) != output.parent or stat.S_IMODE(output.parent.stat().st_mode) != 0o700:
+    if _strict_root(output.parent) != output.parent:
         raise AggregateError("unsafe-output-parent")
-    _, authority_shards, authority_hashes = _authority_inputs(Path(authority_root), pins)
-    decisions, packages, inputs = {}, [], []
+
+    budget = InputBudget(MAX_TOTAL)
+    _, authority_shards, authority_hashes = _authority_inputs(Path(authority_root), pins, budget=budget)
+    decisions: dict[str, list[dict]] = {}
+    packages = []
+    inputs = []
+    registry_reasons: defaultdict[str, set[str]] = defaultdict(set)
+    registry_totals = Counter()
+    eligible_rows: list[dict] = []
     for shard_id, package_root, pin in zip(EXPECTED_SHARDS, reviewer_roots, pins.reviewer_manifest_sha256s, strict=True):
-        blobs = _exact_package(Path(package_root)); verify_pin(blobs["manifest.json"], pin, "reviewer-manifest-pin")
-        manifest = _json(blobs["manifest.json"]); reviewer = manifest.get("reviewer")
-        if reviewer != f"independent-shard-{shard_id}": raise AggregateError("reviewer-identity")
-        rows = _jsonl(blobs["decisions.jsonl"]); registry = _jsonl(blobs["registry.jsonl"], allow_empty=True)
+        blobs = _exact_package(Path(package_root), budget=budget)
+        verify_pin(blobs["manifest.json"], pin, "reviewer-manifest-pin")
+        manifest = _json(blobs["manifest.json"])
+        reviewer = manifest.get("reviewer")
+        if reviewer != f"independent-shard-{shard_id}":
+            raise AggregateError("reviewer-identity")
+        rows = _jsonl(blobs["decisions.jsonl"])
+        registry = _jsonl(blobs["registry.jsonl"], allow_empty=True)
         declared_input = manifest.get("input_shard_sha256", manifest.get("input_sha256"))
-        if declared_input != authority_hashes[shard_id]: raise AggregateError("input-shard-pin")
+        if declared_input != authority_hashes[shard_id]:
+            raise AggregateError("input-shard-pin")
         decisions[shard_id] = rows
         packages.append((shard_id, rows, registry))
-        inputs.append({"shard_id": shard_id, "reviewer_id": reviewer, "manifest_sha256": pin, "package_sha256": _sha(b"".join(blobs[n] for n in sorted(blobs)))})
-    assignments = {sid: {r["binding_id"]: r["binding_sha256"] for r in rows} for sid, rows in authority_shards.items()}
+        inputs.append({
+            "shard_id": shard_id,
+            "reviewer_id": reviewer,
+            "manifest_sha256": pin,
+            "package_sha256": _sha(b"".join(blobs[name] for name in sorted(blobs))),
+        })
+        authority = {row["binding_id"]: row for row in authority_shards[shard_id]}
+        registry_result = evaluate_registry_rows(rows, registry, authority)
+        for key in ("mechanically_valid_count", "candidate_eligible_count", "discovery_only_count", "invalid_count"):
+            registry_totals[key] += registry_result[key]
+        registry_totals["exact_parity_shard_count"] += int(registry_result["exact_parity"])
+        eligible_rows.extend(registry_result["candidate_rows"])
+        for binding_id, reasons in registry_result["reasons_by_binding"].items():
+            registry_reasons[binding_id].update(reasons)
+
+    assignments = {
+        shard_id: {row["binding_id"]: row["binding_sha256"] for row in rows}
+        for shard_id, rows in authority_shards.items()
+    }
     validate_exact_union(assignments, decisions)
     analysis = analyze_consistency(packages)
-    canonical = [_canonical_decision(sid, f"independent-shard-{sid}", row) for sid in EXPECTED_SHARDS for row in decisions[sid]]
-    # Current shards omit mandatory evidence bases and use non-Task3 registries: no row is authoritative.
-    rework_assignments = [{"binding_id": row["binding_id"], "shard_id": row["shard_id"], "reason_codes": row["rework_reasons"]} for row in canonical if row["review_status"] == "rework"]
+    consistency_reasons = analysis.pop("_reasons_by_binding")
+    all_reasons: defaultdict[str, set[str]] = defaultdict(set)
+    for source in (registry_reasons, consistency_reasons):
+        for binding_id, reasons in source.items():
+            all_reasons[binding_id].update(reasons)
+
+    canonical = []
+    for shard_id in EXPECTED_SHARDS:
+        for row in decisions[shard_id]:
+            canonical.append(_canonical_decision(
+                shard_id,
+                f"independent-shard-{shard_id}",
+                row,
+                all_reasons[row["binding_id"]],
+            ))
+    rework_assignments = [
+        {
+            "binding_id": row["binding_id"],
+            "shard_id": row["shard_id"],
+            "reason_codes": row["rework_reasons"],
+        }
+        for row in canonical if row["review_status"] == "rework"
+    ]
     status = "rework_required" if analysis["publication_blocked"] or rework_assignments else "publishable"
-    candidate_registry: list[dict] = []
+    candidate_registry = eligible_rows if status == "publishable" else []
+    reason_counts = Counter(
+        reason for assignment in rework_assignments for reason in assignment["reason_codes"]
+    )
     summary = {
-        "schema_version": SCHEMA, "status": status, "binding_count": len(canonical),
-        "accepted_registry_row_count": 0, "rework_row_count": len(rework_assignments),
-        "rework_shard_count": len({x["shard_id"] for x in rework_assignments}),
+        "schema_version": SCHEMA,
+        "status": status,
+        "binding_count": len(canonical),
+        "reviewer_accepted_registry_row_count": sum(
+            _normalized(row)["decision"] == "registry_row"
+            for shard_id in EXPECTED_SHARDS for row in decisions[shard_id]
+        ),
+        "mechanically_valid_registry_row_count": registry_totals["mechanically_valid_count"],
+        "candidate_eligible_registry_row_count": registry_totals["candidate_eligible_count"],
+        "discovery_only_registry_row_count": registry_totals["discovery_only_count"],
+        "invalid_registry_row_count": registry_totals["invalid_count"],
+        "exact_registry_parity_shard_count": registry_totals["exact_parity_shard_count"],
+        "accepted_registry_row_count": len(candidate_registry),
+        "rework_row_count": len(rework_assignments),
+        "rework_shard_count": len({assignment["shard_id"] for assignment in rework_assignments}),
         "schema_variant_count": analysis["schema_variant_count"],
-        "consistency_finding_count": len(analysis["findings"]), "registry_authority_publishable": False,
+        "consistency_finding_count": len(analysis["findings"]),
+        "registry_authority_publishable": status == "publishable",
+        "rework_reason_counts": dict(sorted(reason_counts.items())),
     }
-    manifest = {"schema_version": SCHEMA, "status": status, "authority_manifest_sha256": pins.authority_manifest_sha256, "assignment_sha256": pins.assignment_sha256, "reviewer_packages": inputs, "counts": summary, "candidate_registry_authoritative": False}
+    manifest = {
+        "schema_version": SCHEMA,
+        "status": status,
+        "authority_manifest_sha256": pins.authority_manifest_sha256,
+        "assignment_sha256": pins.assignment_sha256,
+        "reviewer_packages": inputs,
+        "counts": summary,
+        "candidate_registry_authoritative": status == "publishable",
+        "input_bytes_read": budget.consumed,
+    }
+    for value in canonical + rework_assignments + [analysis, manifest, summary]:
+        assert_emitted_privacy(value, allow_registry_urls=False)
+    for row in candidate_registry:
+        assert_emitted_privacy(row, allow_registry_urls=True)
     files = {
-        "canonical-decisions.jsonl": b"".join(_json_bytes(x) for x in canonical),
-        "candidate-registry.jsonl": b"",
-        "rework-assignments.jsonl": b"".join(_json_bytes(x) for x in rework_assignments),
+        "canonical-decisions.jsonl": b"".join(_json_bytes(row) for row in canonical),
+        "candidate-registry.jsonl": b"".join(_json_bytes(row) for row in candidate_registry),
+        "rework-assignments.jsonl": b"".join(_json_bytes(row) for row in rework_assignments),
         "review-consistency-findings.json": _json_bytes(analysis),
         "aggregate-manifest.json": _json_bytes(manifest),
         "aggregate-report.json": _json_bytes(summary),
     }
-    assert_private_metadata_only(manifest); assert_private_metadata_only(summary)
-    stage = output.parent / f".{output.name}.stage-{uuid.uuid4().hex}"
-    try:
-        stage.mkdir(mode=0o700)
-        for name, data in files.items(): _write_file(stage / name, data)
-        sums = b"".join(f"{_sha(files[name])}  {name}\n".encode() for name in sorted(files))
-        _write_file(stage / "SHA256SUMS", sums)
-        dfd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY); os.fsync(dfd); os.close(dfd)
-        if inject_failure == "before_publish": raise AggregateError("injected")
-        _rename_noreplace(stage, output)
-        pfd = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY); os.fsync(pfd); os.close(pfd)
-        if {p.name for p in output.iterdir()} != set(files) | {"SHA256SUMS"}: raise AggregateError("readback")
-        return summary
-    except BaseException:
-        if stage.exists(): _remove_stage(stage)
-        raise
+    publish_immutable_package(output, files, inject_failure=inject_failure)
+    return summary

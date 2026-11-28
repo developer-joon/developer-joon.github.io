@@ -1,5 +1,6 @@
 import hashlib
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import subprocess
@@ -8,10 +9,14 @@ import unittest
 
 from scripts.operator_benefits.source_review_aggregate import (
     AggregateError,
+    MAX_TOTAL,
     Pins,
     aggregate_source_reviews,
     analyze_consistency,
+    evaluate_registry_rows,
+    publish_immutable_package,
 )
+from scripts.operator_benefits.schema import canonical_json_bytes, expected_source_binding_id
 
 
 def canon(value):
@@ -20,6 +25,16 @@ def canon(value):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def publish_worker(output, start, queue):
+    start.wait()
+    try:
+        publish_immutable_package(Path(output), {"report.json": b"{}\n"})
+    except AggregateError as exc:
+        queue.put(exc.code)
+    else:
+        queue.put("success")
 
 
 class AggregateTests(unittest.TestCase):
@@ -56,6 +71,11 @@ class AggregateTests(unittest.TestCase):
         row = {"decision": "registry_row", "http_reachability": "reachable_2xx", "source_kind": "third_party_public", "entity_scope": "third_party", "rights_status": "paraphrase_allowed", "reason_codes": ["public_access_paraphrase_only"]}
         result = analyze_consistency([("00", [row], [])])
         self.assertIn("important_public_access_only_rights", [x["code"] for x in result["findings"]])
+
+    def test_discovery_only_public_access_is_nonpublishable_not_policy_violation(self):
+        row = {"binding_id": "B", "decision": "registry_row", "http_reachability": "reachable_2xx", "source_kind": "third_party_public", "entity_scope": "third_party", "rights_status": "discovery_only", "reason_codes": ["public_source_classified_conservatively"]}
+        result = analyze_consistency([("00", [row], [])])
+        self.assertNotIn("important_public_access_only_rights", [x["code"] for x in result["findings"]])
 
     def test_missing_live_evidence_blocks(self):
         row = {"decision": "registry_row", "checked_at": "2026-01-01T00:00:00Z", "observed_final_url_sha256": None, "observed_content_sha256": None}
@@ -103,6 +123,301 @@ class AggregateTests(unittest.TestCase):
             verify_pin(b"rewritten", digest(b"original"), "manifest-pin")
         with self.assertRaises(AggregateError):
             validate_registry_set([{"binding_id": "A", "decision": "reject"}], [{"source_binding_id": "A"}], {})
+
+    def _task3_row(self, number, *, discovery=False):
+        company = f"COMPANY-{number:04d}"
+        url = f"https://source{number:04d}.example.test/benefits"
+        row = {
+            "source_binding_id": expected_source_binding_id(company, url),
+            "company_id": company,
+            "url": url,
+            "source_kind": "third_party_public" if discovery else "company_owned",
+            "ownership_scope": "third_party" if discovery else "exact_entity",
+            "rights_status": "discovery_only" if discovery else "paraphrase_allowed",
+            "checked_at": "2026-11-28T00:00:00Z",
+        }
+        row["record_digest"] = digest(canonical_json_bytes(row))
+        return row
+
+    def _write_private(self, path, data):
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(0o600)
+
+    def _build_full_fixture(self):
+        authority = self.root / "authority"
+        source_root = authority / "source-review"
+        authority.mkdir(mode=0o700)
+        source_root.mkdir(mode=0o700)
+        review_root = self.root / "reviews"
+        review_root.mkdir(mode=0o700)
+        assignment_sha = "a" * 64
+        authority_manifest = canon({"assignment_sha256": assignment_sha})
+        self._write_private(authority / "manifest.json", authority_manifest)
+        ordered_ids = []
+        reviewer_roots = []
+        reviewer_pins = []
+        shard_descriptors = []
+        global_number = 0
+        for shard_number in range(10):
+            shard_id = f"{shard_number:02d}"
+            count = 121 if shard_number % 2 == 0 else 120
+            authority_rows = []
+            decisions = []
+            registry = []
+            for _ in range(count):
+                number = global_number
+                global_number += 1
+                binding_id = f"BINDING-{number:04d}"
+                task3 = self._task3_row(number, discovery=41 <= number < 92)
+                binding_sha = digest((task3["company_id"] + "\0" + task3["url"]).encode())
+                authority_rows.append({
+                    "schema_version": "operator-benefit-source-review-assignment-v1",
+                    "binding_id": binding_id,
+                    "binding_sha256": binding_sha,
+                    "blocked_occurrence_count": 0,
+                    "body_integrity_review": "pending",
+                    "check_time_review": "pending",
+                    "company_id": task3["company_id"],
+                    "duplicate_occurrence_count": 0,
+                    "entity_review": "pending",
+                    "flag_occurrence_counts": {},
+                    "flags": [],
+                    "private_origins": [],
+                    "projected_url": None,
+                    "review_status": "pending",
+                    "rights_review": "pending",
+                    "source_kind_review": "pending",
+                    "source_url": task3["url"],
+                    "source_url_sha256": digest(task3["url"].encode()),
+                })
+                accepted = number < 294
+                decisions.append({
+                    "binding_id": binding_id,
+                    "input_binding_sha256": binding_sha,
+                    "decision": "registry_row" if accepted else "reject",
+                    "checked_at": "2026-11-28T00:00:00Z",
+                    "observed_final_url_sha256": "b" * 64,
+                    "observed_content_sha256": "c" * 64,
+                    "reason_codes": ["synthetic_fixture"],
+                    "reviewer": f"independent-shard-{shard_id}",
+                    "source_kind": "company_owned" if accepted else None,
+                    "entity_scope": "exact_entity" if accepted else "unresolved",
+                    "rights_status": "paraphrase_allowed" if accepted else None,
+                    "schema_version": "synthetic-production-shaped-v1",
+                })
+                if number < 92:
+                    registry.append(task3)
+                elif number < 294:
+                    registry.append({"binding_id": binding_id, "schema_version": "reviewer-invented-registry-v1"})
+                ordered_ids.append(binding_id)
+            authority_bytes = b"".join(canon(row) for row in authority_rows)
+            authority_name = f"shard-{shard_id}.jsonl"
+            self._write_private(source_root / authority_name, authority_bytes)
+            shard_descriptors.append({"count": count, "path": f"source-review/{authority_name}"})
+
+            package = review_root / f"shard-{shard_id}"
+            package.mkdir(mode=0o700)
+            decisions_bytes = b"".join(canon(row) for row in decisions)
+            registry_bytes = b"".join(canon(row) for row in registry)
+            manifest = {
+                "reviewer": f"independent-shard-{shard_id}",
+                "input_shard_sha256": digest(authority_bytes),
+                "files": {
+                    "decisions.jsonl": {"sha256": digest(decisions_bytes)},
+                    "registry.jsonl": {"sha256": digest(registry_bytes)},
+                },
+            }
+            manifest_bytes = canon(manifest)
+            package_files = {
+                "manifest.json": manifest_bytes,
+                "decisions.jsonl": decisions_bytes,
+                "registry.jsonl": registry_bytes,
+            }
+            for name, data in package_files.items():
+                self._write_private(package / name, data)
+            sums = b"".join(
+                f"{digest(package_files[name])}  {name}\n".encode()
+                for name in sorted(package_files)
+            )
+            self._write_private(package / "SHA256SUMS", sums)
+            reviewer_roots.append(package)
+            reviewer_pins.append(digest(manifest_bytes))
+        source_manifest = {
+            "binding_count": 1205,
+            "shard_count": 10,
+            "ordered_binding_ids_sha256": digest("\n".join(ordered_ids).encode() + b"\n"),
+            "shards": shard_descriptors,
+        }
+        self._write_private(source_root / "manifest.json", canon(source_manifest))
+        return authority, reviewer_roots, Pins(digest(authority_manifest), assignment_sha, tuple(reviewer_pins))
+
+    def test_registry_evaluation_invokes_task3_schema_formula_linkage_and_parity(self):
+        authority = {}
+        decisions = []
+        registry = []
+        for number in range(294):
+            binding_id = f"BINDING-{number:04d}"
+            row = self._task3_row(number, discovery=41 <= number < 92)
+            if number == 0:
+                row["source_kind"] = "third_party_public"
+                row["ownership_scope"] = "third_party"
+                row["record_digest"] = digest(canonical_json_bytes({key: value for key, value in row.items() if key != "record_digest"}))
+            authority[binding_id] = {
+                "binding_id": binding_id,
+                "company_id": row["company_id"],
+                "source_url": row["url"],
+            }
+            decisions.append({"binding_id": binding_id, "decision": "registry_row"})
+            if number < 92:
+                registry.append(row)
+            else:
+                registry.append({
+                    "binding_id": binding_id,
+                    "schema_version": "reviewer-invented-registry-v1",
+                })
+
+        result = evaluate_registry_rows(decisions, registry, authority)
+        self.assertEqual(result["mechanically_valid_count"], 92)
+        self.assertEqual(result["candidate_eligible_count"], 41)
+        self.assertEqual(result["discovery_only_count"], 51)
+        self.assertEqual(result["invalid_count"], 202)
+        self.assertTrue(result["exact_parity"])
+        self.assertEqual(result["reason_counts"], {
+            "accepted_discovery_only_nonpublishable": 51,
+            "registry_task3_source_schema": 202,
+        })
+        self.assertEqual(len(result["reasons_by_binding"]), 253)
+
+    def test_registry_formula_failure_is_exact_binding_rework(self):
+        row = self._task3_row(1)
+        binding_id = "BINDING-0001"
+        authority = {binding_id: {"binding_id": binding_id, "company_id": row["company_id"], "source_url": row["url"]}}
+        row["source_binding_id"] = "SRC-" + "0" * 32
+        row["record_digest"] = digest(canonical_json_bytes({key: value for key, value in row.items() if key != "record_digest"}))
+        result = evaluate_registry_rows([{"binding_id": binding_id, "decision": "registry_row"}], [row], authority)
+        self.assertEqual(result["reasons_by_binding"][binding_id], ["registry_source_binding_id_formula"])
+        self.assertEqual(result["invalid_count"], 1)
+
+    def test_registry_set_mismatch_is_assigned_to_exact_binding(self):
+        row = self._task3_row(1)
+        authority = {
+            "BINDING-0001": {"binding_id": "BINDING-0001", "company_id": row["company_id"], "source_url": row["url"]},
+            "BINDING-0002": {"binding_id": "BINDING-0002", "company_id": "COMPANY-0002", "source_url": "https://source0002.example.test/benefits"},
+        }
+        result = evaluate_registry_rows([{"binding_id": "BINDING-0002", "decision": "registry_row"}], [row], authority)
+        self.assertEqual(result["reasons_by_binding"]["BINDING-0001"], ["registry_row_without_accepted_decision"])
+        self.assertEqual(result["reasons_by_binding"]["BINDING-0002"], ["accepted_decision_missing_registry_row"])
+        self.assertFalse(result["exact_parity"])
+
+    def test_privacy_scan_covers_canonical_decision_basis_fields(self):
+        from scripts.operator_benefits.source_review_aggregate import assert_emitted_privacy
+        with self.assertRaises(AggregateError) as caught:
+            assert_emitted_privacy({"rights_basis": "https://private.example.test/evidence"}, allow_registry_urls=False)
+        self.assertEqual(caught.exception.code, "privacy")
+
+    def test_publish_success_reads_back_exact_bytes_modes_and_checksums(self):
+        out = self.root / "revision-v3"
+        files = {"nested/report.json": b"{}\n", "empty.jsonl": b""}
+        publish_immutable_package(out, files)
+        self.assertEqual((out / "nested/report.json").read_bytes(), b"{}\n")
+        self.assertEqual((out / "empty.jsonl").read_bytes(), b"")
+        self.assertEqual(os.stat(out).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(out / "nested").st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(out / "nested/report.json").st_mode & 0o777, 0o600)
+
+    def test_publication_failures_after_rename_durably_restore_absence(self):
+        for injection in ("after_rename", "parent_fsync", "readback"):
+            out = self.root / f"out-{injection}"
+            with self.subTest(injection=injection), self.assertRaises(AggregateError):
+                publish_immutable_package(out, {"report.json": b"{}\n"}, inject_failure=injection)
+            self.assertFalse(out.exists())
+            self.assertFalse(any(self.root.glob(f".{out.name}.stage-*")))
+
+    def test_publication_rollback_failure_is_indeterminate_and_preserves_residue(self):
+        out = self.root / "out-indeterminate"
+        with self.assertRaises(AggregateError) as caught:
+            publish_immutable_package(out, {"report.json": b"{}\n"}, inject_failure="rollback_parent_fsync")
+        self.assertEqual(caught.exception.code, "indeterminate")
+        self.assertTrue(any(self.root.glob(".out-indeterminate.rollback-*")))
+
+    def test_package_total_bound_is_cumulative(self):
+        from scripts.operator_benefits.source_review_aggregate import InputBudget
+        budget = InputBudget(MAX_TOTAL)
+        budget.consume(MAX_TOTAL)
+        with self.assertRaises(AggregateError) as caught:
+            budget.consume(1)
+        self.assertEqual(caught.exception.code, "total-bounds")
+
+    def test_streaming_inventory_stops_at_entry_limit(self):
+        from scripts.operator_benefits.source_review_aggregate import inventory_directory
+        directory = self.root / "many"
+        directory.mkdir(mode=0o700)
+        for number in range(4):
+            (directory / str(number)).write_bytes(b"x")
+            (directory / str(number)).chmod(0o600)
+        with self.assertRaises(AggregateError) as caught:
+            inventory_directory(directory, max_entries=3)
+        self.assertEqual(caught.exception.code, "entry-bounds")
+
+    def test_full_production_entry_counts_fixed_pins_and_failure_nonleakage(self):
+        authority, reviewers, pins = self._build_full_fixture()
+        output = self.root / "aggregate"
+        result = aggregate_source_reviews(authority, reviewers, output, pins)
+        self.assertEqual(result["mechanically_valid_registry_row_count"], 92)
+        self.assertEqual(result["candidate_eligible_registry_row_count"], 41)
+        self.assertEqual(result["discovery_only_registry_row_count"], 51)
+        self.assertEqual(result["invalid_registry_row_count"], 202)
+        self.assertEqual(result["accepted_registry_row_count"], 0)
+        self.assertEqual((output / "candidate-registry.jsonl").read_bytes(), b"")
+
+        failed_output = self.root / "aggregate-failed"
+        with self.assertRaises(AggregateError):
+            aggregate_source_reviews(authority, reviewers, failed_output, pins, inject_failure="after_rename")
+        self.assertFalse(failed_output.exists())
+        self.assertFalse(any(self.root.glob(".aggregate-failed.stage-*")))
+
+        package = reviewers[0]
+        decisions = [json.loads(line) for line in (package / "decisions.jsonl").read_text().splitlines()]
+        decisions[0]["reason_codes"] = ["self_consistent_rewrite"]
+        decisions_bytes = b"".join(canon(row) for row in decisions)
+        self._write_private(package / "decisions.jsonl", decisions_bytes)
+        manifest = json.loads((package / "manifest.json").read_text())
+        manifest["files"]["decisions.jsonl"]["sha256"] = digest(decisions_bytes)
+        manifest_bytes = canon(manifest)
+        self._write_private(package / "manifest.json", manifest_bytes)
+        package_files = {name: (package / name).read_bytes() for name in ("manifest.json", "decisions.jsonl", "registry.jsonl")}
+        self._write_private(package / "SHA256SUMS", b"".join(
+            f"{digest(package_files[name])}  {name}\n".encode() for name in sorted(package_files)
+        ))
+        rewritten_output = self.root / "aggregate-rewritten"
+        with self.assertRaises(AggregateError) as caught:
+            aggregate_source_reviews(authority, reviewers, rewritten_output, pins)
+        self.assertEqual(caught.exception.code, "reviewer-manifest-pin")
+        self.assertFalse(rewritten_output.exists())
+
+    def test_concurrent_publication_has_one_winner_and_no_stage_residue(self):
+        output = self.root / "concurrent"
+        context = multiprocessing.get_context("fork")
+        start = context.Event()
+        queue = context.Queue()
+        workers = [context.Process(target=publish_worker, args=(str(output), start, queue)) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        start.set()
+        results = sorted(queue.get(timeout=10) for _ in workers)
+        for worker in workers:
+            worker.join(timeout=10)
+            self.assertEqual(worker.exitcode, 0)
+        self.assertEqual(results, ["output-exists", "success"])
+        self.assertFalse(any(self.root.glob(".concurrent.stage-*")))
+
+    def test_base_exception_after_rename_rolls_back_then_reraises(self):
+        output = self.root / "interrupt"
+        with self.assertRaises(KeyboardInterrupt):
+            publish_immutable_package(output, {"report.json": b"{}\n"}, inject_failure="keyboard_after_rename")
+        self.assertFalse(output.exists())
+        self.assertFalse(any(self.root.glob(".interrupt.stage-*")))
 
 
 if __name__ == "__main__":
