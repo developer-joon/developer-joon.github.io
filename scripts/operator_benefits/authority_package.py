@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import stat
 from typing import NoReturn
 from urllib.parse import urlsplit
@@ -35,6 +36,7 @@ EXPECTED_COMPATIBLE = 7328
 EXPECTED_BLOCKED = 12
 EXPECTED_BINDINGS = 1205
 EXPECTED_SHARDS = 10
+AUTHORITY_BINDING_ID = re.compile(r"binding-[0-9a-f]{64}\Z")
 SOURCE_REVIEW_FLAGS = (
     "entity_binding_non_proven",
     "entity_binding_unresolved",
@@ -522,8 +524,22 @@ def _occurrence_id(origin: dict) -> str:
     return "occ-" + _sha(pointer)
 
 
-def _binding_id(company_id: str, url: str) -> str:
+def expected_authority_binding_id(company_id: str, url: str) -> str:
     return "binding-" + _sha(b"operator-benefit-source-binding-v1\0" + company_id.encode() + b"\0" + url.encode())
+
+
+def validate_authority_binding_id(value: object, company_id: str, url: str) -> str:
+    """Require the exact authority-v5 source binding identity and formula."""
+    if (
+        not isinstance(value, str)
+        or not isinstance(company_id, str)
+        or not isinstance(url, str)
+        or not AUTHORITY_BINDING_ID.fullmatch(value)
+    ):
+        raise ValueError("authority-binding-id")
+    if value != expected_authority_binding_id(company_id, url):
+        raise ValueError("authority-binding-id")
+    return value
 
 
 def _jsonl_bytes(rows) -> bytes:
@@ -660,7 +676,7 @@ def _prepare_files(scan, assignment_sha256: str) -> tuple[dict[str, bytes], dict
             aggregate[flag]["occurrence_count"] += flag_counts[flag]
         blocked_count = sum(_occurrence_id(origin) not in compatible_ids for origin in origins)
         duplicate_count = sum(Counter(_sha(_canonical(origin["row"])) for origin in origins).values()) - len({_sha(_canonical(origin["row"])) for origin in origins})
-        binding_id = _binding_id(company_id, url)
+        binding_id = expected_authority_binding_id(company_id, url)
         source_rows.append({
             "schema_version": "operator-benefit-source-review-assignment-v1", "binding_id": binding_id,
             "binding_sha256": _sha((company_id + "\0" + url).encode()), "company_id": company_id,

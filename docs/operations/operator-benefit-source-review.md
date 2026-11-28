@@ -4,7 +4,7 @@ This protocol is a private, fail-closed review boundary. It classifies factual-s
 
 ## Inputs
 
-Use the exact authority shard, its SHA-256, the caller-owned authority-package manifest pin, and the reviewer assigned to that shard. Reviewer IDs are fixed as `independent-shard-00` through `independent-shard-09`. Input/output directories must be owned by the current user and mode `0700`; input files must be mode `0600`, single-link regular files.
+Use the exact authority shard, its SHA-256, the caller-owned authority-package manifest pin, and the reviewer assigned to that shard. Authority-package v5 binding IDs are exact lowercase `binding-<64 lowercase hex>` values recomputed from the canonical company ID and source URL; arbitrary lowercase IDs and the older uppercase synthetic IDs are rejected. Reviewer IDs are fixed as `independent-shard-00` through `independent-shard-09`; `canonical-v2-*` is a protocol-path label, not a reviewer identity, and is rejected. Task3 registry `source_binding_id` values remain the existing uppercase `SRC-<32 uppercase hex>` formula. Input/output directories must be owned by the current user and mode `0700`; input files must be mode `0600`, single-link regular files.
 
 Set these shell variables to the real private paths and fixed pins:
 

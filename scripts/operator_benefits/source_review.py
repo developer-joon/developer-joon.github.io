@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import NoReturn
 
+from .authority_package import validate_authority_binding_id
 from .schema import (
     SchemaError,
     canonical_json_bytes,
@@ -30,7 +31,7 @@ POLICY_VERSION = "operator-benefit-source-review-policy-v1"
 PACKAGE_SCHEMA = "operator-benefit-source-review-package-v2"
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 IDENTIFIER = re.compile(r"[A-Z0-9](?:[A-Z0-9._:-]{0,198}[A-Z0-9])?\Z")
-REVIEWER = re.compile(r"independent-shard-([0-9]{2})\Z")
+REVIEWER = re.compile(r"independent-shard-(0[0-9])\Z")
 AUTHORITY_KEYS = frozenset({
     "binding_id", "binding_sha256", "blocked_occurrence_count", "body_integrity_review",
     "check_time_review", "company_id", "duplicate_occurrence_count", "entity_review",
@@ -118,9 +119,8 @@ def validate_authority_rows(rows: list[dict]) -> None:
     for row in rows:
         if not isinstance(row, dict) or set(row) != AUTHORITY_KEYS or row.get("schema_version") != "operator-benefit-source-review-assignment-v1":
             _reject("authority-schema")
-        for key in ("binding_id", "company_id"):
-            if not isinstance(row[key], str) or not IDENTIFIER.fullmatch(row[key]):
-                _reject("authority-schema")
+        if not isinstance(row["company_id"], str) or not IDENTIFIER.fullmatch(row["company_id"]):
+            _reject("authority-schema")
         source_url = row["source_url"]
         if not isinstance(source_url, str) or not 1 <= len(source_url) <= 2048 or any(ord(character) < 0x20 or 0xD800 <= ord(character) <= 0xDFFF for character in source_url):
             _reject("authority-schema")
@@ -131,6 +131,10 @@ def validate_authority_rows(rows: list[dict]) -> None:
             raise ReviewError("authority-schema") from exc
         if len(source_url_bytes) > 8192:
             _reject("authority-schema")
+        try:
+            validate_authority_binding_id(row["binding_id"], row["company_id"], source_url)
+        except ValueError as exc:
+            raise ReviewError("authority-binding-id") from exc
         _digest(row["binding_sha256"])
         _digest(row["source_url_sha256"])
         if row["binding_sha256"] != _sha(material) or row["source_url_sha256"] != _sha(source_url_bytes):

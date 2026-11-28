@@ -12,6 +12,7 @@ import re
 import stat
 import uuid
 
+from .authority_package import validate_authority_binding_id
 from .schema import (
     canonical_json_bytes,
     classify_source_eligibility,
@@ -343,6 +344,10 @@ def _authority_inputs(root: Path, pins: Pins, *, budget: InputBudget | None = No
         for row in rows:
             if set(row) != {"binding_id", "binding_sha256", "blocked_occurrence_count", "body_integrity_review", "check_time_review", "company_id", "duplicate_occurrence_count", "entity_review", "flag_occurrence_counts", "flags", "private_origins", "projected_url", "review_status", "rights_review", "schema_version", "source_kind_review", "source_url", "source_url_sha256"}:
                 raise AggregateError("authority-schema")
+            try:
+                validate_authority_binding_id(row["binding_id"], row["company_id"], row["source_url"])
+            except (TypeError, UnicodeError, ValueError) as exc:
+                raise AggregateError("authority-binding-id") from exc
             if row["binding_sha256"] != expected_authority_binding_digest(row["company_id"], row["source_url"]):
                 raise AggregateError("authority-row-digest")
             ids.append(row["binding_id"])

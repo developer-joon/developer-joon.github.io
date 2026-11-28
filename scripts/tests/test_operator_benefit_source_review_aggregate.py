@@ -30,6 +30,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def authority_binding_id(company_id, url):
+    material = b"operator-benefit-source-binding-v1\0" + company_id.encode() + b"\0" + url.encode()
+    return "binding-" + digest(material)
+
+
 def publish_worker(output, start, boundary, queue):
     start.wait()
     try:
@@ -171,8 +176,8 @@ class AggregateTests(unittest.TestCase):
             for _ in range(count):
                 number = global_number
                 global_number += 1
-                binding_id = f"BINDING-{number:04d}"
                 task3 = self._task3_row(number, discovery=41 <= number < 92)
+                binding_id = authority_binding_id(task3["company_id"], task3["url"])
                 binding_sha = digest((task3["company_id"] + "\0" + task3["url"]).encode())
                 authority_rows.append({
                     "schema_version": "operator-benefit-source-review-assignment-v1",
@@ -657,6 +662,27 @@ class AggregateTests(unittest.TestCase):
         with self.assertRaises(AggregateError) as caught:
             aggregate_source_reviews(authority, reviewers, self.root / "authority-rewrite", pins)
         self.assertEqual(caught.exception.code, "canonical-v2-authority-schema")
+
+    def test_aggregator_rejects_self_consistent_legacy_uppercase_authority_binding(self):
+        authority, reviewers, pins = self._build_full_fixture()
+        shard = authority / "source-review" / "shard-00.jsonl"
+        rows = [json.loads(line) for line in shard.read_text().splitlines()]
+        rows[0]["binding_id"] = "BINDING-0001"
+        self._write_private(shard, b"".join(canon(row) for row in rows))
+
+        ordered_ids = []
+        for shard_id in range(10):
+            shard_rows = (authority / "source-review" / f"shard-{shard_id:02d}.jsonl").read_text().splitlines()
+            ordered_ids.extend(json.loads(line)["binding_id"] for line in shard_rows)
+        manifest_path = authority / "source-review" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["ordered_binding_ids_sha256"] = digest("\n".join(ordered_ids).encode() + b"\n")
+        self._write_private(manifest_path, canon(manifest))
+        self._refresh_authority_inventory(authority)
+
+        with self.assertRaises(AggregateError) as caught:
+            aggregate_source_reviews(authority, reviewers, self.root / "uppercase-authority", pins)
+        self.assertEqual(caught.exception.code, "authority-binding-id")
 
     def test_concurrent_publication_has_one_winner_and_no_stage_residue(self):
         output = self.root / "concurrent"

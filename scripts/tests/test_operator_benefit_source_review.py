@@ -30,20 +30,27 @@ def line(value):
     return canonical_json_bytes(value) + b"\n"
 
 
+def authority_binding_id(company_id, url):
+    material = b"operator-benefit-source-binding-v1\0" + company_id.encode() + b"\0" + url.encode()
+    return "binding-" + sha(material)
+
+
 class SourceReviewTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.root.chmod(0o700)
         self.authority = self.root / "shard-00.jsonl"
+        company_id = "COMPANY-0001"
+        source_url = "https://company.example/benefits"
         self.authority_row = {
             "schema_version": "operator-benefit-source-review-assignment-v1",
-            "binding_id": "BINDING-0001",
-            "binding_sha256": sha(b"COMPANY-0001\0https://company.example/benefits"),
+            "binding_id": authority_binding_id(company_id, source_url),
+            "binding_sha256": sha(company_id.encode() + b"\0" + source_url.encode()),
             "blocked_occurrence_count": 0,
             "body_integrity_review": "pending",
             "check_time_review": "pending",
-            "company_id": "COMPANY-0001",
+            "company_id": company_id,
             "duplicate_occurrence_count": 0,
             "entity_review": "pending",
             "flag_occurrence_counts": {},
@@ -53,8 +60,8 @@ class SourceReviewTests(unittest.TestCase):
             "review_status": "pending",
             "rights_review": "pending",
             "source_kind_review": "pending",
-            "source_url": "https://company.example/benefits",
-            "source_url_sha256": sha(b"https://company.example/benefits"),
+            "source_url": source_url,
+            "source_url_sha256": sha(source_url.encode()),
         }
         self.authority.write_bytes(line(self.authority_row))
         self.authority.chmod(0o600)
@@ -68,7 +75,7 @@ class SourceReviewTests(unittest.TestCase):
     def valid(self, **changes):
         row = {
             "schema_version": "operator-benefit-source-review-decision-v2",
-            "binding_id": "BINDING-0001",
+            "binding_id": self.authority_row["binding_id"],
             "input_binding_sha256": self.authority_row["binding_sha256"],
             "decision": "registry_row",
             "http_reachability": "reachable_2xx",
@@ -172,6 +179,19 @@ class SourceReviewTests(unittest.TestCase):
             with self.subTest(rows=len(rows)), self.assertRaises(ReviewError):
                 validate_decisions([self.authority_row], rows, self.reviewer)
 
+    def test_authority_binding_id_is_exact_lowercase_formula(self):
+        from scripts.operator_benefits.source_review import validate_authority_rows
+
+        validate_authority_rows([self.authority_row])
+        for invalid in (
+            "BINDING-0001",
+            "binding-" + "a" * 64,
+            "binding-" + "A" * 64,
+            self.authority_row["binding_id"] + "0",
+        ):
+            with self.subTest(binding_id=invalid), self.assertRaises(ReviewError):
+                validate_authority_rows([dict(self.authority_row, binding_id=invalid)])
+
     def test_registry_is_constructed_with_task3_formula_and_digest(self):
         rows, registry = validate_decisions([self.authority_row], [self.valid()], self.reviewer)
         self.assertEqual(rows[0]["decision"], "registry_row")
@@ -198,6 +218,51 @@ class SourceReviewTests(unittest.TestCase):
         with self.assertRaises(ReviewError):
             seal_review(self.authority, self.shard_pin, self.authority_pin, self.reviewer, decisions, out1)
 
+    def test_production_cli_init_seal_verify_uses_exact_authority_v5_binding(self):
+        script = Path(__file__).parents[1] / "review-operator-benefit-sources.py"
+        initialized = self.root / "cli-initialized.jsonl"
+        common = [
+            "--authority-shard", str(self.authority),
+            "--shard-sha256", self.shard_pin,
+            "--authority-manifest-sha256", self.authority_pin,
+            "--reviewer-id", self.reviewer,
+        ]
+        init = subprocess.run(["python3", str(script), "init", *common, "--output", str(initialized)], capture_output=True, text=True)
+        self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+        initialized.write_bytes(line(self.valid()))
+        initialized.chmod(0o600)
+        package = self.root / "cli-sealed"
+        seal = subprocess.run(["python3", str(script), "seal", *common, "--decisions", str(initialized), "--output", str(package)], capture_output=True, text=True)
+        self.assertEqual(seal.returncode, 0, seal.stdout + seal.stderr)
+        verify = subprocess.run(["python3", str(script), "verify", "--package", str(package), *common], capture_output=True, text=True)
+        self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+        self.assertEqual(json.loads(verify.stdout)["status"], "verified")
+
+    def test_all_ten_production_reviewer_ids_map_only_to_their_shards(self):
+        script = Path(__file__).parents[1] / "review-operator-benefit-sources.py"
+        for index in range(10):
+            shard = self.root / f"shard-{index:02d}.jsonl"
+            shard.write_bytes(line(self.authority_row))
+            shard.chmod(0o600)
+            reviewer = f"independent-shard-{index:02d}"
+            output = self.root / f"reviewer-{index:02d}.jsonl"
+            result = subprocess.run([
+                "python3", str(script), "init", "--authority-shard", str(shard),
+                "--shard-sha256", sha(shard.read_bytes()), "--authority-manifest-sha256", self.authority_pin,
+                "--reviewer-id", reviewer, "--output", str(output),
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(output.read_text())["reviewer"], reviewer)
+
+        rejected = subprocess.run([
+            "python3", str(script), "init", "--authority-shard", str(self.root / "shard-00.jsonl"),
+            "--shard-sha256", sha((self.root / "shard-00.jsonl").read_bytes()),
+            "--authority-manifest-sha256", self.authority_pin,
+            "--reviewer-id", "canonical-v2-00", "--output", str(self.root / "forbidden-reviewer.jsonl"),
+        ], capture_output=True, text=True)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertEqual(json.loads(rejected.stdout)["reason"], "reviewer")
+
     def test_cli_has_no_bytecode_and_fixed_error_protocol(self):
         script = Path(__file__).parents[1] / "review-operator-benefit-sources.py"
         result = subprocess.run(["python3", str(script), "--help"], cwd=self.root, capture_output=True, text=True)
@@ -213,6 +278,7 @@ class SourceReviewTests(unittest.TestCase):
         sample = Path(__file__).parents[1] / "fixtures/operator-benefits/source-review-decision-v2.sample.json"
         row = json.loads(sample.read_text())
         self.assertEqual(row["schema_version"], "operator-benefit-source-review-decision-v2")
+        self.assertRegex(row["binding_id"], r"^binding-[0-9a-f]{64}$")
         self.assertNotIn("url", row)
 
 
