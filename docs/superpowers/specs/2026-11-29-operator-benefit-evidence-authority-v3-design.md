@@ -69,6 +69,10 @@ The independent adjudicator must have an identity distinct from the acquisition 
 
 The package builder rejects equal observer/adjudicator IDs, missing adjudication coverage, duplicate decisions, unknown decisions, changed evidence bytes, and any accepted row that exceeds the evidence contract. No row can self-approve.
 
+Adjudication is a fixed two-command handoff, never one build operation. `adjudication-init --shard XX` writes only the deterministic reject-by-default draft at `${OPERATOR_PRIORITY_ADJUDICATION_ROOT}/shard-XX/draft.jsonl`; it cannot read decisions, seal authority, or publish an authority package. A separately identified adjudicator copies and completes the exact `${OPERATOR_PRIORITY_ADJUDICATION_ROOT}/shard-XX/decisions.jsonl` input and gives the sealing caller its exact lowercase SHA-256 out of band. `adjudication-seal --shard XX --decision-sha256 <64lowerhex>` is the only sealing command. The controller accepts no adjudication path, root option, command, argv, or manifest: production obtains the one absolute canonical restricted root only from the allowlisted `OPERATOR_PRIORITY_ADJUDICATION_ROOT` environment name.
+
+Before either command reads or writes a handoff file, it requires the root and `shard-XX` parent to be owned by the current UID and mode `0700`. Before seal, `decisions.jsonl` must be a regular current-UID-owned `0600` file with link count one, opened no-follow with stable descriptor identity; symlinks, hard links, moved shard rows, and an adjudicator identity equal to the observer are rejected. Seal requires the external caller pin, safely reads the decision input once, validates exact shard assignment and eventual exact 235-row union, exact-key schema, policy ceiling, and retained evidence bytes, then publishes and verifies the immutable authority package under the existing evidence workspace root. Draft and decision input remain unchanged under audit custody. Re-running init or seal never overwrites a draft, decision input, or sealed output; an existing target is a no-clobber failure.
+
 Candidate review remains a later independent role. Evidence adjudication proves source authority; it does not approve the producer-authored public benefit paraphrase.
 
 ## Exact selection of the priority lane
@@ -222,6 +226,8 @@ It emits two classes of output:
 - private canonical decisions/rework records and aggregate-only diagnostics;
 - a separately named public `operator-benefit-priority-source-registry-v3` containing only complete, candidate-permitting company-owned/public-agency rows.
 
+The private authority ledger/event bindings carry the exact named v3 pins `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and `evidence_authority_row_sha256`. The first three are required exact 64-character lowercase-hex package/input pins; `evidence_authority_row_sha256` is the required per-item exact canonical authority-row digest. These names are exhaustive: there is no generic `authority_digest`, generic authority-digest exception, alias, or wildcard.
+
 It must never name this output as the completion registry for all 1,205. Its manifest declares:
 
 - `baseline_v2_binding_count: 1205`;
@@ -241,11 +247,13 @@ The import validator uses exact keys, not a generic ban on words such as “name
 - publication: `candidate_id`, `company_id`, `category_id`, `title`, `description`, `eligibility_text`, `condition_text`, `currentness`, `limitation_codes`, `authority`;
 - publication source: `candidate_id`, `source_id`, `company_id`, `url`, `source_kind`, `ownership_scope`, `rights_status`, `record_digest`, `checked_at`;
 - reviewed item: `candidate_id`, `category`, `currentness`, `limitation_codes`, `final_authority`;
-- nonpublic import-envelope bindings consumed for verification but never persisted or projected publicly: `candidate_inventory_sha256`, `reviewed_candidate_digest`, `source_registry_input_sha256`, `source_binding_digest`, `decision_digest`, `decision_input_sha256`, `reviewer_receipt_sha256`, `review_inventory_sha256`, `producer_id`, `reviewer_id`, `reviewed_at`, and `import_schema_version`.
+- nonpublic import/apply-envelope bindings consumed for verification but never persisted or projected publicly: `candidate_inventory_sha256`, `reviewed_candidate_digest`, `source_registry_input_sha256`, `source_binding_digest`, `decision_digest`, `decision_input_sha256`, `reviewer_receipt_sha256`, `review_inventory_sha256`, `producer_id`, `reviewer_id`, `reviewed_at`, `import_schema_version`, `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and `evidence_authority_row_sha256`.
+
+For this envelope, `priority_selection_sha256`, `priority_registry_sha256`, and `evidence_authority_package_sha256` are exact 64-character lowercase-hex package/input pins and are identical across every item in one verified import. `evidence_authority_row_sha256` is the per-item exact 64-character lowercase-hex digest of that item’s canonical v3 authority row. They may occur only in this nonpublic import/apply envelope and in private authority ledger/event bindings. They are consumed to re-open and verify the exact selection, registry, package, and item row; they are omitted from persisted public product/source rows, every public database projection, RPC result, DOM value/attribute, public artifact, and terminal output. No generic authority digest field is accepted.
 
 `title`, `description`, `eligibility_text`, and `condition_text` are the exact independently approved public paraphrase/product fields. `url`, `source_kind`, `ownership_scope`, `rights_status`, and `checked_at` are the separately permitted bounded public source metadata already required by the current import schema; they may enter only after source policy and candidate review permit their publication. Business display/legal names are never taken from a v3 evidence, candidate, reviewer, or import payload: the importer joins `company_id` to the canonical 40,053-company table and preserves that table’s business name.
 
-The recursive denylist applies to every key not in the exact schema and, regardless of key spelling, forbids source/final locator data outside the permitted public `url`, retained evidence statement/text/excerpt/quote/body, raw or decoded response data, transport receipts/headers/addresses, private origin/path, credentials, and authority/reviewer identifiers or digests. The only digest/identity exception is the exact nonpublic envelope binding set above; those values are consumed by the importer’s verification transaction and must never be persisted in public product/source rows or emitted publicly. The v3 priority registry and any public pre-import candidate projection remain digest/enums only; the schema allowlist applies when constructing the reviewed import bundle.
+The recursive denylist applies to every key not in the exact schema and, regardless of key spelling, forbids source/final locator data outside the permitted public `url`, retained evidence statement/text/excerpt/quote/body, raw or decoded response data, transport receipts/headers/addresses, private origin/path, credentials, and authority/reviewer identifiers or digests. The only digest/identity exception is the exact nonpublic envelope binding set above; those values are consumed by the importer’s verification transaction and must never be persisted in public product/source rows or emitted publicly. The v3 priority registry and any public pre-import candidate projection remain digest/enums only and omit all four named v3 pins; the schema allowlist applies when constructing the reviewed import bundle.
 
 Every CLI follows an aggregate-only terminal protocol: fixed status/reason codes, counts, and digests. Commands never print private root/pin environment values or input content, and exceptions never interpolate them.
 
@@ -263,6 +271,8 @@ The candidate compiler may consume the v3 priority registry only after verifying
 A candidate is a concrete atomic employer action. Category labels, page titles, generic culture/welfare prose, search snippets, and non-actions are excluded. The compiler does not copy the original sentence or excerpt. It accepts only an explicit producer-authored paraphrase field that differs from retained evidence and passes bounded similarity/verbatim checks. No LLM or heuristic text generation occurs in the authority pipeline.
 
 The compiler emits pending candidates only. A later independent candidate reviewer reopens the candidate, retained evidence authority, public priority registry, and external pins. It approves or rejects each exact candidate digest. Import contains only candidate rows approved by this second review.
+
+The private candidate/review/import authority event ledger uses the four exact names above to preserve this closure. Public candidate projections, reviewed public rows, database projections, RPCs, and DOM output omit them; implementations must not replace them with a generic authority digest.
 
 ## Local database authorization and release boundary
 
@@ -302,6 +312,7 @@ One explicit gate opens the real private v2 authority/aggregate tree read-only, 
 - selection RED/GREEN and exact union;
 - bounded acquisition and retention verification;
 - independent adjudication and immutable package verification;
+- fixed init → separately authored decision input → externally pinned seal handoff, including ownership/mode/link/symlink/shard/identity checks, audit preservation, and rerun no-clobber;
 - neutral priority aggregation with `full_v2_completion: false`;
 - exact candidate-to-evidence binding and paraphrase-only compilation;
 - independent candidate review/import construction;
@@ -316,7 +327,7 @@ One explicit gate opens the real private v2 authority/aggregate tree read-only, 
 3. Every permitting row proves exact retained span, exact legal entity, permitted company/public-agency kind, explicit paraphrase basis, substantive 2xx reachability, zero blockers/duplicates/flags, and quote publication false.
 4. No observer self-approves; adjudication and later candidate review are distinct gates.
 5. The separately named priority registry never claims completion of all 1,205.
-6. Public candidate projections and the priority registry remain digest/enums only; logs and CLI are aggregate-only. Reviewed import/DB rows contain only the named schema-allowed product fields and permitted public source metadata; nonpublic envelope bindings are consumed but not persisted, business names come only from the canonical 40,053-company table, and retained evidence/response/transport/private-origin data never enters public or persisted rows.
+6. Public candidate projections and the priority registry remain digest/enums only and omit the four exact v3 import pins; logs and CLI are aggregate-only. Reviewed import/DB rows contain only the named schema-allowed product fields and permitted public source metadata; the exact nonpublic envelope bindings, including `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and per-item `evidence_authority_row_sha256`, are consumed but not persisted or exposed through public DB projections, RPC, or DOM, business names come only from the canonical 40,053-company table, and retained evidence/response/transport/private-origin data never enters public or persisted rows.
 7. Candidate output contains only concrete employer-action paraphrases exactly bound to v3 evidence authority.
 8. Local Supabase dry-run/apply/read-back succeeds for fully gated rows and local ports are stopped afterward.
 9. Hosted migration/import, push, PR, merge, deploy, and production release remain `NOT RUN`.

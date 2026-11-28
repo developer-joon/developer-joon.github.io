@@ -81,7 +81,7 @@ Third-party, group/affiliate/brand-only, public-access-only, unavailable rights,
 
 ### Schema-aware import and privacy
 
-The priority registry and public pre-import candidate projection are digest/enums only. The reviewed import bundle uses exact allowlists from `operator-benefit-public-import-v1`: publication `candidate_id`, `company_id`, `category_id`, `title`, `description`, `eligibility_text`, `condition_text`, `currentness`, `limitation_codes`, `authority`; publication source `candidate_id`, `source_id`, `company_id`, `url`, `source_kind`, `ownership_scope`, `rights_status`, `record_digest`, `checked_at`; reviewed item `candidate_id`, `category`, `currentness`, `limitation_codes`, `final_authority`. The exact nonpublic envelope bindings consumed by verification may transit the importer but are never persisted or public. Recursively reject all other keys plus evidence text/excerpt/quote/body, response/transport data, private path/origin, and authority/reviewer IDs or digests outside that envelope. Business names come only from the canonical 40,053-company table, never v3 payloads. Terminal output is aggregate counts, fixed reason codes, and digests only and never prints environment values.
+The priority registry and public pre-import candidate projection are digest/enums only. The reviewed import bundle uses exact allowlists from `operator-benefit-public-import-v1`: publication `candidate_id`, `company_id`, `category_id`, `title`, `description`, `eligibility_text`, `condition_text`, `currentness`, `limitation_codes`, `authority`; publication source `candidate_id`, `source_id`, `company_id`, `url`, `source_kind`, `ownership_scope`, `rights_status`, `record_digest`, `checked_at`; reviewed item `candidate_id`, `category`, `currentness`, `limitation_codes`, `final_authority`. The exact nonpublic import/apply-envelope bindings are `candidate_inventory_sha256`, `reviewed_candidate_digest`, `source_registry_input_sha256`, `source_binding_digest`, `decision_digest`, `decision_input_sha256`, `reviewer_receipt_sha256`, `review_inventory_sha256`, `producer_id`, `reviewer_id`, `reviewed_at`, `import_schema_version`, `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and `evidence_authority_row_sha256`. The first three newly named fields are exact 64-character lowercase-hex package/input pins; `evidence_authority_row_sha256` is the exact per-item 64-character lowercase-hex canonical authority-row digest. These four may occur only in the nonpublic import/apply envelope and private authority ledger/event bindings, are consumed for verification, and are omitted from persistence, public DB projections, RPC, DOM, public artifacts, and terminal output. No generic authority digest key, alias, wildcard, or exception is allowed. Recursively reject all other keys plus evidence text/excerpt/quote/body, response/transport data, private path/origin, and authority/reviewer IDs or digests outside that envelope. Business names come only from the canonical 40,053-company table, never v3 payloads. Terminal output is aggregate counts, fixed reason codes, and digests only and never prints environment values.
 
 ### Threat model
 
@@ -105,7 +105,7 @@ No-follow, exact-tree, ownership/mode, identity-stability, immutable pins, fsync
 
 **Step 1 — RED: add exact fixture-contract tests**
 
-Test exact keys; schema versions; enums; canonical JSON; duplicate-key rejection; lower SHA-256; canonical UTC timestamps; count reconciliation; role inequality; claim-specific snapshot-permission enum; full-body and deterministic-extraction bindings; exact original/normalized evidence purpose, offset, length, and digest fields; no-snapshot/no-retained-bytes invariant; quote publication fixed false; artifact-specific allowlists/recursive denials; and the exact source/entity/rights policy matrix.
+Test exact keys; schema versions; enums; canonical JSON; duplicate-key rejection; lower SHA-256; canonical UTC timestamps; count reconciliation; role inequality; claim-specific snapshot-permission enum; full-body and deterministic-extraction bindings; exact original/normalized evidence purpose, offset, length, and digest fields; no-snapshot/no-retained-bytes invariant; quote publication fixed false; artifact-specific allowlists/recursive denials; the exact source/entity/rights policy matrix; and the exact four-field v3 private binding contract. Require `priority_selection_sha256`, `priority_registry_sha256`, and `evidence_authority_package_sha256` as 64-lowerhex package/input pins and `evidence_authority_row_sha256` as a per-item 64-lowerhex canonical authority-row digest only in nonpublic import/apply envelopes and private authority ledger/events. Reject uppercase/malformed pins, missing or cross-item package pins, row replay, every generic/renamed authority digest, and any appearance in public registry/candidate projections, persisted/public DB projections, RPC fixtures, or DOM fixtures.
 
 Include negative fixture cases generated in tests rather than committed private-looking files:
 
@@ -443,7 +443,10 @@ Test reject-by-default skeleton generation and exact per-row decisions for:
 - quote publication always false, including explicit quote permission;
 - zero flags/counts/blocked/duplicates;
 - missing retained byte, offset mismatch, normalized digest mismatch, response mismatch, or self-attested digest rejection;
-- changed selection/acquisition pins and incomplete/duplicate/extra decision coverage.
+- changed selection/acquisition pins and incomplete/duplicate/extra decision coverage;
+- fixed `${OPERATOR_PRIORITY_ADJUDICATION_ROOT}/shard-XX/draft.jsonl` and `decisions.jsonl` paths only; current-UID ownership, `0700` root/parent, regular `0600` decision file, link count one, no symlink, stable descriptor identity, exact shard assignment and 235-row selection union;
+- init writes only a reject-by-default draft and can never seal; seal requires a distinct adjudicator and exact external 64-lowerhex decision pin, rejects changed bytes after pinning, and preserves both handoff files unchanged;
+- init/seal reruns and an existing authority output fail no-clobber rather than overwrite.
 
 Run:
 
@@ -455,19 +458,23 @@ Expected: FAIL.
 
 **Step 2 — GREEN: implement independent CLI**
 
-CLI:
+The lower-level authority CLI has only these fixed operations:
 
 ```text
-init    # deterministic reject-by-default decision skeleton
-seal    # independently verify evidence and publish immutable authority package
-verify  # reopen exact authority package and all independent pinned inputs
+init --shard XX
+seal --shard XX --decision-sha256 <64lowerhex>
+verify --shard XX --decision-sha256 <64lowerhex>
 ```
 
-The authority package contains canonical decisions, private evidence bindings, a public-safe registry projection candidate, manifest, and checksums. The builder must derive permitting status mechanically; the adjudicator does not write a free-form “approved” field. No signing key or signature field is added.
+Production reads the one absolute canonical restricted handoff root only from allowlisted `OPERATOR_PRIORITY_ADJUDICATION_ROOT`. There is no root/path option and no caller-supplied command, executable, argv, decision manifest, output path, or role. Preflight requires the root and all ten fixed `shard-XX` parents already exist as canonical current-UID-owned `0700` directories. `init` writes only its absent `draft.jsonl` as a current-UID regular `0600`, single-link, reject-by-default skeleton for that shard. It never creates a parent or `decisions.jsonl`, seals, or writes under the authority output root.
+
+The independent adjudicator, whose bounded identity differs from the acquisition observer, copies the draft to and completes exactly `${OPERATOR_PRIORITY_ADJUDICATION_ROOT}/shard-XX/decisions.jsonl`, preserves `draft.jsonl`, and returns the exact decision-file SHA-256 to the sealing caller. `seal` accepts that caller-owned pin only as `--decision-sha256`, opens the fixed decision file no-follow, checks current UID, `0600`, regular file, link count one, stable descriptor identity and unchanged pinned bytes, then validates exact-key decisions, exact shard assignment and selected 235 union, policy ceiling, receipts, retained evidence bytes, and role separation. It publishes and independently verifies the immutable package only at the fixed existing evidence workspace leaf `authority/XX`. The draft and decision input remain immutable audit custody after success or failure. Re-running init against an existing draft, the adjudicator attempting to replace an existing decision input, or seal targeting an existing authority leaf is a no-clobber failure; no operation silently succeeds by replacement.
+
+The authority package contains canonical decisions, private evidence bindings, a private authority ledger carrying only the exact named v3 pins, a public-safe registry projection candidate that omits them, manifest, and checksums. The builder derives permitting status mechanically; the adjudicator does not write a free-form “approved” field. No signing key or signature field is added.
 
 **Step 3 — RED/GREEN immutable package tests**
 
-Exercise exact tree, modes, limits, no-follow, file-change, external pins, atomic no-clobber, concurrent loser, read-back, and privacy of terminal output.
+Exercise exact tree, root/parent/file ownership and modes, link count, symlink/hard-link rejection, limits, no-follow, descriptor/file-change detection, external immutable decision pins, exact shard and 235-union assignment, distinct adjudicator identity, init-never-seals, immutable draft/decision preservation, atomic no-clobber, rerun/concurrent loser, authority read-back, and privacy of terminal output. Assert no generic authority digest and no public occurrence of any of the four exact v3 private pins.
 
 Run:
 
@@ -486,7 +493,7 @@ python3 scripts/adjudicate-operator-benefit-evidence-v3.py seal --help
 python3 scripts/adjudicate-operator-benefit-evidence-v3.py verify --help
 ```
 
-Expected: fixed data arguments only; no arbitrary command/executable manifests.
+Expected: exact shard plus the same external decision pin on seal/verify; fixed handoff/output paths; no arbitrary root/path/command/executable/argv/manifest.
 
 **Step 5 — two-stage review and commit**
 
@@ -543,7 +550,7 @@ aggregate-summary.json          # public-safe counts/digests
 SHA256SUMS
 ```
 
-The public registry contains opaque source binding IDs, canonical company IDs, authority row digests, evidence authority package/row digests, source kind, exact entity scope, paraphrase policy/status, checked-at, and `quote_publication_allowed: false`. It contains no URL, name, text, quote, body, or path.
+The public registry contains opaque source binding IDs, canonical company IDs, its own public record digest, source kind, exact entity scope, paraphrase policy/status, checked-at, and `quote_publication_allowed: false`. It contains no URL, name, text, quote, body, path, `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, `evidence_authority_row_sha256`, generic authority digest, or alias. Exact v3 package/row pins remain only in the private authority ledger/events and later nonpublic import/apply envelope.
 
 **Step 3 — RED/GREEN privacy scanner**
 
@@ -583,9 +590,9 @@ Record every typed/call-site consumer in the task notes. Update all of them; do 
 
 Require new pins/inputs:
 
-- priority registry package and manifest digest;
-- selected-set digest;
-- evidence authority package/row digest per source;
+- exact private `priority_registry_sha256` package/input pin;
+- exact private `priority_selection_sha256` package/input pin;
+- exact private `evidence_authority_package_sha256` package/input pin and per-source `evidence_authority_row_sha256` canonical authority-row digest;
 - candidate observation to v2 binding and v3 authority row;
 - retained statement digest to exact entailed-span evidence binding;
 - source company ID parity;
@@ -613,7 +620,7 @@ Expected: FAIL because v3 authority inputs are required by tests but unsupported
 
 Add a versioned v3 input path; do not silently reinterpret old v1 candidate inputs. The compiler accepts only an explicit producer-authored public paraphrase that is a concrete atomic employer action and differs from retained statement/excerpts under deterministic verbatim and normalized-span checks. It never generates text and never copies the original sentence.
 
-Candidate manifest adds exact selected-set, priority-registry, authority-package, and per-row evidence-authority digests. Keep the working candidate package private because it contains paraphrase text. Any public pre-import candidate projection is digest/enums only and contains no URL, name, evidence text, paraphrase text, quote, body, or path.
+The private candidate authority event ledger adds exactly `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and per-item `evidence_authority_row_sha256`; the first three are exact 64-lowerhex package/input pins and the last is the exact 64-lowerhex canonical authority-row digest. Keep the working candidate package private because it contains paraphrase text. Any public pre-import candidate projection is digest/enums only and contains no URL, name, evidence text, paraphrase text, quote, body, path, any of those four fields, or generic authority digest.
 
 **Step 4 — verify and commit**
 
@@ -640,7 +647,7 @@ git commit -m "feat: bind candidates to evidence authority v3"
 
 **Step 1 — RED: candidate review tests**
 
-Require the reviewer to reopen candidate bytes, retained producer/evidence bytes, priority registry, v3 authority package, and caller-owned pins. Per-item receipt binds candidate digest, v2 binding, v3 authority row/evidence digest, selected-set digest, paraphrase, concrete action/category/scope, and decision.
+Require the reviewer to reopen candidate bytes, retained producer/evidence bytes, priority registry, v3 authority package, and caller-owned pins. The private per-item review event binds candidate digest, v2 binding, exact `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, per-item `evidence_authority_row_sha256`, paraphrase, concrete action/category/scope, and decision. The public receipt projection omits all four v3 pins.
 
 Reject equal producer/candidate-reviewer IDs; missing/duplicate/unknown decisions; narrative-only approval; copied original sentence; changed evidence authority; source/company rebinding; and private content in receipts/logs.
 
@@ -658,7 +665,7 @@ Keep evidence adjudicator and candidate reviewer as separate bounded identities 
 
 **Step 3 — RED: import builder tests**
 
-Require import rows to bind exact candidate, candidate-review decision, priority registry, v3 authority row/evidence digest, and selected-set digest. Reject any absent link, changed paraphrase, private field, third-party authority, quote flag, or count mismatch.
+Require each nonpublic import/apply envelope item to bind exact candidate and candidate-review decision plus the exact four named v3 fields: package/input pins `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and per-item canonical authority-row digest `evidence_authority_row_sha256`. Reject any absent link, malformed/non-lowerhex/cross-item pin, row replay, changed paraphrase, private field outside the exact envelope, generic authority digest, third-party authority, quote flag, or count mismatch. Assert all four are absent from public bundle projections.
 
 Run:
 
@@ -702,7 +709,8 @@ The only subcommands are exactly:
 preflight
 select
 acquire --shard XX
-adjudicate --shard XX
+adjudication-init --shard XX
+adjudication-seal --shard XX --decision-sha256 <64lowerhex>
 aggregate
 candidate
 review
@@ -713,13 +721,13 @@ reconcile
 verify-handoff
 ```
 
-`XX` is exactly `00`–`09`; no other option accepts an arbitrary value. The controller hardcodes `/usr/bin/python3`, the repository-owned Python/Node scripts, and every argv constructor. It accepts no `--executable`, generic `--arg`, manifest command, shell text, plugin, or environment-selected script.
+`XX` is exactly `00`–`09`; the seal pin is exactly 64 lowercase hexadecimal characters; no other option accepts an arbitrary value. The controller hardcodes `/usr/bin/python3`, the repository-owned Python/Node scripts, and every argv constructor. It accepts no root/path/output option, `--executable`, generic `--arg`, manifest command, shell text, plugin, or environment-selected script.
 
-The controller accepts a `--workspace` option only under its explicit test harness; production reads `PRIORITY_V3_WORKSPACE`, an absolute canonical external `0700` private root. Artifact leaves are fixed: `selection`, `acquisition/XX`, `authority/XX`, `aggregate`, `candidate`, `review`, `import`, `local-dry-run`, `local-apply`, `reconcile`, and `handoff`. Every build targets an absent leaf and every downstream stage independently verifies upstream bytes first.
+The controller accepts a `--workspace` option only under its explicit test harness; production reads `PRIORITY_V3_WORKSPACE`, an absolute canonical external `0700` private evidence root. The separate adjudication handoff root is the absolute canonical current-UID-owned `0700` value of allowlisted `OPERATOR_PRIORITY_ADJUDICATION_ROOT`; it has fixed `shard-XX/draft.jsonl` and `shard-XX/decisions.jsonl` leaves and can never be supplied on argv. Evidence artifact leaves remain fixed: `selection`, `acquisition/XX`, `authority/XX`, `aggregate`, `candidate`, `review`, `import`, `local-dry-run`, `local-apply`, `reconcile`, and `handoff`. Every build targets an absent leaf and every downstream stage independently verifies upstream bytes first.
 
-The only accepted production environment names are explicit private roots/pins: `PRIORITY_V3_WORKSPACE`; `AUTHORITY_V5_ROOT`, `AUTHORITY_V5_MANIFEST_SHA256`, `AUTHORITY_V5_ASSIGNMENT_SHA256`; `AGGREGATE_V2_ROOT`, `AGGREGATE_V2_MANIFEST_SHA256`, `AGGREGATE_V2_CANONICAL_DECISIONS_SHA256`; `REVIEWER_V2_00_ROOT`/`REVIEWER_V2_00_MANIFEST_SHA256` through `REVIEWER_V2_09_ROOT`/`REVIEWER_V2_09_MANIFEST_SHA256`; `RETENTION_POLICY_ROOT`, `RETENTION_POLICY_MANIFEST_SHA256`; and `LOCAL_SUPABASE_ENV_PATH`. No role, command, status, or executable comes from the environment. The controller freezes role IDs `priority-v3-observer`, `priority-v3-adjudicator`, `priority-v3-candidate-producer`, and `priority-v3-candidate-reviewer` and enforces all required inequalities. The local env file is a canonical private `0600` path containing only the existing local importer’s non-secret UUID/request namespaces; it may not contain a database URL or command. The controller never prints any environment value.
+The only accepted production environment names are explicit private roots/pins: `PRIORITY_V3_WORKSPACE`; `OPERATOR_PRIORITY_ADJUDICATION_ROOT`; `AUTHORITY_V5_ROOT`, `AUTHORITY_V5_MANIFEST_SHA256`, `AUTHORITY_V5_ASSIGNMENT_SHA256`; `AGGREGATE_V2_ROOT`, `AGGREGATE_V2_MANIFEST_SHA256`, `AGGREGATE_V2_CANONICAL_DECISIONS_SHA256`; `REVIEWER_V2_00_ROOT`/`REVIEWER_V2_00_MANIFEST_SHA256` through `REVIEWER_V2_09_ROOT`/`REVIEWER_V2_09_MANIFEST_SHA256`; `RETENTION_POLICY_ROOT`, `RETENTION_POLICY_MANIFEST_SHA256`; and `LOCAL_SUPABASE_ENV_PATH`. No role, command, status, executable, decision pin, or caller-selected path comes from the environment. The controller freezes role IDs `priority-v3-observer`, `priority-v3-adjudicator`, `priority-v3-candidate-producer`, and `priority-v3-candidate-reviewer`; preflight and seal require the decision row’s adjudicator/reviewer identity to equal the fixed adjudicator and differ from the observer. The local env file is a canonical private `0600` path containing only the existing local importer’s non-secret UUID/request namespaces; it may not contain a database URL or command. The controller never prints any environment value.
 
-Test exact reviewed HEAD, exact tool identities, fixed script paths and argv, exact stage order, full selector pin surface on inspect/build/verify, role separation, immutable metadata, fixed cleanup semantics, no-clobber ledgers, and resumability only after independent re-verification. Test environment-name rejection and value-redaction in stdout/stderr.
+Test exact reviewed HEAD, exact tool identities, fixed script paths and argv, exact stage order, full selector pin surface on inspect/build/verify, role separation, immutable metadata, fixed cleanup semantics, no-clobber ledgers, and resumability only after independent re-verification. Test the fixed adjudication root/paths, current-UID ownership, parent `0700`, decision `0600`, regular/nlink-one/no-symlink/stable identity, exact shard assignment across 235, external immutable decision pin, changed-after-pin rejection, distinct reviewer identity, draft-only init, immutable draft/decision preservation, and seal/output rerun no-clobber. Test environment-name rejection and value-redaction in stdout/stderr.
 
 Run:
 
@@ -731,15 +739,15 @@ Expected: FAIL.
 
 **Step 2 — GREEN: implement the fixed graph**
 
-`preflight` invokes selector `inspect` with all 26 authority/aggregate/reviewer root-and-pin arguments. `select` invokes selector `build` with the same 26 arguments plus fixed selection output, then selector `verify` with the same 26 arguments plus the selection root/manifest pin read from the digest-only result. `acquire --shard XX` invokes fixed acquisition build then verify for exactly that shard and retention-policy pin. `adjudicate --shard XX` invokes fixed init, seal, and verify. `aggregate` invokes fixed aggregate build and verify over all ten acquisition and authority leaves. `candidate`, `review`, and `import` invoke the existing fixed dry-run/build/verify families with v3 pins. Local commands invoke only the repository-owned importer; `reconcile` is read-only and `verify-handoff` verifies every package and writes digest/count/state-only handoff bytes.
+`preflight` invokes selector `inspect` with all 26 authority/aggregate/reviewer root-and-pin arguments and verifies the fixed adjudication root plus all ten existing current-UID-owned `0700` shard parents. `select` invokes selector `build` with the same 26 arguments plus fixed selection output, then selector `verify` with the same 26 arguments plus the selection root/manifest pin read from the digest-only result. `acquire --shard XX` invokes fixed acquisition build then verify for exactly that shard and retention-policy pin. `adjudication-init --shard XX` verifies selection/acquisition and writes only the fixed reject-by-default draft; it never reads decisions or seals. The independent adjudicator then copies/fills only fixed `decisions.jsonl` and hands its immutable SHA-256 to the caller. `adjudication-seal --shard XX --decision-sha256 <64lowerhex>` verifies the fixed input and external pin, seals only fixed `authority/XX`, runs authority verification with that same external pin, and preserves draft/input. `aggregate` invokes fixed aggregate build and verify over all ten acquisition and sealed authority leaves. `candidate`, `review`, and `import` invoke the existing fixed dry-run/build/verify families with the four exact private v3 pins. Local commands invoke only the repository-owned importer; `reconcile` is read-only and `verify-handoff` verifies every package and writes digest/count/state-only handoff bytes.
 
-Acquisition shards may run concurrently only because their inputs are independent. A shard adjudication starts only after that shard verifies. Aggregate starts only after all ten authority shards verify and counts equal `24,24,24,24,24,23,23,23,23,23`.
+The fixed dependency DAG is `preflight → select → acquire[XX] → adjudication-init[XX] → independent decisions.jsonl[XX] + external pin → adjudication-seal[XX] → aggregate → candidate → review → import → local-dry-run → local-apply/reconcile → verify-handoff`. Acquisition shards may run concurrently only because their inputs are independent. A shard init starts only after that acquisition shard verifies; seal starts only after the independent fixed-path handoff passes preflight; aggregate starts only after all ten authority shards verify and counts equal `24,24,24,24,24,23,23,23,23,23`.
 
 **Step 3 — verify actual help and tests**
 
 ```bash
 /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py --help
-for command in preflight select acquire adjudicate aggregate candidate review import local-dry-run local-apply reconcile verify-handoff; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py "$command" --help; done
+for command in preflight select acquire adjudication-init adjudication-seal aggregate candidate review import local-dry-run local-apply reconcile verify-handoff; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py "$command" --help; done
 node --test scripts/task14-priority-authority-workflow.test.mjs
 ```
 
@@ -768,7 +776,7 @@ git commit -m "feat: orchestrate evidence authority v3"
 
 **Step 1 — RED: importer preflight and privacy tests**
 
-Require independent candidate, candidate-review, import, priority registry, and v3 authority inputs/pins. Reject hosted/non-loopback targets, arbitrary `DATABASE_URL`, project/port/container/migration mismatch, incomplete v3 links, `full_v2_completion: true`, third-party rows, and quote publication true. Validate exact schema-aware field sets: allow the named publication, publication-source, and reviewed-item fields frozen above; allow exact nonpublic envelope bindings only in transit; recursively reject every other field and all retained evidence, response/transport, private origin/path, and authority/reviewer data outside that envelope. Assert envelope-only values are absent from persisted/public rows and business names are joined from the canonical 40,053-company table.
+Require independent candidate, candidate-review, import, priority registry, and v3 authority inputs/pins. Reject hosted/non-loopback targets, arbitrary `DATABASE_URL`, project/port/container/migration mismatch, incomplete v3 links, `full_v2_completion: true`, third-party rows, and quote publication true. Validate exact schema-aware field sets: allow the named publication, publication-source, and reviewed-item fields frozen above; allow the frozen exact nonpublic envelope bindings only in transit, including package/input pins `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256` and per-item authority-row digest `evidence_authority_row_sha256`; recursively reject every other field, every generic authority digest/alias, and all retained evidence, response/transport, private origin/path, and authority/reviewer data outside that envelope. Test malformed/uppercase/mismatched package pins, per-item row replay, absent links, and mutation at each reopened package/row. Assert all four values are absent from persisted/public rows, public DB projections, RPC responses, and DOM fixtures and that business names are joined from the canonical 40,053-company table.
 
 Run:
 
@@ -781,11 +789,11 @@ Expected: FAIL.
 
 **Step 2 — GREEN: bind staging and SQL apply**
 
-Extend the nonpublic staging envelope with evidence-authority and selected-set bindings. Preserve existing public publication fields (`title`, `description`, `eligibility_text`, `condition_text`) and permitted source metadata (`url`, `source_kind`, `ownership_scope`, `rights_status`, `record_digest`, `checked_at`). Database functions recheck batch/item/source closure and bidirectional staged-versus-persisted equality, consume but do not persist envelope bindings, reject evidence/response/private fields, and source business names only from the canonical company table.
+Extend the nonpublic staging/apply envelope with exactly `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and `evidence_authority_row_sha256`, using the first three as exact 64-lowerhex package/input pins and the last as each item’s exact 64-lowerhex canonical authority-row digest. Preserve existing public publication fields (`title`, `description`, `eligibility_text`, `condition_text`) and permitted source metadata (`url`, `source_kind`, `ownership_scope`, `rights_status`, `record_digest`, `checked_at`). Database functions reopen and recheck package/item/source closure and bidirectional staged-versus-persisted equality, consume but do not persist or return the four envelope bindings, reject generic authority digest/evidence/response/private fields, and source business names only from the canonical company table.
 
 **Step 3 — RED/GREEN integration tests**
 
-Test dry-run zero residue/rollback, apply, exact replay, changed payload, missing authority row, late rollback, bidirectional read-back, and aggregate-only protocol output.
+Test dry-run zero residue/rollback, apply, exact replay, changed payload, each malformed/missing/changed exact v3 pin, cross-item authority-row replay, generic authority digest rejection, late rollback, bidirectional read-back, public DB/RPC/DOM absence, and aggregate-only protocol output.
 
 ```bash
 node --test scripts/apply-operator-benefit-import.test.mjs
@@ -823,7 +831,7 @@ Require:
 - exact selection→acquisition→adjudication→priority union→candidate→candidate review→import→DB bindings;
 - exact 1205/235/970 reconciliation and `full_v2_completion: false`;
 - zero third-party priority rows and quote publication false;
-- digest/enums-only priority registry and pre-import public projections; exact schema allowlist in reviewed import/DB rows; exact nonpublic envelope bindings consumed but never persisted/public; no retained evidence text/excerpts/quotes/bodies, response/transport data, private origin/path, or out-of-envelope authority/reviewer identifiers/digests; business names resolve only from the canonical 40,053-company table;
+- digest/enums-only priority registry and pre-import public projections that omit the four exact v3 pins; exact schema allowlist in reviewed import/DB rows; exact nonpublic envelope bindings `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and per-item `evidence_authority_row_sha256` consumed but never persisted/public or exposed by DB projection/RPC/DOM; no generic authority digest, retained evidence text/excerpts/quotes/bodies, response/transport data, private origin/path, or out-of-envelope authority/reviewer identifiers/digests; business names resolve only from the canonical 40,053-company table;
 - exact positive test summary and no missing/duplicated/truncated/out-of-order stage evidence;
 - explicit `NOT RUN` states for hosted migration/import, push, PR, merge, deploy, and production release.
 
@@ -907,7 +915,12 @@ Use only the fixed controller and tracked fixture inputs. The controller test ha
 /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py preflight
 /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py select
 for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py acquire --shard "$shard"; done
-for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py adjudicate --shard "$shard"; done
+for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py adjudication-init --shard "$shard"; done
+# The distinct synthetic fixture adjudicator now copies/fills only each fixed shard-XX/decisions.jsonl from its draft; the controller is not invoked for that independent action.
+readonly DECISION_SHA256_00 DECISION_SHA256_01 DECISION_SHA256_02 DECISION_SHA256_03 DECISION_SHA256_04 DECISION_SHA256_05 DECISION_SHA256_06 DECISION_SHA256_07 DECISION_SHA256_08 DECISION_SHA256_09
+seal_synthetic_shard() { local -r shard="$1"; local -r decision_sha256="$2"; /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py adjudication-seal --shard "$shard" --decision-sha256 "$decision_sha256"; }
+seal_synthetic_shard 00 "$DECISION_SHA256_00"; seal_synthetic_shard 01 "$DECISION_SHA256_01"; seal_synthetic_shard 02 "$DECISION_SHA256_02"; seal_synthetic_shard 03 "$DECISION_SHA256_03"; seal_synthetic_shard 04 "$DECISION_SHA256_04"
+seal_synthetic_shard 05 "$DECISION_SHA256_05"; seal_synthetic_shard 06 "$DECISION_SHA256_06"; seal_synthetic_shard 07 "$DECISION_SHA256_07"; seal_synthetic_shard 08 "$DECISION_SHA256_08"; seal_synthetic_shard 09 "$DECISION_SHA256_09"
 /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py aggregate
 /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py candidate
 /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py review
@@ -915,7 +928,7 @@ for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts
 /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py verify-handoff
 ```
 
-This fixed graph produces selection, all acquisition shards using the local TLS fixture server, all adjudication shards with distinct synthetic roles, exact priority union, candidates, independent candidate review, and import. Each subcommand independently verifies every prerequisite before publication.
+The synthetic fixture adjudicator sets the ten unexported `DECISION_SHA256_XX` shell variables from its separate digest handoff before the `readonly` command; the controller neither derives nor reads decision pins from environment. This fixed graph produces selection, all acquisition shards using the local TLS fixture server, reject-by-default drafts, separately authored and externally pinned decisions with distinct synthetic roles, sealed authority shards, exact priority union, candidates, independent candidate review, and import. Init never seals; seal preserves draft/input and refuses existing output. Each subcommand independently verifies every prerequisite before publication.
 
 Expected aggregate assertions:
 
@@ -958,10 +971,21 @@ Run exactly:
 
 ```bash
 for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py acquire --shard "$shard"; done
-for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py adjudicate --shard "$shard"; done
+for shard in 00 01 02 03 04 05 06 07 08 09; do /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py adjudication-init --shard "$shard"; done
 ```
 
-Each `acquire` uses the fixed absent `acquisition/XX` leaf, fixed observer, exact selection/pin, exact retention-policy root/pin, bounded credential-free HTTPS, and network-free verification. No browser/login fallback is allowed. Without snapshot permission, discard body/excerpts and record reject/rework; do not broaden policy. Reconcile exact counts `24,24,24,24,24,23,23,23,23,23` programmatically. Each `adjudicate` generates reject-by-default decisions, seals, and verifies fixed `authority/XX`; observer and adjudicator IDs must differ.
+Each `acquire` uses the fixed absent `acquisition/XX` leaf, fixed observer, exact selection/pin, exact retention-policy root/pin, bounded credential-free HTTPS, and network-free verification. No browser/login fallback is allowed. Without snapshot permission, discard body/excerpts and record reject/rework; do not broaden policy. Reconcile exact counts `24,24,24,24,24,23,23,23,23,23` programmatically. Each `adjudication-init` writes only the fixed reject-by-default `draft.jsonl`; it neither creates decisions nor seals.
+
+Stop here for the independent adjudicator. Under a reviewer identity distinct from the observer, it copies/fills exactly `${OPERATOR_PRIORITY_ADJUDICATION_ROOT}/shard-XX/decisions.jsonl` for every shard, with root/parents current-UID `0700` and files current-UID regular `0600`, nlink one, no symlink. It preserves all drafts and records each final decision-file digest before handing control back. Then run exactly:
+
+```bash
+readonly DECISION_SHA256_00 DECISION_SHA256_01 DECISION_SHA256_02 DECISION_SHA256_03 DECISION_SHA256_04 DECISION_SHA256_05 DECISION_SHA256_06 DECISION_SHA256_07 DECISION_SHA256_08 DECISION_SHA256_09
+seal_real_shard() { local -r shard="$1"; local -r decision_sha256="$2"; /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py adjudication-seal --shard "$shard" --decision-sha256 "$decision_sha256"; }
+seal_real_shard 00 "$DECISION_SHA256_00"; seal_real_shard 01 "$DECISION_SHA256_01"; seal_real_shard 02 "$DECISION_SHA256_02"; seal_real_shard 03 "$DECISION_SHA256_03"; seal_real_shard 04 "$DECISION_SHA256_04"
+seal_real_shard 05 "$DECISION_SHA256_05"; seal_real_shard 06 "$DECISION_SHA256_06"; seal_real_shard 07 "$DECISION_SHA256_07"; seal_real_shard 08 "$DECISION_SHA256_08"; seal_real_shard 09 "$DECISION_SHA256_09"
+```
+
+Before this block, the sealing caller enters the adjudicator’s ten out-of-band digests into the unexported `DECISION_SHA256_XX` shell variables without recomputing them from the current decision files. The `readonly` command freezes those caller pins; the controller receives each only through the required argument and does not read them from environment. Seal safely reopens the fixed file, matches that external pin, validates exact schema/policy/evidence bytes, exact shard assignment and 235 union, verifies fixed `authority/XX`, and preserves draft/input as immutable audit custody. An adjudicator attempt to replace an existing decision input or seal against an existing authority output fails no-clobber; do not rerun by overwriting.
 
 No narrative approval, hostname inference, or digest-only assertion is accepted. Group/affiliate ambiguity, missing retained bytes, and public-access-only rights remain reject/rework.
 
@@ -1014,7 +1038,7 @@ Run exactly:
 /usr/bin/python3 -I -B -s scripts/task14-priority-authority-workflow.py verify-handoff
 ```
 
-The import command builds from candidate and candidate-review directories as independent inputs and recomputes all inventories. Verify the exact public schema allowlist, zero forbidden private/evidence fields, non-persistence of envelope bindings, and complete v3 closure. `verify-handoff` verifies all fixed leaves and writes digest/count/state-only handoff. Neither command touches a local or hosted DB.
+The import command builds from candidate and candidate-review directories as independent inputs and recomputes all inventories. It may carry `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and per-item `evidence_authority_row_sha256` only in the nonpublic import/apply envelope; verify exact lowerhex/package/item closure, the exact public schema allowlist, no generic authority digest, zero forbidden private/evidence fields, and absence of all four from public bundle projections. `verify-handoff` verifies all fixed leaves, including every externally pinned sealed authority shard, and writes digest/count/state-only handoff. Neither command touches a local or hosted DB.
 
 ---
 
@@ -1073,7 +1097,7 @@ Require:
 - status `applied` or exact `replayed`;
 - candidate-review-approved count equals persisted reviewed-item count;
 - publication/source sets equal in both directions;
-- every DB row binds selected-set, priority registry, v3 authority row, candidate, and candidate-review digests;
+- before persistence, the apply transaction verifies every nonpublic envelope item through exact `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, per-item `evidence_authority_row_sha256`, candidate, and candidate-review bindings; persisted rows and public projections/RPC/DOM omit the four v3 pins;
 - no retained evidence text, excerpt, quote, response body, or private path in DB rows; no URL/name/text/quote/body/private path in errors or protocol output;
 - the other 970 are absent from this lane and remain unchanged rework/discovery;
 - no hosted connection.
@@ -1119,7 +1143,7 @@ Expected: all constituent gates PASS on the same recorded HEAD.
 
 Record outside Git:
 
-- exact branch, HEAD, base, v2 pins, selected-set digest, v3 package/row digests, candidate/review/import digests, and local DB read-back digest;
+- exact branch, HEAD, base, v2 pins, private `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, per-item `evidence_authority_row_sha256`, candidate/review/import digests, and local DB read-back digest; these remain in the private external handoff only;
 - exact 1205/235/970 and priority accepted/rejected/rework counts;
 - local dry-run/apply/read-back state;
 - local Supabase stopped state;
@@ -1140,14 +1164,14 @@ Record outside Git:
 - [ ] No browser login, cookies, hosted service, or DB participates in acquisition/adjudication.
 - [ ] Fetch bodies are transient by default; every permitting row has claim-specific snapshot permission, full bounded private response bytes, deterministic extraction, and independently verified offsets/digests.
 - [ ] Response digest and transport receipt are separate; no self-attested digest grants authority.
-- [ ] Observer and adjudicator are distinct; candidate review is a later independent gate.
+- [ ] Observer and adjudicator are distinct; fixed-path reject-by-default init and separately authored, externally pinned seal are separate no-clobber commands; draft and decisions remain immutable audit custody; candidate review is a later independent gate.
 - [ ] Exact legal entity is proven; hostname/brand/group/affiliate inference cannot pass.
 - [ ] Rights basis is separately adjudicated; public access alone cannot pass.
 - [ ] Quote publication is false for every v3 row.
 - [ ] Complete rows have explicit ceiling fields, zero flags/counts/blocked/duplicates, substantive 2xx, exact span/entity, allowed source kind, and paraphrase policy.
 - [ ] Third-party rows are excluded from the 235 priority registry.
 - [ ] Priority union is exact and is never represented as completion of all 1,205.
-- [ ] Registry/pre-import projections are digest/enums only; reviewed import/DB rows match the exact schema allowlist; envelope bindings are not persisted; evidence/response/transport/private-origin data is absent; canonical company-table names are preserved.
+- [ ] Registry/pre-import projections are digest/enums only and omit all four v3 pins; reviewed import/DB rows match the exact schema allowlist; exact nonpublic envelope fields `priority_selection_sha256`, `priority_registry_sha256`, `evidence_authority_package_sha256`, and per-item `evidence_authority_row_sha256` are consumed for verification but not persisted or exposed by public DB projection/RPC/DOM; no generic authority digest is accepted; evidence/response/transport/private-origin data is absent; canonical company-table names are preserved.
 - [ ] Candidate compiler requires exact candidate-to-evidence bindings and emits concrete employer-action paraphrases only.
 - [ ] Immutable packages use exact trees, external pins, `0700`/`0600`, fsync, atomic no-clobber, and independent read-back.
 - [ ] Threat model is limited to cooperating processes and accidental mutation, not arbitrary same-UID attackers.
