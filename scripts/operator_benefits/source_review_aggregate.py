@@ -718,7 +718,7 @@ def _mapped_enum(value: object, mapping: dict[str, str], reason: str, reasons: s
     return mapping[value]
 
 
-def _canonical_decision(shard_id: str, reviewer: str, row: dict, extra_reasons=()) -> dict:
+def _canonical_decision(shard_id: str, reviewer: str, row: dict, extra_reasons=(), *, protocol_path: str = "legacy_v1") -> dict:
     n = _normalized(row)
     reasons = {reason for reason in extra_reasons if isinstance(reason, str) and re.fullmatch(r"[a-z0-9_]+", reason)}
     checked_at = n["checked_at"] if isinstance(n["checked_at"], str) and RFC3339.fullmatch(n["checked_at"]) else None
@@ -751,6 +751,7 @@ def _canonical_decision(shard_id: str, reviewer: str, row: dict, extra_reasons=(
         reasons.add("invalid_reason_code")
     canonical = {
         "schema_version": CANONICAL_DECISION_SCHEMA,
+        "protocol_path": protocol_path,
         "shard_id": shard_id,
         "reviewer_id": reviewer,
         "binding_id": row["binding_id"],
@@ -1106,6 +1107,7 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
     registry_totals = Counter()
     eligible_rows: list[dict] = []
     eligible_binding_ids: set[str] = set()
+    protocol_paths: dict[str, str] = {}
     for shard_id, package_root, pin in zip(EXPECTED_SHARDS, reviewer_roots, pins.reviewer_manifest_sha256s, strict=True):
         blobs = _exact_package(Path(package_root), budget=budget)
         verify_pin(blobs["manifest.json"], pin, "reviewer-manifest-pin")
@@ -1118,21 +1120,37 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
         declared_input = manifest.get("input_shard_sha256", manifest.get("input_sha256"))
         if declared_input != authority_hashes[shard_id]:
             raise AggregateError("input-shard-pin")
+        is_v2 = (
+            manifest.get("schema_version") == "operator-benefit-source-review-package-v2"
+            or any(row.get("schema_version") == "operator-benefit-source-review-decision-v2" for row in rows)
+        )
+        protocol_paths[shard_id] = "canonical_v2" if is_v2 else "legacy_v1"
+        authority = {row["binding_id"]: row for row in authority_shards[shard_id]}
+        if is_v2:
+            from . import source_review as canonical_review
+            try:
+                rows, registry = canonical_review.validate_review_package_blobs(
+                    blobs, authority_shards[shard_id], authority_hashes[shard_id],
+                    pins.authority_manifest_sha256, reviewer,
+                )
+            except canonical_review.ReviewError as exc:
+                raise AggregateError("canonical-v2-" + exc.code) from exc
         decisions[shard_id] = rows
         packages.append((shard_id, rows, registry))
         inputs.append({
             "shard_id": shard_id,
+            "protocol_path": protocol_paths[shard_id],
             "reviewer_id": reviewer,
             "manifest_sha256": pin,
             "package_sha256": _sha(b"".join(blobs[name] for name in sorted(blobs))),
         })
-        authority = {row["binding_id"]: row for row in authority_shards[shard_id]}
         registry_result = evaluate_registry_rows(rows, registry, authority)
         for key in ("mechanically_valid_count", "candidate_eligible_count", "discovery_only_count", "invalid_count"):
             registry_totals[key] += registry_result[key]
         registry_totals["exact_parity_shard_count"] += int(registry_result["exact_parity"])
-        eligible_rows.extend(registry_result["candidate_rows"])
-        eligible_binding_ids.update(registry_result["candidate_binding_ids"])
+        if is_v2:
+            eligible_rows.extend(registry_result["candidate_rows"])
+            eligible_binding_ids.update(registry_result["candidate_binding_ids"])
         for binding_id, reasons in registry_result["reasons_by_binding"].items():
             registry_reasons[binding_id].update(reasons)
 
@@ -1147,6 +1165,10 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
     for source in (registry_reasons, consistency_reasons):
         for binding_id, reasons in source.items():
             all_reasons[binding_id].update(reasons)
+    for shard_id, rows in decisions.items():
+        if protocol_paths[shard_id] == "legacy_v1":
+            for row in rows:
+                all_reasons[row["binding_id"]].add("legacy_review_requires_v2_rework")
 
     canonical = []
     for shard_id in EXPECTED_SHARDS:
@@ -1156,6 +1178,7 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
                 f"independent-shard-{shard_id}",
                 row,
                 all_reasons[row["binding_id"]],
+                protocol_path=protocol_paths[shard_id],
             ))
     rework_assignments = [
         {

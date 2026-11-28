@@ -283,6 +283,63 @@ class AggregateTests(unittest.TestCase):
         reviewer_pins[index] = digest(manifest_bytes)
         return Pins(pins.authority_manifest_sha256, pins.assignment_sha256, tuple(reviewer_pins))
 
+    def _refresh_authority_inventory(self, authority):
+        declared = []
+        for path in sorted(
+            (item for item in authority.rglob("*") if item.is_file() and item.name not in {"inventory.json", "SHA256SUMS"}),
+            key=lambda item: item.relative_to(authority).as_posix(),
+        ):
+            data = path.read_bytes()
+            declared.append({"byte_count": len(data), "path": path.relative_to(authority).as_posix(), "sha256": digest(data)})
+        inventory_bytes = canon({"schema_version": "operator-benefit-authority-inventory-v1", "file_count": len(declared), "files": declared})
+        self._write_private(authority / "inventory.json", inventory_bytes)
+        sums = [(item["path"], item["sha256"]) for item in declared]
+        sums.append(("inventory.json", digest(inventory_bytes)))
+        self._write_private(authority / "SHA256SUMS", b"".join(
+            f"{sha}  {path}\n".encode() for path, sha in sorted(sums)
+        ))
+
+    def _build_sealed_v2_fixture(self):
+        authority, _, pins = self._build_full_fixture()
+        reviewer_roots = []
+        reviewer_pins = []
+        for shard_number in range(10):
+            shard_id = f"{shard_number:02d}"
+            reviewer = f"independent-shard-{shard_id}"
+            shard = authority / "source-review" / f"shard-{shard_id}.jsonl"
+            authority_rows = [json.loads(item) for item in shard.read_text().splitlines()]
+            decisions = []
+            for row_index, base in enumerate(authority_rows):
+                accepted = shard_number == 0 and row_index == 0
+                decisions.append({
+                    "schema_version": "operator-benefit-source-review-decision-v2",
+                    "binding_id": base["binding_id"],
+                    "input_binding_sha256": base["binding_sha256"],
+                    "decision": "registry_row" if accepted else "reject",
+                    "http_reachability": "reachable_2xx" if accepted else "not_checked",
+                    "retained_span_entailment": "exact_match" if accepted else "not_checked",
+                    "entity_evidence_result": "exact_entity" if accepted else "unresolved",
+                    "rights_basis": "official_factual_paraphrase_policy" if accepted else "unavailable",
+                    "source_kind_basis": "company_owned_page" if accepted else "unresolved",
+                    "source_kind": "company_owned" if accepted else None,
+                    "entity_scope": "exact_entity" if accepted else None,
+                    "rights_status": "paraphrase_allowed" if accepted else None,
+                    "checked_at": "2026-11-28T00:00:00Z",
+                    "observed_final_url_sha256": "b" * 64 if accepted else None,
+                    "observed_content_sha256": "c" * 64 if accepted else None,
+                    "reason_codes": ["official_exact_factual_paraphrase" if accepted else "review_not_checked"],
+                    "reviewer": reviewer,
+                })
+            decision_path = self.root / f"decisions-v2-{shard_id}.jsonl"
+            self._write_private(decision_path, b"".join(canon(row) for row in decisions))
+            package = self.root / f"sealed-v2-{shard_id}"
+            result = seal_review(shard, digest(shard.read_bytes()), pins.authority_manifest_sha256, reviewer, decision_path, package)
+            reviewer_roots.append(package)
+            reviewer_pins.append(result["manifest_sha256"])
+        return authority, reviewer_roots, Pins(
+            pins.authority_manifest_sha256, pins.assignment_sha256, tuple(reviewer_pins)
+        )
+
     def test_authority_exact_tree_rejects_undeclared_file_empty_dir_link_and_special(self):
         authority, reviewers, pins = self._build_full_fixture()
         mutations = ("file", "empty_dir", "link", "fifo")
@@ -381,10 +438,11 @@ class AggregateTests(unittest.TestCase):
             pins = self._reseal_reviewer(reviewers, pins, shard_index, decisions, registry)
         output = self.root / "publishable-production"
         result = aggregate_source_reviews(authority, reviewers, output, pins)
-        self.assertEqual(result["status"], "publishable")
+        self.assertEqual(result["status"], "rework_required")
         canonical = [json.loads(line) for line in (output / "canonical-decisions.jsonl").read_text().splitlines()]
-        self.assertEqual({row["binding_id"] for row in canonical if row["registry_row"]}, {row["binding_id"] for row in canonical})
-        self.assertEqual(len((output / "candidate-registry.jsonl").read_text().splitlines()), 1205)
+        self.assertEqual({row["protocol_path"] for row in canonical}, {"legacy_v1"})
+        self.assertTrue(all("legacy_review_requires_v2_rework" in row["rework_reasons"] for row in canonical))
+        self.assertEqual((output / "candidate-registry.jsonl").read_bytes(), b"")
 
     def test_registry_evaluation_invokes_task3_schema_formula_linkage_and_parity(self):
         authority = {}
@@ -530,51 +588,75 @@ class AggregateTests(unittest.TestCase):
         self.assertFalse(rewritten_output.exists())
 
     def test_sealed_v2_protocol_packages_aggregate_without_adapter(self):
-        authority, _, pins = self._build_full_fixture()
-        reviewer_roots = []
-        reviewer_pins = []
-        for shard_number in range(10):
-            shard_id = f"{shard_number:02d}"
-            reviewer = f"independent-shard-{shard_id}"
-            shard = authority / "source-review" / f"shard-{shard_id}.jsonl"
-            authority_rows = [json.loads(item) for item in shard.read_text().splitlines()]
-            decisions = []
-            for row_index, base in enumerate(authority_rows):
-                discovery = shard_number == 0 and row_index == 0
-                decisions.append({
-                    "schema_version": "operator-benefit-source-review-decision-v2",
-                    "binding_id": base["binding_id"],
-                    "input_binding_sha256": base["binding_sha256"],
-                    "decision": "registry_row" if discovery else "reject",
-                    "http_reachability": "reachable_2xx" if discovery else "not_checked",
-                    "retained_span_entailment": "exact_match" if discovery else "not_checked",
-                    "entity_evidence_result": "third_party" if discovery else "unresolved",
-                    "rights_basis": "public_access_only" if discovery else "unavailable",
-                    "source_kind_basis": "third_party_page" if discovery else "unresolved",
-                    "source_kind": "third_party_public" if discovery else None,
-                    "entity_scope": "third_party" if discovery else None,
-                    "rights_status": "discovery_only" if discovery else None,
-                    "checked_at": "2026-11-28T00:00:00Z",
-                    "observed_final_url_sha256": "b" * 64 if discovery else None,
-                    "observed_content_sha256": "c" * 64 if discovery else None,
-                    "reason_codes": ["third_party_discovery_only" if discovery else "review_not_checked"],
-                    "reviewer": reviewer,
-                })
-            decision_path = self.root / f"decisions-{shard_id}.jsonl"
-            self._write_private(decision_path, b"".join(canon(row) for row in decisions))
-            package = self.root / f"sealed-{shard_id}"
-            result = seal_review(shard, digest(shard.read_bytes()), pins.authority_manifest_sha256, reviewer, decision_path, package)
-            reviewer_roots.append(package)
-            reviewer_pins.append(result["manifest_sha256"])
+        authority, reviewer_roots, pins = self._build_sealed_v2_fixture()
         aggregate = self.root / "v2-aggregate"
-        result = aggregate_source_reviews(
-            authority, reviewer_roots, aggregate,
-            Pins(pins.authority_manifest_sha256, pins.assignment_sha256, tuple(reviewer_pins)),
-        )
+        result = aggregate_source_reviews(authority, reviewer_roots, aggregate, pins)
         self.assertEqual(result["status"], "publishable")
         self.assertEqual(result["binding_count"], 1205)
-        self.assertEqual(result["accepted_registry_row_count"], 0)
-        self.assertEqual((aggregate / "candidate-registry.jsonl").read_bytes(), b"")
+        self.assertEqual(result["accepted_registry_row_count"], 1)
+        canonical = [json.loads(line) for line in (aggregate / "canonical-decisions.jsonl").read_text().splitlines()]
+        self.assertEqual({row["protocol_path"] for row in canonical}, {"canonical_v2"})
+
+    def test_production_entry_rejects_v2_reviewer_probe(self):
+        authority, reviewers, pins = self._build_sealed_v2_fixture()
+        decisions = [json.loads(line) for line in (reviewers[0] / "decisions.jsonl").read_text().splitlines()]
+        registry = [json.loads(line) for line in (reviewers[0] / "registry.jsonl").read_text().splitlines()]
+        decisions[0]["reviewer"] = "independent-shard-01"
+        pins = self._reseal_reviewer(reviewers, pins, 0, decisions, registry)
+        with self.assertRaises(AggregateError) as caught:
+            aggregate_source_reviews(authority, reviewers, self.root / "reviewer-probe", pins)
+        self.assertEqual(caught.exception.code, "canonical-v2-reviewer")
+
+    def test_production_entry_rejects_v2_self_consistent_policy_and_registry_rewrite(self):
+        authority, reviewers, pins = self._build_sealed_v2_fixture()
+        decisions = [json.loads(line) for line in (reviewers[0] / "decisions.jsonl").read_text().splitlines()]
+        registry = [json.loads(line) for line in (reviewers[0] / "registry.jsonl").read_text().splitlines()]
+        decisions[0].update({
+            "entity_evidence_result": "third_party",
+            "rights_basis": "public_access_only",
+            "source_kind_basis": "third_party_page",
+            "source_kind": "third_party_public",
+            "entity_scope": "third_party",
+            "rights_status": "paraphrase_allowed",
+            "reason_codes": ["third_party_explicit_permissive_reuse"],
+        })
+        registry[0].update({
+            "source_kind": "third_party_public",
+            "ownership_scope": "third_party",
+            "rights_status": "paraphrase_allowed",
+        })
+        registry[0]["record_digest"] = digest(canonical_json_bytes({
+            key: value for key, value in registry[0].items() if key != "record_digest"
+        }))
+        pins = self._reseal_reviewer(reviewers, pins, 0, decisions, registry)
+        with self.assertRaises(AggregateError) as caught:
+            aggregate_source_reviews(authority, reviewers, self.root / "policy-rewrite", pins)
+        self.assertEqual(caught.exception.code, "canonical-v2-policy-mismatch")
+
+    def test_production_entry_rejects_self_consistently_rehashed_v2_authority_schema(self):
+        authority, reviewers, pins = self._build_sealed_v2_fixture()
+        shard = authority / "source-review" / "shard-00.jsonl"
+        rows = [json.loads(line) for line in shard.read_text().splitlines()]
+        rows[0]["schema_version"] = "attacker-authority-v2"
+        self._write_private(shard, b"".join(canon(row) for row in rows))
+        self._refresh_authority_inventory(authority)
+
+        package = reviewers[0]
+        manifest = json.loads((package / "manifest.json").read_text())
+        manifest["input_shard_sha256"] = digest(shard.read_bytes())
+        manifest_bytes = canon(manifest)
+        self._write_private(package / "manifest.json", manifest_bytes)
+        package_files = {name: (package / name).read_bytes() for name in ("manifest.json", "decisions.jsonl", "registry.jsonl")}
+        self._write_private(package / "SHA256SUMS", b"".join(
+            f"{digest(package_files[name])}  {name}\n".encode() for name in sorted(package_files)
+        ))
+        reviewer_pins = list(pins.reviewer_manifest_sha256s)
+        reviewer_pins[0] = digest(manifest_bytes)
+        pins = Pins(pins.authority_manifest_sha256, pins.assignment_sha256, tuple(reviewer_pins))
+
+        with self.assertRaises(AggregateError) as caught:
+            aggregate_source_reviews(authority, reviewers, self.root / "authority-rewrite", pins)
+        self.assertEqual(caught.exception.code, "canonical-v2-authority-schema")
 
     def test_concurrent_publication_has_one_winner_and_no_stage_residue(self):
         output = self.root / "concurrent"

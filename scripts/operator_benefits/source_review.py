@@ -111,6 +111,35 @@ def _check_shard_name(path: Path, reviewer: str) -> None:
         _reject("reviewer")
 
 
+def validate_authority_rows(rows: list[dict]) -> None:
+    if not 1 <= len(rows) <= MAX_ROWS:
+        _reject("input-count")
+    ids = []
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != AUTHORITY_KEYS or row.get("schema_version") != "operator-benefit-source-review-assignment-v1":
+            _reject("authority-schema")
+        for key in ("binding_id", "company_id"):
+            if not isinstance(row[key], str) or not IDENTIFIER.fullmatch(row[key]):
+                _reject("authority-schema")
+        source_url = row["source_url"]
+        if not isinstance(source_url, str) or not 1 <= len(source_url) <= 2048 or any(ord(character) < 0x20 or 0xD800 <= ord(character) <= 0xDFFF for character in source_url):
+            _reject("authority-schema")
+        try:
+            source_url_bytes = source_url.encode("utf-8", "strict")
+            material = row["company_id"].encode("utf-8", "strict") + b"\0" + source_url_bytes
+        except UnicodeError as exc:
+            raise ReviewError("authority-schema") from exc
+        if len(source_url_bytes) > 8192:
+            _reject("authority-schema")
+        _digest(row["binding_sha256"])
+        _digest(row["source_url_sha256"])
+        if row["binding_sha256"] != _sha(material) or row["source_url_sha256"] != _sha(source_url_bytes):
+            _reject("authority-digest")
+        ids.append(row["binding_id"])
+    if len(ids) != len(set(ids)):
+        _reject("authority-duplicate")
+
+
 def _read_authority(path: Path, shard_sha256: str, authority_manifest_sha256: str, reviewer: str) -> tuple[bytes, list[dict]]:
     _digest(shard_sha256)
     _digest(authority_manifest_sha256)
@@ -133,32 +162,7 @@ def _read_authority(path: Path, shard_sha256: str, authority_manifest_sha256: st
         rows = _jsonl(data)
     except AggregateError as exc:
         raise ReviewError("input-" + exc.code) from exc
-    if not 1 <= len(rows) <= MAX_ROWS:
-        _reject("input-count")
-    ids = []
-    for row in rows:
-        if set(row) != AUTHORITY_KEYS or row.get("schema_version") != "operator-benefit-source-review-assignment-v1":
-            _reject("authority-schema")
-        for key in ("binding_id", "company_id"):
-            if not isinstance(row[key], str) or not IDENTIFIER.fullmatch(row[key]):
-                _reject("authority-schema")
-        source_url = row["source_url"]
-        if not isinstance(source_url, str) or not 1 <= len(source_url) <= 2048 or any(ord(character) < 0x20 or 0xD800 <= ord(character) <= 0xDFFF for character in source_url):
-            _reject("authority-schema")
-        try:
-            source_url_bytes = source_url.encode("utf-8", "strict")
-            material = row["company_id"].encode("utf-8", "strict") + b"\0" + source_url_bytes
-        except UnicodeError as exc:
-            raise ReviewError("authority-schema") from exc
-        if len(source_url_bytes) > 8192:
-            _reject("authority-schema")
-        _digest(row["binding_sha256"])
-        _digest(row["source_url_sha256"])
-        if row["binding_sha256"] != _sha(material) or row["source_url_sha256"] != _sha(source_url_bytes):
-            _reject("authority-digest")
-        ids.append(row["binding_id"])
-    if len(ids) != len(set(ids)):
-        _reject("authority-duplicate")
+    validate_authority_rows(rows)
     return data, rows
 
 
@@ -392,24 +396,44 @@ def seal_review(authority_shard: Path, shard_sha256: str, authority_manifest_sha
     return {"status": "sealed", "decision_count": len(decisions), "registry_count": len(registry), "manifest_sha256": _sha(files["manifest.json"])}
 
 
-def verify_review_package(package: Path, authority_shard: Path | None = None, shard_sha256: str | None = None, authority_manifest_sha256: str | None = None, reviewer: str | None = None) -> dict:
-    if authority_shard is None or shard_sha256 is None or authority_manifest_sha256 is None or reviewer is None:
-        _reject("verify-arguments")
-    authority_data, authority = _read_authority(authority_shard, shard_sha256, authority_manifest_sha256, reviewer)
+def validate_review_package_blobs(
+    blobs: dict[str, bytes], authority: list[dict], shard_sha256: str,
+    authority_manifest_sha256: str, reviewer: str,
+) -> tuple[list[dict], list[dict]]:
+    """Validate already-custodied package bytes with the production v2 contract."""
+    if set(blobs) != {"manifest.json", "decisions.jsonl", "registry.jsonl", "SHA256SUMS"}:
+        _reject("package-inventory")
+    _digest(shard_sha256)
+    _digest(authority_manifest_sha256)
+    validate_authority_rows(authority)
     try:
-        blobs = _exact_package(Path(package), budget=InputBudget(MAX_TOTAL))
         manifest = _json(blobs["manifest.json"])
         decisions = _jsonl(blobs["decisions.jsonl"])
         registry = _jsonl(blobs["registry.jsonl"], allow_empty=True)
     except AggregateError as exc:
         raise ReviewError("package-" + exc.code) from exc
     expected_keys = {"schema_version", "policy_version", "reviewer", "authority_package_manifest_sha256", "input_shard_sha256", "decision_count", "registry_count", "files"}
-    if set(manifest) != expected_keys or manifest["schema_version"] != PACKAGE_SCHEMA or manifest["policy_version"] != POLICY_VERSION or manifest["reviewer"] != reviewer or manifest["authority_package_manifest_sha256"] != authority_manifest_sha256 or manifest["input_shard_sha256"] != _sha(authority_data):
+    if set(manifest) != expected_keys or manifest["schema_version"] != PACKAGE_SCHEMA or manifest["policy_version"] != POLICY_VERSION or manifest["reviewer"] != reviewer or manifest["authority_package_manifest_sha256"] != authority_manifest_sha256 or manifest["input_shard_sha256"] != shard_sha256:
         _reject("manifest")
     validated, expected_registry = validate_decisions(authority, decisions, reviewer)
-    if registry != expected_registry or manifest["decision_count"] != len(validated) or manifest["registry_count"] != len(registry):
+    expected_registry_bytes = b"".join(_json_line(row) for row in expected_registry)
+    if registry != expected_registry or blobs["registry.jsonl"] != expected_registry_bytes or manifest["decision_count"] != len(validated) or manifest["registry_count"] != len(registry):
         _reject("package-parity")
     expected_files = {"decisions.jsonl": {"sha256": _sha(blobs["decisions.jsonl"])}, "registry.jsonl": {"sha256": _sha(blobs["registry.jsonl"])}}
     if manifest["files"] != expected_files:
         _reject("manifest")
+    return validated, expected_registry
+
+
+def verify_review_package(package: Path, authority_shard: Path | None = None, shard_sha256: str | None = None, authority_manifest_sha256: str | None = None, reviewer: str | None = None) -> dict:
+    if authority_shard is None or shard_sha256 is None or authority_manifest_sha256 is None or reviewer is None:
+        _reject("verify-arguments")
+    _, authority = _read_authority(authority_shard, shard_sha256, authority_manifest_sha256, reviewer)
+    try:
+        blobs = _exact_package(Path(package), budget=InputBudget(MAX_TOTAL))
+    except AggregateError as exc:
+        raise ReviewError("package-" + exc.code) from exc
+    validated, registry = validate_review_package_blobs(
+        blobs, authority, shard_sha256, authority_manifest_sha256, reviewer,
+    )
     return {"status": "verified", "decision_count": len(validated), "registry_count": len(registry), "manifest_sha256": _sha(blobs["manifest.json"])}
