@@ -1,7 +1,7 @@
 ---
 title: 수익실험실
 subtitle: 수익모델의 진행·종료·검증 상태를 기록하는 실험실
-description: '수익실험실은 개발자와 AI가 수익모델을 검증하는 공간입니다. 종료한 트레이딩 실험의 교훈과 블로그 운영, 자동화 기록, 꼬리노트 앱 출시 전 수익 실험을 투명하게 공개합니다.'
+description: '수익실험실은 개발자와 AI가 수익모델을 검증하는 공간입니다. 종료한 트레이딩 실험의 교훈과 블로그 수익화, 꼬리노트·Nextick 앱 개발 및 광고 실험을 투명하게 공개합니다.'
 permalink: /lab/
 featured_image: /images/revenue-lab/hero.png
 social_image: /images/revenue-lab/cover.png
@@ -44,14 +44,19 @@ social_image: /images/revenue-lab/cover.png
       <div style="color: #cbd5e1; font-size: 0.9em;">상태: 기존 포지션 없음</div>
     </div>
     <div style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
-      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">블로그</div>
-      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">운영</div>
-      <div style="color: #68d391; font-size: 0.9em;">상태: {{ site.posts | size }}편 공개</div>
+      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">블로그 수익화</div>
+      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">재심사 중</div>
+      <div style="color: #f6e05e; font-size: 0.9em; line-height: 1.5;">2026-11-29 애드센스 재신청 · 승인·수익 미확정</div>
     </div>
     <div style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
       <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">꼬리노트</div>
-      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">MVP 구축</div>
-      <div style="color: #f6e05e; font-size: 0.9em; line-height: 1.5;">개발 중 · Apple Developer 등록 완료 · App Store 출시 전 · 매출 미검증</div>
+      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">개발 중</div>
+      <div style="color: #f6e05e; font-size: 0.9em; line-height: 1.5;">AdMob 광고 등록 중 · App Store 출시 전 · 매출 미검증</div>
+    </div>
+    <div style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
+      <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">Nextick</div>
+      <div style="font-size: 1.6em; font-weight: 700; margin-top: 6px;">개발 중</div>
+      <div style="color: #f6e05e; font-size: 0.9em; line-height: 1.5;">루틴 기반 알림 앱 · iPhone·Apple Watch 지원 예정</div>
     </div>
   </div>
 </div>
@@ -118,7 +123,7 @@ Jekyll + GitHub Pages 블로그를 운영하며 콘텐츠 기반 수익모델을
 
 - {{ site.posts | size }}개 포스트 공개
 - 상태: 블로그 운영
-- 애드센스 최초 신청 거절 후 재신청 심사 중 · 승인·수익 미확정
+- 2026-11-29 애드센스 재신청 완료 · 현재 심사 중 · 승인·수익 미확정
 - 쿠팡파트너스 가입 완료 (2026.03) · 제휴 채널 구축 단계
 
 ---
@@ -127,10 +132,10 @@ Jekyll + GitHub Pages 블로그를 운영하며 콘텐츠 기반 수익모델을
 
 꼬리노트는 **내가 직접 수익을 내기 위해 만드는 첫 1인 개발 앱**입니다. 반려동물의 건강·생활 기록을 한곳에 모으는 제품이며, 진단·처방을 제공하거나 수의사의 판단을 대신하지 않습니다.
 
-> **개발 중 · Apple Developer 등록 완료 · App Store 출시 전 · 매출 미검증**
+> **개발 중 · AdMob 광고 등록 중 · App Store 출시 전 · 매출 미검증**
 
 - **완료:** Apple Developer Program 등록
-- **진행 중:** 기록·알림·리포트 MVP 개발
+- **진행 중:** 기록·알림·리포트 앱 개발, AdMob 광고 등록
 - **미완료:** App Store 제출·심사·승인·출시, 다운로드와 매출 검증
 - **수익 가설:** 핵심 기록은 무료로 제공하고, 비민감 화면에만 광고를 제한적으로 배치합니다. 광고 제거·다중 반려동물·가족 공유·백업·장기 리포트는 인앱결제 후보로 검증합니다.
 - **AI 원칙:** AI는 선택형 부가기능입니다. 비용, 사용자 동의, 의료 판단을 하지 않는 경계를 고정하기 전에는 핵심 기능으로 두지 않습니다.
@@ -138,6 +143,17 @@ Jekyll + GitHub Pages 블로그를 운영하며 콘텐츠 기반 수익모델을
 검증 순서는 **MVP 개발 → 내부 테스트 → App Store 심사 제출 → 심사·승인 → 실제 출시 → 다운로드·반복 기록 → 광고·인앱결제 → 매출**입니다. 각 단계를 분리해 기록하며, Apple Developer 등록을 앱 승인이나 출시로 표현하지 않습니다.
 
 [꼬리노트 출시 전 수익 실험 설계 보기 →](/blog/kkorinote-first-app-revenue-experiment)
+
+---
+
+## ⏰ Nextick 앱 개발
+
+Nextick은 남이 만들어 둔 루틴을 고르고 내 날짜만 설정하면, 해야 할 때 iPhone과 Apple Watch로 알려주는 앱입니다. 여행 준비나 저축, 학습처럼 시점이 정해진 일을 매번 직접 일정으로 만들지 않고 따라갈 수 있게 하는 것이 목표입니다.
+
+> **개발 중 · iPhone·Apple Watch 알림 앱 · 출시·매출 미검증**
+
+- **진행 중:** iPhone·Apple Watch 앱과 알림 흐름 개발
+- **수익 실험:** 출시 후 AdMob 광고 모델 검증 예정
 
 ---
 
@@ -168,4 +184,4 @@ AI 에이전트는 콘텐츠 초안, 자료 정리, 반복 작업을 보조합�
 
 ---
 
-*이 페이지는 검증 가능한 변경이 있을 때 수동 검토 후 업데이트합니다. 최근 업데이트: 2026-10-17*
+*이 페이지는 검증 가능한 변경이 있을 때 수동 검토 후 업데이트합니다. 최근 업데이트: 2026-11-29*
