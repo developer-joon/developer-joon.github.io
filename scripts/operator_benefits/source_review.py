@@ -25,9 +25,19 @@ from .source_review_aggregate import (
     _read,
     publish_immutable_package,
 )
+from .source_review_authority import (
+    BODY_REVIEWS,
+    CHECK_TIME_REVIEWS,
+    ENTITY_REVIEWS,
+    REVIEW_STATUSES,
+    RIGHTS_REVIEWS,
+    SOURCE_KIND_REVIEWS,
+    SOURCE_REVIEW_FLAGS,
+    registry_decision_is_within_authority,
+)
 
 DECISION_SCHEMA = "operator-benefit-source-review-decision-v2"
-POLICY_VERSION = "operator-benefit-source-review-policy-v1"
+POLICY_VERSION = "operator-benefit-source-review-policy-v2"
 PACKAGE_SCHEMA = "operator-benefit-source-review-package-v2"
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 IDENTIFIER = re.compile(r"[A-Z0-9](?:[A-Z0-9._:-]{0,198}[A-Z0-9])?\Z")
@@ -120,6 +130,30 @@ def validate_authority_rows(rows: list[dict]) -> None:
         if not isinstance(row, dict) or set(row) != AUTHORITY_KEYS or row.get("schema_version") != "operator-benefit-source-review-assignment-v1":
             _reject("authority-schema")
         if not isinstance(row["company_id"], str) or not IDENTIFIER.fullmatch(row["company_id"]):
+            _reject("authority-schema")
+        if (
+            not isinstance(row["review_status"], str) or row["review_status"] not in REVIEW_STATUSES
+            or not isinstance(row["body_integrity_review"], str) or row["body_integrity_review"] not in BODY_REVIEWS
+            or not isinstance(row["check_time_review"], str) or row["check_time_review"] not in CHECK_TIME_REVIEWS
+            or not isinstance(row["entity_review"], str) or row["entity_review"] not in ENTITY_REVIEWS
+            or not isinstance(row["rights_review"], str) or row["rights_review"] not in RIGHTS_REVIEWS
+            or not isinstance(row["source_kind_review"], str) or row["source_kind_review"] not in SOURCE_KIND_REVIEWS
+            or not isinstance(row["blocked_occurrence_count"], int)
+            or isinstance(row["blocked_occurrence_count"], bool)
+            or row["blocked_occurrence_count"] < 0
+            or not isinstance(row["duplicate_occurrence_count"], int)
+            or isinstance(row["duplicate_occurrence_count"], bool)
+            or row["duplicate_occurrence_count"] < 0
+            or not isinstance(row["flags"], list)
+            or any(not isinstance(flag, str) or flag not in SOURCE_REVIEW_FLAGS for flag in row["flags"])
+            or len(row["flags"]) != len(set(row["flags"]))
+            or not isinstance(row["flag_occurrence_counts"], dict)
+            or any(not isinstance(flag, str) or flag not in SOURCE_REVIEW_FLAGS for flag in row["flag_occurrence_counts"])
+            or set(row["flag_occurrence_counts"]) != set(row["flags"])
+            or any(not isinstance(count, int) or isinstance(count, bool) or count < 1 for count in row["flag_occurrence_counts"].values())
+            or not isinstance(row["private_origins"], list)
+            or (row["projected_url"] is not None and not isinstance(row["projected_url"], str))
+        ):
             _reject("authority-schema")
         source_url = row["source_url"]
         if not isinstance(source_url, str) or not 1 <= len(source_url) <= 2048 or any(ord(character) < 0x20 or 0xD800 <= ord(character) <= 0xDFFF for character in source_url):
@@ -243,6 +277,8 @@ def _validate_row(row: dict, authority: dict, reviewer: str) -> PolicyResult:
     if actual != expected:
         _reject("policy-mismatch")
     if result.decision == "registry_row":
+        if not registry_decision_is_within_authority(authority, row):
+            _reject("authority-decision-exceeds-input")
         if row["source_kind"] not in SOURCE_KINDS or row["entity_scope"] not in ENTITY_SCOPES or row["rights_status"] not in RIGHTS_STATUSES:
             _reject("decision-schema")
     elif any(row[key] is not None for key in ("source_kind", "entity_scope", "rights_status")):

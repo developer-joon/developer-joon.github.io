@@ -20,6 +20,7 @@ from .schema import (
     validate_source_record,
     SchemaError,
 )
+from .source_review_authority import derive_authority_maximum
 
 SCHEMA = "operator-benefit-source-review-aggregate-v2"
 CANONICAL_DECISION_SCHEMA = "operator-benefit-canonical-source-decision-v2"
@@ -590,6 +591,12 @@ def evaluate_registry_rows(decisions: list[dict], registry: list[dict], authorit
             base = authority[binding_id]
             if row["company_id"] != base["company_id"] or row["url"] != base["source_url"]:
                 reasons[binding_id].add("registry_authority_binding_mismatch")
+                row_valid = False
+            maximum = derive_authority_maximum(base)
+            if maximum.decision != "registry_row" or (
+                row["source_kind"], row["ownership_scope"], row["rights_status"]
+            ) != (maximum.source_kind, maximum.entity_scope, maximum.rights_status):
+                reasons[binding_id].add("registry_authority_input_incomplete")
                 row_valid = False
         if row_valid:
             mechanically_valid += 1

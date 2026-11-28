@@ -147,12 +147,29 @@ class AggregateTests(unittest.TestCase):
         row["record_digest"] = digest(canonical_json_bytes(row))
         return row
 
+    def _complete_authority(self, binding_id, row):
+        discovery = row["source_kind"] == "third_party_public"
+        return {
+            "binding_id": binding_id,
+            "company_id": row["company_id"],
+            "source_url": row["url"],
+            "review_status": "complete_independent_authority",
+            "flags": [],
+            "blocked_occurrence_count": 0,
+            "duplicate_occurrence_count": 0,
+            "body_integrity_review": "retained_span_exact_match",
+            "check_time_review": "substantive_reachable_2xx",
+            "entity_review": "third_party" if discovery else "exact_entity",
+            "rights_review": "public_access_only" if row["rights_status"] == "discovery_only" else ("explicit_permissive_reuse" if discovery else "official_factual_paraphrase_policy"),
+            "source_kind_review": "third_party_page" if discovery else "company_owned_page",
+        }
+
     def _write_private(self, path, data):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.write_bytes(data)
         path.chmod(0o600)
 
-    def _build_full_fixture(self):
+    def _build_full_fixture(self, *, complete_first=False):
         authority = self.root / "authority"
         source_root = authority / "source-review"
         authority.mkdir(mode=0o700)
@@ -179,7 +196,7 @@ class AggregateTests(unittest.TestCase):
                 task3 = self._task3_row(number, discovery=41 <= number < 92)
                 binding_id = authority_binding_id(task3["company_id"], task3["url"])
                 binding_sha = digest((task3["company_id"] + "\0" + task3["url"]).encode())
-                authority_rows.append({
+                authority_row = {
                     "schema_version": "operator-benefit-source-review-assignment-v1",
                     "binding_id": binding_id,
                     "binding_sha256": binding_sha,
@@ -198,7 +215,17 @@ class AggregateTests(unittest.TestCase):
                     "source_kind_review": "pending",
                     "source_url": task3["url"],
                     "source_url_sha256": digest(task3["url"].encode()),
-                })
+                }
+                if complete_first and number == 0:
+                    authority_row.update({
+                        "body_integrity_review": "retained_span_exact_match",
+                        "check_time_review": "substantive_reachable_2xx",
+                        "entity_review": "exact_entity",
+                        "review_status": "complete_independent_authority",
+                        "rights_review": "official_factual_paraphrase_policy",
+                        "source_kind_review": "company_owned_page",
+                    })
+                authority_rows.append(authority_row)
                 accepted = number < 294
                 decisions.append({
                     "binding_id": binding_id,
@@ -305,7 +332,7 @@ class AggregateTests(unittest.TestCase):
         ))
 
     def _build_sealed_v2_fixture(self):
-        authority, _, pins = self._build_full_fixture()
+        authority, _, pins = self._build_full_fixture(complete_first=True)
         reviewer_roots = []
         reviewer_pins = []
         for shard_number in range(10):
@@ -460,11 +487,7 @@ class AggregateTests(unittest.TestCase):
                 row["source_kind"] = "third_party_public"
                 row["ownership_scope"] = "third_party"
                 row["record_digest"] = digest(canonical_json_bytes({key: value for key, value in row.items() if key != "record_digest"}))
-            authority[binding_id] = {
-                "binding_id": binding_id,
-                "company_id": row["company_id"],
-                "source_url": row["url"],
-            }
+            authority[binding_id] = self._complete_authority(binding_id, row)
             decisions.append({"binding_id": binding_id, "decision": "registry_row"})
             if number < 92:
                 registry.append(row)
@@ -488,7 +511,21 @@ class AggregateTests(unittest.TestCase):
     def test_registry_formula_failure_is_exact_binding_rework(self):
         row = self._task3_row(1)
         binding_id = "BINDING-0001"
-        authority = {binding_id: {"binding_id": binding_id, "company_id": row["company_id"], "source_url": row["url"]}}
+        authority = {binding_id: {
+            "binding_id": binding_id, "company_id": row["company_id"], "source_url": row["url"],
+            "review_status": "pending_independent_authority", "flags": ["binding_source_missing_or_null"],
+            "blocked_occurrence_count": 0, "body_integrity_review": "pending", "check_time_review": "pending",
+            "entity_review": "pending", "rights_review": "pending", "source_kind_review": "pending",
+        }}
+        result = evaluate_registry_rows([{"binding_id": binding_id, "decision": "registry_row"}], [row], authority)
+        self.assertEqual(result["candidate_eligible_count"], 0)
+        self.assertEqual(result["invalid_count"], 1)
+        self.assertEqual(result["reasons_by_binding"][binding_id], ["registry_authority_input_incomplete"])
+
+    def test_registry_formula_failure_remains_exact_binding_rework(self):
+        row = self._task3_row(1)
+        binding_id = "BINDING-0001"
+        authority = {binding_id: self._complete_authority(binding_id, row)}
         row["source_binding_id"] = "SRC-" + "0" * 32
         row["record_digest"] = digest(canonical_json_bytes({key: value for key, value in row.items() if key != "record_digest"}))
         result = evaluate_registry_rows([{"binding_id": binding_id, "decision": "registry_row"}], [row], authority)
@@ -497,9 +534,10 @@ class AggregateTests(unittest.TestCase):
 
     def test_registry_set_mismatch_is_assigned_to_exact_binding(self):
         row = self._task3_row(1)
+        second = self._task3_row(2)
         authority = {
-            "BINDING-0001": {"binding_id": "BINDING-0001", "company_id": row["company_id"], "source_url": row["url"]},
-            "BINDING-0002": {"binding_id": "BINDING-0002", "company_id": "COMPANY-0002", "source_url": "https://source0002.example.test/benefits"},
+            "BINDING-0001": self._complete_authority("BINDING-0001", row),
+            "BINDING-0002": self._complete_authority("BINDING-0002", second),
         }
         result = evaluate_registry_rows([{"binding_id": "BINDING-0002", "decision": "registry_row"}], [row], authority)
         self.assertEqual(result["reasons_by_binding"]["BINDING-0001"], ["registry_row_without_accepted_decision"])
@@ -560,10 +598,10 @@ class AggregateTests(unittest.TestCase):
         authority, reviewers, pins = self._build_full_fixture()
         output = self.root / "aggregate"
         result = aggregate_source_reviews(authority, reviewers, output, pins)
-        self.assertEqual(result["mechanically_valid_registry_row_count"], 92)
-        self.assertEqual(result["candidate_eligible_registry_row_count"], 41)
-        self.assertEqual(result["discovery_only_registry_row_count"], 51)
-        self.assertEqual(result["invalid_registry_row_count"], 202)
+        self.assertEqual(result["mechanically_valid_registry_row_count"], 0)
+        self.assertEqual(result["candidate_eligible_registry_row_count"], 0)
+        self.assertEqual(result["discovery_only_registry_row_count"], 0)
+        self.assertEqual(result["invalid_registry_row_count"], 294)
         self.assertEqual(result["accepted_registry_row_count"], 0)
         self.assertEqual((output / "candidate-registry.jsonl").read_bytes(), b"")
 
@@ -602,7 +640,32 @@ class AggregateTests(unittest.TestCase):
         canonical = [json.loads(line) for line in (aggregate / "canonical-decisions.jsonl").read_text().splitlines()]
         self.assertEqual({row["protocol_path"] for row in canonical}, {"canonical_v2"})
 
-    def test_production_entry_rejects_v2_reviewer_probe(self):
+    def test_production_entry_rejects_self_consistent_v2_pending_authority_rewrite(self):
+        authority, reviewers, pins = self._build_sealed_v2_fixture()
+        shard = authority / "source-review" / "shard-00.jsonl"
+        authority_rows = [json.loads(line) for line in shard.read_text().splitlines()]
+        authority_rows[0].update({
+            "body_integrity_review": "pending",
+            "check_time_review": "pending",
+            "entity_review": "pending",
+            "review_status": "pending_independent_authority",
+            "rights_review": "pending",
+            "source_kind_review": "pending",
+        })
+        self._write_private(shard, b"".join(canon(row) for row in authority_rows))
+        self._refresh_authority_inventory(authority)
+        package = reviewers[0]
+        decisions = [json.loads(line) for line in (package / "decisions.jsonl").read_text().splitlines()]
+        registry = [json.loads(line) for line in (package / "registry.jsonl").read_text().splitlines()]
+        manifest = json.loads((package / "manifest.json").read_text())
+        manifest["input_shard_sha256"] = digest(shard.read_bytes())
+        self._write_private(package / "manifest.json", canon(manifest))
+        pins = self._reseal_reviewer(reviewers, pins, 0, decisions, registry)
+        with self.assertRaises(AggregateError) as caught:
+            aggregate_source_reviews(authority, reviewers, self.root / "pending-authority-rewrite", pins)
+        self.assertEqual(caught.exception.code, "canonical-v2-authority-decision-exceeds-input")
+
+    def test_production_entry_rejects_v2_reviewer_identity_probe(self):
         authority, reviewers, pins = self._build_sealed_v2_fixture()
         decisions = [json.loads(line) for line in (reviewers[0] / "decisions.jsonl").read_text().splitlines()]
         registry = [json.loads(line) for line in (reviewers[0] / "registry.jsonl").read_text().splitlines()]
