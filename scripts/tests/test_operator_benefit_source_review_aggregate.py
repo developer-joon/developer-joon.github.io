@@ -19,6 +19,7 @@ from scripts.operator_benefits.source_review_aggregate import (
     publish_immutable_package,
 )
 from scripts.operator_benefits.schema import canonical_json_bytes, expected_source_binding_id
+from scripts.operator_benefits.source_review import seal_review
 
 
 def canon(value):
@@ -417,10 +418,9 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(result["invalid_count"], 202)
         self.assertTrue(result["exact_parity"])
         self.assertEqual(result["reason_counts"], {
-            "accepted_discovery_only_nonpublishable": 51,
             "registry_task3_source_schema": 202,
         })
-        self.assertEqual(len(result["reasons_by_binding"]), 253)
+        self.assertEqual(len(result["reasons_by_binding"]), 202)
 
     def test_registry_formula_failure_is_exact_binding_rework(self):
         row = self._task3_row(1)
@@ -528,6 +528,53 @@ class AggregateTests(unittest.TestCase):
             aggregate_source_reviews(authority, reviewers, rewritten_output, pins)
         self.assertEqual(caught.exception.code, "reviewer-manifest-pin")
         self.assertFalse(rewritten_output.exists())
+
+    def test_sealed_v2_protocol_packages_aggregate_without_adapter(self):
+        authority, _, pins = self._build_full_fixture()
+        reviewer_roots = []
+        reviewer_pins = []
+        for shard_number in range(10):
+            shard_id = f"{shard_number:02d}"
+            reviewer = f"independent-shard-{shard_id}"
+            shard = authority / "source-review" / f"shard-{shard_id}.jsonl"
+            authority_rows = [json.loads(item) for item in shard.read_text().splitlines()]
+            decisions = []
+            for row_index, base in enumerate(authority_rows):
+                discovery = shard_number == 0 and row_index == 0
+                decisions.append({
+                    "schema_version": "operator-benefit-source-review-decision-v2",
+                    "binding_id": base["binding_id"],
+                    "input_binding_sha256": base["binding_sha256"],
+                    "decision": "registry_row" if discovery else "reject",
+                    "http_reachability": "reachable_2xx" if discovery else "not_checked",
+                    "retained_span_entailment": "exact_match" if discovery else "not_checked",
+                    "entity_evidence_result": "third_party" if discovery else "unresolved",
+                    "rights_basis": "public_access_only" if discovery else "unavailable",
+                    "source_kind_basis": "third_party_page" if discovery else "unresolved",
+                    "source_kind": "third_party_public" if discovery else None,
+                    "entity_scope": "third_party" if discovery else None,
+                    "rights_status": "discovery_only" if discovery else None,
+                    "checked_at": "2026-11-28T00:00:00Z",
+                    "observed_final_url_sha256": "b" * 64 if discovery else None,
+                    "observed_content_sha256": "c" * 64 if discovery else None,
+                    "reason_codes": ["third_party_discovery_only" if discovery else "review_not_checked"],
+                    "reviewer": reviewer,
+                })
+            decision_path = self.root / f"decisions-{shard_id}.jsonl"
+            self._write_private(decision_path, b"".join(canon(row) for row in decisions))
+            package = self.root / f"sealed-{shard_id}"
+            result = seal_review(shard, digest(shard.read_bytes()), pins.authority_manifest_sha256, reviewer, decision_path, package)
+            reviewer_roots.append(package)
+            reviewer_pins.append(result["manifest_sha256"])
+        aggregate = self.root / "v2-aggregate"
+        result = aggregate_source_reviews(
+            authority, reviewer_roots, aggregate,
+            Pins(pins.authority_manifest_sha256, pins.assignment_sha256, tuple(reviewer_pins)),
+        )
+        self.assertEqual(result["status"], "publishable")
+        self.assertEqual(result["binding_count"], 1205)
+        self.assertEqual(result["accepted_registry_row_count"], 0)
+        self.assertEqual((aggregate / "candidate-registry.jsonl").read_bytes(), b"")
 
     def test_concurrent_publication_has_one_winner_and_no_stage_residue(self):
         output = self.root / "concurrent"

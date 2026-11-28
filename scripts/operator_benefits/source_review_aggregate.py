@@ -439,7 +439,10 @@ def analyze_consistency(shards: list[tuple[str, list[dict], list[dict]]]) -> dic
         counters = {key: Counter() for key in ("decision", "reachability", "reason", "kind", "scope", "rights")}
         for row in decisions:
             binding_id = row.get("binding_id") if isinstance(row.get("binding_id"), str) else None
-            signature = tuple(sorted((key, type(value).__name__) for key, value in row.items()))
+            if row.get("schema_version") == "operator-benefit-source-review-decision-v2":
+                signature = ("operator-benefit-source-review-decision-v2", tuple(sorted(row)))
+            else:
+                signature = tuple(sorted((key, type(value).__name__) for key, value in row.items()))
             if binding_id is not None:
                 variants[signature].add(binding_id)
             n = _normalized(row)
@@ -594,7 +597,6 @@ def evaluate_registry_rows(decisions: list[dict], registry: list[dict], authorit
                 candidate_binding_ids.add(binding_id)
             elif row["rights_status"] == "discovery_only":
                 discovery_only += 1
-                reasons[binding_id].add("accepted_discovery_only_nonpublishable")
             else:
                 reasons[binding_id].add("registry_policy_non_candidate")
 
@@ -666,7 +668,7 @@ def assert_private_metadata_only(value: object) -> None:
 
 DECISION_MAP = {"registry_row": "registry_row", "accept_registry": "registry_row", "reject": "reject"}
 STATUS_ENUM = frozenset({
-    "reachable_2xx", "reachable_non_2xx", "network_error", "network_failure", "timeout",
+    "reachable_2xx", "non_2xx", "not_checked", "oversized", "reachable_non_2xx", "network_error", "network_failure", "timeout",
     "tls_error", "unsafe_transport", "unsafe_redirect", "unsafe", "redirect_cross_host",
     "http_4xx", "http_5xx", "http_unavailable", "body_too_large", "response_too_large",
 })
@@ -686,10 +688,10 @@ RIGHTS_MAP = {
     "prohibited": "prohibited", "not_authorized": "prohibited", "unreviewed": "unreviewed",
 }
 BASIS_ENUMS = {
-    "retained_span_entailment": frozenset({"entailed", "not_entailed", "not_reviewed", "unavailable"}),
-    "entity_evidence_result": frozenset({"exact_entity", "public_agency_exact_record", "third_party", "mismatch", "unresolved"}),
-    "rights_basis": frozenset({"explicit_paraphrase_permission", "explicit_quote_permission", "discovery_only", "prohibited", "unreviewed"}),
-    "source_kind_basis": frozenset({"company_published", "public_agency_published", "third_party_published", "unresolved"}),
+    "retained_span_entailment": frozenset({"entailed", "not_entailed", "not_reviewed", "unavailable", "exact_match", "no_match", "not_checked"}),
+    "entity_evidence_result": frozenset({"exact_entity", "public_agency_exact_record", "group_only", "third_party", "mismatch", "unresolved"}),
+    "rights_basis": frozenset({"explicit_paraphrase_permission", "explicit_quote_permission", "discovery_only", "prohibited", "unreviewed", "official_factual_paraphrase_policy", "explicit_permissive_reuse", "public_access_only", "explicit_prohibition", "unavailable"}),
+    "source_kind_basis": frozenset({"company_published", "public_agency_published", "third_party_published", "unresolved", "company_owned_page", "public_agency_record", "third_party_page"}),
 }
 REVIEW_REASON_ENUM = frozenset({
     "exact_company_published_source", "unsafe_transport", "live_body_did_not_entail_retained_evidence",
@@ -701,6 +703,11 @@ REVIEW_REASON_ENUM = frozenset({
     "entity_binding_non_proven", "entity_authority_unproven", "entity_scope_unproven", "http_unavailable",
     "exact_public_record_verified", "public_access_paraphrase_only", "response_too_large",
     "non_substantive_response", "network_failure", "synthetic_fixture",
+    "official_exact_factual_paraphrase", "official_explicit_quote_permission",
+    "third_party_explicit_permissive_reuse", "third_party_discovery_only",
+    "source_not_reachable", "retained_span_no_match", "entity_not_exact",
+    "source_kind_unresolved", "reuse_explicitly_prohibited", "reuse_basis_unavailable",
+    "public_access_only", "review_not_checked",
 })
 
 
@@ -717,15 +724,22 @@ def _canonical_decision(shard_id: str, reviewer: str, row: dict, extra_reasons=(
     checked_at = n["checked_at"] if isinstance(n["checked_at"], str) and RFC3339.fullmatch(n["checked_at"]) else None
     if n["checked_at"] is None: reasons.add("missing_checked_at")
     elif checked_at is None: reasons.add("invalid_checked_at")
-    for name, value in (("final_url_sha256", n["final"]), ("content_sha256", n["content"])):
-        if value is None: reasons.add(f"missing_{name}")
-        elif not isinstance(value, str) or not HEX.fullmatch(value): reasons.add(f"invalid_{name}")
     disposition = _mapped_enum(n["decision"], DECISION_MAP, "invalid_decision_disposition", reasons)
+    require_live_digests = disposition == "registry_row"
+    for name, value in (("final_url_sha256", n["final"]), ("content_sha256", n["content"])):
+        if value is None:
+            if require_live_digests: reasons.add(f"missing_{name}")
+        elif not isinstance(value, str) or not HEX.fullmatch(value): reasons.add(f"invalid_{name}")
     status = n["reachability"] if isinstance(n["reachability"], str) and n["reachability"] in STATUS_ENUM else None
     if status is None: reasons.add("invalid_status_category")
-    kind = _mapped_enum(n["kind"], KIND_MAP, "invalid_kind", reasons)
-    scope = _mapped_enum(n["scope"], SCOPE_MAP, "invalid_scope", reasons)
-    rights = _mapped_enum(n["rights"], RIGHTS_MAP, "invalid_rights", reasons)
+    if disposition == "registry_row":
+        kind = _mapped_enum(n["kind"], KIND_MAP, "invalid_kind", reasons)
+        scope = _mapped_enum(n["scope"], SCOPE_MAP, "invalid_scope", reasons)
+        rights = _mapped_enum(n["rights"], RIGHTS_MAP, "invalid_rights", reasons)
+    else:
+        kind = scope = rights = None
+        if any(value is not None for value in (n["kind"], n["scope"], n["rights"])):
+            reasons.add("invalid_reject_registry_fields")
     bases = {}
     for name, allowed in BASIS_ENUMS.items():
         value = row.get(name)
