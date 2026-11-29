@@ -73,8 +73,19 @@ const kkorinoteRoutes = [
   ['kkorinote/support/index.html', '꼬리노트 지원', 'https://breadlab.ai/kkorinote/support/', 'kkorinote.support@gmail.com'],
 ]
 
+const nextickRoutes = [
+  ['nextick/index.html', 'Nextick', 'https://breadlab.ai/nextick/', '남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.'],
+  ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', 'https://breadlab.ai/nextick/privacy/', '개인정보의 국외 이전'],
+  ['nextick/terms/index.html', 'Nextick 이용약관', 'https://breadlab.ai/nextick/terms/', 'Apple 표준 최종 사용자 사용권 계약'],
+  ['nextick/support/index.html', 'Nextick 지원', 'https://breadlab.ai/nextick/support/', 'nextick.support@gmail.com'],
+]
+
 function kkorinoteFixture(title, canonical, coreCopy) {
   return `<!doctype html><html lang="ko"><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><link rel="canonical" href="${canonical}"><link rel="stylesheet" href="/css/kkorinote.css"></head><body><header><a href="/kkorinote/">꼬리노트</a></header><main><h1>${title}</h1><p>${coreCopy}</p></main><footer>© 2026 김준우 <a href="/kkorinote/privacy/">개인정보처리방침</a> <a href="/kkorinote/terms/">이용약관</a> <a href="/kkorinote/support/">지원</a></footer></body></html>`
+}
+
+function nextickFixture(title, canonical, coreCopy) {
+  return `<!doctype html><html lang="ko"><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><link rel="canonical" href="${canonical}"><link rel="stylesheet" href="/css/nextick.css"></head><body><header><a href="/nextick/">Nextick</a></header><main><h1>${title}</h1><p>${coreCopy}</p></main><footer>© 2026 김준우 <a href="/nextick/privacy/">개인정보처리방침</a> <a href="/nextick/terms/">이용약관</a> <a href="/nextick/support/">지원</a></footer></body></html>`
 }
 
 async function put(root, relativePath, content = '') {
@@ -86,7 +97,7 @@ async function put(root, relativePath, content = '') {
 async function makeValidArtifact() {
   const root = await mkdtemp(path.join(tmpdir(), 'verify-site-test-'))
   const routes = [
-    ['index.html', '<title>Ria & Seoa PaPa – 수익실험실</title>', 'https://www.breadlab.ai/', '<ul class="menu__list"><li><a class="menu__list__item__link js-no-ajax" href="/community/">Community</a></li><li><a class="menu__list__item__link js-no-ajax" href="/benefits/">Benefits</a></li><li><a class="menu__list__item__link js-no-ajax" href="/kkorinote/">app: kkorinote</a></li></ul>'],
+    ['index.html', '<title>Ria & Seoa PaPa – 수익실험실</title>', 'https://www.breadlab.ai/', '<ul class="menu__list"><li><a class="menu__list__item__link js-no-ajax" href="/community/">Community</a></li><li><a class="menu__list__item__link js-no-ajax" href="/benefits/">Benefits</a></li><li><a class="menu__list__item__link js-no-ajax" href="/kkorinote/">app: kkorinote</a></li><li><a class="menu__list__item__link js-no-ajax" href="/nextick/">app: nextick</a></li></ul>'],
     ['blog/index.html', '<title>Blog – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/', ''],
     ['lab/index.html', '<title>수익실험실 – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/lab/', ''],
 
@@ -98,6 +109,9 @@ async function makeValidArtifact() {
   }
   for (const [relativePath, title, canonical, coreCopy] of kkorinoteRoutes) {
     await put(root, relativePath, kkorinoteFixture(title, canonical, coreCopy))
+  }
+  for (const [relativePath, title, canonical, coreCopy] of nextickRoutes) {
+    await put(root, relativePath, nextickFixture(title, canonical, coreCopy))
   }
   for (const [relativePath, title] of shellTitles) {
     await put(root, relativePath, `${title}<script type="module" src="/community/assets/benefits-main-Ab12Cd34.js"></script><img src="/community/assets/logo-Xy12Za34.png"><img srcset="/community/assets/logo-Xy12Za34.png 1x, https://cdn.example/logo.png 2x, data:image/png;base64,AA== 3x"><img src="https://cdn.example/logo.png"><img src="data:image/png;base64,AA==">`)
@@ -125,6 +139,7 @@ async function makeValidArtifact() {
   for (const relativePath of [
     'css/style.css',
     'css/kkorinote.css',
+    'css/nextick.css',
     'js/personal-min.js',
     'images/favicon.ico',
     'images/generated.png',
@@ -349,6 +364,121 @@ test('Kkorinote standalone shell and CSS meet accessibility and overflow contrac
   assert.match(css, /:focus-visible/)
   assert.match(css, /prefers-color-scheme:\s*dark/)
   assert.doesNotMatch(css, /body\s*\{[^}]*overflow-x:\s*(?:hidden|clip)/s)
+})
+
+for (const [relativePath] of nextickRoutes) {
+  test(`Nextick rejects missing route ${relativePath}`, async () => {
+    await withArtifact(async (root) => {
+      await rm(path.join(root, relativePath))
+      const result = verify(root)
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, new RegExp(`missing required artifact: ${relativePath.replaceAll('/', '\\/')}`))
+    })
+  })
+}
+
+test('Nextick rejects stale metadata and missing core copy', async () => {
+  await withArtifact(async (root) => {
+    const route = path.join(root, 'nextick/terms/index.html')
+    const html = await readFile(route, 'utf8')
+    await writeFile(route, html.replace('Nextick 이용약관', '잘못된 제목').replace('https://breadlab.ai/nextick/terms/', 'https://www.breadlab.ai/stale/').replace('Apple 표준 최종 사용자 사용권 계약', ''))
+    const result = verify(root)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /nextick\/terms\/index\.html.*(?:title|canonical|core copy)/i)
+  })
+})
+
+for (const [label, injected, expected] of [
+  ['script', '<script src="https://www.googletagmanager.com/gtag/js"></script>', /forbidden script/i],
+  ['private email', privateEmail, /private email/i],
+  ['placeholder', 'TODO [이름]', /placeholder|TODO/i],
+]) {
+  test(`Nextick rejects ${label}`, async () => {
+    await withArtifact(async (root) => {
+      const route = path.join(root, 'nextick/privacy/index.html')
+      await writeFile(route, (await readFile(route, 'utf8')).replace('</main>', `${injected}</main>`))
+      const result = verify(root)
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, expected)
+    })
+  })
+}
+
+test('Nextick rejects a missing heading and common footer link', async () => {
+  await withArtifact(async (root) => {
+    const route = path.join(root, 'nextick/index.html')
+    const html = await readFile(route, 'utf8')
+    await writeFile(route, html.replace('<h1>Nextick</h1>', '').replace('<a href="/nextick/support/">지원</a>', ''))
+    const result = verify(root)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Nextick page heading|Nextick common footer/i)
+  })
+})
+
+test('Nextick source pages use exact routes, canonicals, layout, and approved copy', async () => {
+  const sourceContracts = [
+    ['_pages/nextick-index.md', '/nextick/', 'https://breadlab.ai/nextick/', ['남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', '여행 준비', '저축', '학습', '시작일', '목표일', 'iPhone', 'Apple Watch', '완료', '다음 할 일', '기기와 개인 iCloud', '개발 중 · 곧 출시']],
+    ['_pages/nextick-privacy.md', '/nextick/privacy/', 'https://breadlab.ai/nextick/privacy/', ['# Nextick 개인정보처리방침', '2026년 11월 29일', '김준우(개인 개발자, 이하 “운영자”)', 'Google AdMob', '개인정보의 국외 이전', '광고 개인정보', '운영자는 이용자의 기록에 접근하거나 복구할 수 없습니다', 'nextick.support@gmail.com', '민감한 일정 내용은 보내지 마세요']],
+    ['_pages/nextick-terms.md', '/nextick/terms/', 'https://breadlab.ai/nextick/terms/', ['일정·알림 관리 도구', '알림이 정해진 시각에 도착하거나 반드시 표시된다고 보장하지 않습니다', '중요한 의무와 일정은 별도 수단으로도 확인', '집중 모드', '배터리', '네트워크', '알림 권한', 'iCloud 저장 공간', '복구할 수 없습니다', '광고', 'https://www.apple.com/legal/internetservices/itunes/dev/stdeula/', '/nextick/privacy/', '/nextick/support/']],
+    ['_pages/nextick-support.md', '/nextick/support/', 'https://breadlab.ai/nextick/support/', ['mailto:nextick.support@gmail.com', '2~3영업일', '앱 버전', 'iOS 버전', 'watchOS 버전', '기기 모델', 'iPhone 알림', 'Apple Watch', 'iCloud', '시작일', '목표일', '시간대', '광고 개인정보', '데이터를 초기화하거나 삭제', '민감한 일정 내용', 'Apple 계정 정보']],
+  ]
+  for (const [relativePath, permalink, canonical, copy] of sourceContracts) {
+    const source = await readFile(path.join(repoRoot, relativePath), 'utf8')
+    assert.match(source, /^---[\s\S]*?layout: nextick[\s\S]*?---/)
+    assert.ok(source.includes(`permalink: ${permalink}`), relativePath)
+    assert.ok(source.includes(`canonical_url: ${canonical}`), relativePath)
+    for (const expected of copy) assert.ok(source.includes(expected), `${relativePath} missing ${expected}`)
+    assert.ok(!source.includes(privateEmail), `${relativePath} contains private email`)
+    assert.doesNotMatch(source, /\b(?:TODO|TBD)\b/i)
+    assert.doesNotMatch(source, /App Store에서 다운로드|지금 다운로드/)
+    assert.doesNotMatch(source.replaceAll('[이름]', ''), /\[(?:이름|앱 이름|개발자 이름|이메일|날짜|URL)\]/i)
+  }
+})
+
+test('Nextick standalone shell and CSS meet accessibility and overflow contracts', async () => {
+  const layout = await readFile(path.join(repoRoot, '_layouts/nextick.html'), 'utf8')
+  const footer = await readFile(path.join(repoRoot, '_includes/nextick-footer.html'), 'utf8')
+  const css = await readFile(path.join(repoRoot, 'css/nextick.css'), 'utf8')
+  assert.match(layout, /<html lang="ko">/)
+  assert.match(layout, /<meta name="viewport" content="width=device-width, initial-scale=1">/)
+  assert.match(layout, /<header[\s>]/)
+  assert.match(layout, /<main[\s>]/)
+  assert.match(layout, /<footer[\s>]/)
+  assert.match(layout, /href="\/css\/nextick\.css"/)
+  assert.doesNotMatch(layout, /<script|https?:\/\/(?!breadlab\.ai)/i)
+  assert.match(footer, /© 2026 김준우/)
+  assert.match(footer, /aria-label="Nextick 정책 및 지원"/)
+  for (const href of ['/nextick/privacy/', '/nextick/terms/', '/nextick/support/']) assert.ok(footer.includes(`href="${href}"`))
+  assert.match(css, /max-width:\s*720px/)
+  assert.match(css, /font-size:\s*17px/)
+  assert.match(css, /padding(?:-inline)?:\s*24px/)
+  assert.match(css, /padding(?:-inline)?:\s*16px/)
+  assert.match(css, /overflow-wrap:\s*(?:anywhere|break-word)/)
+  assert.match(css, /min-width:\s*0/)
+  assert.match(css, /table[\s\S]*overflow-x:\s*auto/)
+  assert.match(css, /:focus-visible/)
+  assert.match(css, /prefers-color-scheme:\s*dark/)
+  assert.doesNotMatch(css, /body\s*\{[^}]*overflow-x:\s*(?:hidden|clip)/s)
+})
+
+test('Nextick menu source follows Kkorinote with the exact full-navigation contract', async () => {
+  const settings = await readFile(path.join(repoRoot, '_data/settings.yml'), 'utf8')
+  assert.match(settings, /- title: ["']app: kkorinote["']\s+url: ["']\/kkorinote\/["']\s+no_ajax: true\s+- title: ["']app: nextick["']\s+url: ["']\/nextick\/["']\s+no_ajax: true/)
+})
+
+test('Nextick generated menu requires its AJAX opt-out and order after Kkorinote', async () => {
+  await withArtifact(async (root) => {
+    const home = path.join(root, 'index.html')
+    const html = await readFile(home, 'utf8')
+    await writeFile(home, html.replace('menu__list__item__link js-no-ajax" href="/nextick/"', 'menu__list__item__link" href="/nextick/"'))
+    const missingOptOut = verify(root)
+    assert.notEqual(missingOptOut.status, 0)
+    assert.match(missingOptOut.stderr, /Nextick navigation link.*js-no-ajax/i)
+    await writeFile(home, html.replace(/(<li><a[^>]+href="\/kkorinote\/"[^>]*>app: kkorinote<\/a><\/li>)(<li><a[^>]+href="\/nextick\/"[^>]*>app: nextick<\/a><\/li>)/, '$2$1'))
+    const wrongOrder = verify(root)
+    assert.notEqual(wrongOrder.status, 0)
+    assert.match(wrongOrder.stderr, /Kkorinote.*before.*Nextick|Nextick.*order/i)
+  })
 })
 
 test('rejects a FIFO artifact without opening or hanging on it', { skip: process.platform === 'win32' }, async () => {
