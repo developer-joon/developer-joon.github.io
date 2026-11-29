@@ -15,11 +15,11 @@ subtitle: 제도 조건과 실제 이용 절차를 나누어 읽는 가이드
 
 ## 핵심 가이드
 
-- [단기 육아휴직의 사유·신청기한·급여 경계 확인하기](/blog/short-term-parental-leave-guide)
+- [2026년 배우자 지원 3종 세트: 유산·사산휴가부터 임신 중 육아휴직까지](/blog/partner-pregnancy-loss-parental-leave)
 
 ## 최신 글
 
-- [1·2주 단기 육아휴직을 신청하고 운영하는 기준](/blog/short-term-parental-leave-guide)
+- [재택근무 복지보다 중요한 것: 유연근무의 신청률·승인률·실제 이용률](/blog/flexible-work-usage-metrics)
 
 ## 관련 태그
 

@@ -11,15 +11,15 @@ subtitle: 설정값보다 실제 활성 경로를 확인하는 운영 가이드
 
 ## 처음 읽을 글
 
-- [NGINX HTTP/2 긴급 패치: 버전만 보지 말고 실제 활성 경로까지 확인하라](/blog/nginx-http2-active-path-patch-verification)
+- [NGINX Gateway Fabric AccessPolicy 실전: Gateway 전체 차단과 Route별 허용을 분리한다](/blog/nginx-blog-allow-and-block-client-ips-in-nginx-gateway-fabric-with-accesspolicy)
 
 ## 핵심 가이드
 
-- [NGINX 패치 뒤 실행 바이너리와 활성 데이터 경로 검증하기](/blog/nginx-http2-active-path-patch-verification)
+- [Kubernetes IPVS 종료 대비: nftables 전환을 왕복 검증했다](/blog/kubernetes-ipvs-nftables-migration)
 
 ## 최신 글
 
-- [HTTP/2 노출 경로 인벤토리와 패치 판정 기준](/blog/nginx-http2-active-path-patch-verification)
+- [NGINX HTTP/2 긴급 패치: 버전만 보지 말고 실제 활성 경로까지 확인하라](/blog/nginx-http2-active-path-patch-verification)
 
 ## 관련 태그
 

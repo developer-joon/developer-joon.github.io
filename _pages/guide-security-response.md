@@ -11,15 +11,15 @@ subtitle: 패치 이후의 조사와 복구까지 닫는 대응 가이드
 
 ## 처음 읽을 글
 
-- [Xen Orchestra 인증 우회 실제 악용: 가상화 관리면이 뚫렸을 때 패치만으로 부족한 이유](/blog/xen-orchestra-breach-recovery)
+- [Codex Security로 설계하는 취약점 검증 파이프라인 — 후보에서 패치·공개 검토까지](/blog/codex-security-vulnerability-validation-pipeline)
 
 ## 핵심 가이드
 
-- [가상화 관리면 침해의 조사 범위와 복구 기준 정하기](/blog/xen-orchestra-breach-recovery)
+- [패치했는데도 끝나지 않았다: 실제 악용 중인 Drupal `install.php` 취약점의 2단계 대응](/blog/drupal-install-php-two-stage-response)
 
 ## 최신 글
 
-- [Xen Orchestra 실제 악용 대응에서 패치 이후 확인할 것](/blog/xen-orchestra-breach-recovery)
+- [Xen Orchestra 인증 우회 실제 악용: 가상화 관리면이 뚫렸을 때 패치만으로 부족한 이유](/blog/xen-orchestra-breach-recovery)
 
 ## 관련 태그
 

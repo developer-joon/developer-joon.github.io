@@ -492,28 +492,52 @@ test('blog index introduces the evidence-first scope and links five exact topic 
   assert.deepEqual(cardLinks, guides.map(([, route]) => route), 'blog index must expose exactly five repository-owned topic cards')
 })
 
-test('guides index explains and links all five topic lanes', async () => {
+test('guides index exposes one semantic list of all five topic lanes', async () => {
   const relativePath = '_pages/guides.md'
   const text = await source(relativePath)
   const metadata = frontMatter(text, relativePath)
   assert.match(metadata, /^permalink:\s*["']?\/guides\/["']?\s*$/m, `${relativePath} must use /guides/`)
   assertTopLevelField(metadata, 'title', relativePath)
   assertTopLevelField(metadata, 'description', relativePath)
+
+  const renderedSource = sanitizeContractSource(text)
+  assert.match(renderedSource, /<ul\b[^>]*class=["'][^"']*topic-grid--guides[^"']*["'][^>]*>/, `${relativePath} must use a semantic list wrapper`)
+  const topicItems = [...renderedSource.matchAll(/<li\b[^>]*class=["'][^"']*topic-grid__item[^"']*["'][^>]*>[\s\S]*?<\/li>/g)]
+  assert.equal(topicItems.length, guides.length, `${relativePath} must expose exactly five semantic topic items`)
   for (const [, route, title] of guides) {
-    assert.match(text, new RegExp(`\\[${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]\\(${route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`), `${relativePath} must link ${title}`)
+    const escapedRoute = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const links = [...renderedSource.matchAll(new RegExp(`<a\\b[^>]*href=["']${escapedRoute}["'][^>]*>[\\s\\S]*?${escapedTitle}[\\s\\S]*?<\\/a>`, 'g'))]
+    assert.equal(links.length, 1, `${relativePath} must list ${title} exactly once`)
   }
 })
 
-test('guide blog links resolve to existing post source routes', async () => {
-  const postNames = await readdir(path.join(repoRoot, '_posts'))
-  const existingRoutes = new Set(postNames
-    .filter(name => /^\d{4}-\d{2}-\d{2}-.+\.(?:md|markdown)$/.test(name))
-    .map(name => `/blog/${name.replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/\.(?:md|markdown)$/, '')}`))
+test('topic hubs use distinct source-backed post routes and exact front-matter titles', async () => {
+  const postNames = (await readdir(path.join(repoRoot, '_posts')))
+    .filter(name => !name.startsWith('.') && /^\d{4}-\d{2}-\d{2}-.+\.(?:md|markdown)$/.test(name))
+  const postsByRoute = new Map()
+  for (const name of postNames) {
+    const relativePath = `_posts/${name}`
+    const metadata = frontMatter(await source(relativePath), relativePath)
+    const titleMatch = /^title:\s*(.+?)\s*$/m.exec(metadata)
+    assert.ok(titleMatch, `${relativePath} must define a title for guide-link verification`)
+    const route = `/blog/${name.replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/\.(?:md|markdown)$/, '')}`
+    postsByRoute.set(route, { relativePath, title: yamlScalar(titleMatch[1]) })
+  }
+
   for (const [relativePath] of guides) {
     const text = sanitizeContractSource(await source(relativePath))
-    const routes = [...text.matchAll(/\]\((\/blog\/[^)#?]+)\/?(?:#[^)]+)?\)/g)].map(match => match[1])
-    assert.ok(routes.length > 0, `${relativePath} must link at least one current post`)
-    for (const route of routes) assert.ok(existingRoutes.has(route), `${relativePath} links missing post source route ${route}`)
+    const links = [...text.matchAll(/\[([^\]\n]+)\]\((\/blog\/[^)\s]+)\)/g)]
+      .map(([, label, route]) => ({ label, route }))
+    const routes = links.map(link => link.route)
+    assert.ok(new Set(routes).size >= 2, `${relativePath} must link at least two distinct posts`)
+    assert.equal(new Set(routes).size, routes.length, `${relativePath} must not repeat a post route`)
+    for (const { label, route } of links) {
+      assert.match(route, /^\/blog\/[^/#?]+$/, `${relativePath} must use the exact filename-derived /blog/:slug route`)
+      const post = postsByRoute.get(route)
+      assert.ok(post, `${relativePath} links missing post source route ${route}`)
+      assert.equal(label, post.title, `${relativePath} must label ${route} with the exact title from ${post.relativePath}`)
+    }
   }
 })
 

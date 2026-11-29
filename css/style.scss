@@ -242,6 +242,16 @@ $grid-spacing: {{ site.data.settings.post_settings.grid_spacing }}px;
   margin: 36px 0;
 }
 
+.topic-grid--guides {
+  padding: 0;
+  list-style: none;
+}
+
+.topic-grid__item,
+.topic-grid__item .topic-card {
+  height: 100%;
+}
+
 @media screen and (max-width: 640px) {
   .topic-navigation {
     padding: 44px 0;

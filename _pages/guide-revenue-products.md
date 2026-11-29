@@ -11,15 +11,15 @@ subtitle: 가정과 결과를 분리해 기록하는 제품 운영 가이드
 
 ## 처음 읽을 글
 
-- [첫 앱 꼬리노트: 출시 전 수익 실험 설계](/blog/kkorinote-first-app-revenue-experiment)
+- [AI 메모리 기능의 진짜 문제 — 기억하는 것보다 잊는 설계가 어렵다](/blog/ai-memory-ux-privacy)
 
 ## 핵심 가이드
 
-- [꼬리노트의 무료·광고·인앱결제 실험 기준 정하기](/blog/kkorinote-first-app-revenue-experiment)
+- [LLM 앱 비용을 줄이는 7가지 방법 — 캐싱, 라우팅, 컨텍스트 절약](/blog/llm-app-cost-optimization)
 
 ## 최신 글
 
-- [첫 앱 출시 전에 수익 가설과 중단 조건 고정하기](/blog/kkorinote-first-app-revenue-experiment)
+- [첫 앱 꼬리노트: 출시 전 수익 실험 설계](/blog/kkorinote-first-app-revenue-experiment)
 
 ## 관련 태그
 
