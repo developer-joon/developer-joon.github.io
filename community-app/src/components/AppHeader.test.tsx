@@ -105,11 +105,12 @@ describe('AppHeader global shell', () => {
     expect(within(navigation).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual(readJekyllMenuLinks())
     expect(within(navigation).getAllByRole('link', { name: 'Benefit Atlas' })).toHaveLength(1)
     expect(within(navigation).getByRole('link', { name: 'app: kkorinote' })).toHaveAttribute('href', '/kkorinote/')
+    expect(within(navigation).getByRole('link', { name: 'app: nextick' })).toHaveAttribute('href', '/nextick/')
     expect(within(navigation).getByRole('link', { name: 'Community' })).toHaveAttribute('aria-current', 'page')
     expect(header.firstElementChild).toHaveClass('community-header__wrap', 'community-wrap')
     const menuList = within(navigation).getByRole('list')
     expect(menuList).toHaveClass('global-navigation__list')
-    expect(within(menuList).getAllByRole('listitem')).toHaveLength(7)
+    expect(within(menuList).getAllByRole('listitem')).toHaveLength(8)
   })
 
   it.each([
@@ -157,13 +158,13 @@ describe('AppHeader global shell', () => {
     expect(toggle).toHaveAttribute('aria-controls', navigation.id)
     expect(toggle).not.toHaveTextContent(/menu|메뉴/i)
     expect(toggle.querySelector('.menu-toggle__icon')).toHaveAttribute('aria-hidden', 'true')
-    expect(within(navigation).getAllByRole('link')).toHaveLength(7)
+    expect(within(navigation).getAllByRole('link')).toHaveLength(8)
 
     fireEvent.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(toggle).toHaveAccessibleName('주요 메뉴 닫기')
-    expect(within(navigation).getAllByRole('link')).toHaveLength(7)
+    expect(within(navigation).getAllByRole('link')).toHaveLength(8)
   })
 
   it('moves focus into the mobile menu, traps Tab, closes on Escape, and restores focus and scroll', () => {
@@ -215,7 +216,7 @@ describe('AppHeader global shell', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(document.body.style.overflow).toBe('auto')
     expect(screen.getByRole('navigation', { name: '주요 메뉴' })).not.toHaveClass('is-open')
-    expect(within(screen.getByRole('navigation', { name: '주요 메뉴' })).getAllByRole('link')).toHaveLength(7)
+    expect(within(screen.getByRole('navigation', { name: '주요 메뉴' })).getAllByRole('link')).toHaveLength(8)
 
     act(() => viewport.setMatches(true))
     fireEvent.click(toggle)
