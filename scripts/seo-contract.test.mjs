@@ -723,11 +723,19 @@ function assertAnswerFirstBlock(rawPost, relativePath, guide) {
 
   let actionLine = nextContentLine(actionIndex + 1)
   let actionCount = 0
+  let finalActionLine = -1
   while (actionLine < lines.length && /^(?:[-*]|\d+\.)\s+\S/.test(lines[actionLine])) {
     actionCount += 1
+    finalActionLine = actionLine
     actionLine = nextContentLine(actionLine + 1)
   }
   assert.ok(actionCount >= 3 && actionCount <= 5, `${relativePath} 지금 해야 할 일 must contain 3-5 top-level actions`)
+  const answerBlock = lines.slice(coreIndex, finalActionLine + 1).join('\n')
+  assert.doesNotMatch(
+    answerBlock,
+    /{%|%}|{{|}}/,
+    `${relativePath} answer-first block must be repository-authored plain Markdown without Liquid tokens`,
+  )
   assert.ok(actionLine < lines.length, `${relativePath} answer-first block must end before the original body boundary`)
 
   const headingCount = heading => [...body.matchAll(new RegExp(`^${heading}$`, 'gm'))].length
@@ -782,6 +790,42 @@ test('one fixed representative post per lane is answer-first and links its guide
 
   const inertBlock = `${prefix}{% if false %}\n${block}{% endif %}\n${suffix}`
   assert.throws(() => assertAnswerFirstBlock(inertBlock, 'inert answer-first mutation', fixtureGuide), /lead image|immediately|visible/i)
+
+  const inertCoreProse = `${prefix}${block.replace(
+    /(^## 핵심 답변\n\n)([\s\S]*?)(\n\n^## (?:적용 범위|사실 경계|적용 범위와 사실 경계)$)/m,
+    '$1{% if false %}\n$2\n{% endif %}$3',
+  )}${suffix}`
+  const inertScopeProse = `${prefix}${block.replace(
+    /(^## (?:적용 범위|사실 경계|적용 범위와 사실 경계)\n\n)([\s\S]*?)(\n\n^## 지금 해야 할 일$)/m,
+    '$1{% if false %}\n$2\n{% endif %}$3',
+  )}${suffix}`
+  const inertActions = `${prefix}${block.replace(
+    /^((?:[-*]|\d+\.)\s+)(.+)$/gm,
+    '$1{% if false %}$2{% endif %}',
+  )}${suffix}`
+  const liquidOutput = `${prefix}${block.replace('## 핵심 답변\n\n', '## 핵심 답변\n\n{{ site.title }} ')}${suffix}`
+  const liquidMutationCases = [
+    ['inert core prose mutation', inertCoreProse],
+    ['inert scope prose mutation', inertScopeProse],
+    ['inert actions mutation', inertActions],
+    ['Liquid output mutation', liquidOutput],
+  ]
+  const unexpectedlyAcceptedLiquidMutations = liquidMutationCases.flatMap(([label, mutatedPost]) => {
+    try {
+      assertAnswerFirstBlock(mutatedPost, label, fixtureGuide)
+      return [label]
+    } catch {
+      return []
+    }
+  })
+  assert.deepEqual(
+    unexpectedlyAcceptedLiquidMutations,
+    [],
+    'answer-first contract must reject every Liquid-inert content mutation',
+  )
+  for (const [label, mutatedPost] of liquidMutationCases) {
+    assert.throws(() => assertAnswerFirstBlock(mutatedPost, label, fixtureGuide), /Liquid|plain Markdown/i)
+  }
 
   const guideExpression = new RegExp(`\\[[^\\]\\n]+\\]\\(${fixtureGuide.replaceAll('/', '\\/')}\\)`)
   const guideLink = guideExpression.exec(block)?.[0]
