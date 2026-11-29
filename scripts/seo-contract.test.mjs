@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
-import { access, readFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const execFileAsync = promisify(execFile)
 
 async function source(relativePath) {
   return readFile(path.join(repoRoot, relativePath), 'utf8')
@@ -16,6 +19,75 @@ function withoutComments(text) {
   return text
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/{%\s*comment\s*%}[\s\S]*?{%\s*endcomment\s*%}/g, '')
+}
+
+function withoutYamlComments(text) {
+  return text.split(/\r?\n/).map(line => {
+    let quote = null
+    for (let index = 0; index < line.length; index += 1) {
+      const character = line[index]
+      if (quote) {
+        if (character === quote && (quote === "'" || line[index - 1] !== '\\')) quote = null
+      } else if (character === "'" || character === '"') {
+        quote = character
+      } else if (character === '#' && (index === 0 || /\s/.test(line[index - 1]))) {
+        return line.slice(0, index).trimEnd()
+      }
+    }
+    return line.trimEnd()
+  }).join('\n')
+}
+
+function yamlScalar(value) {
+  const trimmed = value.trim()
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+    return trimmed.slice(1, -1)
+  }
+  return trimmed
+}
+
+function topLevelBlocks(yaml, key) {
+  const lines = yaml.split('\n')
+  const starts = lines.flatMap((line, index) => line === `${key}:` ? [index] : [])
+  return starts.map(start => {
+    const endOffset = lines.slice(start + 1).findIndex(line => /^\S/.test(line))
+    const end = endOffset === -1 ? lines.length : start + 1 + endOffset
+    return lines.slice(start, end)
+  })
+}
+
+function directMappingValues(block, key) {
+  const childLines = block.slice(1).filter(line => line.trim() !== '')
+  const indents = childLines.map(line => /^\s*/.exec(line)[0].length).filter(indent => indent > 0)
+  const directIndent = Math.min(...indents)
+  const expression = new RegExp(`^ {${directIndent}}${key}:\\s*(.*)$`)
+  return childLines.flatMap(line => {
+    const match = expression.exec(line)
+    return match ? [yamlScalar(match[1])] : []
+  })
+}
+
+async function temporaryRepository() {
+  assert.ok(process.env.TMPDIR, 'TMPDIR must point to the Hermes scratch directory')
+  const root = await mkdtemp(path.join(process.env.TMPDIR, 'seo-audit-contract-'))
+  await mkdir(path.join(root, '_posts'))
+  return root
+}
+
+function completePost(title) {
+  return [
+    '---',
+    `title: ${title}`,
+    'date: 2026-01-01',
+    'description: fixture',
+    'categories: [fixture]',
+    'tags: [fixture]',
+    'author: Fixture Author',
+    'last_modified_at: 2026-01-02',
+    'featured_image: /fixture.jpg',
+    '---',
+    'body',
+  ].join('\n')
 }
 
 function frontMatter(text, relativePath) {
@@ -90,15 +162,61 @@ test('audit summary reports every field and sorts missing paths deterministicall
   })
 })
 
-test('config defines one publisher and a default explicit post author', async () => {
-  const config = (await source('_config.yml')).replace(/^\s*#.*$/gm, '')
-  assert.match(config, /^publisher:\s*\n(?:^[ \t]+\S.*\n?)+/m, '_config.yml must define publisher metadata')
-  assert.match(config, /^author:\s*\n(?:^[ \t]+\S.*\n?)+/m, '_config.yml must define author metadata')
-  assert.match(
-    config,
-    /-\s+scope:\s*\n\s+path:\s*["']?["']?\s*\n\s+type:\s*["']?posts["']?\s*\n\s+values:\s*\n(?:(?!\n\s*-\s+scope:)[\s\S])*?\n\s+author:\s*["']?김준우["']?\s*(?:\n|$)/,
-    '_config.yml post defaults must define the explicit author 김준우',
-  )
+test('audit CLI is byte-deterministic and excludes dot-prefixed post files', async () => {
+  const root = await temporaryRepository()
+  try {
+    await writeFile(path.join(root, '_posts/z.md'), completePost('Z'))
+    await writeFile(path.join(root, '_posts/.ignored.md'), '---\ntitle: must not be parsed')
+    await writeFile(path.join(root, '_posts/a.markdown'), completePost('A'))
+
+    const command = [path.join(repoRoot, 'scripts/audit-blog-seo.mjs'), root]
+    const first = await execFileAsync(process.execPath, command, { encoding: 'utf8' })
+    const second = await execFileAsync(process.execPath, command, { encoding: 'utf8' })
+
+    assert.equal(first.stderr, '')
+    assert.equal(second.stderr, '')
+    assert.equal(second.stdout, first.stdout, 'repeated audit output must be byte-identical')
+    const report = JSON.parse(first.stdout)
+    assert.equal(report.totalPosts, 2, 'dot-prefixed posts must be excluded from the audit')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('audit CLI exits nonzero for malformed unclosed front matter', async () => {
+  const root = await temporaryRepository()
+  try {
+    await writeFile(path.join(root, '_posts/broken.md'), '---\ntitle: Broken\nbody')
+    await assert.rejects(
+      execFileAsync(process.execPath, [path.join(repoRoot, 'scripts/audit-blog-seo.mjs'), root], { encoding: 'utf8' }),
+      error => error.code !== 0 && /closed front matter fence/i.test(error.stderr),
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('config defines one exact publisher, author identity, and post default author', async () => {
+  const config = withoutYamlComments(await source('_config.yml'))
+  const publisherBlocks = topLevelBlocks(config, 'publisher')
+  assert.equal(publisherBlocks.length, 1, '_config.yml must define exactly one top-level publisher')
+  assert.deepEqual(directMappingValues(publisherBlocks[0], 'name'), ['Bread Lab'], 'publisher name must be exactly Bread Lab')
+
+  const authorBlocks = topLevelBlocks(config, 'author')
+  assert.equal(authorBlocks.length, 1, '_config.yml must define exactly one top-level author metadata block')
+  assert.deepEqual(directMappingValues(authorBlocks[0], 'name'), ['김준우(리아&서아파파)'], 'author name must use the approved identity')
+
+  const defaultsBlocks = topLevelBlocks(config, 'defaults')
+  assert.equal(defaultsBlocks.length, 1, '_config.yml must define one top-level defaults block')
+  const defaults = defaultsBlocks[0].join('\n')
+  const items = defaults.split(/(?=^  - scope:\s*$)/m).filter(item => /^  - scope:\s*$/m.test(item))
+  const postItems = items.filter(item => /^ {6}path:\s*(?:["']{2})?\s*$/m.test(item) && /^ {6}type:\s*["']?posts["']?\s*$/m.test(item))
+  assert.equal(postItems.length, 1, '_config.yml must define exactly one root posts default scope')
+  const valuesIndex = postItems[0].search(/^ {4}values:\s*$/m)
+  assert.notEqual(valuesIndex, -1, 'post defaults must define values')
+  const values = postItems[0].slice(valuesIndex)
+  const authors = [...values.matchAll(/^ {6}author:\s*(.*?)\s*$/gm)].map(match => yamlScalar(match[1]))
+  assert.deepEqual(authors, ['김준우(리아&서아파파)'], 'post defaults author must use the exact approved identity')
 })
 
 test('default layout invokes the page-type structured-data include', async () => {
@@ -130,7 +248,7 @@ test('post layout renders trust metadata, conditional review date, author card, 
 
 test('About states the human author, bounded AI role, and review/correction policy', async () => {
   const about = await source('_pages/about.md')
-  for (const expectation of [/김준우/, /AI[^\n]*(?:보조|지원|도움)/, /사람[^\n]*(?:검토|확인|책임)/, /(?:정정|수정)[^\n]*(?:원칙|정책|제보)/]) {
+  for (const expectation of [/김준우\(리아&서아파파\)/, /AI[^\n]*(?:보조|지원|도움)/, /사람[^\n]*(?:검토|확인|책임)/, /(?:정정|수정)[^\n]*(?:원칙|정책|제보)/]) {
     assert.match(about, expectation, `_pages/about.md must satisfy ${expectation}`)
   }
 })
@@ -186,20 +304,48 @@ test('pagination sources opt out of jekyll-sitemap', async () => {
   )
 })
 
-test('IndexNow module exists and rejects unsafe submissions before fetch', async () => {
-  const modulePath = path.join(repoRoot, 'scripts/indexnow.mjs')
+const indexNowModulePath = path.join(repoRoot, 'scripts/indexnow.mjs')
+const validIndexNowInput = {
+  host: 'www.breadlab.ai',
+  key: '0123456789abcdef0123456789abcdef',
+  keyLocation: 'https://www.breadlab.ai/0123456789abcdef0123456789abcdef.txt',
+  urlList: ['https://www.breadlab.ai/blog/fixture'],
+}
+
+async function assertIndexNowRejectsBeforeFetch(overrides, expectedError) {
+  let fetchCalls = 0
+  const fetch = async () => { fetchCalls += 1; throw new Error('network must not run') }
   try {
-    await access(modulePath)
+    const { submitIndexNow } = await import(pathToFileURL(indexNowModulePath))
+    assert.equal(typeof submitIndexNow, 'function', 'scripts/indexnow.mjs must export submitIndexNow')
+    await assert.rejects(submitIndexNow({ ...validIndexNowInput, ...overrides, fetch }), expectedError)
+  } finally {
+    assert.equal(fetchCalls, 0, 'invalid IndexNow input must fail before fetch')
+  }
+}
+
+test('IndexNow module exists', async () => {
+  try {
+    await access(indexNowModulePath)
   } catch (error) {
     assert.fail(`missing required IndexNow module scripts/indexnow.mjs: ${error.code}`)
   }
-  const { submitIndexNow } = await import(pathToFileURL(modulePath))
-  assert.equal(typeof submitIndexNow, 'function', 'scripts/indexnow.mjs must export submitIndexNow')
-  let fetchCalls = 0
-  const fetch = async () => { fetchCalls += 1; throw new Error('network must not run') }
-  await assert.rejects(
-    submitIndexNow({ host: 'www.breadlab.ai', key: '', keyLocation: '', urlList: ['http://evil.example/post'], fetch }),
-    /key|https|host/i,
-  )
-  assert.equal(fetchCalls, 0, 'invalid IndexNow input must fail before fetch')
 })
+
+const invalidIndexNowCases = [
+  ['missing key', { key: '' }, /key/i],
+  ['missing keyLocation', { keyLocation: '' }, /keyLocation|key location/i],
+  ['HTTP URL', { urlList: ['http://www.breadlab.ai/blog/fixture'] }, /https/i],
+  ['foreign host', { host: 'evil.example' }, /host/i],
+  ['foreign URL authority', { urlList: ['https://evil.example/blog/fixture'] }, /host|authority/i],
+  ['credential-bearing URL', { urlList: ['https://user:pass@www.breadlab.ai/blog/fixture'] }, /credential|username|password|url/i],
+  ['URL fragment', { urlList: ['https://www.breadlab.ai/blog/fixture#section'] }, /fragment|hash|url/i],
+  ['empty URL list', { urlList: [] }, /urlList|url list|empty/i],
+  ['oversized URL list', { urlList: Array.from({ length: 10_001 }, (_, index) => `https://www.breadlab.ai/blog/${index}`) }, /urlList|url list|10.?000|limit|too many/i],
+]
+
+for (const [label, overrides, expectedError] of invalidIndexNowCases) {
+  test(`IndexNow rejects ${label} before fetch`, async () => {
+    await assertIndexNowRejectsBeforeFetch(overrides, expectedError)
+  })
+}
