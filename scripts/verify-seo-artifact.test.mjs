@@ -34,7 +34,7 @@ function graphFor(entry) {
   if (entry.kind === 'home') return {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'WebSite', '@id': `${origin}/#website`, url: entry.canonical, publisher: { '@id': `${origin}/#organization` } },
+      { '@type': 'WebSite', '@id': `${origin}/#website`, url: entry.canonical, name: 'Bread Lab', publisher: { '@id': `${origin}/#organization` } },
       { '@type': 'Organization', '@id': `${origin}/#organization`, name: 'Bread Lab', url: `${origin}/` },
     ],
   }
@@ -176,6 +176,60 @@ test('rejects wrong JSON-LD graph cardinality', async () => rejectsMutation(
   /about\.html.*graph.*exactly 2 entities/i,
 ))
 
+for (const [label, transform, expected] of [
+  ['wrong context', html => html.replace('"@context":"https://schema.org"', '"@context":"http://schema.org"'), /@context must be exactly https:\/\/schema\.org/i],
+  ['missing website id', html => html.replace(`"@id":"${origin}/#website",`, ''), /WebSite\.@id.*#website/i],
+  ['wrong website URL', html => html.replace(`"url":"${origin}/"`, '"url":"https://www.breadlab.ai/home"'), /WebSite\.url.*canonical/i],
+  ['wrong website name', html => html.replace('"name":"Bread Lab"', '"name":"Other"'), /WebSite\.name.*Bread Lab/i],
+  ['wrong website publisher id', html => html.replace(`"publisher":{"@id":"${origin}/#organization"}`, '"publisher":{"@id":"https://www.breadlab.ai/#other"}'), /WebSite\.publisher.*#organization/i],
+  ['missing organization id', html => html.replace(`"@id":"${origin}/#organization","name":"Bread Lab"`, '"name":"Bread Lab"'), /Organization\.@id.*#organization/i],
+  ['wrong organization URL', html => html.replace(`"name":"Bread Lab","url":"${origin}/"`, '"name":"Bread Lab","url":"https://www.breadlab.ai/about"'), /Organization\.url.*https:\/\/www\.breadlab\.ai\//i],
+]) {
+  test(`rejects home identity mutation: ${label}`, async () => rejectsMutation(label, 'index.html', transform, expected))
+}
+
+for (const [label, transform, expected] of [
+  ['wrong profile id', html => html.replace(`${aboutUrl}#profile`, `${aboutUrl}#other`), /ProfilePage\.@id.*#profile/i],
+  ['wrong profile URL', html => html.replace(`"url":"${aboutUrl}"`, '"url":"https://www.breadlab.ai/about/other"'), /ProfilePage\.url.*canonical/i],
+  ['wrong main entity', html => html.replace(`"mainEntity":{"@id":"${personId}"}`, '"mainEntity":{"@id":"https://www.breadlab.ai/about#other"}'), /ProfilePage\.mainEntity.*#person/i],
+  ['missing person id', html => html.replace(`"@id":"${personId}","name"`, '"name"'), /Person\.@id.*#person/i],
+  ['wrong person name', html => html.replace(`"name":"${authorName}"`, '"name":"Other"'), /Person\.name.*김준우/i],
+  ['wrong person URL', html => html.replace(`"name":"${authorName}","url":"${aboutUrl}"`, `"name":"${authorName}","url":"${origin}/"`), /Person\.url.*about/i],
+]) {
+  test(`rejects About identity mutation: ${label}`, async () => rejectsMutation(label, 'about.html', transform, expected))
+}
+
+for (const [label, transform, expected] of [
+  ['wrong article id', (html, entry) => html.replace(`${entry.canonical}#article`, `${entry.canonical}#other`), /BlogPosting\.@id.*#article/i],
+  ['wrong main entity', (html, entry) => html.replace(`"mainEntityOfPage":{"@type":"WebPage","@id":"${entry.canonical}"}`, `"mainEntityOfPage":{"@type":"WebPage","@id":"${origin}/wrong"}`), /mainEntityOfPage.*canonical/i],
+  ['wrong publisher type', html => html.replace('"publisher":{"@type":"Organization"', '"publisher":{"@type":"Person"'), /publisher @type.*Organization/i],
+  ['wrong publisher id', html => html.replace(`"publisher":{"@type":"Organization","@id":"${origin}/#organization"`, `"publisher":{"@type":"Organization","@id":"${origin}/#other"`), /publisher @id.*#organization/i],
+  ['wrong publisher URL', html => html.replace(`"name":"Bread Lab","url":"${origin}/"`, `"name":"Bread Lab","url":"${origin}/wrong"`), /publisher url.*https:\/\/www\.breadlab\.ai\//i],
+  ['wrong breadcrumb id', (html, entry) => html.replace(`${entry.canonical}#breadcrumb`, `${entry.canonical}#other`), /BreadcrumbList\.@id.*#breadcrumb/i],
+]) {
+  test(`rejects post identity mutation: ${label}`, async () => {
+    const entry = routes[8]
+    await rejectsMutation(label, entry.file, html => transform(html, entry), expected)
+  })
+}
+
+for (const [label, relativePath, transform, expected] of [
+  ['reported home identity bundle', 'index.html', html => html
+    .replace(`"@id":"${origin}/#website",`, '')
+    .replace(`"@id":"${origin}/#organization","name":"Bread Lab"`, '"name":"Bread Lab"')
+    .replace(`"name":"Bread Lab","url":"${origin}/"`, `"name":"Bread Lab","url":"${origin}/wrong"`), /WebSite\.@id|Organization\.@id|Organization\.url/i],
+  ['reported About identity bundle', 'about.html', html => html
+    .replace(`${aboutUrl}#profile`, `${aboutUrl}#wrong`)
+    .replace(`"url":"${aboutUrl}"`, `"url":"${origin}/wrong"`)
+    .replace(`"mainEntity":{"@id":"${personId}"}`, `"mainEntity":{"@id":"${origin}/wrong#person"}`), /ProfilePage\.@id|ProfilePage\.url|ProfilePage\.mainEntity/i],
+  ['reported post identity bundle', routes[8].file, html => html
+    .replace(`${routes[8].canonical}#article`, `${routes[8].canonical}#wrong`)
+    .replace(`${routes[8].canonical}#breadcrumb`, `${routes[8].canonical}#wrong`)
+    .replace('"publisher":{"@type":"Organization"', '"publisher":{"@type":"Person"'), /BlogPosting\.@id|BreadcrumbList\.@id|publisher @type/i],
+]) {
+  test(`rejects ${label} with identity-specific failures`, async () => rejectsMutation(label, relativePath, transform, expected))
+}
+
 test('rejects missing post author identity', async () => rejectsMutation(
   'missing author', routes[8].file, html => html.replace(/,"author":\{[^}]+\}/, ''),
   /author.*object/i,
@@ -212,11 +266,40 @@ test('rejects duplicate title', async () => rejectsMutation(
 ))
 
 test('rejects exact queryless blog pagination loc but ignores comment and plain-text decoys', async () => withFixture(async root => {
-  await mutateFile(root, 'sitemap.xml', xml => xml.replace('</urlset>', '<!-- <loc>https://www.breadlab.ai/blog/page8/</loc> --><note>&lt;loc&gt;https://www.breadlab.ai/blog/page9/&lt;/loc&gt;</note><url><loc>https://www.breadlab.ai/blog/page2/</loc></url></urlset>'))
+  await mutateFile(root, 'sitemap.xml', xml => xml.replace('</urlset>', '<!-- <loc>https://www.breadlab.ai/blog/page8/</loc> --><url><loc>https://www.breadlab.ai/blog/page2/</loc><lastmod>&lt;loc&gt;https://www.breadlab.ai/blog/page9/&lt;/loc&gt;</lastmod></url></urlset>'))
   const result = run(root)
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /sitemap\.xml.*blog pagination URL.*page2/i)
   assert.doesNotMatch(result.stderr, /page8|page9/)
+}))
+
+for (const [label, transform, expected] of [
+  ['loc outside url', xml => xml.replace(`<url><loc>${routes[0].canonical}</loc></url>`, `<note><loc>${routes[0].canonical}</loc></note>`), /urlset.*direct url children|unexpected.*note/i],
+  ['duplicate route loc', xml => xml.replace('</urlset>', `<url><loc>${routes[1].canonical}</loc></url></urlset>`), /duplicate.*location.*https:\/\/www\.breadlab\.ai\/about/i],
+  ['URL without loc', xml => xml.replace(`<url><loc>${routes[0].canonical}</loc></url>`, '<url><lastmod>2026-11-29</lastmod></url>'), /url.*exactly one direct loc.*found 0/i],
+  ['URL with multiple locs', xml => xml.replace(`<url><loc>${routes[0].canonical}</loc></url>`, `<url><loc>${routes[0].canonical}</loc><loc>${routes[1].canonical}</loc></url>`), /url.*exactly one direct loc.*found 2/i],
+  ['nested loc decoy', xml => xml.replace(`<url><loc>${routes[0].canonical}</loc></url>`, `<url><note><loc>${routes[0].canonical}</loc></note></url>`), /url.*standard direct children|unexpected.*note/i],
+  ['comment-only loc', xml => xml.replace(`<url><loc>${routes[0].canonical}</loc></url>`, `<url><!-- <loc>${routes[0].canonical}</loc> --></url>`), /url.*exactly one direct loc.*found 0/i],
+  ['unbalanced structure', xml => xml.replace('</url></urlset>', '</urlset>'), /mismatched|unclosed/i],
+  ['unknown entity', xml => xml.replace(routes[0].canonical, `${origin}/?x=&copy;`), /unknown or malformed XML entity/i],
+  ['numeric entity', xml => xml.replace(routes[0].canonical, `${origin}/?x=&#47;`), /unknown or malformed XML entity/i],
+  ['malformed entity', xml => xml.replace(routes[0].canonical, `${origin}/?x=&amp`), /unknown or malformed XML entity/i],
+]) {
+  test(`rejects malformed sitemap structure: ${label}`, async () => withFixture(async root => {
+    await mutateFile(root, 'sitemap.xml', transform)
+    const result = run(root)
+    assert.notEqual(result.status, 0, `${label} unexpectedly passed`)
+    assert.match(result.stderr, expected)
+  }))
+}
+
+test('accepts sitemap root attributes, standard URL siblings, declarations, comments, and predefined entities', async () => withFixture(async root => {
+  await mutateFile(root, 'sitemap.xml', xml => xml
+    .replace('<urlset>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')
+    .replace('<url><loc>https://www.breadlab.ai/</loc></url>', '<!-- generated --><url><loc>https://www.breadlab.ai/?a=1&amp;b=2</loc><lastmod>2026-11-29</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>')
+    .replace('<url><loc>https://www.breadlab.ai/guides/</loc></url>', '<url><loc>https://www.breadlab.ai/</loc></url><url><loc>https://www.breadlab.ai/guides/</loc></url>'))
+  const result = run(root)
+  assert.equal(result.status, 0, result.stderr)
 }))
 
 test('rejects a route symlink', async () => withFixture(async root => {

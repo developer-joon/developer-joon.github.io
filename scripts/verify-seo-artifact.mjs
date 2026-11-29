@@ -269,6 +269,7 @@ function assertGraph(entry, document) {
     fail(`${entry.file} JSON-LD must contain an @graph array`)
     return 0
   }
+  if (data['@context'] !== 'https://schema.org') fail(`${entry.file} JSON-LD @context must be exactly https://schema.org`)
   const graph = data['@graph']
   if (graph.length !== entry.types.length) fail(`${entry.file} JSON-LD graph must contain exactly ${entry.types.length} entities (found ${graph.length})`)
   const actualTypes = graph.map(entity => entity?.['@type'])
@@ -280,15 +281,27 @@ function assertGraph(entry, document) {
   if (entry.kind === 'home') {
     const website = exactlyOneByType(graph, 'WebSite')
     const organization = exactlyOneByType(graph, 'Organization')
+    const organizationId = `${ORIGIN}/#organization`
+    if (website?.['@id'] !== `${ORIGIN}/#website`) fail(`${entry.file} WebSite.@id must be exactly ${ORIGIN}/#website`)
+    if (website?.url !== entry.canonical) fail(`${entry.file} WebSite.url must match canonical ${entry.canonical}`)
+    if (website?.name !== PUBLISHER_NAME) fail(`${entry.file} WebSite.name must be exactly ${PUBLISHER_NAME}`)
+    if (website?.publisher?.['@id'] !== organizationId) fail(`${entry.file} WebSite.publisher @id must be exactly ${organizationId}`)
+    if (organization?.['@id'] !== organizationId) fail(`${entry.file} Organization.@id must be exactly ${organizationId}`)
     if (organization?.name !== PUBLISHER_NAME) fail(`${entry.file} Organization.name must be exactly ${PUBLISHER_NAME}`)
-    if (website?.publisher?.['@id'] !== organization?.['@id']) fail(`${entry.file} WebSite.publisher must reference the Bread Lab Organization`)
+    if (organization?.url !== `${ORIGIN}/`) fail(`${entry.file} Organization.url must be exactly ${ORIGIN}/`)
   } else if (entry.kind === 'about') {
+    const profile = exactlyOneByType(graph, 'ProfilePage')
     const person = exactlyOneByType(graph, 'Person')
+    if (profile?.['@id'] !== `${ABOUT_URL}#profile`) fail(`${entry.file} ProfilePage.@id must be exactly ${ABOUT_URL}#profile`)
+    if (profile?.url !== entry.canonical) fail(`${entry.file} ProfilePage.url must match canonical ${entry.canonical}`)
+    if (profile?.mainEntity?.['@id'] !== PERSON_ID) fail(`${entry.file} ProfilePage.mainEntity @id must be exactly ${PERSON_ID}`)
+    if (person?.['@id'] !== PERSON_ID) fail(`${entry.file} Person.@id must be exactly ${PERSON_ID}`)
     if (person?.name !== AUTHOR_NAME) fail(`${entry.file} Person.name must be exactly ${AUTHOR_NAME}`)
     if (person?.url !== ABOUT_URL) fail(`${entry.file} Person.url must be exactly ${ABOUT_URL}`)
   } else if (entry.kind === 'post') {
     const posting = exactlyOneByType(graph, 'BlogPosting')
     const breadcrumb = exactlyOneByType(graph, 'BreadcrumbList')
+    if (posting?.['@id'] !== `${entry.canonical}#article`) fail(`${entry.file} BlogPosting.@id must be exactly ${entry.canonical}#article`)
     if (posting?.url !== entry.canonical) fail(`${entry.file} BlogPosting.url must match canonical ${entry.canonical}`)
     if (posting?.mainEntityOfPage?.['@id'] !== entry.canonical) fail(`${entry.file} BlogPosting.mainEntityOfPage @id must match canonical ${entry.canonical}`)
     if (typeof posting?.datePublished !== 'string' || posting.datePublished.trim() === '') fail(`${entry.file} BlogPosting.datePublished must exist`)
@@ -301,7 +314,12 @@ function assertGraph(entry, document) {
       if (posting.author['@id'] !== PERSON_ID) fail(`${entry.file} BlogPosting.author @id must be exactly ${PERSON_ID}`)
       if (posting.author.url !== ABOUT_URL) fail(`${entry.file} BlogPosting.author url must be exactly ${ABOUT_URL}`)
     }
-    if (posting?.publisher?.name !== PUBLISHER_NAME) fail(`${entry.file} BlogPosting.publisher name must be exactly ${PUBLISHER_NAME}`)
+    const publisher = posting?.publisher
+    if (publisher?.['@type'] !== 'Organization') fail(`${entry.file} BlogPosting.publisher @type must be Organization`)
+    if (publisher?.['@id'] !== `${ORIGIN}/#organization`) fail(`${entry.file} BlogPosting.publisher @id must be exactly ${ORIGIN}/#organization`)
+    if (publisher?.name !== PUBLISHER_NAME) fail(`${entry.file} BlogPosting.publisher name must be exactly ${PUBLISHER_NAME}`)
+    if (publisher?.url !== `${ORIGIN}/`) fail(`${entry.file} BlogPosting.publisher url must be exactly ${ORIGIN}/`)
+    if (breadcrumb?.['@id'] !== `${entry.canonical}#breadcrumb`) fail(`${entry.file} BreadcrumbList.@id must be exactly ${entry.canonical}#breadcrumb`)
     const items = breadcrumb?.itemListElement
     const finalItem = Array.isArray(items) ? items.at(-1)?.item : undefined
     if (finalItem !== entry.canonical) fail(`${entry.file} breadcrumb final item must match canonical ${entry.canonical}`)
@@ -309,11 +327,64 @@ function assertGraph(entry, document) {
   return graph.length
 }
 
+function decodeXmlText(value) {
+  const withoutPredefined = value.replace(/&(amp|lt|gt|quot|apos);/g, '')
+  if (withoutPredefined.includes('&')) throw new Error('unknown or malformed XML entity')
+  return value
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+}
+
+function parseXmlStartTag(source) {
+  let position = 0
+  while (/[\t\n\r ]/.test(source[position] ?? '')) position += 1
+  const nameMatch = /^[A-Za-z_:][A-Za-z0-9_.:-]*/.exec(source.slice(position))
+  if (!nameMatch) throw new Error('malformed XML start tag')
+  const name = nameMatch[0]
+  position += name.length
+  const attributes = new Set()
+  let selfClosing = false
+  while (position < source.length) {
+    while (/[\t\n\r ]/.test(source[position] ?? '')) position += 1
+    if (position === source.length) break
+    if (source[position] === '/' && position === source.length - 1) {
+      selfClosing = true
+      break
+    }
+    const attributeMatch = /^[A-Za-z_:][A-Za-z0-9_.:-]*/.exec(source.slice(position))
+    if (!attributeMatch) throw new Error('malformed XML attribute')
+    const attribute = attributeMatch[0]
+    if (attributes.has(attribute)) throw new Error(`duplicate XML attribute ${attribute}`)
+    attributes.add(attribute)
+    position += attribute.length
+    while (/[\t\n\r ]/.test(source[position] ?? '')) position += 1
+    if (source[position] !== '=') throw new Error(`XML attribute ${attribute} is missing =`)
+    position += 1
+    while (/[\t\n\r ]/.test(source[position] ?? '')) position += 1
+    const quote = source[position]
+    if (quote !== '"' && quote !== "'") throw new Error(`XML attribute ${attribute} must be quoted`)
+    const valueStart = ++position
+    while (position < source.length && source[position] !== quote) position += 1
+    if (position === source.length) throw new Error(`unclosed XML attribute ${attribute}`)
+    const value = source.slice(valueStart, position)
+    if (value.includes('<')) throw new Error(`XML attribute ${attribute} contains <`)
+    decodeXmlText(value)
+    position += 1
+  }
+  return { name, selfClosing }
+}
+
 function parseSitemapLocations(xml) {
-  const locations = []
+  const document = { name: '#document', children: [], text: '' }
+  const stack = [document]
   let position = 0
   while (position < xml.length) {
     const start = xml.indexOf('<', position)
+    const textEnd = start === -1 ? xml.length : start
+    stack.at(-1).text += decodeXmlText(xml.slice(position, textEnd))
     if (start === -1) break
     if (xml.startsWith('<!--', start)) {
       const end = xml.indexOf('-->', start + 4)
@@ -327,22 +398,49 @@ function parseSitemapLocations(xml) {
       position = end + 2
       continue
     }
+    if (xml.startsWith('<!', start)) throw new Error('unsupported XML declaration')
     const end = findTagEnd(xml, start + 1)
     if (end === -1) throw new Error('unclosed XML tag')
     const source = xml.slice(start + 1, end)
-    const tag = /^\s*([A-Za-z_:][A-Za-z0-9_.:-]*)\s*$/.exec(source)
-    if (tag && tag[1].toLowerCase() === 'loc') {
-      const closePattern = /<\/loc\s*>/ig
-      closePattern.lastIndex = end + 1
-      const close = closePattern.exec(xml)
-      if (!close) throw new Error('unclosed loc element')
-      const value = xml.slice(end + 1, close.index)
-      if (value.includes('<')) throw new Error('loc element must contain text only')
-      locations.push(value.trim().replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&apos;', "'"))
-      position = closePattern.lastIndex
-      continue
+    if (source.startsWith('/')) {
+      const closing = /^\/\s*([A-Za-z_:][A-Za-z0-9_.:-]*)\s*$/.exec(source)
+      if (!closing) throw new Error('malformed XML closing tag')
+      if (stack.length === 1) throw new Error(`unexpected closing tag ${closing[1]}`)
+      const open = stack.pop()
+      if (open.name !== closing[1]) throw new Error(`mismatched XML tags: expected </${open.name}>, found </${closing[1]}>`)
+    } else {
+      const tag = parseXmlStartTag(source)
+      const node = { name: tag.name, children: [], text: '' }
+      stack.at(-1).children.push(node)
+      if (!tag.selfClosing) stack.push(node)
     }
     position = end + 1
+  }
+  if (stack.length !== 1) throw new Error(`unclosed XML element ${stack.at(-1).name}`)
+  if (document.text.trim() !== '') throw new Error('text is not allowed outside the urlset root')
+  if (document.children.length !== 1 || document.children[0].name !== 'urlset') {
+    throw new Error(`sitemap must contain exactly one urlset root (found ${document.children.length})`)
+  }
+  const root = document.children[0]
+  if (root.text.trim() !== '') throw new Error('urlset may contain only direct url children')
+  const locations = []
+  const seen = new Set()
+  const standardFields = new Set(['loc', 'lastmod', 'changefreq', 'priority'])
+  for (const url of root.children) {
+    if (url.name !== 'url') throw new Error(`urlset may contain only direct url children; unexpected ${url.name}`)
+    if (url.text.trim() !== '') throw new Error('url may contain only standard direct children')
+    const unexpected = url.children.find(child => !standardFields.has(child.name))
+    if (unexpected) throw new Error(`url may contain only standard direct children; unexpected ${unexpected.name}`)
+    for (const child of url.children) {
+      if (child.children.length !== 0) throw new Error(`${child.name} must contain text only`)
+    }
+    const locs = url.children.filter(child => child.name === 'loc')
+    if (locs.length !== 1) throw new Error(`url must contain exactly one direct loc (found ${locs.length})`)
+    const location = locs[0].text.trim()
+    if (location === '') throw new Error('loc must contain nonempty text')
+    if (seen.has(location)) throw new Error(`duplicate sitemap location: ${location}`)
+    seen.add(location)
+    locations.push(location)
   }
   return locations
 }
@@ -402,14 +500,18 @@ async function main() {
       fail(error.message.replace('missing route artifact:', 'missing sitemap artifact:'))
     }
     if (sitemap !== undefined) {
-      let locations = []
+      let locations
       try { locations = parseSitemapLocations(sitemap) } catch (error) { fail(`sitemap.xml cannot be parsed: ${error.message}`) }
-      const locationSet = new Set(locations)
-      for (const entry of ROUTES) {
-        if (!locationSet.has(entry.canonical)) fail(`sitemap.xml is missing exact route: ${entry.canonical}`)
-      }
-      for (const location of locations) {
-        if (isPagination(location)) fail(`sitemap.xml must not contain blog pagination URL: ${location}`)
+      if (locations) {
+        const locationCounts = new Map()
+        for (const location of locations) locationCounts.set(location, (locationCounts.get(location) ?? 0) + 1)
+        for (const entry of ROUTES) {
+          const count = locationCounts.get(entry.canonical) ?? 0
+          if (count !== 1) fail(`sitemap.xml must contain exact route once: ${entry.canonical} (found ${count})`)
+        }
+        for (const location of locations) {
+          if (isPagination(location)) fail(`sitemap.xml must not contain blog pagination URL: ${location}`)
+        }
       }
     }
   }
