@@ -175,4 +175,86 @@ $grid-spacing: {{ site.data.settings.post_settings.grid_spacing }}px;
   margin-top: 0;
 }
 
+// Topic navigation
+.topic-navigation {
+  padding: 64px 0;
+  background: $background-alt-color;
+}
+
+.topic-navigation__heading {
+  max-width: 720px;
+  margin-bottom: 28px;
+}
+
+.topic-navigation__heading h2 {
+  margin: 6px 0 10px;
+}
+
+.topic-navigation__eyebrow,
+.topic-card__eyebrow {
+  color: $accent-color;
+  font-size: 13px;
+  font-weight: $bold-weight;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.topic-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 24px 0;
+}
+
+.topic-card {
+  display: flex;
+  min-height: 150px;
+  padding: 24px;
+  border: 1px solid $border-color;
+  border-radius: 8px;
+  background: $background-color;
+  color: $text-medium-color;
+  flex-direction: column;
+  justify-content: space-between;
+  text-decoration: none;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.topic-card strong {
+  margin: 12px 0 8px;
+  color: $text-dark-color;
+  font-size: 22px;
+  line-height: 1.35;
+}
+
+.topic-card:hover,
+.topic-card:focus {
+  border-color: $accent-color;
+  transform: translateY(-2px);
+}
+
+.topic-navigation__all {
+  margin-bottom: 0;
+  font-weight: $bold-weight;
+}
+
+.single-post .topic-grid--guides {
+  margin: 36px 0;
+}
+
+@media screen and (max-width: 640px) {
+  .topic-navigation {
+    padding: 44px 0;
+  }
+
+  .topic-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .topic-card {
+    min-height: 132px;
+    padding: 20px;
+  }
+}
+
 

@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -478,6 +478,44 @@ const guides = [
   ['_pages/guide-work-benefits.md', '/guides/work-benefits/', '일·채용·기업 복지'],
   ['_pages/guide-revenue-products.md', '/guides/revenue-products/', '수익실험과 제품 운영'],
 ]
+
+test('blog index introduces the evidence-first scope and links five exact topic cards', async () => {
+  const blog = sanitizeContractSource(await source('blog/index.html'))
+  assert.match(blog, /근거[^\n]*(?:검증|운영)|(?:검증|운영)[^\n]*근거/, 'blog index must describe Bread Lab as evidence-first')
+  assert.match(blog, /Bread Lab/, 'blog index must identify Bread Lab')
+  for (const [, route, title] of guides) {
+    const escapedRoute = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    assert.match(blog, new RegExp(`<a\\b[^>]*href=["']${escapedRoute}["'][^>]*>[\\s\\S]*?${escapedTitle}[\\s\\S]*?<\\/a>`), `blog index must link the ${title} card to ${route}`)
+  }
+  const cardLinks = [...blog.matchAll(/<a\b[^>]*class=["'][^"']*topic-card[^"']*["'][^>]*href=["']([^"']+)["']/g)].map(match => match[1])
+  assert.deepEqual(cardLinks, guides.map(([, route]) => route), 'blog index must expose exactly five repository-owned topic cards')
+})
+
+test('guides index explains and links all five topic lanes', async () => {
+  const relativePath = '_pages/guides.md'
+  const text = await source(relativePath)
+  const metadata = frontMatter(text, relativePath)
+  assert.match(metadata, /^permalink:\s*["']?\/guides\/["']?\s*$/m, `${relativePath} must use /guides/`)
+  assertTopLevelField(metadata, 'title', relativePath)
+  assertTopLevelField(metadata, 'description', relativePath)
+  for (const [, route, title] of guides) {
+    assert.match(text, new RegExp(`\\[${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]\\(${route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`), `${relativePath} must link ${title}`)
+  }
+})
+
+test('guide blog links resolve to existing post source routes', async () => {
+  const postNames = await readdir(path.join(repoRoot, '_posts'))
+  const existingRoutes = new Set(postNames
+    .filter(name => /^\d{4}-\d{2}-\d{2}-.+\.(?:md|markdown)$/.test(name))
+    .map(name => `/blog/${name.replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/\.(?:md|markdown)$/, '')}`))
+  for (const [relativePath] of guides) {
+    const text = sanitizeContractSource(await source(relativePath))
+    const routes = [...text.matchAll(/\]\((\/blog\/[^)#?]+)\/?(?:#[^)]+)?\)/g)].map(match => match[1])
+    assert.ok(routes.length > 0, `${relativePath} must link at least one current post`)
+    for (const route of routes) assert.ok(existingRoutes.has(route), `${relativePath} links missing post source route ${route}`)
+  }
+})
 
 test('five topic guide sources define stable routes and useful navigation sections', async () => {
   for (const [relativePath, permalink, title] of guides) {
