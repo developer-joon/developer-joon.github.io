@@ -145,6 +145,11 @@ for (const [label, relativePath, transform, expected] of [
   ['element after root', 'about.html', html => `${html}<div></div>`, /element.*outside.*html|after.*html/i],
   ['canonical after body begins', 'about.html', html => html.replace('<body>', `<body><link rel="canonical" href="${aboutUrl}">`), /canonical.*head|metadata.*body/i],
   ['title after body begins', 'about.html', html => html.replace('<body>', '<body><title>stale</title>'), /title.*head|metadata.*body/i],
+  ['div head breakout around real metadata', 'about.html', html => html.replace('<title>', '<div id="head-break"><title>').replace('</head>', '</div></head>'), /unsupported element <div> in generated head/i],
+  ['paragraph head breakout', 'about.html', html => html.replace('<title>', '<p><title>'), /unsupported element <p> in generated head/i],
+  ['body-starting ordinary element in head', 'about.html', html => html.replace('<title>', '<main><title>'), /unsupported element <main> in generated head/i],
+  ['ordinary text in head', 'about.html', html => html.replace('<title>', 'body text<title>'), /unsupported ordinary text in generated head/i],
+  ['unexpected standalone closing tag in head', 'about.html', html => html.replace('<title>', '</div><title>'), /unsupported closing element <\/div> in generated head/i],
   ['frameset replacing body', 'about.html', html => html.replace('<body><main>fixture</main></body>', '<frameset></frameset>'), /unsupported frameset/i],
   ['malformed raw less-than', 'about.html', html => html.replace('fixture', 'fixture < prose'), /malformed.*tag|raw.*</i],
 ]) {

@@ -33,6 +33,7 @@ const ROUTES = [
 const errors = []
 const fail = message => errors.push(message)
 const htmlSpace = /[\t\n\f\r ]/
+const generatedHeadElements = new Set(['title', 'link', 'meta', 'script', 'style'])
 const rawInertElements = new Set(['iframe', 'noembed', 'noframes', 'noscript', 'style', 'textarea', 'xmp'])
 const inertElements = new Set(['select', 'template'])
 
@@ -130,6 +131,9 @@ function scanHtml(html) {
       const start = html.indexOf('<', position)
       const textEnd = start === -1 ? html.length : start
       const text = html.slice(position, textEnd)
+      if (phase === 'inHead' && /[^\t\n\f\r ]/.test(text)) {
+        throw new Error('unsupported ordinary text in generated head')
+      }
       if (!['inHead', 'inBody'].includes(phase) && /[^\t\n\f\r ]/.test(text)) {
         throw new Error('ordinary text is not allowed outside the html document body')
       }
@@ -155,6 +159,9 @@ function scanHtml(html) {
         const match = /^\/\s*([A-Za-z0-9:-]+)\s*$/.exec(tagSource)
         if (!match) throw new Error('malformed closing tag')
         const name = match[1].toLowerCase()
+        if (phase === 'inHead' && name !== 'head') {
+          throw new Error(`unsupported closing element </${name}> in generated head`)
+        }
         if (inertStack.length > 0) {
           if (inertStack.at(-1) === name) inertStack.pop()
           position = end + 1
@@ -178,6 +185,9 @@ function scanHtml(html) {
 
       const tag = parseStartTag(tagSource)
       if (!tag) throw new Error('malformed start tag after raw <')
+      if (phase === 'inHead' && !generatedHeadElements.has(tag.name)) {
+        throw new Error(`unsupported element <${tag.name}> in generated head`)
+      }
       const inert = inertStack.length > 0
       if (tag.name === 'plaintext') throw new Error('unsupported plaintext element')
       if (!inert && tag.name === 'frameset') throw new Error('unsupported frameset body replacement')
