@@ -162,6 +162,15 @@ test('allows one leading BOM plus comments and whitespace around the explicit do
   assert.equal(result.status, 0, result.stderr)
 }))
 
+test('rejects alternate HTML comment endings before collecting metadata', async () => rejectsMutation(
+  'alternate HTML comment ending', 'about.html',
+  html => html.replace(
+    `<link rel="canonical" href="${aboutUrl}">`,
+    `<!-- scanner-hidden --!><link rel="canonical" href="https://evil.example/about"><!-- --><link rel="canonical" href="${aboutUrl}">`,
+  ),
+  /about\.html.*unsupported HTML comment ending/i,
+))
+
 test('rejects metadata-shaped decoys when the real head metadata is stale', async () => rejectsMutation(
   'stale metadata with decoys', 'about.html',
   html => html

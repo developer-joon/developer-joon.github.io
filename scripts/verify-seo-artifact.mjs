@@ -139,9 +139,13 @@ function scanHtml(html) {
       }
       if (start === -1) { position = html.length; break }
       if (html.startsWith('<!--', start)) {
-        const end = html.indexOf('-->', start + 4)
-        if (end === -1) throw new Error('unclosed HTML comment')
-        position = end + 3
+        const standardEnd = html.indexOf('-->', start + 4)
+        const alternateEnd = html.indexOf('--!>', start + 4)
+        if (alternateEnd !== -1 && (standardEnd === -1 || alternateEnd <= standardEnd)) {
+          throw new Error('unsupported HTML comment ending')
+        }
+        if (standardEnd === -1) throw new Error('unclosed HTML comment')
+        position = standardEnd + 3
         continue
       }
       const end = findTagEnd(html, start + 1)
