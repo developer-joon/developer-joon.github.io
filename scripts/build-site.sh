@@ -63,4 +63,6 @@ case "${COMMUNITY_SNAPSHOT_MODE:-fixture}" in
 esac
 
 node --test scripts/verify-site.test.mjs
+node --test scripts/verify-seo-artifact.test.mjs
 node scripts/verify-site.mjs _site
+node scripts/verify-seo-artifact.mjs _site
