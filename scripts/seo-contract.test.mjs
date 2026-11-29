@@ -42,17 +42,15 @@ function sanitizeContractSource(text) {
   return withoutFencedMarkdown(sanitized)
 }
 
+function layoutContractSource(text) {
+  return sanitizeContractSource(text)
+}
+
 function executableJsonLdSource(text) {
   const sanitized = sanitizeContractSource(text)
   return [...sanitized.matchAll(/<script\b(?=[^>]*\btype\s*=\s*["']application\/ld\+json["'])[^>]*>([\s\S]*?)<\/script\s*>/gi)]
     .map(match => match[1])
     .join('\n')
-}
-
-function withoutComments(text) {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/{%\s*comment\s*%}[\s\S]*?{%\s*endcomment\s*%}/g, '')
 }
 
 function withoutYamlComments(text) {
@@ -290,6 +288,31 @@ test('sanitizeContractSource removes bounded inert decoys but preserves visible 
   }
 })
 
+test('layout contract input removes inert decoys and retains executable include and trust UI', () => {
+  const sourceText = [
+    '{%- comment -%}COMMENT_DECOY{%- endcomment -%}',
+    '{% raw %}RAW_DECOY{% endraw %}',
+    '{% capture hidden %}CAPTURE_DECOY{% endcapture %}',
+    '{% assign hidden = "ASSIGN_DECOY" %}',
+    '```liquid',
+    'FENCED_DECOY',
+    '```',
+    '{% include structured-data.html %}',
+    '<div class="post-byline">{{ page.author }}</div>',
+    '<aside class="author-card"><a href="/about/">About</a></aside>',
+    '<nav class="related-guide">Guide</nav>',
+  ].join('\n')
+
+  for (const layout of ['default', 'post']) {
+    const sanitized = layoutContractSource(sourceText)
+    assert.match(sanitized, /{%\s*include\s+structured-data\.html\s*%}/, `${layout} layout input must retain the executable include`)
+    assert.match(sanitized, /class="post-byline"/, `${layout} layout input must retain visible trust UI`)
+    for (const decoy of ['COMMENT_DECOY', 'RAW_DECOY', 'CAPTURE_DECOY', 'ASSIGN_DECOY', 'FENCED_DECOY']) {
+      assert.doesNotMatch(sanitized, new RegExp(decoy), `${layout} layout input must strip ${decoy}`)
+    }
+  }
+})
+
 test('executableJsonLdSource ignores schema names outside executable JSON-LD script bodies', () => {
   const extracted = executableJsonLdSource([
     'WebSite in arbitrary prose',
@@ -324,7 +347,7 @@ test('config defines one exact publisher, author identity, and post default auth
 })
 
 test('default layout invokes the page-type structured-data include', async () => {
-  const layout = withoutComments(await source('_layouts/default.html'))
+  const layout = layoutContractSource(await source('_layouts/default.html'))
   try {
     await access(path.join(repoRoot, '_includes/structured-data.html'))
   } catch (error) {
@@ -339,7 +362,7 @@ test('default layout invokes the page-type structured-data include', async () =>
 })
 
 test('post layout renders trust metadata, conditional review date, author card, and related guide', async () => {
-  const layout = withoutComments(await source('_layouts/post.html'))
+  const layout = layoutContractSource(await source('_layouts/post.html'))
   assert.match(layout, /class=["'][^"']*post-byline/, 'post layout must render a visible byline')
   assert.match(layout, /page\.author/, 'post byline must render page.author')
   assert.match(layout, /page\.(?:categories|category)/, 'post byline must render categories')
