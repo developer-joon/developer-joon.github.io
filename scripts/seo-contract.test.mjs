@@ -361,6 +361,19 @@ test('default layout invokes the page-type structured-data include', async () =>
   assert.match(include, /\|\s*jsonify\b/, 'structured data must JSON-encode dynamic values with jsonify')
 })
 
+test('every dynamic JSON-LD interpolation uses script-safe JSON encoding', async () => {
+  const include = executableJsonLdSource(await source('_includes/structured-data.html'))
+  const interpolations = [...include.matchAll(/{{([\s\S]*?)}}/g)].map(match => match[1].trim())
+  assert.ok(interpolations.length > 20, 'contract must inspect every dynamic JSON-LD interpolation')
+  for (const interpolation of interpolations) {
+    assert.match(
+      interpolation,
+      /\|\s*jsonify\b\s*\|\s*replace:\s*['"]<['"]\s*,\s*['"]\\u003c['"]\s*$/,
+      `JSON-LD interpolation must JSON-encode then escape < for the HTML script parser: {{ ${interpolation} }}`,
+    )
+  }
+})
+
 test('post layout renders trust metadata, conditional review date, author card, and related guide', async () => {
   const layout = layoutContractSource(await source('_layouts/post.html'))
   assert.match(layout, /class=["'][^"']*post-byline/, 'post layout must render a visible byline')
@@ -371,6 +384,39 @@ test('post layout renders trust metadata, conditional review date, author card, 
   assert.match(layout, /class=["'][^"']*author-card/, 'post layout must render an author card')
   assert.match(layout, /href=["'][^"']*\/about\/?["']/, 'author card must link to About')
   assert.match(layout, /class=["'][^"']*related-guide/, 'post layout must render a related guide')
+})
+
+test('post layout context-escapes visible metadata and the generated related-guide URL', async () => {
+  const layout = layoutContractSource(await source('_layouts/post.html'))
+  assert.match(layout, /작성자\s*{{\s*page\.author\s*\|\s*escape\s*}}/, 'visible byline author must be HTML-escaped')
+  assert.match(layout, /분류\s*{{\s*category\s*\|\s*escape\s*}}/, 'visible category text must be HTML-escaped')
+  assert.match(layout, /#{{\s*tag\s*\|\s*escape\s*}}/, 'visible tag text must be HTML-escaped')
+  assert.match(
+    layout,
+    /href=["']{{\s*page\.related_guide\s*\|\s*relative_url\s*\|\s*escape\s*}}["']/,
+    'related-guide href must generate a site URL then HTML-attribute escape it',
+  )
+})
+
+test('post author card exposes the fixed biography only for the configured author', async () => {
+  const layout = layoutContractSource(await source('_layouts/post.html'))
+  const identityBranch = /{%\s*if\s+page\.author\s*==\s*site\.author\.name\s*%}([\s\S]*?){%\s*else\s*%}([\s\S]*?){%\s*endif\s*%}/.exec(layout)
+  assert.ok(identityBranch, 'author card must branch on exact equality with site.author.name')
+  assert.match(identityBranch[1], /class=["'][^"']*author-card/, 'configured author branch must render the author card')
+  assert.match(identityBranch[1], /개발, 자동화, 인프라 운영과 수익모델 실험/, 'configured author branch must contain the fixed biography')
+  assert.match(identityBranch[1], /href=["']\/about\/?["']/, 'configured author branch must link to About')
+  assert.match(identityBranch[2], /class=["'][^"']*author-card/, 'override branch must render a neutral author card')
+  assert.match(identityBranch[2], /{{\s*page\.author\s*\|\s*escape\s*}}/, 'override branch must show only the escaped override name')
+  assert.doesNotMatch(identityBranch[2], /개발, 자동화, 인프라 운영과 수익모델 실험|href=["']\/about\/?["']/, 'override branch must not claim the configured author biography or About identity')
+})
+
+test('related guide uses navigation only when a link exists', async () => {
+  const layout = layoutContractSource(await source('_layouts/post.html'))
+  assert.match(
+    layout,
+    /{%\s*if\s+page\.related_guide\s*%}[\s\S]*?<nav\s+class=["'][^"']*related-guide[^"']*["'][\s\S]*?<a\b[\s\S]*?{%\s*else\s*%}[\s\S]*?<aside\s+class=["'][^"']*related-guide[^"']*["'][\s\S]*?{%\s*endif\s*%}/,
+    'related-guide placeholder must be a non-navigation aside',
+  )
 })
 
 test('About states the human author, bounded AI role, and review/correction policy', async () => {
