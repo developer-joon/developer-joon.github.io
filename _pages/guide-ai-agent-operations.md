@@ -15,11 +15,11 @@ AI 에이전트가 호출하는 도구와 관리형 실행 환경의 변경 표�
 
 ## 핵심 가이드
 
-- [AI 코딩 에이전트가 문서 속 도구 호출을 실행했다: Kiro Web에서 배우는 실행 게이트](/blog/kiro-web-tool-execution-gate)
+- [관리형 Agent Harness의 기본값이 바뀌면: AgentCore hook으로 fail-closed 회귀 테스트](/blog/agentcore-hooks-fail-closed)
 
 ## 최신 글
 
-- [관리형 Agent Harness의 기본값이 바뀌면: AgentCore hook으로 fail-closed 회귀 테스트](/blog/agentcore-hooks-fail-closed)
+- [AI 코딩 에이전트가 문서 속 도구 호출을 실행했다: Kiro Web에서 배우는 실행 게이트](/blog/kiro-web-tool-execution-gate)
 
 ## 관련 태그
 

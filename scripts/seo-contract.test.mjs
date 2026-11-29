@@ -137,6 +137,36 @@ function assertTopLevelField(yaml, field, relativePath) {
   assert.match(yaml, new RegExp(`^${field}:\\s*\\S.+$`, 'm'), `${relativePath} must define ${field}`)
 }
 
+function topLevelScalar(yaml, field, relativePath) {
+  const values = [...yaml.matchAll(new RegExp(`^${field}:\\s*(.+?)\\s*$`, 'gm'))]
+  assert.equal(values.length, 1, `${relativePath} must define exactly one top-level ${field}`)
+  return yamlScalar(values[0][1])
+}
+
+function postTimestamp(yaml, relativePath) {
+  const value = topLevelScalar(yaml, 'date', relativePath)
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?(?:\s*(Z|[+-]\d{2}:?\d{2}))?$/.exec(value)
+  assert.ok(match, `${relativePath} must use a supported exact top-level date: ${value}`)
+
+  const [, year, month, day, hour = '00', minute = '00', second = '00', zone] = match
+  const parts = [year, month, day, hour, minute, second].map(Number)
+  const localTimestamp = Date.UTC(parts[0], parts[1] - 1, parts[2], parts[3], parts[4], parts[5])
+  const normalized = new Date(localTimestamp)
+  assert.deepEqual(
+    [normalized.getUTCFullYear(), normalized.getUTCMonth() + 1, normalized.getUTCDate(), normalized.getUTCHours(), normalized.getUTCMinutes(), normalized.getUTCSeconds()],
+    parts,
+    `${relativePath} must define a valid calendar date: ${value}`,
+  )
+
+  if (!zone || zone === 'Z') return localTimestamp
+  const zoneMatch = /^([+-])(\d{2}):?(\d{2})$/.exec(zone)
+  const offsetHours = Number(zoneMatch[2])
+  const offsetMinutes = Number(zoneMatch[3])
+  assert.ok(offsetHours <= 23 && offsetMinutes <= 59, `${relativePath} must define a valid timezone offset: ${value}`)
+  const offset = (offsetHours * 60 + offsetMinutes) * 60_000
+  return zoneMatch[1] === '+' ? localTimestamp - offset : localTimestamp + offset
+}
+
 function assertSection(text, heading, relativePath) {
   assert.match(text, new RegExp(`^##\\s+${heading}\\s*$`, 'm'), `${relativePath} must contain the ${heading} section`)
 }
@@ -512,17 +542,19 @@ test('guides index exposes one semantic list of all five topic lanes', async () 
   }
 })
 
-test('topic hubs use distinct source-backed post routes and exact front-matter titles', async () => {
+test('topic hubs use distinct source-backed posts and reserve latest for the newest selected timestamp', async () => {
   const postNames = (await readdir(path.join(repoRoot, '_posts')))
     .filter(name => !name.startsWith('.') && /^\d{4}-\d{2}-\d{2}-.+\.(?:md|markdown)$/.test(name))
   const postsByRoute = new Map()
   for (const name of postNames) {
     const relativePath = `_posts/${name}`
     const metadata = frontMatter(await source(relativePath), relativePath)
-    const titleMatch = /^title:\s*(.+?)\s*$/m.exec(metadata)
-    assert.ok(titleMatch, `${relativePath} must define a title for guide-link verification`)
     const route = `/blog/${name.replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/\.(?:md|markdown)$/, '')}`
-    postsByRoute.set(route, { relativePath, title: yamlScalar(titleMatch[1]) })
+    postsByRoute.set(route, {
+      relativePath,
+      title: topLevelScalar(metadata, 'title', relativePath),
+      timestamp: postTimestamp(metadata, relativePath),
+    })
   }
 
   for (const [relativePath] of guides) {
@@ -538,6 +570,18 @@ test('topic hubs use distinct source-backed post routes and exact front-matter t
       assert.ok(post, `${relativePath} links missing post source route ${route}`)
       assert.equal(label, post.title, `${relativePath} must label ${route} with the exact title from ${post.relativePath}`)
     }
+
+    const latestSection = /^##\s+최신 글\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(text)
+    assert.ok(latestSection, `${relativePath} must contain the 최신 글 section`)
+    const latestLinks = [...latestSection[1].matchAll(/\[([^\]\n]+)\]\((\/blog\/[^)\s]+)\)/g)]
+      .map(([, label, route]) => ({ label, route }))
+    assert.equal(latestLinks.length, 1, `${relativePath} 최신 글 must contain exactly one selected post link`)
+    const newestTimestamp = Math.max(...links.map(link => postsByRoute.get(link.route).timestamp))
+    assert.equal(
+      postsByRoute.get(latestLinks[0].route).timestamp,
+      newestTimestamp,
+      `${relativePath} 최신 글 must be the newest selected post by exact top-level date`,
+    )
   }
 })
 
