@@ -58,6 +58,7 @@ Docker 빌드는 고정된 `linux/amd64` 이미지와 UID 10001의 비-root 사�
 - [Free Plan 백업·복구](docs/operations/community-backup-restore.md)
 - [롤백·forward-fix](docs/operations/community-rollback.md)
 - [검증된 릴리스 체크리스트](docs/operations/community-release-checklist.md)
+- [새 공개 페이지 제작 지침](docs/operations/page-publishing-guidelines.md)
 - [Google OAuth 설정](docs/operations/community-oauth-setup.md)
 
 Google is the only enabled community OAuth provider for the current production release. Google returns through the production Supabase Auth callback and Supabase returns to `https://www.breadlab.ai/community/auth/callback/`. Kakao and GitHub are future providers and remain disabled; the separate GitHub-backed giscus blog comments are unchanged.
