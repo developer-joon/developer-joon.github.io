@@ -46,11 +46,18 @@ function validateSubmission(options) {
   }
 
   if (!Array.isArray(urlList)) fail('urlList must be an array')
-  if (urlList.length < 1) fail('urlList must contain at least one URL')
-  if (urlList.length > MAX_URLS) fail('urlList must not exceed 10,000 URLs')
+  const urlCount = urlList.length
+  if (!Number.isInteger(urlCount) || urlCount < 1) fail('urlList must contain at least one URL')
+  if (urlCount > MAX_URLS) fail('urlList must not exceed 10,000 URLs')
+
+  const urlSnapshot = new Array(urlCount)
+  for (let index = 0; index < urlCount; index += 1) {
+    urlSnapshot[index] = urlList[index]
+  }
+  Object.freeze(urlSnapshot)
 
   const canonicalUrls = new Set()
-  for (const value of urlList) {
+  for (const value of urlSnapshot) {
     const parsed = parseHttpsUrl(value, 'URL in urlList')
     if (parsed.search !== '') fail('URL in urlList must not contain a query')
     if (parsed.hash !== '') fail('URL in urlList must not contain a fragment')
@@ -66,7 +73,7 @@ function validateSubmission(options) {
   if (signal !== undefined && !(signal instanceof AbortSignal)) fail('signal must be an AbortSignal')
 
   return {
-    payload: { host, key, keyLocation, urlList: [...urlList] },
+    payload: { host, key, keyLocation, urlList: urlSnapshot },
     fetchImpl: fetchImpl ?? globalThis.fetch,
     signal,
   }

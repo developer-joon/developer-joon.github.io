@@ -74,6 +74,49 @@ test('checks the 10,000 URL limit before reading URL elements', async () => {
   assert.equal(elementReads, 0)
 })
 
+test('posts the validated URL snapshot without rereading caller elements', async () => {
+  const evilUrl = 'https://evil.example/stolen'
+  let elementReads = 0
+  let payload
+  const urlList = []
+  Object.defineProperty(urlList, 0, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      elementReads += 1
+      return elementReads === 1 ? URL : evilUrl
+    },
+  })
+
+  await submitIndexNow({
+    ...valid,
+    urlList,
+    fetch: async (_endpoint, init) => { payload = JSON.parse(init.body); return fakeResponse(200) },
+  })
+
+  assert.deepEqual(payload.urlList, [URL])
+  assert.equal(elementReads, 1)
+})
+
+test('copies URL indices without invoking the caller iterator', async () => {
+  let iteratorCalls = 0
+  let payload
+  const urlList = [URL]
+  urlList[Symbol.iterator] = () => {
+    iteratorCalls += 1
+    throw new Error('caller iterator must not run')
+  }
+
+  await submitIndexNow({
+    ...valid,
+    urlList,
+    fetch: async (_endpoint, init) => { payload = JSON.parse(init.body); return fakeResponse(200) },
+  })
+
+  assert.equal(iteratorCalls, 0)
+  assert.deepEqual(payload.urlList, [URL])
+})
+
 test('posts one exact ordered payload with fixed endpoint and headers', async () => {
   const secondUrl = `https://${HOST}/guides/seo/`
   const calls = []
