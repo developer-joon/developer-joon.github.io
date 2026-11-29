@@ -9,16 +9,20 @@ import { fileURLToPath } from 'node:url'
 const HERE=path.dirname(fileURLToPath(import.meta.url))
 const REPO=path.resolve(HERE,'..')
 const IMPORT_MIGRATION_SHA256='37c2a30c396f557264e6454457033d605cdc41d54ae8638352608dc86380bcb4'
-export const EXPECTED_CATALOG_SHA256='da37b14a73b1493ff2a0849bfa4d1913a0111fed627435e19a0a278e460d0bff'
+const V3_IMPORT_MIGRATION_SHA256='63d40b17dd0d2218adeeb1ed1a526f246a632be6d531792ddc3b9c39fd142c8a'
+export const EXPECTED_CATALOG_SHA256='c1ed462e4e82e1b919dd7c661b458ce8a9e173c4d7cad729c9428ff4a96354fc'
 const TARGET_AUTHORITY=new Set(['DATABASE_URL','DB_URL','PGHOST','PGHOSTADDR','PGPORT','PGDATABASE','PGUSER','PGSERVICE','PGSERVICEFILE','PGPASSFILE','PGPASSWORD','PGOPTIONS','PGSSLMODE','PGREQUIRESSL','PGCONNECT_TIMEOUT','PGCLIENTENCODING','PGAPPNAME','PGTARGETSESSIONATTRS','PGCHANNELBINDING','PGSSLCERT','PGSSLKEY','PGSSLROOTCERT','PGSSLCRL','PGSSLCRLDIR','PGSSLSNI','PGREQUIREPEER','PGKRBSRVNAME','PGGSSLIB','PGSYSCONFDIR','PGLOCALEDIR'])
-const VALUE_OPTIONS=[
+const BASE_VALUE_OPTIONS=[
   'candidate-dir','review-dir','import-dir','retained-root','retained-manifest','retained-batch-id',
   'public-leads','company-index','source-registry','retained-manifest-sha256','public-leads-sha256',
   'company-index-sha256','source-registry-sha256','decisions','decisions-sha256','producer-id',
   'reviewer-id','reviewed-at','request-key','batch-id','reviewed-item-namespace','publication-namespace',
 ]
-const PATH_OPTIONS=['candidate-dir','review-dir','import-dir','retained-root','retained-manifest','public-leads','company-index','source-registry','decisions']
-const DIGEST_OPTIONS=['retained-manifest-sha256','public-leads-sha256','company-index-sha256','source-registry-sha256','decisions-sha256']
+const V3_VALUE_OPTIONS=['inputs-json','inputs-sha256','paraphrases','paraphrases-sha256']
+const VALUE_OPTIONS=[...BASE_VALUE_OPTIONS,...V3_VALUE_OPTIONS]
+const PATH_OPTIONS=['candidate-dir','review-dir','import-dir','retained-root','retained-manifest','public-leads','company-index','source-registry','decisions','inputs-json','paraphrases']
+const DIGEST_OPTIONS=['retained-manifest-sha256','public-leads-sha256','company-index-sha256','source-registry-sha256','decisions-sha256','inputs-sha256','paraphrases-sha256']
+const SHA256=/^[0-9a-f]{64}$/
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const NS=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}$/
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
@@ -26,6 +30,51 @@ const cleanEnv=()=>({PATH:`${path.dirname(process.execPath)}:/usr/bin:/bin`,LANG
 const realFs={chmod,lstat,mkdtemp,open,readFile,realpath,rmdir,unlink}
 
 export function sanitizeFailure(){ return 'operator benefit import failed' }
+const V3_PINS=Object.freeze(['priority_selection_sha256','priority_registry_sha256','evidence_authority_package_sha256','evidence_authority_row_sha256'])
+const V3_PRIVATE_KEYS=Object.freeze(['candidate_inventory_sha256','reviewed_candidate_digest','source_registry_input_sha256','source_binding_digest','decision_digest','decision_input_sha256','reviewer_receipt_sha256','review_inventory_sha256','producer_id','reviewer_id','reviewed_at','import_schema_version',...V3_PINS].sort())
+const V3_PROJECTION_KEYS=Object.freeze(['candidate_id','registry_row','authority_row','ledger_entry','source_record','package_descriptor',...V3_PINS].sort())
+const V3_AUTHORITY_KEYS=Object.freeze(['binding_id','observer_id','adjudicator_id','review_status','body_integrity_review','check_time_review','retained_span_entailment','entity_review','source_kind_review','rights_review','quote_publication_allowed','flags','flag_occurrence_counts','blocked_occurrence_count','duplicate_occurrence_count','reason_codes','binding_sha256','company_id','source_url_sha256','priority_selection_sha256','selection_row_sha256','acquisition_manifest_sha256','transport_receipt_sha256','evidence_record_sha256','response_sha256','canonical_locator_sha256','checked_at','snapshot_sha256','retention_policy_sha256','extraction_sha256','extraction_version','spans','rights_evidence_sha256','snapshot_permission'].sort())
+const V3_SOURCE_RECORD_KEYS=Object.freeze(['source_binding_id','company_id','url','source_kind','ownership_scope','rights_status','record_digest','checked_at'].sort())
+const exactObjectKeys=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&JSON.stringify(Object.keys(value).sort())===JSON.stringify([...keys].sort())
+const canonicalV3=value=>Array.isArray(value)?`[${value.map(canonicalV3).join(',')}]`:value&&typeof value==='object'?`{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${canonicalV3(value[key])}`).join(',')}}`:JSON.stringify(value)
+const descriptorInside=(child,parent)=>child===parent||child.startsWith(parent+path.sep)
+export function validateV3InputsDescriptor(value,args,{repo=REPO,handoff=path.dirname(args?.['inputs-json']??'/')}={}){
+  const fail=()=>{throw Error('v3 inputs descriptor invalid')}
+  if(!exactObjectKeys(value,['schema','retained','public_leads','company_index','source_registry','priority_selection','priority_registry','authority_shards'])||value.schema!=='operator-benefit-priority-candidate-inputs/v1')fail()
+  if(!exactObjectKeys(value.retained,['root','manifest','batch_id','manifest_sha256'])||value.retained.batch_id!==args['retained-batch-id'])fail()
+  for(const key of ['public_leads','company_index','source_registry','priority_registry'])if(!exactObjectKeys(value[key],['path','sha256']))fail()
+  if(!exactObjectKeys(value.priority_selection,['root','sha256'])||!Array.isArray(value.authority_shards)||value.authority_shards.length!==10)fail()
+  if(value.authority_shards.some((row,index)=>!exactObjectKeys(row,['shard_id','package_root','package_sha256','authority_row_ledger_sha256'])||row.shard_id!==String(index).padStart(2,'0')))fail()
+  const paths=[value.retained.root,value.retained.manifest,value.public_leads.path,value.company_index.path,value.source_registry.path,value.priority_selection.root,value.priority_registry.path,...value.authority_shards.map(row=>row.package_root)]
+  if(new Set(paths).size!==paths.length||new Set(value.authority_shards.map(row=>row.package_root)).size!==10)fail()
+  const roots=[path.resolve(repo),path.resolve(handoff)]
+  if(paths.some(item=>typeof item!=='string'||!path.isAbsolute(item)||path.normalize(item)!==item||roots.some(root=>descriptorInside(item,root)||descriptorInside(root,item))))fail()
+  const pins=[value.retained.manifest_sha256,value.public_leads.sha256,value.company_index.sha256,value.source_registry.sha256,value.priority_selection.sha256,value.priority_registry.sha256,...value.authority_shards.flatMap(row=>[row.package_sha256,row.authority_row_ledger_sha256])]
+  if(pins.some(pin=>!SHA256.test(pin)))fail()
+  const parity=[['retained-root',value.retained.root],['retained-manifest',value.retained.manifest],['retained-manifest-sha256',value.retained.manifest_sha256],['public-leads',value.public_leads.path],['public-leads-sha256',value.public_leads.sha256],['company-index',value.company_index.path],['company-index-sha256',value.company_index.sha256],['source-registry',value.source_registry.path],['source-registry-sha256',value.source_registry.sha256]]
+  if(parity.some(([key,expected])=>args[key]!==expected))fail()
+  return value
+}
+export function validateV3ApplyEnvelope(envelope){
+  const fail=()=>{throw Error('v3 envelope invalid')}
+  if(!exactObjectKeys(envelope,['schema_version','action','authority_projection','batch_id','bundle','private_bindings','transitions'])||envelope.schema_version!=='operator-benefit-apply-envelope-v3'||envelope.action!=='approve'||!UUID.test(envelope.batch_id))fail()
+  if(!exactObjectKeys(envelope.bundle,['import_batch','reviewed_items','operator_publications','operator_publication_sources'])||!Array.isArray(envelope.private_bindings)||!Array.isArray(envelope.authority_projection)||!Array.isArray(envelope.bundle.reviewed_items)||envelope.private_bindings.length!==envelope.bundle.reviewed_items.length||envelope.authority_projection.length!==envelope.private_bindings.length)fail()
+  for(let index=0;index<envelope.private_bindings.length;index++){
+    const row=envelope.private_bindings[index],projection=envelope.authority_projection[index],item=envelope.bundle.reviewed_items[index]
+    if(!exactObjectKeys(row,V3_PRIVATE_KEYS)||V3_PINS.some(key=>!SHA256.test(row[key]))||row.producer_id===row.reviewer_id||row.import_schema_version!=='operator-benefit-public-import-v1')fail()
+    if(!exactObjectKeys(projection,V3_PROJECTION_KEYS)||projection.candidate_id!==item?.candidate_id||V3_PINS.some(key=>projection[key]!==row[key]))fail()
+    if(!exactObjectKeys(projection.registry_row,['binding_id','company_id','source_kind','ownership_scope','rights_status','checked_at','quote_publication_allowed'])||projection.registry_row.quote_publication_allowed!==false)fail()
+    if(!exactObjectKeys(projection.ledger_entry,['binding_id','evidence_authority_row_sha256'])||projection.ledger_entry.evidence_authority_row_sha256!==row.evidence_authority_row_sha256)fail()
+    if(!exactObjectKeys(projection.package_descriptor,['shard_id','package_sha256','authority_row_ledger_sha256'])||projection.package_descriptor.package_sha256!==row.evidence_authority_package_sha256)fail()
+    if(!exactObjectKeys(projection.authority_row,V3_AUTHORITY_KEYS)||!exactObjectKeys(projection.source_record,V3_SOURCE_RECORD_KEYS)||projection.authority_row.binding_id!==projection.registry_row.binding_id||projection.ledger_entry.binding_id!==projection.registry_row.binding_id)fail()
+    if(createHash('sha256').update(canonicalV3(projection.authority_row)).digest('hex')!==row.evidence_authority_row_sha256||projection.authority_row.priority_selection_sha256!==row.priority_selection_sha256)fail()
+    if(/(?:evidence_(?:text|excerpt|body)|private_(?:path|origin)|raw_(?:body|excerpt))/iu.test(JSON.stringify(projection)))fail()
+  }
+  const publicText=JSON.stringify(envelope.bundle)
+  if(V3_PINS.some(key=>publicText.includes(key))||/(?:authority_digest|evidence_(?:text|excerpt|body)|transport_(?:receipt|headers)|private_(?:path|origin))/iu.test(publicText))fail()
+  return envelope
+}
+
 const committedUnverified=reason=>Object.assign(Error('operator import committed but unverified'),{code:'committed-unverified',reason})
 const cleanupResidue=()=>Object.assign(Error('operator import failed with cleanup residue'),{code:'cleanup-residue'})
 const withCleanupResidue=({committed,verified,primary})=>{
@@ -43,14 +92,16 @@ export function parseCliArguments(argv){
   const values={},modes=[]
   for(let i=0;i<argv.length;i++){
     const raw=argv[i]
-    if(raw==='--dry-run'||raw==='--apply'){modes.push(raw.slice(2));continue}
+    if(raw==='--dry-run'||raw==='--apply'||raw==='--reconcile'){modes.push(raw.slice(2));continue}
     if(!raw.startsWith('--')||!VALUE_OPTIONS.includes(raw.slice(2))) throw Error('arguments invalid')
     const key=raw.slice(2)
     if(Object.hasOwn(values,key)||i+1>=argv.length||argv[i+1].startsWith('--')) throw Error('arguments invalid')
     values[key]=argv[++i]
   }
-  if(modes.length!==1||VALUE_OPTIONS.some(key=>typeof values[key]!=='string'||values[key].length===0)) throw Error('arguments invalid')
-  for(const key of DIGEST_OPTIONS) if(!/^[0-9a-f]{64}$/.test(values[key])) throw Error('arguments invalid')
+  if(modes.length!==1||BASE_VALUE_OPTIONS.some(key=>typeof values[key]!=='string'||values[key].length===0)) throw Error('arguments invalid')
+  const v3Count=V3_VALUE_OPTIONS.filter(key=>typeof values[key]==='string'&&values[key].length>0).length
+  if(v3Count!==0&&v3Count!==V3_VALUE_OPTIONS.length)throw Error('arguments invalid')
+  for(const key of DIGEST_OPTIONS) if(values[key]!==undefined&&!/^[0-9a-f]{64}$/.test(values[key])) throw Error('arguments invalid')
   if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(values['request-key'])||!UUID.test(values['batch-id'])||!NS.test(values['reviewed-item-namespace'])||!NS.test(values['publication-namespace'])) throw Error('arguments invalid')
   if(!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(values['producer-id'])||!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(values['reviewer-id'])||values['producer-id']===values['reviewer-id']) throw Error('arguments invalid')
   return {mode:modes[0],...values}
@@ -201,6 +252,16 @@ export async function executeCommand(executable,args,{input=null,timeoutMs=30_00
 }
 const command=executeCommand
 
+function v3Handoff(bridge){
+  if(bridge?.envelope?.schema_version!=='operator-benefit-apply-envelope-v3')return null
+  const envelope=validateV3ApplyEnvelope(bridge.envelope),binding=envelope.private_bindings[0]
+  const importBatchSha=bridge?.sha256s?.['import-batch.json']
+  if(!binding||!SHA256.test(importBatchSha??''))throw Error('v3 handoff invalid')
+  const revisions=envelope.transitions.map(row=>({candidate_id:row.candidate_id,publication_id:row.publication_id,revision:row.revision}))
+  if(revisions.some(row=>typeof row.candidate_id!=='string'||!UUID.test(row.publication_id)||!Number.isSafeInteger(row.revision)||row.revision<1))throw Error('v3 handoff invalid')
+  return{candidate_inventory_sha256:binding.candidate_inventory_sha256,reviewer_receipt_sha256:binding.reviewer_receipt_sha256,import_batch_sha256:importBatchSha,priority_selection_sha256:binding.priority_selection_sha256,priority_registry_sha256:binding.priority_registry_sha256,company_count:new Set(envelope.bundle.operator_publications.map(row=>row.company_id)).size,db_revisions:revisions}
+}
+
 async function tools(){
   const supabase=await trustedExecutable(path.join(REPO,'community-app','node_modules','.bin','supabase'),{within:path.join(REPO,'community-app','node_modules')})
   let docker,testHook=false
@@ -241,10 +302,12 @@ function sameIdentity(a,b){return a.containerId===b.containerId&&a.project===b.p
 
 const BRIDGE=String.raw`
 import hashlib,json,sys
+from dataclasses import asdict
 from pathlib import Path
 sys.dont_write_bytecode=True
-from scripts.operator_benefits.candidates import CandidateInputs,verify_candidate_output
-from scripts.operator_benefits.custody import CustodyPins
+from scripts.operator_benefits.candidates import CandidateInputs,PriorityV3CandidateInputs,verify_candidate_output,verify_priority_v3_candidate_output,_load_candidate_inputs
+from scripts.operator_benefits.custody import CustodyPins,V3AuthorityInputs,V3ShardInputs,read_strict_bytes,reopen_priority_v3_authority
+from scripts.operator_benefits.schema import canonical_json_bytes
 from scripts.operator_benefits.review import verify_review_output
 from scripts.operator_benefits.import_bundle import verify_import_output
 from scripts.operator_benefits.apply_envelope import build_apply_envelope
@@ -252,12 +315,28 @@ try:
  a=json.load(sys.stdin)
  pins=CustodyPins(a['retained_manifest_sha256'],a['public_leads_sha256'],a['company_index_sha256'],a['source_registry_sha256'])
  inputs=CandidateInputs(a['retained_root'],a['retained_manifest'],a['retained_batch_id'],a['public_leads'],a['company_index'],a['source_registry'],pins)
+ if a.get('inputs_json'):
+  raw=read_strict_bytes(a['inputs_json']);d=json.loads(raw)
+  if hashlib.sha256(raw).hexdigest()!=a['inputs_sha256'] or raw!=canonical_json_bytes(d)+b'\n':raise ValueError('inputs')
+  authority=V3AuthorityInputs(d['priority_selection']['root'],d['priority_selection']['sha256'],d['priority_registry']['path'],d['priority_registry']['sha256'],tuple(V3ShardInputs(x['shard_id'],x['package_root'],x['package_sha256'],x['authority_row_ledger_sha256']) for x in d['authority_shards']))
+  inputs=PriorityV3CandidateInputs(inputs,authority,a['paraphrases'],a['paraphrases_sha256'])
  kw=dict(candidate_dir=a['candidate_dir'],candidate_inputs=inputs,decision_path=a['decisions'],decision_sha256=a['decisions_sha256'],producer_id=a['producer_id'],reviewer_id=a['reviewer_id'],reviewed_at=a['reviewed_at'])
- verify_candidate_output(a['candidate_dir'],inputs)
+ verify=(verify_priority_v3_candidate_output if isinstance(inputs,PriorityV3CandidateInputs) else verify_candidate_output)
+ verified=verify(a['candidate_dir'],inputs)
  verify_review_output(**kw,receipt_dir=a['review_dir'])
  verify_import_output(**kw,receipt_dir=a['review_dir'],import_dir=a['import_dir'])
  result=build_apply_envelope(a['import_dir'],action='approve',batch_id=a['batch_id'],reviewed_item_namespace=a['reviewed_item_namespace'],publication_namespace=a['publication_namespace'],request_key=a['request_key'])
- verify_candidate_output(a['candidate_dir'],inputs)
+ if isinstance(inputs,PriorityV3CandidateInputs):
+  events=[json.loads(line) for line in verified['payloads']['candidate-events.jsonl'].splitlines()]
+  by_id={row['candidate_id']:row for row in events};pin_names=('priority_selection_sha256','priority_registry_sha256','evidence_authority_package_sha256','evidence_authority_row_sha256');source_records=_load_candidate_inputs(inputs.candidate_inputs).source_records
+  projections=[]
+  for item in result.envelope['bundle']['reviewed_items']:
+   event=by_id[item['candidate_id']];registry,authority_row,pins=reopen_priority_v3_authority(inputs.authority,event['v3_binding_id'])
+   shard=next(s for s in inputs.authority.shards if s.evidence_authority_package_sha256==pins['evidence_authority_package_sha256'])
+   projections.append({'candidate_id':item['candidate_id'],**{key:event[key] for key in pin_names},'registry_row':registry,'authority_row':authority_row,'ledger_entry':{'binding_id':event['v3_binding_id'],'evidence_authority_row_sha256':pins['evidence_authority_row_sha256']},'source_record':asdict(next(row for row in source_records if row.source_binding_id==event['source_binding_id'])),'package_descriptor':{'shard_id':shard.shard_id,'package_sha256':shard.evidence_authority_package_sha256,'authority_row_ledger_sha256':shard.authority_row_ledger_sha256}})
+  result.envelope['authority_projection']=projections
+  result=type(result)(result.envelope,result.sha256s,(result.rpc_arguments[0],canonical_json_bytes(result.envelope).decode(),*result.rpc_arguments[2:]))
+ verify(a['candidate_dir'],inputs)
  verify_review_output(**kw,receipt_dir=a['review_dir'])
  verify_import_output(**kw,receipt_dir=a['review_dir'],import_dir=a['import_dir'])
  print(json.dumps({'envelope':result.envelope,'sha256s':result.sha256s,'rpc_arguments':result.rpc_arguments},sort_keys=True,separators=(',',':')))
@@ -266,6 +345,11 @@ except BaseException:
 `
 
 async function runBridge(toolset,args){
+  if(args['inputs-json']){
+    let descriptor
+    try{descriptor=parseSingleJson(await readFile(args['inputs-json'],'utf8'))}catch{throw Error('v3 inputs descriptor invalid')}
+    validateV3InputsDescriptor(descriptor,args,{repo:REPO,handoff:path.dirname(args['inputs-json'])})
+  }
   const payload={};for(const key of VALUE_OPTIONS)payload[key.replaceAll('-','_')]=args[key]
   const result=await command(toolset.python,['-I','-c',`import os,sys;os.chdir(${JSON.stringify(REPO)});sys.path.insert(0,${JSON.stringify(REPO)});`+BRIDGE],{input:Buffer.from(JSON.stringify(payload)),timeoutMs:120_000,label:'operator custody bridge',stdoutLimitBytes:2_097_152})
   const bridge=parseSingleJson(result.stdout)
@@ -316,6 +400,8 @@ BEGIN
 END`}
 
 export function buildApplySql({bridge,mode}){
+  const v3=bridge?.envelope?.schema_version==='operator-benefit-apply-envelope-v3'
+  if(v3)bridge={...bridge,envelope:validateV3ApplyEnvelope(bridge.envelope)}
   if(!['dry-run','apply'].includes(mode))throw Error('mode invalid')
   const [request,envelope,...hashes]=bridge.rpc_arguments
   const args=[request,envelope,...hashes].map(decodeSql).join(',')
@@ -328,7 +414,7 @@ SET LOCAL idle_in_transaction_session_timeout='150s';
 SET LOCAL search_path='pg_catalog';
 SELECT pg_catalog.set_config('operator_import.request_key',${decodeSql(request)},true);
 CREATE TEMP TABLE operator_import_context(envelope jsonb,result jsonb,import_batch_sha256 text,reviewed_items_sha256 text,operator_publications_sha256 text,operator_publication_sources_sha256 text) ON COMMIT DROP;
-INSERT INTO operator_import_context VALUES((${context})::jsonb,public.apply_operator_benefit_import_v1(${args}),${hashes.map(decodeSql).join(',')});
+INSERT INTO operator_import_context VALUES((${context})::jsonb,public.${v3?'apply_operator_benefit_import_v3':'apply_operator_benefit_import_v1'}(${args}),${hashes.map(decodeSql).join(',')});
 DO $operator_readback$ ${exactReadbackBody()} $operator_readback$;
 SELECT 'OPERATOR_IMPORT_RESULT='||translate(encode(convert_to(result::text,'UTF8'),'base64'),chr(10),'') FROM operator_import_context;
 ${mode==='dry-run'?'ROLLBACK;':"\\echo OPERATOR_IMPORT_COMMITTING\nCOMMIT;\n\\echo OPERATOR_IMPORT_COMMITTED"}
@@ -345,16 +431,17 @@ ROLLBACK;
 SELECT 'OPERATOR_IMPORT_VERIFIED';
 `}
 
-const CATALOG_QUERY_SHA256='4b120bb1939b551405d5768df32308048eff23943e4b9104c37cfc9367a3f1c2'
+const CATALOG_QUERY_SHA256='9828ab82fbad798b88f31f786f4171bb02bc466ffeaaf621b21d9e3d2e53494f'
 
 async function psql(toolset,identity,sql,{timeoutMs=180_000,label='local psql'}={}){return command(toolset.docker,['exec','-i',identity.containerId,'psql','-X','-Aqt','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:Buffer.from(sql),timeoutMs,label,stdoutLimitBytes:2_097_152})}
 
 async function verifyCatalog(toolset,identity){
-  const [migration,query]=await Promise.all([
+  const [migration,v3Migration,query]=await Promise.all([
     readFile(path.join(REPO,'supabase','migrations','202611250001_operator_reviewed_benefits.sql')),
+    readFile(path.join(REPO,'supabase','migrations','202611290001_operator_benefit_v3_import.sql')),
     readFile(path.join(REPO,'scripts','operator-benefit-catalog.sql')),
   ])
-  if(createHash('sha256').update(migration).digest('hex')!==IMPORT_MIGRATION_SHA256||createHash('sha256').update(query).digest('hex')!==CATALOG_QUERY_SHA256)throw Error('catalog invalid')
+  if(createHash('sha256').update(migration).digest('hex')!==IMPORT_MIGRATION_SHA256||createHash('sha256').update(v3Migration).digest('hex')!==V3_IMPORT_MIGRATION_SHA256||createHash('sha256').update(query).digest('hex')!==CATALOG_QUERY_SHA256)throw Error('catalog invalid')
   const raw=(await psql(toolset,identity,query,{label:'catalog preflight'})).stdout.trim()
   try{JSON.parse(raw)}catch{throw Error('catalog invalid')}
   const digest=createHash('sha256').update(raw).digest('hex')
@@ -415,7 +502,7 @@ export async function applyOperatorBenefitImport(args,dependencies={}){
     testFault=deps.env.OPERATOR_IMPORT_LOCAL_TEST_FS_FAULT
   }
   const catalogHash=await deps.verifyCatalog(toolset,first)
-  const allPaths=PATH_OPTIONS.map(key=>args[key])
+  const allPaths=PATH_OPTIONS.map(key=>args[key]).filter(value=>typeof value==='string')
   const tempRoot=await deps.validateTrustedTempRoot(deps.env.TMPDIR,{repo:REPO,protectedPaths:allPaths})
   const custody=await deps.openIndependentInputRoots([args['candidate-dir'],args['review-dir'],args['import-dir']])
   let workspace,primaryError,committed=false,verified=false
@@ -425,6 +512,12 @@ export async function applyOperatorBenefitImport(args,dependencies={}){
     await custody.verify()
     const beforeIdentity=await deps.resolveLocalIdentity(toolset);if(!sameIdentity(first,beforeIdentity))throw Error('local identity changed')
     if(await deps.verifyCatalog(toolset,beforeIdentity)!==catalogHash)throw Error('catalog changed')
+    if(args.mode==='reconcile'){
+      const verification=await deps.psql(toolset,beforeIdentity,buildVerifySql(bridge),{label:'fresh persisted read-back'});if(!verification.stdout.includes('OPERATOR_IMPORT_VERIFIED'))throw Error('verify marker missing')
+      await custody.verify();verified=true
+      const counts=bridge.envelope.bundle.import_batch.counts
+      return{mode:'reconcile',status:'replayed',requestKey:args['request-key'],batchId:args['batch-id'],requestSha256:createHash('sha256').update(bridge.rpc_arguments[1]).digest('hex'),reviewedItemCount:counts.approved,publicationCount:counts.publications,sourceCount:counts.sources,catalogSha256:catalogHash,containerId:first.containerId,handoff:v3Handoff(bridge)}
+    }
     const baseline=(await deps.psql(toolset,beforeIdentity,SNAPSHOT_SQL,{label:'baseline read'})).stdout.trim()
     await custody.verify()
     if(await deps.verifyCatalog(toolset,beforeIdentity)!==catalogHash)throw Error('catalog changed')
@@ -463,7 +556,7 @@ export async function applyOperatorBenefitImport(args,dependencies={}){
     try{response=parseSingleJson(Buffer.from(resultLine.slice('OPERATOR_IMPORT_RESULT='.length),'base64').toString('utf8'))}
     catch(error){if(args.mode==='apply')throw committedUnverified();throw error}
     verified=true
-    return{mode:args.mode,status:response.status,requestKey:response.request_key,batchId:response.batch_id,requestSha256:response.request_sha256,reviewedItemCount:response.reviewed_item_count,publicationCount:response.publication_count,sourceCount:response.source_count,catalogSha256:catalogHash,containerId:first.containerId}
+    return{mode:args.mode,status:response.status,requestKey:response.request_key,batchId:response.batch_id,requestSha256:response.request_sha256,reviewedItemCount:response.reviewed_item_count,publicationCount:response.publication_count,sourceCount:response.source_count,catalogSha256:catalogHash,containerId:first.containerId,handoff:v3Handoff(bridge)}
   }catch(error){primaryError=error;throw error}
   finally{
     try{
@@ -478,7 +571,9 @@ export async function applyOperatorBenefitImport(args,dependencies={}){
 async function main(){
   try{
     const args=parseCliArguments(process.argv.slice(2)),result=await applyOperatorBenefitImport(args)
-    console.log(JSON.stringify({protocol:'operator-import-result/v1',mode:result.mode,status:result.status,request_key:result.requestKey,batch_id:result.batchId,request_sha256:result.requestSha256,reviewed_item_count:result.reviewedItemCount,publication_count:result.publicationCount,source_count:result.sourceCount,catalog_sha256:result.catalogSha256,full_readback:true,rollback_verified:result.mode==='dry-run'}))
+    const base={protocol:result.handoff?'operator-import-result/v2':'operator-import-result/v1',mode:result.mode,status:result.status,request_id:result.requestKey,batch_id:result.batchId,request_sha256:result.requestSha256,reviewed_item_count:result.reviewedItemCount,publication_count:result.publicationCount,source_count:result.sourceCount,catalog_sha256:result.catalogSha256,full_readback:true,rollback_verified:result.mode==='dry-run'}
+    if(!result.handoff)base.request_key=base.request_id,delete base.request_id
+    console.log(JSON.stringify(result.handoff?{...base,...result.handoff}:base))
   }catch(error){
     const exitCode=exitCodeForFailure(error)
     if(exitCode===130||exitCode===143){process.exitCode=exitCode;return}

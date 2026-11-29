@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chmod, mkdtemp, mkdir, open, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,6 +23,8 @@ import {
   sanitizeFailure,
   validateIndependentInputs,
   validateTrustedTempRoot,
+  validateV3InputsDescriptor,
+  validateV3ApplyEnvelope,
 } from './apply-operator-benefit-import.mjs'
 
 const required = [
@@ -37,6 +40,42 @@ const required = [
   '--reviewed-item-namespace','82000000-0000-0000-0000',
   '--publication-namespace','83000000-0000-0000-0000',
 ]
+
+
+test('v3 apply envelope consumes four exact pins without public persistence',()=>{
+  const pin=n=>String(n).repeat(64)
+  const canon=value=>Array.isArray(value)?`[${value.map(canon)}]`:value&&typeof value==='object'?`{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${canon(value[key])}`)}}`:JSON.stringify(value)
+  const authority={binding_id:'binding-1',observer_id:'observer',adjudicator_id:'adjudicator',review_status:'complete_independent_authority',body_integrity_review:'verified',check_time_review:'verified',retained_span_entailment:'entailed',entity_review:'exact_entity',source_kind_review:'company_owned_page',rights_review:'official_factual_paraphrase_policy',quote_publication_allowed:false,flags:[],flag_occurrence_counts:{},blocked_occurrence_count:0,duplicate_occurrence_count:0,reason_codes:[],binding_sha256:pin(1),company_id:'COMPANY-1',source_url_sha256:pin(2),priority_selection_sha256:pin(9),selection_row_sha256:pin(3),acquisition_manifest_sha256:pin(4),transport_receipt_sha256:pin(5),evidence_record_sha256:pin(6),response_sha256:pin(7),canonical_locator_sha256:pin(8),checked_at:'2026-11-30T00:00:00Z',snapshot_sha256:pin(7),retention_policy_sha256:'a'.repeat(64),extraction_sha256:'b'.repeat(64),extraction_version:'EXTRACT-1',spans:{},rights_evidence_sha256:'d'.repeat(64),snapshot_permission:'allowed'}
+  const rowPin=createHash('sha256').update(canon(authority)).digest('hex')
+  const common={candidate_inventory_sha256:pin(1),reviewed_candidate_digest:pin(2),source_registry_input_sha256:pin(3),source_binding_digest:pin(4),decision_digest:pin(5),decision_input_sha256:pin(6),reviewer_receipt_sha256:pin(7),review_inventory_sha256:pin(8),producer_id:'producer-alpha',reviewer_id:'reviewer-beta',reviewed_at:'2026-11-30T00:00:00Z',import_schema_version:'operator-benefit-public-import-v1',priority_selection_sha256:pin(9),priority_registry_sha256:'a'.repeat(64),evidence_authority_package_sha256:'b'.repeat(64),evidence_authority_row_sha256:rowPin}
+  const projection={candidate_id:'candidate-1',priority_selection_sha256:pin(9),priority_registry_sha256:'a'.repeat(64),evidence_authority_package_sha256:'b'.repeat(64),evidence_authority_row_sha256:rowPin,registry_row:{binding_id:'binding-1',company_id:'COMPANY-1',source_kind:'company_owned_page',ownership_scope:'exact_entity',rights_status:'paraphrase_allowed',checked_at:'2026-11-30T00:00:00Z',quote_publication_allowed:false},authority_row:authority,ledger_entry:{binding_id:'binding-1',evidence_authority_row_sha256:rowPin},source_record:{source_binding_id:'source-1',company_id:'COMPANY-1',url:'https://example.com/benefit',source_kind:'company_owned_page',ownership_scope:'exact_entity',rights_status:'paraphrase_allowed',record_digest:'d'.repeat(64),checked_at:'2026-11-30T00:00:00Z'},package_descriptor:{shard_id:'00',package_sha256:'b'.repeat(64),authority_row_ledger_sha256:'d'.repeat(64)}}
+  const envelope={schema_version:'operator-benefit-apply-envelope-v3',action:'approve',batch_id:'81000000-0000-0000-0000-000000000010',bundle:{import_batch:{schema_version:'operator-benefit-import-v3',counts:{approved:1,rejected:0,publications:1,sources:1}},reviewed_items:[{candidate_id:'candidate-1',category:'health',currentness:'current',limitation_codes:[],final_authority:'official_source_reviewed'}],operator_publications:[{candidate_id:'candidate-1',company_id:'COMPANY-1',category_id:'health',title:'Benefit',description:'Benefit',eligibility_text:'Not specified',condition_text:'Not specified',currentness:'current',limitation_codes:[],authority:'official_source_reviewed'}],operator_publication_sources:[{candidate_id:'candidate-1',source_id:'source-1',company_id:'COMPANY-1',url:'https://example.com/benefit',source_kind:'company_owned_page',ownership_scope:'exact_entity',rights_status:'paraphrase_allowed',record_digest:'d'.repeat(64),checked_at:'2026-11-30T00:00:00Z'}]},private_bindings:[common],authority_projection:[projection],transitions:[{candidate_id:'candidate-1',predecessor_publication_id:null,publication_id:'83000000-0000-0000-0000-000000000001',reviewed_item_id:'82000000-0000-0000-0000-000000000001',revision:1}]}
+  const privateEnvelope=validateV3ApplyEnvelope(envelope)
+  assert.equal(privateEnvelope.schema_version,'operator-benefit-apply-envelope-v3')
+  const sql=buildApplySql({mode:'dry-run',bridge:{rpc_arguments:['request',JSON.stringify(envelope),pin(1),pin(2),pin(3),pin(4)],envelope}})
+  assert.match(sql,/apply_operator_benefit_import_v3/)
+  assert.doesNotMatch(sql,/apply_operator_benefit_import_v1/)
+  assert.throws(()=>validateV3ApplyEnvelope({...envelope,private_bindings:[{...common,authority_digest:pin(1)}]}),/v3 envelope/)
+  assert.throws(()=>buildApplySql({mode:'dry-run',bridge:{rpc_arguments:['request','{}',pin(1),pin(2),pin(3),pin(4)],envelope:{...envelope,private_bindings:[{...common,authority_digest:pin(1)}]}}}),/v3 envelope/)
+  assert.throws(()=>validateV3ApplyEnvelope({...envelope,private_bindings:[{...common,evidence_authority_row_sha256:'A'.repeat(64)}]}),/v3 envelope/)
+  assert.throws(()=>validateV3ApplyEnvelope({...envelope,authority_projection:[{...projection,evidence_authority_row_sha256:'d'.repeat(64)}]}),/v3 envelope/)
+})
+
+test('v3 CLI requires the fixed descriptor and producer handoff pins',()=>{
+  const v3=[...required,'--inputs-json','/custody/inputs.json','--inputs-sha256','6'.repeat(64),'--paraphrases','/custody/paraphrases.jsonl','--paraphrases-sha256','7'.repeat(64)]
+  assert.equal(parseCliArguments([...v3,'--dry-run']).mode,'dry-run')
+  assert.throws(()=>parseCliArguments([...required,'--inputs-json','/custody/inputs.json','--dry-run']),/arguments/)
+})
+
+test('v3 importer independently enforces exact descriptor order and argv parity',()=>{
+  const shard=i=>({shard_id:String(i).padStart(2,'0'),package_root:`/external/authority/${String(i).padStart(2,'0')}`,package_sha256:'7'.repeat(64),authority_row_ledger_sha256:'8'.repeat(64)})
+  const descriptor={schema:'operator-benefit-priority-candidate-inputs/v1',retained:{root:'/external/retained',manifest:'/external/retained/manifest.json',batch_id:'batch',manifest_sha256:'1'.repeat(64)},public_leads:{path:'/external/leads.jsonl',sha256:'2'.repeat(64)},company_index:{path:'/external/companies.json',sha256:'3'.repeat(64)},source_registry:{path:'/external/sources.jsonl',sha256:'4'.repeat(64)},priority_selection:{root:'/external/selection',sha256:'5'.repeat(64)},priority_registry:{path:'/external/registry.jsonl',sha256:'6'.repeat(64)},authority_shards:Array.from({length:10},(_,i)=>shard(i))}
+  const argv={'retained-root':descriptor.retained.root,'retained-manifest':descriptor.retained.manifest,'retained-batch-id':'batch','public-leads':descriptor.public_leads.path,'company-index':descriptor.company_index.path,'source-registry':descriptor.source_registry.path,'retained-manifest-sha256':'1'.repeat(64),'public-leads-sha256':'2'.repeat(64),'company-index-sha256':'3'.repeat(64),'source-registry-sha256':'4'.repeat(64)}
+  assert.equal(validateV3InputsDescriptor(descriptor,argv,{repo:'/repo',handoff:'/handoff'}),descriptor)
+  for(const mutate of [x=>x.extra=true,x=>x.authority_shards.reverse(),x=>x.authority_shards.push(shard(0)),x=>x.priority_registry.sha256='A'.repeat(64),x=>x.retained.root='/repo/private']){const value=structuredClone(descriptor);mutate(value);assert.throws(()=>validateV3InputsDescriptor(value,argv,{repo:'/repo',handoff:'/handoff'}),/descriptor/)}
+  assert.throws(()=>validateV3InputsDescriptor(descriptor,{...argv,'public-leads':'/external/wrong'},{repo:'/repo',handoff:'/handoff'}),/descriptor/)
+})
+
 
 test('CLI requires exactly one explicit mode and three explicit custody directories', () => {
   assert.equal(parseCliArguments([...required,'--dry-run']).mode,'dry-run')

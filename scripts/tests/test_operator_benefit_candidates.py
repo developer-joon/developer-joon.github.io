@@ -984,3 +984,107 @@ class CandidateCompilerCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriorityV3CandidateTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.tests.test_operator_benefit_evidence_v3_aggregate import AggregateTests
+        from scripts.operator_benefits import evidence_v3_acquisition as acq, evidence_v3_authority as authority, evidence_v3_aggregate as aggregate, evidence_v3_schema as v3
+        from scripts.operator_benefits.custody import V3AuthorityInputs, V3ShardInputs
+        from scripts.operator_benefits.candidates import PriorityV3CandidateInputs
+        self.aggregate = AggregateTests('test_build_verify_and_pins')
+        self.aggregate.setUp(); self.addCleanup(self.aggregate.doCleanups)
+        root = self.aggregate.f.root
+        shutil.rmtree(root/'acquisition'/'00'); shutil.rmtree(root/'authority'/'00')
+        args = self.aggregate.f.args(); args.update(shard_id='00', observer_id=authority.OBSERVER)
+        acq.acquire_shard(**args, output_parent=root/'acquisition', output_leaf='00', fetcher=self.aggregate.f.fetch, checked_at='2026-11-29T00:00:00Z')
+        path = root/'handoff'/'shard-00'/'decisions.jsonl'
+        rows = v3.parse_canonical_jsonl(path.read_bytes())
+        rows[0].update(review_status='complete_independent_authority', body_integrity_review='verified', check_time_review='verified', retained_span_entailment='entailed', entity_review='exact_entity', source_kind_review='company_owned_page', rights_review='official_factual_paraphrase_policy', reason_codes=[])
+        data = acq._jsonl(rows); path.write_bytes(data); authority.seal('00', v3.digest(data))
+        package = root/'authority'/'00'; self.aggregate.pins[0] = ('00', v3.package_tree_digest({p.name:p.read_bytes() for p in package.iterdir()}))
+        out = root/'aggregate'; aggregate.build(self.aggregate.selection_pin, self.aggregate.pins, out)
+        shards = tuple(V3ShardInputs(shard, root/'authority'/shard, pin, v3.digest((root/'authority'/shard/'authority-row-ledger.jsonl').read_bytes())) for shard, pin in self.aggregate.pins)
+        self.authority = V3AuthorityInputs(root/'selection', self.aggregate.selection_pin, out/'priority-source-registry.jsonl', v3.digest((out/'priority-source-registry.jsonl').read_bytes()), shards)
+        base = root/'candidate-input'; base.mkdir(mode=0o700)
+        self.fixture = Fixture(base)
+        selected = self.aggregate.f.rows[0]
+        company = v3.b64(selected['company_id_utf8_b64']).decode(); url = v3.b64(selected['canonical_url_utf8_b64']).decode()
+        self.fixture.observations.clear(); self.fixture.leads.clear(); self.fixture.sources.clear()
+        self.fixture.add(company=company, category='health', statement=self.aggregate.f.body.decode(), url=url)
+        self.fixture.write()
+        self.paraphrases = base/'paraphrases.jsonl'
+        self.write_paraphrase('The company offers staff a defined health allowance.')
+
+    def write_paraphrase(self, text):
+        from scripts.operator_benefits.candidates import PriorityV3CandidateInputs
+        data = jsonl_bytes([{'record_id':'synthetic-candidates:1', 'public_paraphrase':text}])
+        self.paraphrases.write_bytes(data); self.paraphrases.chmod(0o600)
+        self.inputs = PriorityV3CandidateInputs(self.fixture.inputs, self.authority, self.paraphrases, digest(data))
+
+    def test_private_envelope_and_public_projection(self):
+        from scripts.operator_benefits.candidates import compile_priority_v3_candidates
+        result = compile_priority_v3_candidates(self.inputs, output_parent=self.fixture.parent, output_leaf='v3')
+        self.assertEqual(result.counts['candidates'], 1)
+        out = self.fixture.parent/'v3'
+        event = json.loads((out/'candidate-events.jsonl').read_text())
+        for key in ('priority_selection_sha256', 'priority_registry_sha256', 'evidence_authority_package_sha256', 'evidence_authority_row_sha256'):
+            self.assertEqual(len(event[key]), 64)
+            self.assertNotIn(key.encode(), (out/'candidate-projection.jsonl').read_bytes())
+        self.assertNotIn(b'allowance', (out/'candidate-projection.jsonl').read_bytes())
+        import subprocess, sys
+        base = self.fixture.inputs
+        cmd = [sys.executable, 'scripts/compile-operator-benefit-candidates.py',
+               '--retained-root', str(base.retained_root), '--retained-manifest', str(base.retained_manifest_path),
+               '--retained-batch-id', base.retained_batch_id, '--public-leads', str(base.public_leads_path),
+               '--company-index', str(base.company_index_path), '--source-registry', str(base.source_registry_path),
+               '--retained-manifest-sha256', base.pins.retained_manifest_sha256,
+               '--public-leads-sha256', base.pins.public_leads_sha256,
+               '--company-index-sha256', base.pins.company_index_sha256,
+               '--source-registry-sha256', base.pins.source_registry_sha256,
+               '--priority-v3-selection-root', str(self.authority.selection_root),
+               '--priority-v3-selection-sha256', self.authority.priority_selection_sha256,
+               '--priority-v3-registry', str(self.authority.priority_registry_path),
+               '--priority-v3-registry-sha256', self.authority.priority_registry_sha256,
+               '--priority-v3-paraphrases', str(self.paraphrases),
+               '--priority-v3-paraphrases-sha256', self.inputs.paraphrases_sha256, '--dry-run']
+        for shard in self.authority.shards:
+            cmd.extend(['--priority-v3-shard', shard.shard_id, str(shard.package_root),
+                        shard.evidence_authority_package_sha256, shard.authority_row_ledger_sha256])
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['counts']['candidates'], 1)
+        self.assertNotIn(str(self.fixture.base), result.stdout + result.stderr)
+        self.assertNotIn('allowance', result.stdout + result.stderr)
+
+    def test_reject_verbatim_nonaction_and_wrong_ledger(self):
+        from dataclasses import replace
+        from scripts.operator_benefits.candidates import compile_priority_v3_candidates
+        for value in (self.aggregate.f.body.decode(), '  ' + self.aggregate.f.body.decode().upper().replace('.', ' ! '), 'A generous health program', 'The company offers health and pays a stipend.',
+                      'The company provides a clearly described employee benefit for staff.',
+                      'The company provides lunch and a travel allowance.'):
+            self.write_paraphrase(value)
+            with self.assertRaises(CandidateError): compile_priority_v3_candidates(self.inputs, dry_run=True)
+        self.write_paraphrase('The company offers staff a defined health allowance.')
+        data = jsonl_bytes([{'record_id':'synthetic-candidates:1', 'public_paraphrase':'The company offers staff a defined health allowance.', 'evidence_authority_row_sha256':'a'*64}])
+        self.paraphrases.write_bytes(data)
+        with self.assertRaises(CandidateError):
+            compile_priority_v3_candidates(replace(self.inputs, paraphrases_sha256=digest(data)), dry_run=True)
+        self.write_paraphrase('The company offers staff a defined health allowance.')
+        shards = list(self.authority.shards); shards[0] = replace(shards[0], authority_row_ledger_sha256='0'*64)
+        self.inputs = replace(self.inputs, authority=replace(self.authority, shards=tuple(shards)))
+        with self.assertRaises(CandidateError): compile_priority_v3_candidates(self.inputs, dry_run=True)
+        self.inputs = replace(self.inputs, authority=self.authority)
+        shards = list(self.authority.shards)
+        shards[0] = replace(shards[1], shard_id='00')
+        with self.assertRaises(CandidateError):
+            compile_priority_v3_candidates(replace(self.inputs, authority=replace(self.authority, shards=tuple(shards))), dry_run=True)
+        registry = Path(self.authority.priority_registry_path)
+        data = registry.read_bytes() * 2
+        registry.write_bytes(data)
+        with self.assertRaises(CandidateError):
+            compile_priority_v3_candidates(replace(self.inputs, authority=replace(self.authority, priority_registry_sha256=digest(data))), dry_run=True)
+        registry.write_bytes(data[:len(data)//2])
+        ledger = Path(self.authority.shards[0].package_root)/'authority-row-ledger.jsonl'
+        ledger.write_bytes(ledger.read_bytes() + b' ')
+        with self.assertRaises(CandidateError): compile_priority_v3_candidates(self.inputs, dry_run=True)

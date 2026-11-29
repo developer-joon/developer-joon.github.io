@@ -11,6 +11,7 @@ from typing import NoReturn, cast
 
 from .schema import (
     SchemaError,
+    canonical_json_bytes,
     classify_source_eligibility,
     expected_source_binding_id,
     parse_json_bytes,
@@ -847,3 +848,102 @@ def load_retained_custody(
         source_registry_sha256=hashlib.sha256(source_registry_bytes).hexdigest(),
         inventory_sha256=tuple(inventory_digests),
     )
+
+
+@dataclass(frozen=True)
+class V3ShardInputs:
+    """Caller-owned package and ledger pins for one sealed authority shard."""
+
+    shard_id: str
+    package_root: str | PurePosixPath
+    evidence_authority_package_sha256: str
+    authority_row_ledger_sha256: str
+
+    def __post_init__(self):
+        if (self.shard_id not in {f"{i:02}" for i in range(10)}
+                or not _valid_digest(self.evidence_authority_package_sha256)
+                or not _valid_digest(self.authority_row_ledger_sha256)):
+            _reject("v3-pin")
+
+
+@dataclass(frozen=True)
+class V3AuthorityInputs:
+    """Independent selection, registry and all ten sealed shard authorities."""
+
+    selection_root: str | PurePosixPath
+    priority_selection_sha256: str
+    priority_registry_path: str | PurePosixPath
+    priority_registry_sha256: str
+    shards: tuple[V3ShardInputs, ...]
+
+    def __post_init__(self):
+        if (not _valid_digest(self.priority_selection_sha256)
+                or not _valid_digest(self.priority_registry_sha256)
+                or not isinstance(self.shards, tuple)
+                or len(self.shards) != 10
+                or any(not isinstance(s, V3ShardInputs) for s in self.shards)
+                or {s.shard_id for s in self.shards} != {f"{i:02}" for i in range(10)}):
+            _reject("v3-pin")
+
+
+def reopen_priority_v3_authority(inputs: V3AuthorityInputs, binding_id: str) -> tuple[dict, dict, dict]:
+    """Reopen exact external authority bytes and return registry, row and private pins."""
+    from . import evidence_v3_acquisition as acq, evidence_v3_schema as v3
+    try:
+        if not isinstance(inputs, V3AuthorityInputs):
+            _reject("v3-pin")
+        selection = acq._selection(inputs.selection_root, inputs.priority_selection_sha256)
+        assignments = {row['binding_id']: f'{i % 10:02}' for i, row in enumerate(selection)}
+        if binding_id not in assignments:
+            _reject("v3-binding")
+        registry_bytes = read_strict_bytes(inputs.priority_registry_path, limit=MAX_AGGREGATE_BYTES)
+        if v3.digest(registry_bytes) != inputs.priority_registry_sha256:
+            _reject("v3-registry")
+        registry = v3.parse_canonical_jsonl(registry_bytes) if registry_bytes else []
+        v3.validate_aggregate_tree('priority-source-registry', registry, set())
+        matches = [r for r in registry if r['binding_id'] == binding_id]
+        if len(matches) != 1:
+            _reject("v3-registry")
+        shard = next(s for s in inputs.shards if s.shard_id == assignments[binding_id])
+        names = {'manifest.json', 'authority-rows.jsonl', 'authority-row-ledger.jsonl',
+                 'canonical-decisions.jsonl', 'registry-candidate.jsonl', 'SHA256SUMS'}
+        files = acq._load_flat(shard.package_root, names)
+        if acq.package_files({k: v for k, v in files.items() if k != 'SHA256SUMS'}) != files:
+            _reject("v3-package")
+        manifest = v3.parse_canonical_json(files['manifest.json'])
+        rows = v3.parse_canonical_jsonl(files['authority-rows.jsonl'])
+        ledger = v3.parse_canonical_jsonl(files['authority-row-ledger.jsonl'])
+        entries = [entry for entry in ledger if entry.get('binding_id') == binding_id]
+        if len(entries) != 1:
+            _reject("v3-ledger")
+        pins = {'priority_selection_sha256': inputs.priority_selection_sha256,
+                'priority_registry_sha256': inputs.priority_registry_sha256,
+                'evidence_authority_package_sha256': shard.evidence_authority_package_sha256,
+                'evidence_authority_row_sha256': entries[0]['evidence_authority_row_sha256']}
+        v3.verify_shard_join(pins, shard.shard_id, manifest, files,
+                             files['authority-row-ledger.jsonl'], rows, binding_id,
+                             shard.evidence_authority_package_sha256, shard.authority_row_ledger_sha256,
+                             inputs.priority_selection_sha256, inputs.priority_registry_sha256, assignments)
+        row = next(r for r in rows if r['binding_id'] == binding_id)
+        selected = next(r for r in selection if r['binding_id'] == binding_id)
+        expected = {'binding_id': binding_id, 'company_id': row['company_id'],
+                    'source_kind': row['source_kind_review'], 'ownership_scope': row['entity_review'],
+                    'rights_status': 'paraphrase_allowed', 'checked_at': row['checked_at'],
+                    'quote_publication_allowed': False}
+        if (matches[0] != expected or row['binding_sha256'] != selected['binding_sha256']
+                or row['company_id'] != v3.b64(selected['company_id_utf8_b64']).decode('utf-8')
+                or row['source_url_sha256'] != selected['source_url_sha256']
+                or row['selection_row_sha256'] != v3.digest(canonical_json_bytes(selected))
+                or row['review_status'] != 'complete_independent_authority'
+                or row['body_integrity_review'] != 'verified' or row['check_time_review'] != 'verified'
+                or row['retained_span_entailment'] != 'entailed'
+                or (row['source_kind_review'], row['entity_review']) not in {('company_owned_page', 'exact_entity'), ('public_agency_record', 'public_agency_exact_record')}
+                or row['rights_review'] not in {'official_factual_paraphrase_policy', 'explicit_permissive_reuse'}
+                or row['quote_publication_allowed'] is not False or row['snapshot_permission'] != 'allowed'
+                or row['flags'] or row['flag_occurrence_counts'] or row['blocked_occurrence_count'] or row['duplicate_occurrence_count']):
+            _reject("v3-authority")
+        return matches[0], row, pins
+    except CustodyError:
+        raise
+    except (OSError, ValueError, TypeError, KeyError, StopIteration, UnicodeError):
+        _reject("v3-invalid")

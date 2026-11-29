@@ -460,3 +460,109 @@ class ImportCase(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+class PriorityV3ImportTests(unittest.TestCase):
+    def test_import_requires_verified_v3_review_and_keeps_pins_private(self):
+        from scripts.tests.test_operator_benefit_candidates import PriorityV3CandidateTests, digest, jsonl_bytes
+        from scripts.operator_benefits.candidates import compile_priority_v3_candidates
+        from scripts.operator_benefits.review import build_decision_template, create_review
+        from scripts.operator_benefits.import_bundle import create_import
+        from scripts.operator_benefits import evidence_v3_schema as v3
+        fixture = PriorityV3CandidateTests('test_private_envelope_and_public_projection')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        parent = fixture.fixture.parent
+        compile_priority_v3_candidates(fixture.inputs, output_parent=parent, output_leaf='v3')
+        candidate = parent / 'v3'
+        rows = build_decision_template(candidate, fixture.inputs)
+        rows[0].update(decision='approved', reason_codes=[], entailment=True,
+                       exact_entity_scope=True, paraphrase_safe=True)
+        decisions = fixture.fixture.base / 'review-v3.jsonl'
+        decisions.write_bytes(jsonl_bytes(rows))
+        args = dict(candidate_dir=candidate, candidate_inputs=fixture.inputs,
+                    decision_path=decisions, decision_sha256=digest(decisions.read_bytes()),
+                    producer_id='producer-alpha', reviewer_id='reviewer-beta',
+                    reviewed_at='2026-11-30T00:00:00Z')
+        create_review(**args, output_parent=parent, output_leaf='review-v3')
+        create_import(**args, receipt_dir=parent / 'review-v3', output_parent=parent, output_leaf='import-v3')
+        for path in (parent / 'import-v3').iterdir():
+            if path.name != 'private-envelope.jsonl':
+                for key in v3.PINS:
+                    self.assertNotIn(key.encode(), path.read_bytes())
+        envelope = json.loads((parent / 'import-v3' / 'private-envelope.jsonl').read_bytes())
+        v3.validate_envelope(envelope)
+        from scripts.operator_benefits.import_bundle import verify_import_output, preview_import
+        output = parent / 'import-v3'
+        original = (output / 'private-envelope.jsonl').read_bytes()
+        for key in v3.PINS:
+            changed = dict(envelope); changed[key] = '0' * 64
+            (output / 'private-envelope.jsonl').write_bytes(jsonl_bytes([changed]))
+            with self.subTest(pin=key), self.assertRaises(ValueError):
+                verify_import_output(**args, receipt_dir=parent / 'review-v3', import_dir=output)
+        (output / 'private-envelope.jsonl').write_bytes(original)
+        for filename, key, value in (('import-batch.json', 'counts', {'approved': 2, 'rejected': 0, 'publications': 1, 'sources': 1}),
+                                     ('reviewed-items.jsonl', 'authority_digest', '0' * 64),
+                                     ('operator-publications.jsonl', 'body', 'private evidence'),
+                                     ('operator-publication-sources.jsonl', 'source_kind', 'third_party'),
+                                     ('operator-publication-sources.jsonl', 'quote_publication_allowed', True)):
+            path = output / filename
+            original_public = path.read_bytes()
+            changed = json.loads(original_public)
+            changed[key] = value
+            path.write_bytes(json.dumps(changed, sort_keys=True, separators=(',', ':')).encode() + b'\n')
+            with self.subTest(filename=filename, key=key), self.assertRaises(ValueError):
+                verify_import_output(**args, receipt_dir=parent / 'review-v3', import_dir=output)
+            path.write_bytes(original_public)
+        # The public projections have exact schemas and never admit private data.
+        for filename, kind in (('reviewed-items.jsonl', 'reviewed_item'),
+                               ('operator-publications.jsonl', 'publication'),
+                               ('operator-publication-sources.jsonl', 'publication_source')):
+            projection = json.loads((output / filename).read_bytes())
+            v3.validate_public_projection(kind, projection)
+            for key in (*v3.PINS, 'authority_digest', 'body', 'private_origin'):
+                with self.subTest(projection=kind, key=key), self.assertRaises(ValueError):
+                    v3.validate_public_projection(kind, {**projection, key: 'private'})
+        from dataclasses import replace
+        from scripts.operator_benefits.custody import reopen_priority_v3_authority
+        binding = rows[0]['v3_binding_id']
+        shard = fixture.authority.shards[0]
+        for field in ('evidence_authority_package_sha256', 'authority_row_ledger_sha256'):
+            for value in ('A' * 64, '', None):
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    replace(shard, **{field: value})
+            for value in ('0' * 64, getattr(fixture.authority.shards[1], field)):
+                shards = (replace(shard, **{field: value}), *fixture.authority.shards[1:])
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    reopen_priority_v3_authority(replace(fixture.authority, shards=shards), binding)
+        for field in ('priority_selection_sha256', 'priority_registry_sha256'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                reopen_priority_v3_authority(replace(fixture.authority, **{field: '0' * 64}), binding)
+        registry_path = Path(fixture.authority.priority_registry_path)
+        registry_original = registry_path.read_bytes()
+        registry_row = json.loads(registry_original)
+        registry_row['company_id'] = 'COMPANY-OTHER'
+        registry_path.write_bytes(jsonl_bytes([registry_row]))
+        with self.assertRaises(ValueError):
+            reopen_priority_v3_authority(replace(fixture.authority,
+                priority_registry_sha256=digest(registry_path.read_bytes())), binding)
+        registry_path.write_bytes(registry_original)
+        candidate_path = candidate / 'candidate-events.jsonl'
+        candidate_original = candidate_path.read_bytes()
+        candidate_path.write_bytes(candidate_original + b' ')
+        with self.assertRaises(ValueError):
+            preview_import(**args, receipt_dir=parent / 'review-v3')
+        candidate_path.write_bytes(candidate_original)
+        # A valid pin for another row cannot be replayed for this item.
+        other = json.loads((Path(shard.package_root) / 'authority-row-ledger.jsonl').read_text().splitlines()[1])
+        self.assertNotEqual(envelope['evidence_authority_row_sha256'], other['evidence_authority_row_sha256'])
+        replay = {**envelope, 'evidence_authority_row_sha256': other['evidence_authority_row_sha256']}
+        (output / 'private-envelope.jsonl').write_bytes(jsonl_bytes([replay]))
+        with self.assertRaises(ValueError):
+            verify_import_output(**args, receipt_dir=parent / 'review-v3', import_dir=output)
+        (output / 'private-envelope.jsonl').write_bytes(original)
+        # Import must reopen the externally pinned package even after review succeeded.
+        ledger = Path(fixture.authority.shards[0].package_root) / 'authority-row-ledger.jsonl'
+        ledger.write_bytes(ledger.read_bytes() + b' ')
+        with self.assertRaises(ValueError):
+            preview_import(**args, receipt_dir=parent / 'review-v3')

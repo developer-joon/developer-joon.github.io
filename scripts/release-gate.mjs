@@ -7,6 +7,7 @@ import { chmod, mkdtemp, open, readFile, readdir, rename, rm, rmdir, unlink, wri
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { validateOperatorBenefitV3ReleaseDescriptorShape, verifyOperatorBenefitV3ReleaseDescriptor } from './operator-benefit-v3-release-descriptor.mjs'
 
 const MODES = new Set(['local', 'development', 'production-readiness'])
 const SHA256 = /^[a-f0-9]{64}$/
@@ -296,13 +297,29 @@ export function parseReleaseOptions(argv, env, context) {
       'PRODUCTION_BACKUP_EVIDENCE_PATH',
       context,
     )
+    const selectedV3 = validateInputEvidencePath(
+      env.OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH,
+      'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH',
+      context,
+    )
+    if(typeof env.OPERATOR_PRIORITY_HANDOFF_ROOT!=='string'||!path.isAbsolute(env.OPERATOR_PRIORITY_HANDOFF_ROOT)||selectedV3.path!==path.join(realpathSync(env.OPERATOR_PRIORITY_HANDOFF_ROOT),'release','descriptor.json'))throw new Error('selected v3 release descriptor must use the fixed handoff leaf')
+    const selectedV3Pin=parseFingerprint(env.OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256,'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256')
+    if(createHash('sha256').update(selectedV3.contents).digest('hex')!==selectedV3Pin)throw new Error('selected v3 release descriptor pin mismatch')
+    let selectedV3Evidence
+    try { selectedV3Evidence = JSON.parse(selectedV3.contents.toString('utf8')) } catch { throw new Error('selected v3 release evidence must be valid JSON') }
+    validateV3ReleaseEvidence(selectedV3Evidence)
     options.localE2eEvidencePath = localE2e.path
     options.developmentCloudIntegrationEvidencePath = developmentCloudIntegration.path
     options.productionBackupEvidencePath = productionBackup.path
+    options.v3ReleaseDescriptorPath = selectedV3.path
+    options.v3ReleaseDescriptorSha256 = selectedV3Pin
+    options.v3ReleaseDescriptor = selectedV3Evidence
+    options.repoRoot = realpathSync(context.repoRoot)
     readinessInputBindings.set(options, new Map([
       [localE2e.path, localE2e.contents],
       [developmentCloudIntegration.path, developmentCloudIntegration.contents],
       [productionBackup.path, productionBackup.contents],
+      [selectedV3.path, selectedV3.contents],
     ]))
   }
 
@@ -705,6 +722,16 @@ function validTime(value) {
   return !Number.isNaN(milliseconds) && new Date(milliseconds).toISOString() === value
 }
 
+export function validateV3ReleaseEvidence(evidence){
+  try{return validateOperatorBenefitV3ReleaseDescriptorShape(evidence)}catch{throw new Error('v3 release gate rejected')}
+}
+
+export function validateSelectedV3Release(options,evidence){
+  if(options?.mode&&options.mode!=='production-readiness')return null
+  if(!evidence)throw new Error('v3 release gate rejected: selected evidence required')
+  return validateV3ReleaseEvidence(evidence)
+}
+
 export function validateEvidence(evidence) {
   exactKeys(evidence, EVIDENCE_KEYS, 'release')
   if (evidence.schemaVersion !== 2) throw new Error('release evidence schemaVersion must be 2')
@@ -904,7 +931,7 @@ function validateReadinessInput(evidence, expected, revision, now) {
   }
 }
 
-async function validateProductionReadinessEvidence(options, filesystem, revision, now) {
+async function validateProductionReadinessEvidence(options, filesystem, revision, now, verifyV3Descriptor=verifyOperatorBenefitV3ReleaseDescriptor) {
   if (typeof filesystem.readFile !== 'function') {
     throw new ReleaseFailure('validate-production-readiness-evidence', 'evidence', 'production-readiness filesystem must provide readFile')
   }
@@ -971,6 +998,15 @@ async function validateProductionReadinessEvidence(options, filesystem, revision
       ...(expected.projectFingerprint === undefined ? {} : { projectFingerprint: evidence.projectFingerprint }),
       ...(expected.backupChecksum ? { backupChecksum: evidence.backupChecksum } : {}),
     }
+  }
+  try {
+    const selectedBytes=await readBoundedFile(filesystem,options.v3ReleaseDescriptorPath,READINESS_INPUT_LIMIT)
+    const selected=JSON.parse(selectedBytes.toString('utf8'))
+    validateV3ReleaseEvidence(selected)
+    if(JSON.stringify(selected)!==JSON.stringify(options.v3ReleaseDescriptor))throw new Error('selected v3 release descriptor changed')
+    await verifyV3Descriptor({descriptorPath:options.v3ReleaseDescriptorPath,descriptorSha256:options.v3ReleaseDescriptorSha256,repoRoot:options.repoRoot,head:revision})
+  } catch(error) {
+    throw new ReleaseFailure('validate-production-readiness-evidence','evidence',error.message)
   }
   return { code: 0, readinessEvidence }
 }
@@ -1485,6 +1521,7 @@ export async function runReleaseGate(options, dependencies = {}) {
     options.localE2eEvidencePath,
     options.developmentCloudIntegrationEvidencePath,
     options.productionBackupEvidencePath,
+    options.v3ReleaseDescriptorPath,
   ].filter(Boolean)
   if (inputEvidencePaths.includes(options.evidencePath)) {
     throw new Error('selected output evidence must differ from production-readiness input evidence paths')
@@ -1558,7 +1595,7 @@ export async function runReleaseGate(options, dependencies = {}) {
         if (releaseStep.name !== 'validate-production-readiness-evidence') {
           throw new ReleaseFailure(releaseStep.name, 'configuration', `unsupported internal release step: ${releaseStep.name}`)
         }
-        result = await validateProductionReadinessEvidence(options, filesystem, revision, stepStarted)
+        result = await validateProductionReadinessEvidence(options, filesystem, revision, stepStarted, dependencies.verifyV3Descriptor)
         readinessEvidence = result.readinessEvidence
       } else {
         const resolvedStep = {
@@ -1646,6 +1683,7 @@ export async function runReleaseGate(options, dependencies = {}) {
   try {
     if (primaryFailure) throw primaryFailure
     for (const releaseStep of plan.steps) await execute(releaseStep)
+    validateSelectedV3Release(options,options.v3ReleaseDescriptor)
   } catch (error) {
     primaryFailure = error
   } finally {

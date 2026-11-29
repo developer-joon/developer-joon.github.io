@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
-import { chmod, link, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { access, chmod, link, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -14,7 +15,9 @@ import {
   verifyOperatorBenefitRelease,
   verifyOperatorBenefitReleaseBoundaryForTest,
   verifyOperatorBenefitReleaseRepository,
+  verifyEvidenceAuthorityV3Release,
 } from './verify-operator-benefit-release.mjs'
+import { verifyOperatorBenefitV3ReleaseDescriptor } from './operator-benefit-v3-release-descriptor.mjs'
 import {
   decodeBenefitCompanyDetailV3,
   decodeBenefitDirectoryPageV3,
@@ -27,6 +30,136 @@ const canonical = value => Array.isArray(value)
   : value && typeof value === 'object'
     ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
     : JSON.stringify(value)
+
+
+const v3ReleaseFixture=()=>{
+  const leaf=name=>({path:`/external/${name}`,sha256:'0'.repeat(64)})
+  return {schema:'operator-benefit-v3-release-execution/v1',workspace_root:'/external/workspace',handoff_root:'/external/handoff',inputs_sha256:'1'.repeat(64),head:'0'.repeat(40),rpc:leaf('rpc'),dom:leaf('dom')}
+}
+
+const gitFixtureCommand=(root,args)=>{
+  const result=spawnSync('/usr/bin/git',args,{cwd:root,encoding:'utf8',env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8',LC_ALL:'C.UTF-8'}})
+  assert.equal(result.status,0,`git ${args.join(' ')}: ${result.stderr}`)
+  return result.stdout.trim()
+}
+const shellQuote=value=>`'${String(value).replaceAll("'", "'\\''")}'`
+async function createReleaseRepositoryFixture({mutateDuringVerification=false}={}){
+  const root=await mkdtemp(path.join(tmpdir(),'operator-v3-repository-'))
+  const fixtureRepo=path.join(root,'repo'),workspace=path.join(root,'workspace'),handoff=path.join(root,'handoff')
+  const release=path.join(handoff,'release'),scripts=path.join(fixtureRepo,'scripts')
+  for(const directory of [fixtureRepo,workspace,release,scripts])await mkdir(directory,{recursive:true,mode:0o700})
+  const loader=path.join(scripts,'verify-operator-benefit-v3-release.py')
+  await writeFile(loader,'# tracked production verifier fixture\n',{mode:0o600})
+  gitFixtureCommand(fixtureRepo,['init','-q'])
+  gitFixtureCommand(fixtureRepo,['config','user.name','Release Fixture'])
+  gitFixtureCommand(fixtureRepo,['config','user.email','release-fixture@example.invalid'])
+  gitFixtureCommand(fixtureRepo,['add','scripts/verify-operator-benefit-v3-release.py'])
+  gitFixtureCommand(fixtureRepo,['commit','-q','-m','fixture'])
+  const head=gitFixtureCommand(fixtureRepo,['rev-parse','HEAD'])
+  const revisions=[]
+  const revisionSha256=createHash('sha256').update(`${canonical(revisions)}\n`).digest('hex')
+  const proof={schema:'operator-benefit-v3-public-revision-proof/v1',head,revisions}
+  const proofBytes=Buffer.from(`${canonical(proof)}\n`),proofSha256=createHash('sha256').update(proofBytes).digest('hex')
+  const rpc=path.join(root,'rpc.json'),dom=path.join(root,'dom.json')
+  await writeFile(rpc,proofBytes,{mode:0o600});await writeFile(dom,proofBytes,{mode:0o600})
+  const descriptor={schema:'operator-benefit-v3-release-execution/v1',workspace_root:workspace,handoff_root:handoff,inputs_sha256:'1'.repeat(64),head,rpc:{path:rpc,sha256:proofSha256},dom:{path:dom,sha256:proofSha256}}
+  const descriptorPath=path.join(release,'descriptor.json'),descriptorBytes=Buffer.from(`${canonical(descriptor)}\n`)
+  await writeFile(descriptorPath,descriptorBytes,{mode:0o600})
+  const reached=path.join(root,'verifier-reached')
+  const result={schema:'operator-benefit-v3-release-verification/v1',head,selected_count:235,adjudicated_count:235,candidate_count:0,revision_count:0,revision_sha256:revisionSha256}
+  const pythonPath=path.join(root,'fixture-python')
+  const mutation=mutateDuringVerification?`printf '%s\\n' ${shellQuote(canonical(result))}\nprintf '%s\\n' '# child mutation' >> ${shellQuote(loader)}\n`: `printf '%s\\n' ${shellQuote(canonical(result))}\n`
+  await writeFile(pythonPath,`#!/bin/sh\nset -eu\nprintf reached > ${shellQuote(reached)}\n${mutation}`,{mode:0o700})
+  return {root,repoRoot:fixtureRepo,loader,head,descriptorPath,descriptorSha256:createHash('sha256').update(descriptorBytes).digest('hex'),pythonPath,reached,close:()=>rm(root,{recursive:true,force:true})}
+}
+
+test('production-shaped v3 verification executes from a clean externally reviewed revision',async()=>{
+  const fixture=await createReleaseRepositoryFixture()
+  try{
+    const result=await verifyOperatorBenefitV3ReleaseDescriptor({descriptorPath:fixture.descriptorPath,descriptorSha256:fixture.descriptorSha256,repoRoot:fixture.repoRoot,head:fixture.head,pythonPath:fixture.pythonPath})
+    assert.equal(result.kind,'real-v3-artifact-verification')
+    await access(fixture.reached)
+  }finally{await fixture.close()}
+})
+
+test('v3 verification rejects a modified tracked production loader before execution',async()=>{
+  const fixture=await createReleaseRepositoryFixture()
+  try{
+    await writeFile(fixture.loader,'# modified tracked loader\n')
+    await assert.rejects(verifyOperatorBenefitV3ReleaseDescriptor({descriptorPath:fixture.descriptorPath,descriptorSha256:fixture.descriptorSha256,repoRoot:fixture.repoRoot,head:fixture.head,pythonPath:fixture.pythonPath}),/repository is not clean/)
+    await assert.rejects(access(fixture.reached))
+  }finally{await fixture.close()}
+})
+
+test('v3 verification rejects an untracked repository file before execution',async()=>{
+  const fixture=await createReleaseRepositoryFixture()
+  try{
+    await writeFile(path.join(fixture.repoRoot,'untracked-release-input.py'),'# untracked authority\n')
+    await assert.rejects(verifyOperatorBenefitV3ReleaseDescriptor({descriptorPath:fixture.descriptorPath,descriptorSha256:fixture.descriptorSha256,repoRoot:fixture.repoRoot,head:fixture.head,pythonPath:fixture.pythonPath}),/repository is not clean/)
+    await assert.rejects(access(fixture.reached))
+  }finally{await fixture.close()}
+})
+
+test('v3 verification rejects a clean repository at a different revision',async()=>{
+  const fixture=await createReleaseRepositoryFixture()
+  try{
+    gitFixtureCommand(fixture.repoRoot,['commit','--allow-empty','-q','-m','revision drift'])
+    await assert.rejects(verifyOperatorBenefitV3ReleaseDescriptor({descriptorPath:fixture.descriptorPath,descriptorSha256:fixture.descriptorSha256,repoRoot:fixture.repoRoot,head:fixture.head,pythonPath:fixture.pythonPath}),/repository revision mismatch/)
+    await assert.rejects(access(fixture.reached))
+  }finally{await fixture.close()}
+})
+
+test('v3 verification rejects repository mutation by the child before final success',async()=>{
+  const fixture=await createReleaseRepositoryFixture({mutateDuringVerification:true})
+  try{
+    await assert.rejects(verifyOperatorBenefitV3ReleaseDescriptor({descriptorPath:fixture.descriptorPath,descriptorSha256:fixture.descriptorSha256,repoRoot:fixture.repoRoot,head:fixture.head,pythonPath:fixture.pythonPath}),/repository is not clean/)
+    await access(fixture.reached)
+  }finally{await fixture.close()}
+})
+
+test('v3 release descriptor exposes roots and external pins only',()=>{
+  assert.deepEqual(verifyEvidenceAuthorityV3Release(v3ReleaseFixture()),v3ReleaseFixture())
+  for(const mutate of [
+    x=>x.schema='wrong',x=>x.workspace_root='relative',x=>x.inputs_sha256='A'.repeat(64),x=>x.rpc.extra=true,x=>x.head='A'.repeat(40),
+  ]){const value=structuredClone(v3ReleaseFixture());mutate(value);assert.throws(()=>verifyEvidenceAuthorityV3Release(value),/v3 release/)}
+})
+
+test('fabricated leaf-list descriptor is rejected before artifact verification', async()=>{
+  const leaf=name=>({path:`/external/${name}`,sha256:'0'.repeat(64)})
+  const fabricated={schema:'operator-benefit-v3-release-descriptor-v1',head:'0'.repeat(40),selection:leaf('selection'),authority_shards:Array.from({length:10},(_,i)=>({shard_id:String(i).padStart(2,'0'),package_manifest:leaf(`package-${i}`),authority_rows:leaf(`rows-${i}`),row_ledger:leaf(`ledger-${i}`)})),aggregate:{manifest:leaf('aggregate'),registry:leaf('registry')},candidate:leaf('candidate'),candidate_review:leaf('review'),import:leaf('import'),local_dry_run:leaf('dry-run'),local_apply:leaf('apply'),local_reconcile:leaf('reconcile'),rpc:leaf('rpc'),dom:leaf('dom')}
+  assert.throws(()=>verifyEvidenceAuthorityV3Release(fabricated),/v3 release/)
+})
+
+test('execution descriptor cannot bless missing production package trees', async()=>{
+  const root=await mkdtemp(path.join(tmpdir(),'operator-v3-fabricated-'))
+  const fixtureRepo=path.join(root,'repo')
+  const clone=spawnSync('/usr/bin/git',['clone','-q','--no-hardlinks',repoRoot,fixtureRepo],{encoding:'utf8',env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8',LC_ALL:'C.UTF-8'}})
+  assert.equal(clone.status,0,clone.stderr)
+  const fixtureHead=gitFixtureCommand(fixtureRepo,['rev-parse','HEAD'])
+  const workspace=path.join(root,'workspace'),handoff=path.join(root,'handoff'),release=path.join(handoff,'release'),pins=path.join(handoff,'pins')
+  try{
+    for(const directory of [workspace,handoff,release,pins,path.join(handoff,'candidate')])await mkdir(directory,{recursive:true,mode:0o700})
+    for(let i=0;i<10;i++)await mkdir(path.join(handoff,`shard-${String(i).padStart(2,'0')}`),{mode:0o700})
+    const authority=path.join(root,'authority');await mkdir(authority,{mode:0o700})
+    const sourceRoot=path.join(root,'source');await mkdir(sourceRoot,{mode:0o700})
+    const inputs={schema:'operator-benefit-priority-candidate-inputs/v1',retained:{root:sourceRoot,manifest:path.join(sourceRoot,'manifest.json'),batch_id:'fake',manifest_sha256:'0'.repeat(64)},public_leads:{path:path.join(sourceRoot,'leads.jsonl'),sha256:'0'.repeat(64)},company_index:{path:path.join(sourceRoot,'companies.json'),sha256:'0'.repeat(64)},source_registry:{path:path.join(sourceRoot,'registry.jsonl'),sha256:'0'.repeat(64)},priority_selection:{root:sourceRoot,sha256:'0'.repeat(64)},priority_registry:{path:path.join(sourceRoot,'priority-registry.jsonl'),sha256:'0'.repeat(64)},authority_shards:Array.from({length:10},(_,i)=>({shard_id:String(i).padStart(2,'0'),package_root:path.join(authority,String(i).padStart(2,'0')),package_sha256:'0'.repeat(64),authority_row_ledger_sha256:'0'.repeat(64)}))}
+    for(const shard of inputs.authority_shards)await mkdir(shard.package_root,{mode:0o700})
+    const inputsBytes=Buffer.from(`${canonical(inputs)}\n`),inputsSha=createHash('sha256').update(inputsBytes).digest('hex')
+    await writeFile(path.join(handoff,'inputs.json'),inputsBytes,{mode:0o600});await writeFile(path.join(pins,'inputs.sha256'),`${inputsSha}\n`,{mode:0o600})
+    const proof={schema:'operator-benefit-v3-public-revision-proof/v1',head:fixtureHead,revisions:[]}
+    const proofBytes=Buffer.from(`${canonical(proof)}\n`),proofSha=createHash('sha256').update(proofBytes).digest('hex')
+    const rpc=path.join(root,'rpc.json'),dom=path.join(root,'dom.json');await writeFile(rpc,proofBytes,{mode:0o600});await writeFile(dom,proofBytes,{mode:0o600})
+    const descriptor={schema:'operator-benefit-v3-release-execution/v1',workspace_root:workspace,handoff_root:handoff,inputs_sha256:inputsSha,head:fixtureHead,rpc:{path:rpc,sha256:proofSha},dom:{path:dom,sha256:proofSha}}
+    const descriptorPath=path.join(release,'descriptor.json'),descriptorBytes=Buffer.from(`${canonical(descriptor)}\n`);await writeFile(descriptorPath,descriptorBytes,{mode:0o600})
+    await assert.rejects(verifyOperatorBenefitV3ReleaseDescriptor({descriptorPath,descriptorSha256:createHash('sha256').update(descriptorBytes).digest('hex'),repoRoot:fixtureRepo,head:descriptor.head}),/descriptor rejected/)
+  }finally{await rm(root,{recursive:true,force:true})}
+})
+
+test('repository execution fails before legacy fixture when selected v3 evidence is absent',async()=>{
+  await assert.rejects(()=>verifyOperatorBenefitReleaseRepository(repoRoot),/v3 release descriptor required/)
+  await assert.rejects(()=>verifyOperatorBenefitReleaseRepository(repoRoot,{}),/v3 release descriptor required/)
+})
+
 
 async function json(path) { return JSON.parse(await readFile(path, 'utf8')) }
 async function jsonl(path) { return (await readFile(path, 'utf8')).trimEnd().split('\n').map(JSON.parse) }
@@ -62,8 +195,7 @@ test('artifact-bound synthetic chain reaches exact receipt, import, DB revision,
     assert.match(result.importBatchSha256, /^[a-f0-9]{64}$/)
     assert.equal(result.databaseRevisionIds.length, 1)
   })
-  const result = await verifyOperatorBenefitReleaseRepository(repoRoot)
-  assert.equal(result.counts.publications, 1)
+  await assert.rejects(()=>verifyOperatorBenefitReleaseRepository(repoRoot),/v3 release descriptor required/)
 })
 
 test('decoded v3 domain objects are exhaustively reconciled to database authority', async () => {
@@ -453,7 +585,7 @@ test('authority custody rejects symlinks and FIFOs before reading bytes', async 
   })
 })
 
-test('standalone verifier uses a safe os.tmpdir fallback when TMPDIR is unset', async () => {
+test('standalone verifier cannot bypass selected v3 evidence when TMPDIR is unset', async () => {
   const isolated = await mkdtemp(path.join(tmpdir(), 'operator-no-tmpdir-'))
   await chmod(isolated, 0o700)
   try {
@@ -465,8 +597,8 @@ test('standalone verifier uses a safe os.tmpdir fallback when TMPDIR is unset', 
       encoding: 'utf8',
       timeout: 120_000,
     })
-    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
-    assert.match(result.stdout, /synthetic chain verified/i)
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`)
+    assert.match(result.stderr, /v3 release descriptor required/i)
   } finally {
     await rm(isolated, { recursive: true, force: true })
   }

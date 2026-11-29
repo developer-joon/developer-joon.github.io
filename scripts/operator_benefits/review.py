@@ -27,7 +27,7 @@ from .candidates import (
     INVENTORY as _CANDIDATE_INVENTORY,
     MAX_FILE_BYTES as _MAX_OUTPUT_FILE_BYTES,
     SCHEMA_VERSION as _CANDIDATE_SCHEMA_VERSION,
-    CandidateInputs,
+    CandidateInputs, PriorityV3CandidateInputs, verify_priority_v3_candidate_output,
     _publish_no_replace,
     _read_output,
     _safe_leaf,
@@ -235,6 +235,8 @@ def _expected_bindings(candidate_dir, inputs: CandidateInputs):
 
 def build_decision_template(candidate_dir, candidate_inputs: CandidateInputs) -> list[dict]:
     """Return binding-complete rows; the independent reviewer supplies judgments."""
+    if isinstance(candidate_inputs, PriorityV3CandidateInputs):
+        return _v3_template(candidate_dir, candidate_inputs)
     _, _, _, _, bindings = _expected_bindings(candidate_dir, candidate_inputs)
     return [{
         "candidate_id": publication["candidate_id"],
@@ -317,6 +319,8 @@ def _latest_checked(payloads: dict[str, bytes]) -> datetime:
 
 
 def _expected(candidate_dir, inputs, decision_path, decision_sha256, producer_id, reviewer_id, reviewed_at):
+    if isinstance(inputs, PriorityV3CandidateInputs):
+        return _expected_v3(candidate_dir, inputs, decision_path, decision_sha256, producer_id, reviewer_id, reviewed_at)
     producer_id, reviewer_id = _identity(producer_id), _identity(reviewer_id)
     if producer_id == reviewer_id:
         _reject("identity-separation")
@@ -589,3 +593,78 @@ def verify_review_output(*, candidate_dir, candidate_inputs, decision_path, deci
         _reject("authority-mismatch")
     return ReviewResult(hashlib.sha256(actual["reviewer-receipt.json"]).hexdigest(),
                         receipt["candidate_inventory_sha256"], receipt["counts"])
+
+
+def _v3_template(candidate_dir, inputs, verified=None):
+    from . import evidence_v3_schema as v3
+    if verified is None:
+        verified = verify_priority_v3_candidate_output(candidate_dir, inputs)
+    events = v3.parse_canonical_jsonl(verified['payloads']['candidate-events.jsonl'])
+    return [{
+        'candidate_id': event['candidate_id'], 'decision': 'rejected',
+        'reason_codes': ['other_review_failure'], 'entailment': False,
+        'exact_entity_scope': False, 'category': event['category'],
+        'currentness': 'unknown', 'limitation_codes': ['currentness_unknown'],
+        'paraphrase_safe': False,
+        'source_binding_digest': _digest(_domain('source_binding'), {
+            'source_binding_id': event['source_binding_id'],
+            'source_record_digest': event['source_record_digest']}),
+        'reviewed_candidate_digest': _digest(_domain('reviewed_candidate'), event),
+        **{key: event[key] for key in (*v3.PINS, 'public_paraphrase', 'company_id', 'source_binding_id', 'v3_binding_id')},
+    } for event in events]
+
+
+def _expected_v3(candidate_dir, inputs, decision_path, decision_sha256, producer_id, reviewer_id, reviewed_at):
+    from . import evidence_v3_schema as v3
+    from .custody import reopen_priority_v3_authority
+    producer_id, reviewer_id = _identity(producer_id), _identity(reviewer_id)
+    from .evidence_v3_authority import ADJUDICATOR
+    if producer_id == reviewer_id or reviewer_id == ADJUDICATOR:
+        _reject('identity-separation')
+    review_time = _parse_time(reviewed_at)
+    verified = verify_priority_v3_candidate_output(candidate_dir, inputs)
+    events = v3.parse_canonical_jsonl(verified['payloads']['candidate-events.jsonl'])
+    template = _v3_template(candidate_dir, inputs, verified)
+    adjudicators = set()
+    for event in events:
+        registry, authority_row, _ = reopen_priority_v3_authority(inputs.authority, event['v3_binding_id'])
+        adjudicators.add(authority_row['adjudicator_id'])
+        if review_time <= _parse_time(registry['checked_at']):
+            _reject('chronology')
+    if any(identity == reviewer_id for identity in adjudicators):
+        _reject('identity-separation')
+    _, rows = _load_decisions(decision_path, decision_sha256)
+    if len(rows) != len(template):
+        _reject('decision-coverage')
+    bindings = []
+    stripped = []
+    for row, expected in zip(rows, template):
+        if not isinstance(row, dict) or set(row) != set(expected):
+            _reject('decision-schema')
+        private_fields = (*v3.PINS, 'public_paraphrase', 'company_id', 'source_binding_id', 'v3_binding_id')
+        for key in ('candidate_id', 'category', 'currentness', 'limitation_codes', 'source_binding_digest', 'reviewed_candidate_digest', *private_fields):
+            if row[key] != expected[key]:
+                _reject('decision-binding')
+        stripped.append({k: v for k, v in row.items() if k not in private_fields})
+        bindings.append(({'candidate_id': expected['candidate_id'], 'category_id': expected['category']},
+                         expected['source_binding_digest'], expected['reviewed_candidate_digest']))
+    _validate_decisions(stripped, bindings)
+    descriptors = [{'filename': name, 'byte_count': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+                   for name, raw in sorted(verified['payloads'].items())]
+    inventory = _digest(_domain('inventory'), descriptors)
+    approved = [row['candidate_id'] for row in rows if row['decision'] == 'approved']
+    rejected = [row['candidate_id'] for row in rows if row['decision'] == 'rejected']
+    receipt = {'schema_version': 'operator-benefit-review-v3',
+               'candidate_schema_version': 'operator-benefit-priority-candidate-v3',
+               'candidate_inventory_sha256': inventory, 'candidate_artifacts': descriptors,
+               'candidate_manifest_sha256': verified['candidate_sha256'],
+               'decision_input_sha256': decision_sha256, 'approved_ids': approved, 'rejected_ids': rejected,
+               'decision_digests': [{'candidate_id': row['candidate_id'],
+                                     'decision_sha256': _digest(_domain('decision'), row)} for row in rows],
+               'producer_id': producer_id, 'reviewer_id': reviewer_id,
+               'evidence_adjudicator_ids': sorted(adjudicators), 'reviewed_at': reviewed_at,
+               'counts': {'approved': len(approved), 'rejected': len(rejected), 'candidates': len(rows)}}
+    payloads = {'reviewed-decisions.jsonl': b''.join(canonical_json_bytes(row) + b'\n' for row in rows),
+                'reviewer-receipt.json': canonical_json_bytes(receipt) + b'\n'}
+    payloads['SHA256SUMS'] = b''.join(f"{hashlib.sha256(payloads[name]).hexdigest()}  {name}\n".encode('ascii') for name in sorted(payloads))
+    return payloads, receipt

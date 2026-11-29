@@ -17,6 +17,7 @@ from .candidates import (
     _publish_no_replace,
     _safe_leaf,
     _safe_parent,
+    PriorityV3CandidateInputs, verify_priority_v3_candidate_output, _load_candidate_inputs,
 )
 from .custody import _close, _open_root, _same_stat
 from .schema import canonical_json_bytes, parse_jsonl_bytes
@@ -95,6 +96,8 @@ def _review_inventory(receipt_dir):
 
 def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256,
               producer_id, reviewer_id, reviewed_at, receipt_dir):
+    if isinstance(candidate_inputs, PriorityV3CandidateInputs):
+        return _expected_v3_import(candidate_dir, candidate_inputs, decision_path, decision_sha256, producer_id, reviewer_id, reviewed_at, receipt_dir)
     verify_review_output(
         candidate_dir=candidate_dir, candidate_inputs=candidate_inputs,
         decision_path=decision_path, decision_sha256=decision_sha256,
@@ -223,7 +226,7 @@ def _expected(*, candidate_dir, candidate_inputs, decision_path, decision_sha256
     return payloads, counts
 
 
-def _read_import(root):
+def _read_import(root, inventory=_IMPORT_INVENTORY):
     """Return bytes from the exact immutable, bounded Task 5 import tree."""
     root_fd = None
     descriptors = {}
@@ -231,9 +234,9 @@ def _read_import(root):
     failed = False
     try:
         root_fd = _open_root(root)
-        expected = frozenset(_IMPORT_INVENTORY)
+        expected = frozenset(inventory)
         if (
-            len(expected) != _IMPORT_MAX_ENTRIES
+            len(expected) != len(inventory)
             or _IMPORT_MAX_DEPTH != 1
             or any("/" in name or name in {"", ".", ".."} for name in expected)
         ):
@@ -245,7 +248,7 @@ def _read_import(root):
         aggregate = 0
         with os.scandir(root_fd) as entries:
             for entry in entries:
-                if len(preflight) == _IMPORT_MAX_ENTRIES:
+                if len(preflight) == len(inventory):
                     _reject("output-inventory")
                 name = entry.name
                 if name not in expected or name in preflight:
@@ -267,7 +270,7 @@ def _read_import(root):
 
         identities = {}
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        for name in _IMPORT_INVENTORY:
+        for name in inventory:
             fd = None
             try:
                 fd = os.open(name, flags, dir_fd=root_fd)
@@ -312,7 +315,7 @@ def _read_import(root):
         aggregate = 0
         with os.scandir(root_fd) as entries:
             for entry in entries:
-                if len(postflight) == _IMPORT_MAX_ENTRIES:
+                if len(postflight) == len(inventory):
                     _reject("output-inventory")
                 name = entry.name
                 if name not in expected or name in postflight:
@@ -332,7 +335,7 @@ def _read_import(root):
         if frozenset(postflight) != expected:
             _reject("output-inventory")
 
-        for name in _IMPORT_INVENTORY:
+        for name in inventory:
             identity = identities[name]
             pinned = os.fstat(descriptors[name])
             named = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
@@ -356,6 +359,7 @@ def _read_import(root):
 
 
 def _publish(payloads, output_parent, output_leaf, post_verify):
+    inventory = tuple(payloads)
     parent, leaf = _safe_parent(output_parent), _safe_leaf(output_leaf)
     target = parent / leaf
     if target.exists() or target.is_symlink(): _reject("output-exists")
@@ -371,7 +375,7 @@ def _publish(payloads, output_parent, output_leaf, post_verify):
         stage_identity = (stage_info.st_dev, stage_info.st_ino)
         stage_fd = os.open(stage_name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
                            | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
-        for name in _IMPORT_INVENTORY:
+        for name in inventory:
             fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=stage_fd)
             try:
                 view = memoryview(payloads[name]); written = 0
@@ -380,7 +384,7 @@ def _publish(payloads, output_parent, output_leaf, post_verify):
             finally: os.close(fd)
         os.fsync(stage_fd)
         _close(stage_fd); stage_fd = None
-        if _read_import(stage) != payloads: _reject("staging")
+        if _read_import(stage, inventory) != payloads: _reject("staging")
         _publish_no_replace(stage, target)
         renamed = True
         os.fsync(parent_fd)
@@ -399,7 +403,7 @@ def _publish(payloads, output_parent, output_leaf, post_verify):
                 os.rename(leaf, stage_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
                 os.fsync(parent_fd)
             if stage_identity is not None:
-                _remove_owned_stage(parent_fd, stage_name, stage_identity, _IMPORT_INVENTORY)
+                _remove_owned_stage(parent_fd, stage_name, stage_identity, inventory)
             if not _target_absent(parent_fd, leaf) or not _target_absent(parent_fd, stage_name):
                 raise OSError("rollback absence not confirmed")
         except BaseException:
@@ -452,6 +456,65 @@ def verify_import_output(*, candidate_dir, candidate_inputs, decision_path, deci
                                  decision_path=decision_path, decision_sha256=decision_sha256,
                                  producer_id=producer_id, reviewer_id=reviewer_id,
                                  reviewed_at=reviewed_at, receipt_dir=receipt_dir)
-    actual = _read_import(import_dir)
+    actual = _read_import(import_dir, tuple(expected))
     if actual != expected: _reject("authority-mismatch")
     return ImportResult(hashlib.sha256(actual["import-batch.json"]).hexdigest(), counts)
+
+
+def _expected_v3_import(candidate_dir, inputs, decision_path, decision_sha256, producer_id, reviewer_id, reviewed_at, receipt_dir):
+    from . import evidence_v3_schema as v3
+    from .custody import reopen_priority_v3_authority
+    verify_review_output(candidate_dir=candidate_dir, candidate_inputs=inputs,
+        decision_path=decision_path, decision_sha256=decision_sha256, producer_id=producer_id,
+        reviewer_id=reviewer_id, reviewed_at=reviewed_at, receipt_dir=receipt_dir)
+    review, receipt = _expected_review(candidate_dir, inputs, decision_path, decision_sha256,
+                                       producer_id, reviewer_id, reviewed_at)
+    actual, review_inventory = _review_inventory(receipt_dir)
+    if actual != review:
+        _reject('review-authority')
+    verified = verify_priority_v3_candidate_output(candidate_dir, inputs)
+    events = v3.parse_canonical_jsonl(verified['payloads']['candidate-events.jsonl'])
+    decisions = v3.parse_canonical_jsonl(review['reviewed-decisions.jsonl'])
+    custody = _load_candidate_inputs(inputs.candidate_inputs)
+    source_by_id = {row.source_binding_id: row for row in custody.source_records}
+    items, publications, sources, envelopes = [], [], [], []
+    for event, decision in zip(events, decisions):
+        if decision['decision'] != 'approved':
+            continue
+        registry, _, pins = reopen_priority_v3_authority(inputs.authority, event['v3_binding_id'])
+        if any(event[key] != pins[key] or decision[key] != pins[key] for key in v3.PINS):
+            _reject('authority-mismatch')
+        source = source_by_id[event['source_binding_id']]
+        common = {'candidate_inventory_sha256': receipt['candidate_inventory_sha256'],
+                  'reviewed_candidate_digest': decision['reviewed_candidate_digest'],
+                  'source_registry_input_sha256': inputs.candidate_inputs.pins.source_registry_sha256,
+                  'source_binding_digest': decision['source_binding_digest'],
+                  'decision_digest': _digest(_domain('decision'), decision),
+                  'decision_input_sha256': decision_sha256,
+                  'reviewer_receipt_sha256': hashlib.sha256(review['reviewer-receipt.json']).hexdigest(),
+                  'review_inventory_sha256': review_inventory, 'producer_id': producer_id,
+                  'reviewer_id': reviewer_id, 'reviewed_at': reviewed_at,
+                  'import_schema_version': 'operator-benefit-public-import-v1', **pins}
+        v3.validate_envelope(common)
+        envelopes.append(common)
+        items.append({'candidate_id': event['candidate_id'], 'category': event['category'],
+                      'currentness': decision['currentness'], 'limitation_codes': decision['limitation_codes'],
+                      'final_authority': 'official_source_reviewed'})
+        publications.append({'candidate_id': event['candidate_id'], 'company_id': event['company_id'],
+             'category_id': event['category'], 'title': event['public_paraphrase'],
+             'description': event['public_paraphrase'], 'eligibility_text': 'Not specified', 'condition_text': 'Not specified',
+             'currentness': decision['currentness'], 'limitation_codes': decision['limitation_codes'],
+             'authority': 'official_source_reviewed'})
+        sources.append({'candidate_id': event['candidate_id'], 'source_id': source.source_binding_id,
+             'company_id': source.company_id, 'url': source.url, 'source_kind': registry['source_kind'],
+             'ownership_scope': registry['ownership_scope'], 'rights_status': registry['rights_status'],
+             'record_digest': source.record_digest, 'checked_at': registry['checked_at']})
+    for kind, rows in [('reviewed_item', items), ('publication', publications), ('publication_source', sources)]:
+        for row in rows:
+            v3.validate_public_projection(kind, row)
+    counts = {'approved': len(items), 'rejected': len(decisions)-len(items), 'publications': len(publications), 'sources': len(sources)}
+    payloads = {'import-batch.json': canonical_json_bytes({'schema_version':'operator-benefit-import-v3', 'counts': counts}) + b'\n',
+                'reviewed-items.jsonl': _jsonl(items), 'operator-publications.jsonl': _jsonl(publications),
+                'operator-publication-sources.jsonl': _jsonl(sources), 'private-envelope.jsonl': _jsonl(envelopes)}
+    payloads['SHA256SUMS'] = b''.join(f"{hashlib.sha256(payloads[name]).hexdigest()}  {name}\n".encode('ascii') for name in sorted(payloads))
+    return payloads, counts

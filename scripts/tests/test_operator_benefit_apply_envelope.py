@@ -221,5 +221,36 @@ class ApplyEnvelopeCase(unittest.TestCase):
         self.assertFalse(any(hasattr(apply_module, name) for name in mutations))
 
 
+class PriorityV3ApplyEnvelopeCase(unittest.TestCase):
+    def test_v3_private_bindings_are_transit_only_and_public_rows_are_exact(self):
+        from scripts.tests.test_operator_benefit_candidates import PriorityV3CandidateTests
+        from scripts.operator_benefits.candidates import compile_priority_v3_candidates
+        fixture = PriorityV3CandidateTests('test_private_envelope_and_public_projection')
+        fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        parent = fixture.fixture.parent
+        compile_priority_v3_candidates(fixture.inputs, output_parent=parent, output_leaf='v3')
+        candidate = parent / 'v3'
+        rows = build_decision_template(candidate, fixture.inputs)
+        rows[0].update(decision='approved', reason_codes=[], entailment=True,
+                       exact_entity_scope=True, paraphrase_safe=True)
+        decisions = fixture.fixture.base / 'apply-v3.jsonl'
+        decisions.write_bytes(jsonl_bytes(rows)); pin=digest(decisions.read_bytes())
+        args=dict(candidate_dir=candidate,candidate_inputs=fixture.inputs,decision_path=decisions,
+                  decision_sha256=pin,producer_id='producer-alpha',reviewer_id='reviewer-beta',
+                  reviewed_at='2026-11-30T00:00:00Z')
+        create_review(**args,output_parent=parent,output_leaf='review-v3')
+        create_import(**args,receipt_dir=parent/'review-v3',output_parent=parent,output_leaf='import-v3')
+        result=build_apply_envelope(parent/'import-v3',action='approve',
+            batch_id='81000000-0000-0000-0000-000000000010',
+            reviewed_item_namespace='82000000-0000-0000-0000',publication_namespace='83000000-0000-0000-0000')
+        private=result.envelope['private_bindings'][0]
+        for key in ('priority_selection_sha256','priority_registry_sha256',
+                    'evidence_authority_package_sha256','evidence_authority_row_sha256'):
+            self.assertRegex(private[key],r'^[0-9a-f]{64}$')
+            self.assertNotIn(key,result.envelope['bundle']['reviewed_items'][0])
+            self.assertNotIn(key,result.envelope['bundle']['operator_publications'][0])
+            self.assertNotIn(key,result.envelope['bundle']['operator_publication_sources'][0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -61,7 +61,7 @@ functions AS (
         pg_get_function_result(p.oid) result,p.provolatile,p.proparallel,p.prosecdef,p.proisstrict,p.proleakproof,
         p.proconfig,p.proacl::text acl,pg_get_functiondef(p.oid) definition
  FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang,names x
- WHERE (n.nspname='public' AND p.proname='apply_operator_benefit_import_v1')
+ WHERE (n.nspname='public' AND p.proname IN ('apply_operator_benefit_import_v1','apply_operator_benefit_import_v3'))
     OR (n.nspname='private' AND p.proname=ANY(x.private_functions))
 ),
 extension_functions AS (
@@ -89,9 +89,10 @@ schemas AS (
 SELECT jsonb_build_object(
  'contract',jsonb_build_object(
    'migration_version','202611250001',
-   'migration_count',(SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='202611250001'),
+   'migration_count',(SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version IN ('202611250001','202611290001')),
    'task5_import_contract_sha256','185a9318fc5f4f1453370fae22f3afcf3f59fe229297968e95210c4ff0977a69',
    'task7_rpc','public.apply_operator_benefit_import_v1(p_request_key text, p_envelope text, p_import_batch_sha256 text, p_reviewed_items_sha256 text, p_operator_publications_sha256 text, p_operator_publication_sources_sha256 text)',
+   'task11_v3_rpc','public.apply_operator_benefit_import_v3(p_request_key text, p_envelope text, p_import_batch_sha256 text, p_reviewed_items_sha256 text, p_operator_publications_sha256 text, p_operator_publication_sources_sha256 text)',
    'trusted_platform_boundary','immutable pg_catalog builtins supplied by the exact pinned PostgreSQL server only; every non-pg_catalog executable dependency is cataloged',
    'server_version',current_setting('server_version'),'server_version_num',current_setting('server_version_num'),
    'server_major',(current_setting('server_version_num')::integer/10000)

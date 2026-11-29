@@ -7,6 +7,7 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { runBoundedProcess } from './bounded-process-runner.mjs'
+import { validateOperatorBenefitV3ReleaseDescriptorShape, verifyOperatorBenefitV3ReleaseDescriptor } from './operator-benefit-v3-release-descriptor.mjs'
 import {
   decodeBenefitCompanyDetailV3,
   decodeBenefitDirectoryPageV3,
@@ -33,7 +34,18 @@ const CANDIDATE_BINDING_KEYS = Object.freeze(['candidate_id', 'source_id'])
 const REGISTRY_KEYS = Object.freeze(['checked_at', 'company_id', 'ownership_scope', 'record_digest', 'rights_status', 'source_binding_id', 'source_kind', 'url'])
 const READBACK_PUBLICATION_KEYS = Object.freeze(['authority', 'category_id', 'condition_text', 'description', 'eligibility_text', 'limitation_codes', 'observed_at', 'publication_id', 'reviewed_at', 'revision', 'sources', 'title'])
 const READBACK_SOURCE_KEYS = Object.freeze(['checked_at', 'observed_at', 'source_id', 'source_kind', 'title', 'url'])
+const V3_PRIVATE_PINS=Object.freeze(['priority_selection_sha256','priority_registry_sha256','evidence_authority_package_sha256','evidence_authority_row_sha256'])
+const V3_STAGES=Object.freeze(['selection','acquisition','adjudication','priority-union','candidate','candidate-review','import','local-db'])
+function walkV3(value,visit,key=''){
+  visit(value,key)
+  if(Array.isArray(value))for(const item of value)walkV3(item,visit,key)
+  else if(value&&typeof value==='object')for(const [childKey,child] of Object.entries(value))walkV3(child,visit,childKey)
+}
+export function verifyEvidenceAuthorityV3Release(input){
+  return validateOperatorBenefitV3ReleaseDescriptorShape(input)
+}
 const runtimeAuthority = new WeakMap()
+
 
 class CustodyBudget {
   constructor(limit = LIFECYCLE_LIMIT) { this.limit = limit; this.used = 0 }
@@ -226,7 +238,7 @@ async function run(python, args, cwd, workspace, overrides = {}) {
   const current = await lstat(python.path).catch(() => null)
   if (!current || statIdentity(current) !== python.identity) fail('python executable identity changed after preflight')
   try {
-    await runBoundedProcess({
+    return await runBoundedProcess({
       executable: python.path,
       args: ['-I', '-B', '-s', ...args],
       cwd,
@@ -847,7 +859,9 @@ export async function verifyOperatorBenefitReleaseBoundaryForTest(chain, mutate)
   return verifyLoadedOperatorBenefitRelease(loaded)
 }
 
-export async function verifyOperatorBenefitReleaseRepository(repoRoot) {
+export async function verifyOperatorBenefitReleaseRepository(repoRoot, options = {}) {
+  if(!options.v3ReleaseDescriptorPath||!options.v3ReleaseDescriptorSha256||!options.head)throw Error('v3 release descriptor required')
+  const v3Evidence=await verifyOperatorBenefitV3ReleaseDescriptor({descriptorPath:options.v3ReleaseDescriptorPath,descriptorSha256:options.v3ReleaseDescriptorSha256,repoRoot:path.resolve(repoRoot),head:options.head})
   const fixture = await createSyntheticOperatorBenefitReleaseFixture(path.resolve(repoRoot))
   let result
   let primary
@@ -863,11 +877,16 @@ export async function verifyOperatorBenefitReleaseRepository(repoRoot) {
     throw error
   }
   if (primary) throw primary
-  return result
+  return {...result,realV3Verification:v3Evidence,syntheticConstituent:{...result,kind:'synthetic-constituent'}}
 }
 async function main() {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  const result = await verifyOperatorBenefitReleaseRepository(repoRoot)
-  console.log(`Operator publication synthetic chain verified: ${result.counts.candidates} candidate, ${result.counts.approved} approved publication, ${result.counts.sources} public sources, ${result.counts.revisions} database revision; ${result.browserProjectionDecoder}.`)
+  const descriptor=process.env.OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH
+  const descriptorSha256=process.env.OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256
+  if(!descriptor||!path.isAbsolute(descriptor)||!SHA256.test(descriptorSha256??''))throw Error('v3 release descriptor required')
+  const git=await runBoundedProcess({executable:'/usr/bin/git',args:['rev-parse','HEAD'],cwd:repoRoot,env:{PATH:'/usr/bin:/bin',LANG:'C',LC_ALL:'C'},stdin:'ignore',timeoutMs:5000,termGraceMs:500,pipeDrainMs:250,stdoutLimitBytes:128,stderrLimitBytes:4096,combinedLimitBytes:4224,diagnosticBytes:1024,label:'release revision'})
+  const head=git.stdout.trim()
+  const result = await verifyOperatorBenefitReleaseRepository(repoRoot,{v3ReleaseDescriptorPath:descriptor,v3ReleaseDescriptorSha256:descriptorSha256,head})
+  console.log(`Real v3 artifacts verified at ${result.realV3Verification.head}: ${result.realV3Verification.selectedCount} selected, ${result.realV3Verification.adjudicatedCount} adjudicated, ${result.realV3Verification.revisionCount} revisions. Synthetic constituent separately verified: ${result.counts.candidates} candidates.`)
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1 })

@@ -310,7 +310,7 @@ def _verify_authority_exact_tree(root: Path, pins: Pins, *, budget: InputBudget)
         raise AggregateError("authority-inventory")
 
 
-def _authority_inputs(root: Path, pins: Pins, *, budget: InputBudget | None = None) -> tuple[dict, dict[str, list[dict]], dict[str, str]]:
+def _authority_inputs(root: Path, pins: Pins, *, budget: InputBudget | None = None, expected_bindings: int = 1205) -> tuple[dict, dict[str, list[dict]], dict[str, str]]:
     root = _strict_root(root)
     manifest_bytes = _read(root / "manifest.json", budget=budget)
     verify_pin(manifest_bytes, pins.authority_manifest_sha256, "authority-manifest-pin")
@@ -326,7 +326,7 @@ def _authority_inputs(root: Path, pins: Pins, *, budget: InputBudget | None = No
     if names != expected_names:
         raise AggregateError("authority-inventory")
     review_manifest = _json(_read(source_root / "manifest.json", budget=budget))
-    if review_manifest.get("binding_count") != 1205 or review_manifest.get("shard_count") != 10:
+    if review_manifest.get("binding_count") != expected_bindings or review_manifest.get("shard_count") != 10:
         raise AggregateError("authority-manifest")
     shards, shard_hashes, ordered = {}, {}, []
     total = 0
@@ -335,7 +335,7 @@ def _authority_inputs(root: Path, pins: Pins, *, budget: InputBudget | None = No
         raise AggregateError("authority-manifest")
     for shard_id, descriptor in zip(EXPECTED_SHARDS, declared, strict=True):
         expected_path = f"source-review/shard-{shard_id}.jsonl"
-        if descriptor != {"count": 121 if int(shard_id) % 2 == 0 else 120, "path": expected_path}:
+        if descriptor != {"count": ((int(shard_id) + 1) * expected_bindings + 9) // 10 - (int(shard_id) * expected_bindings + 9) // 10, "path": expected_path}:
             raise AggregateError("authority-manifest")
         data = _read(root / expected_path, budget=budget)
         rows = _jsonl(data)
@@ -355,7 +355,7 @@ def _authority_inputs(root: Path, pins: Pins, *, budget: InputBudget | None = No
         if len(ids) != len(set(ids)):
             raise AggregateError("authority-duplicate")
         shards[shard_id] = rows; shard_hashes[shard_id] = _sha(data); ordered.extend(ids); total += len(rows)
-    if total != 1205 or len(set(ordered)) != 1205 or _sha("\n".join(ordered).encode() + b"\n") != review_manifest["ordered_binding_ids_sha256"]:
+    if total != expected_bindings or len(set(ordered)) != expected_bindings or _sha("\n".join(ordered).encode() + b"\n") != review_manifest["ordered_binding_ids_sha256"]:
         raise AggregateError("authority-union")
     return package_manifest, shards, shard_hashes
 
@@ -367,7 +367,7 @@ def _decision_binding_digest(row: dict) -> object:
     return None
 
 
-def validate_exact_union(assignments: dict[str, dict[str, str]], decisions: dict[str, list[dict]]) -> None:
+def validate_exact_union(assignments: dict[str, dict[str, str]], decisions: dict[str, list[dict]], *, expected_bindings: int = 1205) -> None:
     if set(assignments) != set(EXPECTED_SHARDS) or set(decisions) != set(EXPECTED_SHARDS):
         raise AggregateError("shard-set")
     seen = set()
@@ -387,7 +387,7 @@ def validate_exact_union(assignments: dict[str, dict[str, str]], decisions: dict
         if seen.intersection(ids):
             raise AggregateError("cross-shard-duplicate")
         seen.update(ids)
-    if len(seen) != 1205:
+    if len(seen) != expected_bindings:
         raise AggregateError("decision-union")
 
 
@@ -1100,18 +1100,12 @@ def publish_immutable_package(output: Path, files: dict[str, bytes], *, inject_f
             os.close(custody.fd)
 
 
-def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins: Pins, *, inject_failure: str | None = None) -> dict:
-    output = Path(output)
-    if output.exists():
-        raise AggregateError("output-exists")
+def _recompute_source_reviews(authority_root, reviewer_roots, pins: Pins, *, expected_bindings: int = 1205):
     if authority_root is None or len(reviewer_roots) != 10 or len(pins.reviewer_manifest_sha256s) != 10:
         raise AggregateError("input-count")
-    if _strict_root(output.parent) != output.parent:
-        raise AggregateError("unsafe-output-parent")
-
     budget = InputBudget(MAX_TOTAL)
     _verify_authority_exact_tree(Path(authority_root), pins, budget=budget)
-    _, authority_shards, authority_hashes = _authority_inputs(Path(authority_root), pins, budget=budget)
+    _, authority_shards, authority_hashes = _authority_inputs(Path(authority_root), pins, budget=budget, expected_bindings=expected_bindings)
     decisions: dict[str, list[dict]] = {}
     packages = []
     inputs = []
@@ -1170,7 +1164,7 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
         shard_id: {row["binding_id"]: row["binding_sha256"] for row in rows}
         for shard_id, rows in authority_shards.items()
     }
-    validate_exact_union(assignments, decisions)
+    validate_exact_union(assignments, decisions, expected_bindings=expected_bindings)
     analysis = analyze_consistency(packages)
     consistency_reasons = analysis.pop("_reasons_by_binding")
     all_reasons: defaultdict[str, set[str]] = defaultdict(set)
@@ -1252,5 +1246,15 @@ def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins:
         "aggregate-manifest.json": _json_bytes(manifest),
         "aggregate-report.json": _json_bytes(summary),
     }
+    return files, summary, authority_shards, eligible_rows
+
+
+def aggregate_source_reviews(authority_root, reviewer_roots, output: Path, pins: Pins, *, inject_failure: str | None = None) -> dict:
+    output = Path(output)
+    if output.exists():
+        raise AggregateError("output-exists")
+    if _strict_root(output.parent) != output.parent:
+        raise AggregateError("unsafe-output-parent")
+    files, summary, _, _ = _recompute_source_reviews(authority_root, reviewer_roots, pins)
     publish_immutable_package(output, files, inject_failure=inject_failure)
     return summary

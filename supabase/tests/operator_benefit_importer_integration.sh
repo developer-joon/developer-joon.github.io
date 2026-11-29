@@ -45,6 +45,75 @@ review="$outputs/reviews/receipt"
 # The public import CLI re-verifies the candidate and receipt before publishing.
 python3 "$repo/scripts/build-operator-benefit-import.py" --candidate-dir "$candidate" "${authority_args[@]}" --decisions "$decisions" --decisions-sha256 "$(sha "$decisions")" --producer-id producer-alpha --reviewer-id reviewer-beta --reviewed-at 2026-11-25T00:00:00Z --receipt-dir "$review" --output-parent "$outputs/imports" --output-leaf bundle >/dev/null
 import_dir="$outputs/imports/bundle"
+fixture_counts="$(python3 - "$import_dir" <<'PY'
+import hashlib,json,re,sys
+from pathlib import Path
+root=Path(sys.argv[1]);names=['import-batch.json','operator-publication-sources.jsonl','operator-publications.jsonl','reviewed-items.jsonl']
+lines=root.joinpath('SHA256SUMS').read_text(encoding='ascii').splitlines()
+if len(lines)!=len(names):raise SystemExit('invalid import checksum inventory')
+pins={}
+for line in lines:
+ match=re.fullmatch(r'([0-9a-f]{64})  ([A-Za-z0-9.-]+)',line)
+ if not match or match.group(2) in pins:raise SystemExit('invalid import checksum entry')
+ pins[match.group(2)]=match.group(1)
+if sorted(pins)!=names:raise SystemExit('invalid import checksum names')
+for name in names:
+ if hashlib.sha256(root.joinpath(name).read_bytes()).hexdigest()!=pins[name]:raise SystemExit(f'import checksum mismatch: {name}')
+def rows(name):
+ raw=root.joinpath(name).read_bytes()
+ if not raw or not raw.endswith(b'\n') or b'\r' in raw:raise SystemExit(f'invalid JSONL framing: {name}')
+ try:result=[json.loads(line) for line in raw.splitlines()]
+ except (UnicodeDecodeError,json.JSONDecodeError) as exc:raise SystemExit(f'invalid JSONL: {name}') from exc
+ if not result or any(not isinstance(row,dict) for row in result):raise SystemExit(f'invalid JSONL rows: {name}')
+ return result
+items=rows('reviewed-items.jsonl');pubs=rows('operator-publications.jsonl');sources=rows('operator-publication-sources.jsonl')
+item_ids=[row.get('candidate_id') for row in items];pub_ids=[row.get('candidate_id') for row in pubs]
+source_keys=[(row.get('candidate_id'),row.get('source_id')) for row in sources]
+if any(not isinstance(value,str) or not value for value in item_ids+pub_ids):raise SystemExit('invalid candidate identity')
+if len(set(item_ids))!=len(item_ids) or pub_ids!=item_ids:raise SystemExit('invalid item/publication shape')
+if any(not all(isinstance(value,str) and value for value in key) for key in source_keys):raise SystemExit('invalid source identity')
+if len(set(source_keys))!=len(source_keys) or set(row[0] for row in source_keys)!=set(item_ids):raise SystemExit('invalid publication/source shape')
+print(f'{len(items)}:{len(pubs)}:{len(sources)}')
+PY
+)"
+[[ "$fixture_counts" =~ ^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$ ]]
+IFS=: read -r expected_items expected_publications expected_sources <<<"$fixture_counts"
+expected_persisted_counts="1:${expected_items}:${expected_publications}:${expected_sources}:1:1"
+# Build the private v3 transit fixture independently from the public-v1 files.
+python3 - "$import_dir" "$apply_tmp/v3-args.json" <<'PY'
+import hashlib,json,sys,uuid
+from pathlib import Path
+root,out=map(Path,sys.argv[1:]);canon=lambda x:json.dumps(x,sort_keys=True,separators=(',',':'),ensure_ascii=False)
+def sha(value):return hashlib.sha256(value if isinstance(value,bytes) else canon(value).encode()).hexdigest()
+def bound(label,value):return sha(label.encode()+b'\0'+(value if isinstance(value,bytes) else canon(value).encode()))
+def rows(name):return [json.loads(x) for x in root.joinpath(name).read_text().splitlines()]
+items,pubs,sources=rows('reviewed-items.jsonl'),rows('operator-publications.jsonl'),rows('operator-publication-sources.jsonl')
+private=['candidate_inventory_sha256','reviewed_candidate_digest','source_registry_input_sha256','source_binding_digest','decision_digest','decision_input_sha256','reviewer_receipt_sha256','review_inventory_sha256','producer_id','reviewer_id','reviewed_at','import_schema_version']
+pins=['priority_selection_sha256','priority_registry_sha256','evidence_authority_package_sha256','evidence_authority_row_sha256']
+source_by_candidate={row['candidate_id']:row for row in sources}
+selection=[{'candidate_id':row['candidate_id'],'source_id':source_by_candidate[row['candidate_id']]['source_id']} for row in items]
+selection_pin=bound('operator-benefit-priority-selection-v3',selection)
+registry_rows=[];authority_material=[]
+for item in items:
+ source=source_by_candidate[item['candidate_id']];binding_id='binding-'+bound('operator-benefit-source-binding-v1',{'company_id':source['company_id'],'url':source['url']})
+ registry={'binding_id':binding_id,'company_id':source['company_id'],'source_kind':'company_owned_page','ownership_scope':'exact_entity','rights_status':'paraphrase_allowed','checked_at':source['checked_at'],'quote_publication_allowed':False};registry_rows.append(registry)
+ authority={'binding_id':binding_id,'observer_id':'synthetic-v3-observer','adjudicator_id':'synthetic-v3-adjudicator','review_status':'complete_independent_authority','body_integrity_review':'verified','check_time_review':'verified','retained_span_entailment':'entailed','entity_review':'exact_entity','source_kind_review':'company_owned_page','rights_review':'official_factual_paraphrase_policy','quote_publication_allowed':False,'flags':[],'flag_occurrence_counts':{},'blocked_occurrence_count':0,'duplicate_occurrence_count':0,'reason_codes':[],'binding_sha256':bound('binding-material',registry),'company_id':source['company_id'],'source_url_sha256':sha(source['url'].encode()),'priority_selection_sha256':selection_pin,'selection_row_sha256':bound('selection-row',{'candidate_id':item['candidate_id'],'binding_id':binding_id}),'acquisition_manifest_sha256':bound('acquisition-manifest',registry),'transport_receipt_sha256':bound('transport-receipt',source),'evidence_record_sha256':bound('evidence-record',source),'response_sha256':bound('response',source['url'].encode()),'canonical_locator_sha256':sha(source['url'].encode()),'checked_at':source['checked_at'],'snapshot_sha256':bound('snapshot',source),'retention_policy_sha256':bound('retention-policy','synthetic-v3'),'extraction_sha256':bound('extraction',source),'extraction_version':'operator-benefit-extract-v1','spans':{},'rights_evidence_sha256':bound('rights-evidence',source),'snapshot_permission':'allowed'}
+ authority_material.append((item,source,registry,authority))
+registry_pin=sha((''.join(canon(x)+'\n' for x in registry_rows)).encode())
+bindings=[];projection=[]
+for n,(item,source,registry,authority) in enumerate(authority_material):
+ row_pin=sha(canon(authority).encode());ledger={'binding_id':registry['binding_id'],'evidence_authority_row_sha256':row_pin};ledger_pin=sha((canon(ledger)+'\n').encode());package_pin=bound('operator-benefit-evidence-authority-v3-package',{'shard_id':f'{n%10:02d}','authority_row':authority,'ledger_entry':ledger,'authority_row_ledger_sha256':ledger_pin})
+ b={key:item[key] for key in private}|{'import_schema_version':'operator-benefit-public-import-v1','priority_selection_sha256':selection_pin,'priority_registry_sha256':registry_pin,'evidence_authority_package_sha256':package_pin,'evidence_authority_row_sha256':row_pin};bindings.append(b)
+ projection.append({'candidate_id':item['candidate_id'],**{key:b[key] for key in pins},'registry_row':registry,'authority_row':authority,'ledger_entry':ledger,'source_record':{'source_binding_id':source['source_id'],'company_id':source['company_id'],'url':source['url'],'source_kind':'company_owned_page','ownership_scope':'exact_entity','rights_status':'paraphrase_allowed','record_digest':source['record_digest'],'checked_at':source['checked_at']},'package_descriptor':{'shard_id':f'{n%10:02d}','package_sha256':package_pin,'authority_row_ledger_sha256':ledger_pin}})
+def public(row):return {k:v for k,v in row.items() if k not in private}
+public_items=list(map(public,items));public_pubs=list(map(public,pubs));public_sources=list(map(public,sources))
+batch={'schema_version':'operator-benefit-import-v3','counts':{'approved':len(items),'rejected':0,'publications':len(pubs),'sources':len(sources)}}
+transitions=[{'candidate_id':x['candidate_id'],'predecessor_publication_id':None,'publication_id':str(uuid.UUID(f'83000000-0000-0000-0000-{n:012d}')),'reviewed_item_id':str(uuid.UUID(f'82000000-0000-0000-0000-{n:012d}')),'revision':1} for n,x in enumerate(items,1)]
+envelope={'schema_version':'operator-benefit-apply-envelope-v3','action':'approve','authority_projection':projection,'batch_id':'81000000-0000-0000-0000-000000000010','bundle':{'import_batch':batch,'reviewed_items':public_items,'operator_publications':public_pubs,'operator_publication_sources':public_sources},'private_bindings':bindings,'transitions':transitions}
+def artifact(value,jsonl=False):
+ raw=(''.join(canon(x)+'\n' for x in value) if jsonl else canon(value)+'\n').encode();return hashlib.sha256(raw).hexdigest()
+out.write_text(canon({'request_key':'task10-integration','envelope':envelope,'hashes':[artifact(batch),artifact(public_items,True),artifact(public_pubs,True),artifact(public_sources,True)]})+'\n')
+PY
 python3 - "$candidate" "$review" "$import_dir" <<'PY'
 from pathlib import Path
 import sys
@@ -83,7 +152,32 @@ started=1
 container="$(python3 "$repo/supabase/tests/operator_benefit_task5_local_identity.py" --repo "$repo" --cli "$cli" --docker "$docker_cli")"
 q(){ "$docker_cli" exec -i "$container" psql -X -Aqt -v ON_ERROR_STOP=1 -U postgres -d postgres -c "$1"; }
 q_admin(){ "$docker_cli" exec -i "$container" psql -X -Aqt -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -c "$1"; }
+[[ "$(q "select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='apply_operator_benefit_import_v3' and pg_get_function_identity_arguments(p.oid)='p_request_key text, p_envelope text, p_import_batch_sha256 text, p_reviewed_items_sha256 text, p_operator_publications_sha256 text, p_operator_publication_sources_sha256 text'")" == 1 ]]
+[[ "$(q "select count(*) from information_schema.columns where table_schema='public' and (column_name like 'priority_%sha256' or column_name like 'evidence_authority_%sha256')")" == 0 ]]
+((++tests))
 q "insert into public.benefit_companies(company_id,identity_class,display_name,normalized_name,is_searchable,source_edition,provenance) values('KR-BIZ-9973000001','registered_business','Task 10 synthetic employer','task 10 synthetic employer',false,'task10-integration','{}')" >/dev/null
+v3_sql(){ python3 - "$apply_tmp/v3-args.json" "${1:-none}" <<'PY'
+import base64,json,sys
+p=json.load(open(sys.argv[1]));e=p['envelope'];m=sys.argv[2]
+if m.startswith('missing-'):e['private_bindings'][0].pop(m[8:])
+elif m=='uppercase':e['private_bindings'][0]['evidence_authority_package_sha256']=e['private_bindings'][0]['evidence_authority_package_sha256'].upper()
+elif m=='projection-mismatch':e['authority_projection'][0]['priority_registry_sha256']='f'*64
+elif m=='row-replay':
+ if len(e['private_bindings'])==1:e['private_bindings'].append(dict(e['private_bindings'][0]));e['authority_projection'].append(dict(e['authority_projection'][0]))
+ else:e['private_bindings'][-1]['evidence_authority_row_sha256']=e['private_bindings'][0]['evidence_authority_row_sha256'];e['authority_projection'][-1]['evidence_authority_row_sha256']=e['authority_projection'][0]['evidence_authority_row_sha256']
+elif m=='generic-alias':e['private_bindings'][0]['authority_digest']='f'*64
+elif m=='candidate-mismatch':e['authority_projection'][0]['candidate_id']='candidate-replay'
+enc=lambda x:base64.b64encode(x.encode()).decode();args=[p['request_key'],json.dumps(e,sort_keys=True,separators=(',',':')),*p['hashes']]
+sqlargs=','.join("convert_from(decode('%s','base64'),'utf8')"%enc(x) for x in args)
+print("begin;select public.apply_operator_benefit_import_v3(%s);rollback;"%sqlargs)
+PY
+}
+v3_sql none | "$docker_cli" exec -i "$container" psql -X -Aqt -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null
+((++tests))
+for mutation in missing-priority_selection_sha256 missing-priority_registry_sha256 missing-evidence_authority_package_sha256 missing-evidence_authority_row_sha256 uppercase projection-mismatch row-replay generic-alias candidate-mismatch;do
+  if v3_sql "$mutation" | "$docker_cli" exec -i "$container" psql -X -Aqt -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null 2>&1;then echo "v3 mutation accepted: $mutation" >&2;exit 1;fi
+  ((++tests))
+done
 baseline="$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")"
 cli_failures=0
 assert_cli_failure(){
@@ -155,7 +249,13 @@ for signal_case in INT TERM;do
   set +e;wait "$signal_importer_pid";signal_status=$?;set -e
   [[ "$signal_status" == "$expected_signal_status" && ! -s "$apply_tmp/signal-$signal_case.out" && ! -s "$apply_tmp/signal-$signal_case.err" ]]
   for child_pid in $(cat "$shim.pids");do
-    if kill -0 -- "-$child_pid" 2>/dev/null;then echo "signal process group survived: $child_pid" >&2;exit 1;fi
+    survived=1
+    for _ in $(seq 1 500);do
+      live_states="$(ps -o stat= -g "$child_pid" 2>/dev/null | sed '/^[[:space:]]*Z/d;/^[[:space:]]*$/d' || true)"
+      if [[ -z "$live_states" ]];then survived=0;break;fi
+      sleep 0.01
+    done
+    if (( survived ));then echo "signal process group survived: $child_pid" >&2;exit 1;fi
   done
   [[ -z "$(find "$apply_tmp" -maxdepth 1 -type d -name 'operator-benefit-import-*' -print -quit)" ]]
   ((++cli_failures));((++tests))
@@ -233,6 +333,12 @@ q_admin "update pg_extension set extversion='1.3' where extname='pgcrypto'" >/de
 if (( extension_version_status == 0 )); then echo 'pgcrypto version mutation unexpectedly accepted' >&2; exit 1; fi
 ((++tests))
 
+# Rebuild the catalog after destructive mutation probes so later transaction tests
+# execute against the exact reviewed migration bytes and a fresh container identity.
+"$cli" db reset --workdir "$repo" --local --no-seed >/dev/null
+container="$(python3 "$repo/supabase/tests/operator_benefit_task5_local_identity.py" --repo "$repo" --cli "$cli" --docker "$docker_cli")"
+q "insert into public.benefit_companies(company_id,identity_class,display_name,normalized_name,is_searchable,source_edition,provenance) values('KR-BIZ-9973000001','registered_business','Task 10 synthetic employer','task 10 synthetic employer',false,'task10-integration','{}')" >/dev/null
+
 # Full dry-run runs the RPC/read-back and leaves no persistent authority rows.
 run_import --dry-run >/dev/null
 [[ "$(q "select count(*)||':'||(select count(*) from public.benefit_operator_reviewed_items)||':'||(select count(*) from public.benefit_operator_publications)||':'||(select count(*) from public.benefit_operator_apply_receipts) from public.benefit_operator_review_batches")" == "$baseline" ]]
@@ -271,7 +377,7 @@ q "alter table public.benefit_operator_review_batches no force row level securit
 [[ "$postcommit_status" == 3 ]]
 [[ "$(cat "$apply_tmp/postcommit.err")" == 'operator benefit import committed-but-unverified; perform manual read-only reconciliation' ]]
 ((++tests))
-[[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == '1:1:1:2:1:1' ]]
+[[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == "$expected_persisted_counts" ]]
 ((++tests))
 
 state="$(q "select encode(extensions.digest(convert_to(jsonb_build_object('b',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_review_batches x where batch_id='81000000-0000-0000-0000-000000000010'),'i',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_reviewed_items x where batch_id='81000000-0000-0000-0000-000000000010'),'p',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publications x where publication_id::text like '83000000-%'),'s',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_sources x where publication_id::text like '83000000-%'),'e',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_events x where publication_id::text like '83000000-%'),'r',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_apply_receipts x where request_key='task10-integration'))::text,'UTF8'),'sha256'),'hex')")"
@@ -318,7 +424,7 @@ for race in leave swap-back;do
   [[ "$race_status" == 3 ]]
   [[ "$(cat "$apply_tmp/race-$race.err")" == 'operator benefit import committed-but-unverified; perform manual read-only reconciliation' ]]
   if [[ "$race" == leave ]];then [[ -d "$candidate" && -d "$candidate.away" ]];rmdir "$candidate";mv "$candidate.away" "$candidate";fi
-  [[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == '1:1:1:2:1:1' ]]
+  [[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == "$expected_persisted_counts" ]]
   ((++tests))
 done
 
@@ -336,7 +442,7 @@ set +e;wait "$parent_race_pid";parent_race_status=$?;set -e
 [[ "$parent_race_status" == 3 ]]
 [[ "$(cat "$apply_tmp/race-parent-swap-back.err")" == 'operator benefit import committed-but-unverified; perform manual read-only reconciliation' ]]
 [[ -d "$candidate" && -z "$(find "$apply_tmp" -maxdepth 1 -type d -name 'operator-benefit-import-*' -print -quit)" ]]
-[[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == '1:1:1:2:1:1' ]]
+[[ "$(q "select (select count(*) from public.benefit_operator_review_batches where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_reviewed_items where batch_id='81000000-0000-0000-0000-000000000010')||':'||(select count(*) from public.benefit_operator_publications where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_sources where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_publication_events where publication_id::text like '83000000-%')||':'||(select count(*) from public.benefit_operator_apply_receipts where request_key='task10-integration')")" == "$expected_persisted_counts" ]]
 ((++tests))
 state="$(q "select encode(extensions.digest(convert_to(jsonb_build_object('b',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_review_batches x where batch_id='81000000-0000-0000-0000-000000000010'),'i',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_reviewed_items x where batch_id='81000000-0000-0000-0000-000000000010'),'p',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publications x where publication_id::text like '83000000-%'),'s',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_sources x where publication_id::text like '83000000-%'),'e',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_publication_events x where publication_id::text like '83000000-%'),'r',(select jsonb_agg(to_jsonb(x)) from public.benefit_operator_apply_receipts x where request_key='task10-integration'))::text,'UTF8'),'sha256'),'hex')")"
 

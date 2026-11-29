@@ -938,3 +938,134 @@ def verify_candidate_output(root, inputs: CandidateInputs) -> dict:
         raise
     except (OSError, TypeError, ValueError, KeyError, UnicodeError):
         _reject("output-invalid")
+
+
+@dataclass(frozen=True)
+class PriorityV3CandidateInputs:
+    """Explicit v3 inputs; v1 candidate compilation retains its original contract."""
+
+    candidate_inputs: CandidateInputs
+    authority: object
+    paraphrases_path: str | Path
+    paraphrases_sha256: str
+
+
+def compile_priority_v3_candidates(inputs: PriorityV3CandidateInputs, *, output_parent=None,
+                                   output_leaf=None, dry_run=False) -> CompileResult:
+    """Compile producer-authored paraphrases into a private v3 candidate package."""
+    from dataclasses import replace
+    from .custody import V3AuthorityInputs, read_strict_bytes, reopen_priority_v3_authority
+    from . import evidence_v3_acquisition as acq, evidence_v3_schema as v3
+    try:
+        if not isinstance(inputs, PriorityV3CandidateInputs) or not isinstance(inputs.authority, V3AuthorityInputs):
+            _reject('v3-input')
+        v3.require_lower_sha256(inputs.paraphrases_sha256)
+        raw = read_strict_bytes(inputs.paraphrases_path)
+        if v3.digest(raw) != inputs.paraphrases_sha256:
+            _reject('v3-paraphrases')
+        rows = v3.parse_canonical_jsonl(raw)
+        if not rows or len(rows) > MAX_ROWS:
+            _reject('v3-paraphrases')
+        observations = {o.record_id: o for o in _load_candidate_inputs(inputs.candidate_inputs).observations}
+        events, seen = [], set()
+        for item in rows:
+            if not isinstance(item, dict) or set(item) != {'record_id', 'public_paraphrase'}:
+                _reject('v3-paraphrases')
+            record_id = item['record_id']
+            if not isinstance(record_id, str) or record_id in seen or record_id not in observations:
+                _reject('v3-record')
+            seen.add(record_id)
+            observation = observations[record_id]
+            material = observation.company_id.encode('utf-8') + b'\0' + observation.source_url.encode('utf-8')
+            v3_binding = 'binding-' + v3.digest(b'operator-benefit-source-binding-v1\0' + material)
+            _, authority_row, pins = reopen_priority_v3_authority(inputs.authority, v3_binding)
+            if (authority_row['company_id'] != observation.company_id
+                    or authority_row['source_url_sha256'] != hashlib.sha256(observation.source_url.encode()).hexdigest()
+                    or observation.statement_sha256 != authority_row['spans']['benefit']['original_sha256']
+                    or v3.digest(' '.join(observation.statement.split()).encode('utf-8')) != authority_row['spans']['benefit']['normalized_sha256']):
+                _reject('v3-binding')
+            paraphrase = item['public_paraphrase']
+            if not isinstance(paraphrase, str):
+                _reject('v3-paraphrase')
+            proposal = replace(observation, statement=paraphrase)
+            if (_statement_reason(proposal) is not None
+                    or re.search(r'\b(?:and|plus|as well as)\b|[;；]|(?:및|또한|하며)', paraphrase, re.I)):
+                _reject('v3-paraphrase')
+            # Require an explicit employer action, and reject copied spans even after
+            # case, punctuation and whitespace normalization.
+            if not re.search(r'\b(?:employer|company|organization)\b.{0,80}\b(?:provides?|offers?|pays?|reimburses?|grants?|covers?|funds?)\b\s+\S+|(?:회사|기업|고용주).{0,80}(?:지원|제공|지급|부담|보조)\s*(?:한다|합니다|해요|하며|하는)', paraphrase, re.I):
+                _reject('v3-paraphrase')
+            def normalized(text):
+                return ''.join(c.casefold() for c in text if c.isalnum())
+            candidate_text = normalized(paraphrase)
+            for source in (observation.statement, observation.quote):
+                if source:
+                    original = normalized(source)
+                    if original and (candidate_text in original or original in candidate_text):
+                        _reject('v3-verbatim')
+                    words = re.findall(r'[^\W_]+', source.casefold())
+                    candidate_words = re.findall(r'[^\W_]+', paraphrase.casefold())
+                    spans = {tuple(words[i:i+5]) for i in range(max(0, len(words)-4))}
+                    if any(tuple(candidate_words[i:i+5]) in spans for i in range(max(0, len(candidate_words)-4))):
+                        _reject('v3-verbatim')
+            candidate_id = _candidate_id(observation.company_id, observation.category_guess, paraphrase)
+            if any(event['candidate_id'] == candidate_id for event in events):
+                _reject('v3-replay')
+            events.append({'candidate_id': candidate_id, 'record_id': record_id,
+                           'company_id': observation.company_id, 'category': observation.category_guess,
+                           'source_binding_id': observation.source_binding_id, 'source_record_digest': observation.source_record_digest,
+                           'v3_binding_id': v3_binding,
+                           'statement_sha256': observation.statement_sha256,
+                           'public_paraphrase': paraphrase, **pins})
+        events.sort(key=lambda row: row['candidate_id'])
+        private = _jsonl(events)
+        projection = _jsonl([{'candidate_id': e['candidate_id'], 'category': e['category'],
+                              'currentness': 'unknown'} for e in events])
+        files = {'candidate-events.jsonl': private, 'candidate-projection.jsonl': projection}
+        files['manifest.json'] = canonical_json_bytes({'schema_version': 'operator-benefit-priority-candidate-v3',
+                                                        'count': len(events), 'paraphrases_sha256': inputs.paraphrases_sha256,
+                                                        'retained_manifest_sha256': inputs.candidate_inputs.pins.retained_manifest_sha256,
+                                                        'public_leads_sha256': inputs.candidate_inputs.pins.public_leads_sha256,
+                                                        'company_index_sha256': inputs.candidate_inputs.pins.company_index_sha256,
+                                                        'source_registry_sha256': inputs.candidate_inputs.pins.source_registry_sha256})
+        full = acq.package_files(files)
+        digests = {name: v3.digest(data) for name, data in full.items()}
+        counts = {'input_records': len(rows), 'candidates': len(events)}
+        if not dry_run:
+            parent = _safe_parent(output_parent)
+            leaf = _safe_leaf(output_leaf)
+            acq.publish_package(parent / leaf, files)
+            # Reopen all authorities and producer inputs before accepting publication.
+            rebuilt = compile_priority_v3_candidates(inputs, dry_run=True)
+            if rebuilt.digests != digests:
+                _reject('v3-input-changed')
+        return CompileResult(digests['manifest.json'], counts, {}, digests)
+    except CandidateError:
+        raise
+    except (CustodyError, OSError, TypeError, ValueError, KeyError, UnicodeError):
+        _reject('v3-invalid')
+
+
+def verify_priority_v3_candidate_output(root, inputs: PriorityV3CandidateInputs) -> dict:
+    """Rebuild a v3 package from independently pinned inputs and verify its bytes."""
+    from . import evidence_v3_acquisition as acq
+    from .custody import read_strict_bytes
+    try:
+        if not isinstance(inputs, PriorityV3CandidateInputs):
+            _reject('v3-input')
+        rebuilt = compile_priority_v3_candidates(inputs, dry_run=True)
+        names = tuple(rebuilt.digests)
+        directory = Path(root)
+        if {entry.name for entry in directory.iterdir()} != set(names):
+            _reject('v3-output')
+        payloads = {name: read_strict_bytes(directory / name) for name in names}
+        if any(hashlib.sha256(data).hexdigest() != rebuilt.digests[name]
+               for name, data in payloads.items()):
+            _reject('v3-output')
+        acq._readback(directory, payloads)
+        return {'candidate_sha256': rebuilt.candidate_sha256, 'counts': rebuilt.counts,
+                'payloads': payloads}
+    except CandidateError:
+        raise
+    except (OSError, TypeError, ValueError):
+        _reject('v3-output')

@@ -489,3 +489,97 @@ class ReviewCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriorityV3ReviewTests(unittest.TestCase):
+    def test_review_reopens_authority_and_binds_private_decision(self):
+        from scripts.tests.test_operator_benefit_candidates import PriorityV3CandidateTests
+        from scripts.operator_benefits.candidates import compile_priority_v3_candidates
+        from scripts.operator_benefits import evidence_v3_schema as v3
+        fixture = PriorityV3CandidateTests('test_private_envelope_and_public_projection')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        compile_priority_v3_candidates(fixture.inputs, output_parent=fixture.fixture.parent, output_leaf='v3')
+        candidate = fixture.fixture.parent / 'v3'
+        rows = build_decision_template(candidate, fixture.inputs)
+        self.assertEqual(len(rows), 1)
+        for key in v3.PINS:
+            self.assertIn(key, rows[0])
+        rows[0].update(decision='approved', reason_codes=[], entailment=True,
+                       exact_entity_scope=True, paraphrase_safe=True)
+        decisions = fixture.fixture.base / 'review-v3.jsonl'
+        decisions.write_bytes(jsonl_bytes(rows))
+        result = create_review(candidate_dir=candidate, candidate_inputs=fixture.inputs,
+            decision_path=decisions, decision_sha256=digest(decisions.read_bytes()),
+            producer_id='producer-alpha', reviewer_id='reviewer-beta',
+            reviewed_at='2026-11-30T00:00:00Z', output_parent=fixture.fixture.parent,
+            output_leaf='review-v3')
+        self.assertEqual(result.counts['approved'], 1)
+        receipt = (fixture.fixture.parent / 'review-v3' / 'reviewer-receipt.json').read_bytes()
+        for key in v3.PINS:
+            self.assertNotIn(key.encode(), receipt)
+        parsed_receipt = json.loads(receipt)
+        self.assertEqual(parsed_receipt['evidence_adjudicator_ids'], ['priority-v3-adjudicator'])
+        self.assertEqual(parsed_receipt['reviewer_id'], 'reviewer-beta')
+        import subprocess, sys
+        base_inputs = fixture.fixture.inputs
+        command = [sys.executable, 'scripts/review-operator-benefit-candidates.py',
+            '--candidate-dir', str(candidate), '--retained-root', str(base_inputs.retained_root),
+            '--retained-manifest', str(base_inputs.retained_manifest_path), '--retained-batch-id', base_inputs.retained_batch_id,
+            '--public-leads', str(base_inputs.public_leads_path), '--company-index', str(base_inputs.company_index_path),
+            '--source-registry', str(base_inputs.source_registry_path),
+            '--retained-manifest-sha256', base_inputs.pins.retained_manifest_sha256,
+            '--public-leads-sha256', base_inputs.pins.public_leads_sha256,
+            '--company-index-sha256', base_inputs.pins.company_index_sha256,
+            '--source-registry-sha256', base_inputs.pins.source_registry_sha256,
+            '--priority-v3-selection-root', str(fixture.authority.selection_root),
+            '--priority-v3-selection-sha256', fixture.authority.priority_selection_sha256,
+            '--priority-v3-registry', str(fixture.authority.priority_registry_path),
+            '--priority-v3-registry-sha256', fixture.authority.priority_registry_sha256,
+            '--priority-v3-paraphrases', str(fixture.paraphrases),
+            '--priority-v3-paraphrases-sha256', fixture.inputs.paraphrases_sha256,
+            '--decisions', str(decisions), '--decisions-sha256', digest(decisions.read_bytes()),
+            '--producer-id', 'producer-alpha', '--reviewer-id', 'reviewer-beta',
+            '--reviewed-at', '2026-11-30T00:00:00Z', '--dry-run']
+        for shard in fixture.authority.shards:
+            command.extend(['--priority-v3-shard', shard.shard_id, str(shard.package_root),
+                            shard.evidence_authority_package_sha256, shard.authority_row_ledger_sha256])
+        for script, extra in (('scripts/review-operator-benefit-candidates.py', []),
+                              ('scripts/build-operator-benefit-import.py', ['--receipt-dir', str(fixture.fixture.parent / 'review-v3')])):
+            command[1] = script
+            result = subprocess.run(command + extra, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary['counts']['approved'], 1)
+            for private in (*v3.PINS, str(fixture.fixture.base), rows[0]['public_paraphrase'], rows[0]['candidate_id']):
+                self.assertNotIn(private, result.stdout + result.stderr)
+        from scripts.operator_benefits.review import preview_review
+        base = dict(candidate_dir=candidate, candidate_inputs=fixture.inputs,
+                    decision_path=decisions, producer_id='producer-alpha',
+                    reviewer_id='reviewer-beta', reviewed_at='2026-11-30T00:00:00Z')
+        mutations = []
+        for key in v3.PINS:
+            for value in ('A' * 64, '0' * 64, None):
+                changed = dict(rows[0]); changed[key] = value; mutations.append([changed])
+            changed = dict(rows[0]); del changed[key]; mutations.append([changed])
+        for key, value in (('public_paraphrase', 'changed'), ('company_id', 'OTHER'),
+                           ('source_binding_id', 'binding-other'), ('v3_binding_id', 'binding-' + '0' * 64),
+                           ('candidate_id', 'unknown'), ('currentness', 'current'), ('entailment', False),
+                           ('reason_codes', ['other_review_failure'])):
+            changed = dict(rows[0]); changed[key] = value; mutations.append([changed])
+        changed = dict(rows[0]); changed['authority_digest'] = '0' * 64; mutations.append([changed])
+        changed = dict(rows[0]); changed['narrative'] = 'approved'; mutations.append([changed])
+        mutations.extend(([], [rows[0], rows[0]]))
+        for changed in mutations:
+            decisions.write_bytes(jsonl_bytes(changed))
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                preview_review(**base, decision_sha256=digest(decisions.read_bytes()))
+        decisions.write_bytes(jsonl_bytes(rows))
+        for identity in ('producer-alpha', 'priority-v3-adjudicator'):
+            with self.subTest(identity=identity), self.assertRaises(ValueError):
+                preview_review(**{**base, 'reviewer_id': identity}, decision_sha256=digest(decisions.read_bytes()))
+        decisions.write_bytes(jsonl_bytes(rows))
+        ledger = Path(fixture.authority.shards[0].package_root) / 'authority-row-ledger.jsonl'
+        ledger.write_bytes(ledger.read_bytes() + b' ')
+        with self.assertRaises(ValueError):
+            build_decision_template(candidate, fixture.inputs)

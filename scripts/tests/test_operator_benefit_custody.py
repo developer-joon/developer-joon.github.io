@@ -835,3 +835,17 @@ class CustodyCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriorityV3PinTests(unittest.TestCase):
+    def test_all_shards_and_independent_pins_are_required(self):
+        from scripts.operator_benefits.custody import V3AuthorityInputs, V3ShardInputs
+        shards = tuple(V3ShardInputs(f'{i:02}', '/private/package', 'a'*64, 'b'*64) for i in range(10))
+        V3AuthorityInputs('/private/selection', 'c'*64, '/private/registry', 'd'*64, shards)
+        for invalid in (shards[:-1], shards[:-1] + (shards[0],)):
+            with self.assertRaises(CustodyError):
+                V3AuthorityInputs('/private/selection', 'c'*64, '/private/registry', 'd'*64, invalid)
+        with self.assertRaises(CustodyError):
+            V3ShardInputs('00', '/private/package', 'a'*64, 'B'*64)
+        with self.assertRaises(CustodyError):
+            V3AuthorityInputs('/private/selection', 'c'*64, '/private/registry', 'D'*64, shards)

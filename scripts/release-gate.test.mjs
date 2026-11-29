@@ -18,13 +18,29 @@ import {
   resolveBrowserExecutable,
   runReleaseGate,
   validateEvidence,
+  validateSelectedV3Release,
+  validateV3ReleaseEvidence,
 } from './release-gate.mjs'
+
+
+test('release gate accepts only the bounded v3 priority lane',()=>{
+  const evidence=structuredClone(V3_RELEASE_EVIDENCE)
+  assert.deepEqual(validateV3ReleaseEvidence(evidence),evidence)
+  for(const mutate of [x=>x.schema='wrong',x=>x.workspace_root='relative',x=>x.inputs_sha256='A'.repeat(64),x=>x.rpc.extra=true,x=>x.head='A'.repeat(40)]){const bad=structuredClone(evidence);mutate(bad);assert.throws(()=>validateV3ReleaseEvidence(bad),/v3 release gate/)}
+})
+
+test('production execution cannot bypass selected v3 evidence',()=>{
+  assert.throws(()=>validateSelectedV3Release({},undefined),/v3 release gate/)
+  assert.throws(()=>validateSelectedV3Release({requireV3Evidence:true},{status:'legacy'}),/v3 release gate/)
+})
+
 
 const ENGINE = '^24.15.0'
 const DEVELOPMENT_REF = 'abcdefghijklmnopqrst'
 const PRODUCTION_REF = 'zyxwvutsrqponmlkjihg'
 const DEVELOPMENT_URL = `https://${DEVELOPMENT_REF}.supabase.co`
 const PRODUCTION_URL = `https://${PRODUCTION_REF}.supabase.co`
+const V3_RELEASE_EVIDENCE=(()=>{const leaf=name=>({path:`/external/${name}`,sha256:'0'.repeat(64)});return{schema:'operator-benefit-v3-release-execution/v1',workspace_root:'/external/workspace',handoff_root:'/external/handoff',inputs_sha256:'1'.repeat(64),head:'0'.repeat(40),rpc:leaf('rpc'),dom:leaf('dom')}})()
 const MANDATORY_DATABASE_COUNTS = [
   { name: 'test-benefit-title-upgrade', count: 4 },
   { name: 'test-benefit-seed-importer', count: 7 },
@@ -78,8 +94,11 @@ function fixture() {
     local: path.join(evidenceRoot, 'local-e2e.json'),
     development: path.join(evidenceRoot, 'development-cloud-integration.json'),
     backup: path.join(evidenceRoot, 'production-backup.json'),
+    v3: path.join(evidenceRoot, 'release', 'descriptor.json'),
   }
+  mkdirSync(path.dirname(readinessEvidence.v3),{recursive:true})
   for (const evidencePath of Object.values(readinessEvidence)) writeFileSync(evidencePath, '{}\n')
+  writeFileSync(readinessEvidence.v3,JSON.stringify(V3_RELEASE_EVIDENCE)+'\n')
   const context = {
     repoRoot,
     nodeVersion: '24.15.0',
@@ -108,6 +127,10 @@ function parse(argv = [], env = {}, updateContext = {}) {
           ? state.readinessEvidence.development
           : value === '$BACKUP_EVIDENCE'
             ? state.readinessEvidence.backup
+            : value === '$V3_EVIDENCE'
+              ? state.readinessEvidence.v3
+              : value === '$HANDOFF_ROOT'
+                ? path.dirname(path.dirname(state.readinessEvidence.v3))
             : value,
     ]))
     return parseReleaseOptions(
@@ -127,6 +150,9 @@ function productionEnv(overrides = {}) {
     LOCAL_E2E_EVIDENCE_PATH: '$LOCAL_EVIDENCE',
     DEVELOPMENT_CLOUD_INTEGRATION_EVIDENCE_PATH: '$DEVELOPMENT_EVIDENCE',
     PRODUCTION_BACKUP_EVIDENCE_PATH: '$BACKUP_EVIDENCE',
+    OPERATOR_PRIORITY_HANDOFF_ROOT: '$HANDOFF_ROOT',
+    OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH: '$V3_EVIDENCE',
+    OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256: createHash('sha256').update(`${JSON.stringify(V3_RELEASE_EVIDENCE)}\n`).digest('hex'),
     ALLOW_PRODUCTION_READINESS: '1',
     ...overrides,
   }
@@ -211,6 +237,19 @@ test('operator importer completes cleanup before one dynamic terminal positive s
   assert.ok(cleanup >= 0 && cleanup < guard && guard < summary)
   assert.equal(script.slice(summary).trim(), "printf 'Tests=%d\\n' \"$tests\"")
   assert.doesNotMatch(script.slice(summary), /Tests=(?:0|64)\\b/)
+})
+
+test('operator importer derives persisted cardinality from checksum-pinned bundle rows', () => {
+  const script = readFileSync(path.join(path.resolve(import.meta.dirname, '..'), 'supabase/tests/operator_benefit_importer_integration.sh'), 'utf8')
+  const fixtureCounts = script.indexOf('expected_persisted_counts=')
+  const databaseStart = script.indexOf('"$cli" start --workdir "$repo"')
+  assert.ok(fixtureCounts >= 0 && fixtureCounts < databaseStart)
+  assert.match(script, /SHA256SUMS/)
+  assert.match(script, /reviewed-items\.jsonl/)
+  assert.match(script, /operator-publications\.jsonl/)
+  assert.match(script, /operator-publication-sources\.jsonl/)
+  assert.equal(script.match(/== "\$expected_persisted_counts"/g)?.length, 3)
+  assert.doesNotMatch(script, /1:1:1:2:1:1/)
 })
 
 test('OpenDART importer reports PASS and count only after successful explicit cleanup', () => {
@@ -823,6 +862,9 @@ test('production readiness binds validation and bounded read to the originally o
         LOCAL_E2E_EVIDENCE_PATH: state.readinessEvidence.local,
         DEVELOPMENT_CLOUD_INTEGRATION_EVIDENCE_PATH: state.readinessEvidence.development,
         PRODUCTION_BACKUP_EVIDENCE_PATH: state.readinessEvidence.backup,
+        OPERATOR_PRIORITY_HANDOFF_ROOT: path.dirname(path.dirname(state.readinessEvidence.v3)),
+        OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH: state.readinessEvidence.v3,
+        OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256: createHash('sha256').update(readFileSync(state.readinessEvidence.v3)).digest('hex'),
       },
       state.context,
     )
@@ -834,6 +876,7 @@ test('production readiness binds validation and bounded read to the originally o
     const evidence = await runReleaseGate(options, {
       revision,
       clock: () => new Date('2026-10-03T00:00:00.000Z'),
+      verifyV3Descriptor: () => ({kind:'test-v3-artifact-verification'}),
     })
     assert.equal(evidence.status, 'passed')
     assert.equal(JSON.stringify(evidence).includes('must-not-be-read'), false)
@@ -855,6 +898,9 @@ test('production readiness rejects multiply-linked input evidence', () => {
           LOCAL_E2E_EVIDENCE_PATH: state.readinessEvidence.local,
           DEVELOPMENT_CLOUD_INTEGRATION_EVIDENCE_PATH: state.readinessEvidence.development,
           PRODUCTION_BACKUP_EVIDENCE_PATH: state.readinessEvidence.backup,
+        OPERATOR_PRIORITY_HANDOFF_ROOT: path.dirname(path.dirname(state.readinessEvidence.v3)),
+        OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH: state.readinessEvidence.v3,
+        OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256: createHash('sha256').update(readFileSync(state.readinessEvidence.v3)).digest('hex'),
         },
         state.context,
       ),
@@ -1100,6 +1146,7 @@ function executionFixture(mode = 'local') {
       },
       rm: async () => {},
     },
+    verifyV3Descriptor: () => ({kind:'test-v3-artifact-verification'}),
   }
   Object.defineProperty(dependencies, 'runner', {
     configurable: true,
@@ -1120,6 +1167,10 @@ function executionFixture(mode = 'local') {
           localE2eEvidencePath: state.readinessEvidence.local,
           developmentCloudIntegrationEvidencePath: state.readinessEvidence.development,
           productionBackupEvidencePath: state.readinessEvidence.backup,
+          v3ReleaseDescriptorPath: state.readinessEvidence.v3,
+          v3ReleaseDescriptorSha256: createHash('sha256').update(readFileSync(state.readinessEvidence.v3)).digest('hex'),
+          v3ReleaseDescriptor: V3_RELEASE_EVIDENCE,
+          repoRoot: state.repoRoot,
         }
       : {}),
   }
@@ -1202,6 +1253,7 @@ function readinessInputs(state, overrides = {}) {
     finishedAt: '2026-10-02T12:00:00.000Z',
   }
   return {
+    [state.readinessEvidence.v3]: V3_RELEASE_EVIDENCE,
     [state.readinessEvidence.local]: {
       ...common,
       type: 'local-e2e',
@@ -1265,6 +1317,7 @@ test('production readiness validates external evidence offline without runner or
       state.readinessEvidence.local,
       state.readinessEvidence.development,
       state.readinessEvidence.backup,
+      state.readinessEvidence.v3,
     ])
     const serialized = JSON.stringify(evidence)
     assert.equal(serialized.includes('local-e2e'), false)
