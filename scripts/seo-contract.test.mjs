@@ -575,7 +575,7 @@ test('guides index exposes one semantic list of all five topic lanes', async () 
   }
 })
 
-test('topic card text colors retain WCAG AA contrast on site card backgrounds', async () => {
+test('topic text colors retain WCAG AA contrast on site card backgrounds', async () => {
   const styles = await source('css/style.scss')
   const settings = withoutYamlComments(await source('_data/settings.yml'))
   const setting = key => {
@@ -584,15 +584,15 @@ test('topic card text colors retain WCAG AA contrast on site card backgrounds', 
     return matches[0][1]
   }
 
-  assert.match(styles, /^\$topic-card-eyebrow-color:\s*#1f6f9f;\s*$/m, 'topic cards must use the deliberate darker eyebrow accent')
+  assert.match(styles, /^\$topic-card-eyebrow-color:\s*#1f6f9f;\s*$/m, 'topic eyebrows must use the deliberate darker accent')
+  assert.match(scssRule(styles, '.topic-navigation__eyebrow'), /color:\s*\$topic-card-eyebrow-color;/, 'the darker accent must remain scoped to topic navigation eyebrows')
   assert.match(scssRule(styles, '.topic-card__eyebrow'), /color:\s*\$topic-card-eyebrow-color;/, 'the darker accent must remain scoped to topic card eyebrows')
-  assert.match(scssRule(styles, '.topic-navigation__eyebrow'), /color:\s*\$accent-color;/, 'topic navigation must retain the global accent')
   assert.match(scssRule(styles, '.topic-card'), /color:\s*\$text-dark-color;/, 'topic card descriptive text must use the dark text token')
   assert.match(scssRule(styles, '.topic-card strong'), /color:\s*\$text-dark-color;/, 'topic card titles must retain strong dark text')
   assert.equal(setting('accent_color').toLowerCase(), '#3498db', 'the global accent theme must remain unchanged')
 
   const foregrounds = [
-    ['topic card eyebrow', '#1f6f9f'],
+    ['topic eyebrow', '#1f6f9f'],
     ['topic card description', setting('text_dark_color')],
   ]
   const backgrounds = [
