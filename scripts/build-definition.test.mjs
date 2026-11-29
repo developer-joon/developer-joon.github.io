@@ -106,6 +106,18 @@ test('propagates one deterministic build timestamp through local, Docker, and CI
   assert.match(workflow, /run: \.\/scripts\/build-site\.sh/)
 })
 
+test('runs SEO artifact self-tests and verifies the assembled artifact after the site verifier', async () => {
+  const build = await readFile(path.join(repoRoot, 'scripts/build-site.sh'), 'utf8')
+  const selfTest = 'node --test scripts/verify-seo-artifact.test.mjs'
+  const siteVerifier = 'node scripts/verify-site.mjs _site'
+  const seoVerifier = 'node scripts/verify-seo-artifact.mjs _site'
+
+  assert.equal((build.match(new RegExp(selfTest.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) ?? []).length, 1)
+  assert.equal((build.match(new RegExp(seoVerifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) ?? []).length, 1)
+  assert.ok(build.indexOf(selfTest) < build.indexOf(siteVerifier), 'SEO verifier self-tests must run before final verification')
+  assert.ok(build.indexOf(seoVerifier) > build.indexOf(siteVerifier), 'SEO artifact verification must run after the existing site verifier')
+})
+
 test('builds community snapshots from fixtures by default and requires live credentials explicitly', async () => {
   const build = await readFile(path.join(repoRoot, 'scripts/build-site.sh'), 'utf8')
   const snapshotTest = 'node --test scripts/community-snapshots.test.mjs'

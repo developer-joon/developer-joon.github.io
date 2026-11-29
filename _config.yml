@@ -3,6 +3,15 @@ site: Ria & Seoa PaPa
 url: https://www.breadlab.ai
 baseurl: /
 
+publisher:
+  name: Bread Lab
+  url: https://www.breadlab.ai
+
+author:
+  name: 김준우(리아&서아파파)
+  url: /about
+  github: https://github.com/developer-joon
+
 exclude:
   - .dockerignore
   - community-app
@@ -42,11 +51,16 @@ defaults:
       type: "posts"
     values:
       layout: "post"
+      author: 김준우(리아&서아파파)
   - scope:
       path: ""
       type: "projects"
     values:
       layout: "project"
+  - scope:
+      path: "blog/page"
+    values:
+      sitemap: false
 
 markdown: kramdown
 

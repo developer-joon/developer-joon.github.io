@@ -98,7 +98,7 @@ async function makeValidArtifact() {
   const root = await mkdtemp(path.join(tmpdir(), 'verify-site-test-'))
   const routes = [
     ['index.html', '<title>Ria & Seoa PaPa – 수익실험실</title>', 'https://www.breadlab.ai/', '<ul class="menu__list"><li><a class="menu__list__item__link js-no-ajax" href="/community/">Community</a></li><li><a class="menu__list__item__link js-no-ajax" href="/benefits/">Benefits</a></li><li><a class="menu__list__item__link js-no-ajax" href="/kkorinote/">app: kkorinote</a></li><li><a class="menu__list__item__link js-no-ajax" href="/nextick/">app: nextick</a></li></ul>'],
-    ['blog/index.html', '<title>Blog – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/', ''],
+    ['blog/index.html', '<title>Bread Lab 블로그 – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/', ''],
     ['lab/index.html', '<title>수익실험실 – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/lab/', ''],
 
     ['blog/ceph-cluster-install-with-helm.html', '<title>[Kubernets] Ceph Cluster install with helm – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm', ''],
@@ -129,6 +129,7 @@ async function makeValidArtifact() {
   await put(root, 'sitemap.xml', [
     'https://www.breadlab.ai/',
     'https://www.breadlab.ai/blog/',
+    'https://www.breadlab.ai/guides/',
     'https://www.breadlab.ai/lab/',
     'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm',
     'https://www.breadlab.ai/privacy',
@@ -196,6 +197,33 @@ async function makeValidArtifact() {
 function verify(root) {
   return spawnSync(process.execPath, [verifier, root], { encoding: 'utf8' })
 }
+
+test('sitemap verification keeps useful blog URLs and rejects only actual canonical pagination locs', async () => {
+  await withArtifact(async (root) => {
+    const sitemapPath = path.join(root, 'sitemap.xml')
+    const validSitemap = await readFile(sitemapPath, 'utf8')
+    const accepted = verify(root)
+    assert.equal(accepted.status, 0, accepted.stderr)
+
+    await writeFile(sitemapPath, `${validSitemap}\n<loc>https://www.breadlab.ai/blog/page2/</loc>`)
+    const pagination = verify(root)
+    assert.notEqual(pagination.status, 0)
+    assert.match(pagination.stderr, /sitemap\.xml must not contain blog pagination URL: https:\/\/www\.breadlab\.ai\/blog\/page2\//)
+
+    await writeFile(sitemapPath, `${validSitemap}\n<!-- <loc>https://www.breadlab.ai/blog/page3/</loc> -->\nhttps://www.breadlab.ai/blog/page4/\n<loc>https://www.breadlab.ai/blog/page5/?preview=1</loc>`)
+    const paginationDecoys = verify(root)
+    assert.equal(paginationDecoys.status, 0, paginationDecoys.stderr)
+
+    const blogRootDecoys = validSitemap.replace(
+      '<loc>https://www.breadlab.ai/blog/</loc>',
+      '<!-- <loc>https://www.breadlab.ai/blog/</loc> -->\nhttps://www.breadlab.ai/blog/\n<loc>https://www.breadlab.ai/blog/?preview=1</loc>',
+    )
+    await writeFile(sitemapPath, blogRootDecoys)
+    const missingBlogRoot = verify(root)
+    assert.notEqual(missingBlogRoot.status, 0)
+    assert.match(missingBlogRoot.stderr, /sitemap\.xml is missing key route: https:\/\/www\.breadlab\.ai\/blog\//)
+  })
+})
 
 async function mutateManifest(root, mutate) {
   const manifestPath = path.join(root, 'community/.vite/manifest.json')
@@ -990,6 +1018,26 @@ for (const [relativePath, staleTitle] of [
     })
   })
 }
+
+test('accepts the current Bread Lab blog title and rejects the old title', async () => {
+  await withArtifact(async (root) => {
+    const artifactPath = path.join(root, 'blog/index.html')
+    const accepted = verify(root)
+    assert.equal(accepted.status, 0, accepted.stderr)
+
+    const html = await readFile(artifactPath, 'utf8')
+    await writeFile(
+      artifactPath,
+      html.replace(
+        '<title>Bread Lab 블로그 – Ria & Seoa PaPa</title>',
+        '<title>Blog – Ria & Seoa PaPa</title>',
+      ),
+    )
+    const rejected = verify(root)
+    assert.notEqual(rejected.status, 0, 'verifier unexpectedly accepted the old blog title')
+    assert.match(rejected.stderr, /blog\/index\.html has unexpected document title/)
+  })
+})
 
 const routeTitleDecoys = [
   ['index.html', 'Ria & Seoa PaPa – 수익실험실', 'Ria & Seoa PaPa – 0 → 1'],
