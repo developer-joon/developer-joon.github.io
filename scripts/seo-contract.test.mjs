@@ -676,6 +676,84 @@ const representativePosts = [
   ['_posts/2026-10-17-kkorinote-first-app-revenue-experiment.md', '/guides/revenue-products/', 6],
 ]
 
+function postBody(rawPost, relativePath) {
+  const normalized = rawPost.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+  assert.ok(normalized.startsWith('---\n'), `${relativePath} must start with front matter`)
+  const frontMatterEnd = normalized.indexOf('\n---\n', 4)
+  assert.notEqual(frontMatterEnd, -1, `${relativePath} must close front matter`)
+  return normalized.slice(frontMatterEnd + '\n---\n'.length)
+}
+
+function assertAnswerFirstBlock(rawPost, relativePath, guide) {
+  const body = postBody(rawPost, relativePath)
+  const lines = body.split('\n')
+  const nextContentLine = start => {
+    let index = start
+    while (index < lines.length && lines[index].trim() === '') index += 1
+    return index
+  }
+  const nextH2 = start => lines.findIndex((line, index) => index >= start && /^##\s/.test(line))
+  const nonemptyProse = section => section.some(line => line.trim() !== '' && !/^\s*(?:[-*]|\d+\.)\s/.test(line) && !/^\s*{%/.test(line))
+
+  const imageIndex = nextContentLine(0)
+  assert.match(lines[imageIndex] ?? '', /^!\[[^\]\n]*\]\([^\s)]+(?:\s+"[^"\n]*")?\)\s*$/, `${relativePath} must begin with one lead Markdown image`)
+
+  const coreIndex = nextContentLine(imageIndex + 1)
+  assert.equal(lines[coreIndex], '## 핵심 답변', `${relativePath} answer-first block must begin immediately after the lead image`)
+
+  const scopeIndex = nextH2(coreIndex + 1)
+  assert.ok(scopeIndex > coreIndex, `${relativePath} 핵심 답변 must be followed by a scope or fact boundary heading`)
+  assert.ok(
+    ['## 적용 범위', '## 사실 경계', '## 적용 범위와 사실 경계'].includes(lines[scopeIndex]),
+    `${relativePath} must use an exact allowed scope or fact boundary heading after 핵심 답변`,
+  )
+  const coreProse = lines.slice(coreIndex + 1, scopeIndex)
+  assert.ok(nonemptyProse(coreProse), `${relativePath} 핵심 답변 must contain nonempty prose`)
+  const escapedGuide = guide.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  assert.match(
+    coreProse.join('\n'),
+    new RegExp(`\\[[^\\]\\n]+\\]\\(${escapedGuide}\\)`),
+    `${relativePath} 핵심 답변 prose must contain the exact guide Markdown link ${guide}`,
+  )
+
+  const actionIndex = nextH2(scopeIndex + 1)
+  assert.equal(lines[actionIndex], '## 지금 해야 할 일', `${relativePath} scope or fact boundary prose must be followed by exact ## 지금 해야 할 일`)
+  const scopeProse = lines.slice(scopeIndex + 1, actionIndex)
+  assert.ok(nonemptyProse(scopeProse), `${relativePath} scope or fact boundary must contain nonempty prose`)
+
+  let actionLine = nextContentLine(actionIndex + 1)
+  let actionCount = 0
+  while (actionLine < lines.length && /^(?:[-*]|\d+\.)\s+\S/.test(lines[actionLine])) {
+    actionCount += 1
+    actionLine = nextContentLine(actionLine + 1)
+  }
+  assert.ok(actionCount >= 3 && actionCount <= 5, `${relativePath} 지금 해야 할 일 must contain 3-5 top-level actions`)
+  assert.ok(actionLine < lines.length, `${relativePath} answer-first block must end before the original body boundary`)
+
+  const headingCount = heading => [...body.matchAll(new RegExp(`^${heading}$`, 'gm'))].length
+  assert.equal(headingCount('## 핵심 답변'), 1, `${relativePath} must contain exactly one 핵심 답변 section`)
+  assert.equal(headingCount('## (?:적용 범위|사실 경계|적용 범위와 사실 경계)'), 1, `${relativePath} must contain exactly one scope or fact boundary section`)
+  assert.equal(headingCount('## 지금 해야 할 일'), 1, `${relativePath} must contain exactly one 지금 해야 할 일 section`)
+}
+
+function openingAnswerBlock(rawPost) {
+  const start = rawPost.indexOf('## 핵심 답변')
+  const actionStart = rawPost.indexOf('## 지금 해야 할 일', start)
+  assert.notEqual(start, -1, 'mutation fixture must contain 핵심 답변')
+  assert.notEqual(actionStart, -1, 'mutation fixture must contain 지금 해야 할 일')
+
+  const actionTail = rawPost.slice(actionStart).split('\n')
+  let line = 1
+  while (line < actionTail.length && actionTail[line].trim() === '') line += 1
+  while (line < actionTail.length && /^(?:[-*]|\d+\.)\s+\S/.test(actionTail[line])) line += 1
+  const end = actionStart + actionTail.slice(0, line).join('\n').length + 1
+  return {
+    prefix: rawPost.slice(0, start),
+    block: rawPost.slice(start, end),
+    suffix: rawPost.slice(end),
+  }
+}
+
 test('one fixed representative post per lane is answer-first and links its guide', async () => {
   assert.equal(representativePosts.length, 5, 'the answer-first contract must cover exactly five fixed posts')
   assert.equal(new Set(representativePosts.map(([relativePath]) => relativePath)).size, 5, 'representative post paths must be unique')
@@ -686,20 +764,38 @@ test('one fixed representative post per lane is answer-first and links its guide
     const metadata = frontMatter(rawPost, relativePath)
     const headingCount = heading => [...post.matchAll(new RegExp(`^##\\s+${heading}\\s*$`, 'gm'))].length
 
-    assert.equal(headingCount('핵심 답변'), 1, `${relativePath} must contain exactly one 핵심 답변 section`)
-    assert.equal(headingCount('(?:적용 범위|사실 경계|적용 범위와 사실 경계)'), 1, `${relativePath} must contain exactly one scope or fact boundary section`)
-    assert.equal(headingCount('지금 해야 할 일'), 1, `${relativePath} must contain exactly one 지금 해야 할 일 section`)
-
-    const actionSection = post.match(/^##\s+지금 해야 할 일\s*$([\s\S]*?)(?=^##\s+|\Z)/m)?.[1] ?? ''
-    const actionCount = [...actionSection.matchAll(/^\s*(?:[-*]|\d+\.)\s+\S/gm)].length
-    assert.ok(actionCount >= 3 && actionCount <= 5, `${relativePath} 지금 해야 할 일 must contain 3-5 actions`)
-
-    assert.match(post, new RegExp(`\\[[^\\]\\n]+\\]\\(${guide.replaceAll('/', '\\/')}\\)`), `${relativePath} must visibly link the exact guide route ${guide}`)
+    assertAnswerFirstBlock(rawPost, relativePath, guide)
     assert.doesNotMatch(metadata, /^last_modified_at\s*:/m, `${relativePath} must not fabricate last_modified_at`)
     assert.equal(headingCount('Sources'), 1, `${relativePath} must preserve exactly one Sources section`)
     const sources = [...post.matchAll(/^\[(\d+)\]\s+https?:\/\/\S+\s*$/gm)].map(match => Number(match[1]))
     assert.deepEqual(sources, Array.from({ length: sourceCount }, (_, index) => index + 1), `${relativePath} must preserve its numbered Sources continuity`)
   }
+
+  const [fixturePath, fixtureGuide] = representativePosts[0]
+  const fixture = await source(fixturePath)
+  const { prefix, block, suffix } = openingAnswerBlock(fixture)
+  const sourcesIndex = suffix.indexOf('## Sources')
+  assert.notEqual(sourcesIndex, -1, 'mutation fixture must preserve Sources')
+
+  const lateBlock = `${prefix}${suffix.slice(0, sourcesIndex)}${block}${suffix.slice(sourcesIndex)}`
+  assert.throws(() => assertAnswerFirstBlock(lateBlock, 'late answer-first mutation', fixtureGuide), /lead image|immediately/i)
+
+  const inertBlock = `${prefix}{% if false %}\n${block}{% endif %}\n${suffix}`
+  assert.throws(() => assertAnswerFirstBlock(inertBlock, 'inert answer-first mutation', fixtureGuide), /lead image|immediately|visible/i)
+
+  const guideExpression = new RegExp(`\\[[^\\]\\n]+\\]\\(${fixtureGuide.replaceAll('/', '\\/')}\\)`)
+  const guideLink = guideExpression.exec(block)?.[0]
+  assert.ok(guideLink, 'mutation fixture must link its guide in the opening block')
+  const displacedGuide = `${prefix}${block.replace(guideLink, '관련 운영 가이드')}${guideLink}\n${suffix}`
+  assert.throws(() => assertAnswerFirstBlock(displacedGuide, 'displaced guide mutation', fixtureGuide), /핵심 답변|guide/i)
+
+  const actionLines = block.split('\n').filter(line => /^(?:[-*]|\d+\.)\s+\S/.test(line))
+  assert.ok(actionLines.length >= 4, 'mutation fixture must provide four actions')
+  const threeActionBlock = block.replace(`${actionLines.at(-1)}\n`, '')
+  const threeActionFixture = `${prefix}${threeActionBlock}${suffix}`
+  assert.doesNotThrow(() => assertAnswerFirstBlock(threeActionFixture, 'three-action fixture', fixtureGuide))
+  const nestedAction = threeActionFixture.replace(actionLines[0], `  ${actionLines[0]}`)
+  assert.throws(() => assertAnswerFirstBlock(nestedAction, 'nested action mutation', fixtureGuide), /3-5 top-level actions/)
 })
 
 test('pagination sources opt out of jekyll-sitemap', async () => {
