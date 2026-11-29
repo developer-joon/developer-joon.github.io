@@ -23,6 +23,10 @@ const requiredFiles = [
   'kkorinote/privacy/index.html',
   'kkorinote/terms/index.html',
   'kkorinote/support/index.html',
+  'nextick/index.html',
+  'nextick/privacy/index.html',
+  'nextick/terms/index.html',
+  'nextick/support/index.html',
   'blog/ceph-cluster-install-with-helm.html',
   '404.html',
   'CNAME',
@@ -30,6 +34,7 @@ const requiredFiles = [
   'sitemap.xml',
   'css/style.css',
   'css/kkorinote.css',
+  'css/nextick.css',
   'js/personal-min.js',
   'images/favicon.ico',
   'community/index.html',
@@ -536,6 +541,10 @@ function hasBenefitsAjaxOptOut(html) {
 
 function hasKkorinoteAjaxOptOut(html) {
   return hasNavigationAjaxOptOut(html, '/kkorinote/', 'app: kkorinote', true)
+}
+
+function hasNextickAjaxOptOut(html) {
+  return hasNavigationAjaxOptOut(html, '/nextick/', 'app: nextick', true)
 }
 
 function communityAssetReferences(html, shellPath) {
@@ -1144,6 +1153,10 @@ async function main() {
     ['kkorinote/privacy/index.html', '꼬리노트 개인정보처리방침', 'https://breadlab.ai/kkorinote/privacy/'],
     ['kkorinote/terms/index.html', '꼬리노트 이용약관', 'https://breadlab.ai/kkorinote/terms/'],
     ['kkorinote/support/index.html', '꼬리노트 지원', 'https://breadlab.ai/kkorinote/support/'],
+    ['nextick/index.html', 'Nextick', 'https://breadlab.ai/nextick/'],
+    ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', 'https://breadlab.ai/nextick/privacy/'],
+    ['nextick/terms/index.html', 'Nextick 이용약관', 'https://breadlab.ai/nextick/terms/'],
+    ['nextick/support/index.html', 'Nextick 지원', 'https://breadlab.ai/nextick/support/'],
     [
       'blog/ceph-cluster-install-with-helm.html',
       '[Kubernets] Ceph Cluster install with helm – Ria & Seoa PaPa',
@@ -1209,6 +1222,39 @@ async function main() {
   if (files.some(relativePath => /^kkorinote\/pricacy(?:\/|\.html$)/i.test(relativePath))) {
     fail('Kkorinote obsolete pricacy output must be absent')
   }
+  const nextickChecks = [
+    ['nextick/index.html', 'Nextick', '남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.'],
+    ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', '개인정보의 국외 이전'],
+    ['nextick/terms/index.html', 'Nextick 이용약관', 'Apple 표준 최종 사용자 사용권 계약'],
+    ['nextick/support/index.html', 'Nextick 지원', 'nextick.support@gmail.com'],
+  ]
+  for (const [relativePath, heading, coreCopy] of nextickChecks) {
+    const html = await readText(relativePath)
+    const escapedHeading = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (!new RegExp(`<h1(?:\\s[^>]*)?>${escapedHeading}</h1>`).test(html)) {
+      fail(`${relativePath} is missing its Nextick page heading`)
+    }
+    assertIncludes(html, coreCopy, relativePath, 'Nextick core copy')
+    assertIncludes(html, '<link rel="stylesheet" href="/css/nextick.css">', relativePath, 'Nextick stylesheet')
+    assertIncludes(html, '© 2026 김준우', relativePath, 'Nextick common footer copyright')
+    for (const [href, label] of [
+      ['/nextick/privacy/', '개인정보처리방침'],
+      ['/nextick/terms/', '이용약관'],
+      ['/nextick/support/', '지원'],
+    ]) {
+      assertIncludes(html, `<a href="${href}">${label}</a>`, relativePath, 'Nextick common footer link')
+    }
+    if (/<script\b/i.test(html) || /(?:googletagmanager|google-analytics|facebook|giscus)/i.test(html)) {
+      fail(`${relativePath} contains a forbidden script or tracking integration`)
+    }
+    if (html.toLowerCase().includes(privateEmail)) fail(`${relativePath} contains a private email`)
+    if (/\b(?:TODO|TBD)\b/i.test(html) || /\[(?:앱 이름|개발자 이름|이메일|날짜|URL)\]/i.test(html)) {
+      fail(`${relativePath} contains a placeholder or TODO marker`)
+    }
+    if (/App Store에서 다운로드|지금 다운로드/.test(html)) {
+      fail(`${relativePath} contains an unverified App Store download claim`)
+    }
+  }
   const home = await readText('index.html')
   if (!hasCommunityAjaxOptOut(home)) {
     fail('index.html Community navigation link must include the js-no-ajax class')
@@ -1218,6 +1264,14 @@ async function main() {
   }
   if (!hasKkorinoteAjaxOptOut(home)) {
     fail('index.html Kkorinote navigation link must include the js-no-ajax class in the actual menu')
+  }
+  if (!hasNextickAjaxOptOut(home)) {
+    fail('index.html Nextick navigation link must include the js-no-ajax class in the actual menu')
+  }
+  const kkorinoteMenuPosition = home.indexOf('>app: kkorinote</a>')
+  const nextickMenuPosition = home.indexOf('>app: nextick</a>')
+  if (kkorinoteMenuPosition === -1 || nextickMenuPosition === -1 || kkorinoteMenuPosition >= nextickMenuPosition) {
+    fail('index.html menu order must place Kkorinote before Nextick')
   }
   const canonicalEntries = []
   for (const relativePath of ['benefits/index.html', 'benefits/company/index.html']) {
