@@ -124,6 +124,81 @@ describe('PostDetailPage', () => {
     expect(await within(comments).findByText('reply')).toBeInTheDocument()
   })
 
+  it('shows edit and delete actions only to the post author', async () => {
+    const repo = repository(() => Promise.resolve(success(published)))
+    const author = authValue({ user: { id: published.post.author.id } as AuthContextValue['user'] })
+    const ownerView = render(<AuthContext.Provider value={author}><PostDetailPage repository={repo} search={`?id=${postId}`} currentPath={`/community/post/?id=${postId}`} /></AuthContext.Provider>)
+
+    expect(await screen.findByRole('link', { name: '글 수정' })).toHaveAttribute('href', `/community/edit/?id=${postId}`)
+    expect(screen.getByRole('button', { name: '글 삭제' })).toBeEnabled()
+
+    ownerView.unmount()
+    const visitor = authValue({ user: { id: '56000000-0000-4000-8000-000000000099' } as AuthContextValue['user'] })
+    const visitorView = render(<AuthContext.Provider value={visitor}><PostDetailPage repository={repo} search={`?id=${postId}`} currentPath={`/community/post/?id=${postId}`} /></AuthContext.Provider>)
+
+    await screen.findByRole('heading', { name: published.post.title })
+    expect(screen.queryByRole('link', { name: '글 수정' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '글 삭제' })).not.toBeInTheDocument()
+
+    visitorView.unmount()
+    render(<AuthContext.Provider value={authValue()}><PostDetailPage repository={repo} search={`?id=${postId}`} currentPath={`/community/post/?id=${postId}`} /></AuthContext.Provider>)
+
+    await screen.findByRole('heading', { name: published.post.title })
+    expect(screen.queryByRole('link', { name: '글 수정' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '글 삭제' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the owner post intact when deletion confirmation is declined', async () => {
+    const deletePost = vi.fn()
+    const confirmDelete = vi.fn(() => false)
+    const repo = repository(() => Promise.resolve(success(published)), undefined, { deletePost })
+    const author = authValue({ user: { id: published.post.author.id } as AuthContextValue['user'] })
+    render(<AuthContext.Provider value={author}><PostDetailPage repository={repo} search={`?id=${postId}`} currentPath={`/community/post/?id=${postId}`} confirmDelete={confirmDelete} /></AuthContext.Provider>)
+
+    fireEvent.click(await screen.findByRole('button', { name: '글 삭제' }))
+
+    expect(confirmDelete).toHaveBeenCalledOnce()
+    expect(deletePost).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: published.post.title })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '글 삭제' })).toBeEnabled()
+  })
+
+  it('confirms an owner deletion, soft deletes once, and returns to the community list', async () => {
+    let resolveDelete!: (value: CommunityResult<string>) => void
+    const pendingDelete = new Promise<CommunityResult<string>>((resolve) => { resolveDelete = resolve })
+    const deletePost = vi.fn(() => pendingDelete)
+    const navigate = vi.fn()
+    const confirmDelete = vi.fn(() => true)
+    const repo = repository(() => Promise.resolve(success(published)), undefined, { deletePost })
+    const author = authValue({ user: { id: published.post.author.id } as AuthContextValue['user'] })
+    render(<AuthContext.Provider value={author}><PostDetailPage repository={repo} search={`?id=${postId}`} currentPath={`/community/post/?id=${postId}`} navigate={navigate} confirmDelete={confirmDelete} /></AuthContext.Provider>)
+
+    const remove = await screen.findByRole('button', { name: '글 삭제' })
+    fireEvent.click(remove)
+    fireEvent.click(remove)
+
+    expect(confirmDelete).toHaveBeenCalledWith('이 글을 삭제하시겠습니까? 삭제 후에는 본문을 복구할 수 없습니다.')
+    expect(deletePost).toHaveBeenCalledOnce()
+    expect(remove).toBeDisabled()
+    expect(remove).toHaveAccessibleName('삭제 중')
+    expect(remove).toHaveAttribute('aria-busy', 'true')
+    resolveDelete(success(postId))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/community/'))
+  })
+
+  it('keeps the post visible and reports a failed owner deletion', async () => {
+    const deletePost = vi.fn().mockResolvedValue(failure<string>())
+    const repo = repository(() => Promise.resolve(success(published)), undefined, { deletePost })
+    const author = authValue({ user: { id: published.post.author.id } as AuthContextValue['user'] })
+    render(<AuthContext.Provider value={author}><PostDetailPage repository={repo} search={`?id=${postId}`} currentPath={`/community/post/?id=${postId}`} confirmDelete={() => true} /></AuthContext.Provider>)
+
+    fireEvent.click(await screen.findByRole('button', { name: '글 삭제' }))
+
+    expect(await screen.findByRole('alert', { name: '게시글 삭제 오류' })).toHaveTextContent('네트워크 연결을 확인해 주세요.')
+    expect(screen.getByRole('heading', { name: published.post.title })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '글 삭제' })).toBeEnabled()
+  })
+
   it('shows one session-expiry notice when both post and comment reads recover', async () => {
     const recovery = { code: 'session_stale' as const, message: '로그인 세션이 만료되었습니다. Google로 다시 로그인해 주세요.' }
     const repo = repository(

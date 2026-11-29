@@ -11,6 +11,25 @@ import { CommunityActions } from './CommunityActions'
 
 const communityCss = readFileSync(resolve(process.cwd(), 'src/styles/community.css'), 'utf8')
 
+function readJekyllMenuLinks() {
+  const settings = readFileSync(resolve(process.cwd(), '../_data/settings.yml'), 'utf8')
+  const menuBlock = settings.match(/^menu_settings:\n {2}menu_items:\n(?<items>(?: {4}.*\n|\s*\n)*)/mu)?.groups?.items
+  if (!menuBlock) throw new Error('menu_settings.menu_items not found')
+
+  const links: Array<[string, string]> = []
+  let title: string | null = null
+  for (const line of menuBlock.split('\n')) {
+    const titleMatch = line.match(/^ {4}- title: ["'](?<value>.*)["']$/u)
+    if (titleMatch?.groups) title = titleMatch.groups.value
+    const urlMatch = line.match(/^ {6}url: ["'](?<value>.*)["']$/u)
+    if (urlMatch?.groups && title !== null) {
+      links.push([title, urlMatch.groups.value])
+      title = null
+    }
+  }
+  return links
+}
+
 function stubMobileViewport(initialMatches = true) {
   let matches = initialMatches
   const listeners = new Set<(event: MediaQueryListEvent) => void>()
@@ -83,39 +102,33 @@ describe('AppHeader global shell', () => {
 
     const { header, navigation } = globalShell()
     expect(within(header).getByRole('link', { name: 'Ria & Seoa PaPa' })).toHaveAttribute('href', '/')
-    expect(within(navigation).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
-      ['Revenue Lab', '/lab/'],
-      ['Blog', '/blog/'],
-      ['Community', '/community/'],
-      ['Benefits', '/benefits/'],
-      ['Shop', '/shop/'],
-      ['About', '/about'],
-    ])
-    expect(within(navigation).getAllByRole('link', { name: 'Benefits' })).toHaveLength(1)
+    expect(within(navigation).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual(readJekyllMenuLinks())
+    expect(within(navigation).getAllByRole('link', { name: 'Benefit Atlas' })).toHaveLength(1)
+    expect(within(navigation).getByRole('link', { name: 'app: kkorinote' })).toHaveAttribute('href', '/kkorinote/')
     expect(within(navigation).getByRole('link', { name: 'Community' })).toHaveAttribute('aria-current', 'page')
     expect(header.firstElementChild).toHaveClass('community-header__wrap', 'community-wrap')
     const menuList = within(navigation).getByRole('list')
     expect(menuList).toHaveClass('global-navigation__list')
-    expect(within(menuList).getAllByRole('listitem')).toHaveLength(6)
+    expect(within(menuList).getAllByRole('listitem')).toHaveLength(7)
   })
 
   it.each([
-    '/benefits',
-    '/benefits/',
-    '/benefits/company/',
-  ])('marks the Benefits menu item current on %s', (pathname) => {
+    '/community/benefits',
+    '/community/benefits/',
+    '/community/benefits/company/',
+  ])('marks the Benefit Atlas menu item current on %s', (pathname) => {
     window.history.replaceState({}, '', pathname)
     render(<AuthContext.Provider value={authValue()}><AppHeader /></AuthContext.Provider>)
 
     const navigation = screen.getByRole('navigation', { name: '주요 메뉴' })
-    expect(within(navigation).getByRole('link', { name: 'Benefits' })).toHaveAttribute('aria-current', 'page')
+    expect(within(navigation).getByRole('link', { name: 'Benefit Atlas' })).toHaveAttribute('aria-current', 'page')
     expect(within(navigation).getByRole('link', { name: 'Community' })).not.toHaveAttribute('aria-current')
   })
 
   it('does not mark the canonical benefit link current for a lookalike prefix', () => {
-    window.history.replaceState({}, '', '/benefits-extra')
+    window.history.replaceState({}, '', '/community/benefits-extra')
     render(<AuthContext.Provider value={authValue()}><AppHeader /></AuthContext.Provider>)
-    expect(screen.getByRole('link', { name: 'Benefits' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('link', { name: 'Benefit Atlas' })).not.toHaveAttribute('aria-current')
   })
 
   it('keeps account controls and identity outside the global header and navigation', () => {
@@ -144,13 +157,13 @@ describe('AppHeader global shell', () => {
     expect(toggle).toHaveAttribute('aria-controls', navigation.id)
     expect(toggle).not.toHaveTextContent(/menu|메뉴/i)
     expect(toggle.querySelector('.menu-toggle__icon')).toHaveAttribute('aria-hidden', 'true')
-    expect(within(navigation).getAllByRole('link')).toHaveLength(6)
+    expect(within(navigation).getAllByRole('link')).toHaveLength(7)
 
     fireEvent.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(toggle).toHaveAccessibleName('주요 메뉴 닫기')
-    expect(within(navigation).getAllByRole('link')).toHaveLength(6)
+    expect(within(navigation).getAllByRole('link')).toHaveLength(7)
   })
 
   it('moves focus into the mobile menu, traps Tab, closes on Escape, and restores focus and scroll', () => {
@@ -202,7 +215,7 @@ describe('AppHeader global shell', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(document.body.style.overflow).toBe('auto')
     expect(screen.getByRole('navigation', { name: '주요 메뉴' })).not.toHaveClass('is-open')
-    expect(within(screen.getByRole('navigation', { name: '주요 메뉴' })).getAllByRole('link')).toHaveLength(6)
+    expect(within(screen.getByRole('navigation', { name: '주요 메뉴' })).getAllByRole('link')).toHaveLength(7)
 
     act(() => viewport.setMatches(true))
     fireEvent.click(toggle)
