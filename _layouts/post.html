@@ -17,7 +17,21 @@ layout: default
 	<div class="wrap">
 
 		<h1>{{ page.title }}</h1>
-		<p>{{ page.date | date_to_long_string }}</p>
+		<div class="post-byline" aria-label="글 정보">
+			<p class="post-byline__row">
+				<span>작성자 {{ page.author }}</span>
+				<span> · 게시 {{ page.date | date: "%Y년 %-m월 %-d일" }}</span>
+			</p>
+			{% if page.categories or page.tags %}
+			<p class="post-taxonomy">
+				{% for category in page.categories %}<span class="post-taxonomy__item">분류 {{ category }}</span>{% endfor %}
+				{% for tag in page.tags %}<span class="post-taxonomy__item">#{{ tag }}</span>{% endfor %}
+			</p>
+			{% endif %}
+			{% if page.last_modified_at %}
+			<p class="post-byline__row">최종 검토 {{ page.last_modified_at | date: "%Y년 %-m월 %-d일" }}</p>
+			{% endif %}
+		</div>
 
 	</div>
 
@@ -30,6 +44,22 @@ layout: default
 		<article class="single-post">
 
 			{{ page.content }}
+
+			<aside class="author-card" aria-labelledby="author-card-title">
+				<h2 id="author-card-title">글쓴이</h2>
+				<p><strong>{{ page.author }}</strong></p>
+				<p>개발, 자동화, 인프라 운영과 수익모델 실험을 직접 검토하고 기록합니다.</p>
+				<a href="/about">저자 소개와 편집 원칙</a>
+			</aside>
+
+			<nav class="related-guide" aria-labelledby="related-guide-title">
+				<h2 id="related-guide-title">관련 가이드</h2>
+				{% if page.related_guide %}
+				<a href="{{ page.related_guide | relative_url }}">이 주제의 가이드 보기</a>
+				{% else %}
+				<p>이 글과 연결되는 주제별 가이드를 준비하고 있습니다.</p>
+				{% endif %}
+			</nav>
 
 			<div class="single-comment">
 

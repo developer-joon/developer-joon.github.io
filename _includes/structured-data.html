@@ -1,0 +1,110 @@
+{% assign canonical_url = page.url | absolute_url %}
+{% assign site_url = '/' | absolute_url %}
+{% assign organization_id = '/#organization' | absolute_url %}
+{% assign website_id = '/#website' | absolute_url %}
+{% assign author_url = site.author.url | absolute_url %}
+{% assign person_id = '/about#person' | absolute_url %}
+{% assign schema_image = page.social_image | default: page.featured_image %}
+{% if page.url == '/' %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": {{ website_id | jsonify }},
+      "url": {{ canonical_url | jsonify }},
+      "name": {{ site.publisher.name | jsonify }},
+      "publisher": { "@id": {{ organization_id | jsonify }} }
+    },
+    {
+      "@type": "Organization",
+      "@id": {{ organization_id | jsonify }},
+      "name": {{ site.publisher.name | jsonify }},
+      "url": {{ site_url | jsonify }}
+    }
+  ]
+}
+</script>
+{% elsif page.url == '/about' or page.url == '/about/' %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "ProfilePage",
+      "@id": {{ canonical_url | append: '#profile' | jsonify }},
+      "url": {{ canonical_url | jsonify }},
+      "name": {{ page.title | jsonify }},
+      "description": {{ page.description | strip_html | jsonify }},
+      "mainEntity": { "@id": {{ person_id | jsonify }} }
+    },
+    {
+      "@type": "Person",
+      "@id": {{ person_id | jsonify }},
+      "name": {{ site.author.name | jsonify }},
+      "url": {{ author_url | jsonify }},
+      "sameAs": [{{ site.author.github | jsonify }}]
+    }
+  ]
+}
+</script>
+{% elsif page.collection == 'posts' %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BlogPosting",
+      "@id": {{ canonical_url | append: '#article' | jsonify }},
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | strip_html | jsonify }},
+      "url": {{ canonical_url | jsonify }},
+      "mainEntityOfPage": { "@type": "WebPage", "@id": {{ canonical_url | jsonify }} },
+      "datePublished": {{ page.date | date_to_xmlschema | jsonify }},{% if page.last_modified_at %}
+      "dateModified": {{ page.last_modified_at | date_to_xmlschema | jsonify }},{% endif %}
+      "author": {
+        "@type": "Person",
+        "name": {{ page.author | jsonify }}{% if page.author == site.author.name %},
+        "@id": {{ person_id | jsonify }},
+        "url": {{ author_url | jsonify }},
+        "sameAs": [{{ site.author.github | jsonify }}]{% endif %}
+      },
+      "publisher": {
+        "@type": "Organization",
+        "@id": {{ organization_id | jsonify }},
+        "name": {{ site.publisher.name | jsonify }},
+        "url": {{ site_url | jsonify }}
+      }{% if schema_image %},
+      "image": {{ schema_image | absolute_url | jsonify }}{% endif %}{% if page.categories and page.categories != empty %},
+      "articleSection": {{ page.categories | jsonify }}{% endif %}{% if page.tags and page.tags != empty %},
+      "keywords": {{ page.tags | jsonify }}{% endif %}
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": {{ canonical_url | append: '#breadcrumb' | jsonify }},
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": {{ site.publisher.name | jsonify }},
+          "item": {{ site_url | jsonify }}
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Blog",
+          "item": {{ '/blog/' | absolute_url | jsonify }}
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": {{ page.title | jsonify }},
+          "item": {{ canonical_url | jsonify }}
+        }
+      ]
+    }
+  ]
+}
+</script>
+{% endif %}

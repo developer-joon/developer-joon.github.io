@@ -144,4 +144,35 @@ $grid-spacing: {{ site.data.settings.post_settings.grid_spacing }}px;
 @import "_includes/_listing";
 @import "_includes/_hero";
 
+// Post trust metadata
+.post-byline {
+  margin-top: 18px;
+  color: rgba($hero-text-color, 0.9);
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.post-byline__row,
+.post-taxonomy {
+  margin: 2px 0;
+}
+
+.post-taxonomy__item + .post-taxonomy__item::before {
+  content: " · ";
+}
+
+.author-card,
+.related-guide {
+  margin-top: 42px;
+  padding: 24px;
+  border: 1px solid $border-color;
+  border-radius: 8px;
+  background: $background-alt-color;
+}
+
+.author-card h2,
+.related-guide h2 {
+  margin-top: 0;
+}
+
 

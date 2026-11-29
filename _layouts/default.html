@@ -28,11 +28,22 @@
 	<meta name="twitter:image:src" content="{{ social_image | absolute_url }}">
 
 	<!-- Facebook OpenGraph -->
+	<meta property="og:type" content="{% if page.collection == 'posts' %}article{% else %}website{% endif %}" />
 	<meta property="og:title" content="{% if page.url == "/" %}{{ site.data.settings.basic_settings.site_title }} – {{ page.title }}{% else %}{{ page.title }} – {{ site.data.settings.basic_settings.site_title }}{% endif %}" />
 	<meta property="og:description" content="{{ page.description | strip_html | xml_escape }}" />
 	<meta property="og:image" content="{{ social_image | absolute_url }}" />
-	<meta property="og:url" content="{{site.url}}{{page.url}}">
-	<link rel="canonical" href="{{ site.url }}{{ page.url }}">
+	<meta property="og:url" content="{{ page.url | absolute_url }}">
+	<link rel="canonical" href="{{ page.url | absolute_url }}">
+	{% if page.collection == 'posts' %}
+	<meta property="article:published_time" content="{{ page.date | date_to_xmlschema }}">
+	{% if page.last_modified_at %}<meta property="article:modified_time" content="{{ page.last_modified_at | date_to_xmlschema }}">{% endif %}
+	<meta property="article:author" content="{{ page.author | xml_escape }}">
+	{% assign post_section = page.categories | first %}
+	{% if post_section %}<meta property="article:section" content="{{ post_section | xml_escape }}">{% endif %}
+	{% for tag in page.tags %}<meta property="article:tag" content="{{ tag | xml_escape }}">{% endfor %}
+	{% endif %}
+
+	{% include structured-data.html %}
 
 	{% if site.data.settings.font_settings.font_embed %}
 	<!-- Font Embed Code -->
