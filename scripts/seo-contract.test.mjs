@@ -15,6 +15,40 @@ async function source(relativePath) {
   return readFile(path.join(repoRoot, relativePath), 'utf8')
 }
 
+function withoutFencedMarkdown(text) {
+  const lines = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')
+  let fence = null
+  return lines.map(line => {
+    if (fence) {
+      const closing = new RegExp(`^ {0,3}${fence.character}{${fence.length},}[ \\t]*$`)
+      if (closing.test(line)) fence = null
+      return ''
+    }
+    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (!opening) return line
+    fence = { character: opening[1][0], length: opening[1].length }
+    return ''
+  }).join('\n')
+}
+
+// Bounded source-contract sanitizer: remove only known regions that cannot
+// satisfy visible-content contracts on this repository's Jekyll stack.
+function sanitizeContractSource(text) {
+  let sanitized = text.replace(/<!--[\s\S]*?-->/g, '')
+  for (const block of ['comment', 'raw', 'capture']) {
+    sanitized = sanitized.replace(new RegExp(`{%[-]?\\s*${block}\\b[\\s\\S]*?{%[-]?\\s*end${block}\\s*[-]?%}`, 'gi'), '')
+  }
+  sanitized = sanitized.replace(/{%[-]?\s*assign\b[\s\S]*?[-]?%}/gi, '')
+  return withoutFencedMarkdown(sanitized)
+}
+
+function executableJsonLdSource(text) {
+  const sanitized = sanitizeContractSource(text)
+  return [...sanitized.matchAll(/<script\b(?=[^>]*\btype\s*=\s*["']application\/ld\+json["'])[^>]*>([\s\S]*?)<\/script\s*>/gi)]
+    .map(match => match[1])
+    .join('\n')
+}
+
 function withoutComments(text) {
   return text
     .replace(/<!--[\s\S]*?-->/g, '')
@@ -127,6 +161,14 @@ test('audit parser rejects unclosed front matter and preserves explicit top-leve
   assert.equal(parsed.tags, '[seo, audit]')
 })
 
+test('audit treats a trailing YAML comment after an empty inline value as missing', async () => {
+  const { parseFrontMatter, summarizePosts } = await import('./audit-blog-seo.mjs')
+  const commentedEmptySource = '---\nauthor: # intentionally empty\n---\nbody'
+  const commentedEmpty = parseFrontMatter(commentedEmptySource, '_posts/commented-empty.md')
+  assert.deepEqual(summarizePosts([{ path: '_posts/commented-empty.md', source: commentedEmptySource }]).missingPaths.author, ['_posts/commented-empty.md'])
+  assert.equal(commentedEmpty.author, '')
+})
+
 test('audit summary reports every field and sorts missing paths deterministically', async () => {
   const { summarizePosts } = await import('./audit-blog-seo.mjs')
   const result = summarizePosts([
@@ -160,6 +202,16 @@ test('audit summary reports every field and sorts missing paths deterministicall
       featured_image: ['_posts/z.md'],
     },
   })
+})
+
+test('audit summary orders punctuation, ASCII case, and non-ASCII paths by UTF-16 code units', async () => {
+  const { summarizePosts } = await import('./audit-blog-seo.mjs')
+  const paths = ['_posts/é.md', '_posts/a.md', '_posts/한.md', '_posts/Z.md', '_posts/[draft].md', '_posts/A.md', '_posts/-first.md']
+  const result = summarizePosts(paths.map(postPath => ({ path: postPath, source: '---\ntitle: fixture\n---\nbody' })))
+  const expected = ['_posts/-first.md', '_posts/A.md', '_posts/Z.md', '_posts/[draft].md', '_posts/a.md', '_posts/é.md', '_posts/한.md']
+  for (const field of ['date', 'description', 'categories', 'tags', 'author', 'last_modified_at', 'featured_image']) {
+    assert.deepEqual(result.missingPaths[field], expected)
+  }
 })
 
 test('audit CLI is byte-deterministic and excludes dot-prefixed post files', async () => {
@@ -196,6 +248,58 @@ test('audit CLI exits nonzero for malformed unclosed front matter', async () => 
   }
 })
 
+test('audit CLI orders discovered punctuation, ASCII case, and non-ASCII names by UTF-16 code units', async () => {
+  const root = await temporaryRepository()
+  const names = ['é.md', 'a.md', '한.md', 'Z.md', '[draft].md', 'A.md', '-first.md']
+  try {
+    await Promise.all(names.map(name => writeFile(path.join(root, '_posts', name), '---\ntitle: fixture\n---\nbody')))
+    const { stdout } = await execFileAsync(process.execPath, [path.join(repoRoot, 'scripts/audit-blog-seo.mjs'), root], { encoding: 'utf8' })
+    assert.deepEqual(JSON.parse(stdout).missingPaths.author, [
+      '_posts/-first.md',
+      '_posts/A.md',
+      '_posts/Z.md',
+      '_posts/[draft].md',
+      '_posts/a.md',
+      '_posts/é.md',
+      '_posts/한.md',
+    ])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('sanitizeContractSource removes bounded inert decoys but preserves visible source', () => {
+  const sourceText = [
+    'visible identity and [guide](/guides/visible/)',
+    '<!-- HTML_DECOY -->',
+    '{% comment %}LIQUID_COMMENT_DECOY{% endcomment %}',
+    '{% raw %}LIQUID_RAW_DECOY{% endraw %}',
+    '```html',
+    'FENCED_BACKTICK_DECOY',
+    '```',
+    '~~~liquid',
+    'FENCED_TILDE_DECOY',
+    '~~~',
+    '{% capture hidden %}CAPTURE_DECOY{% endcapture %}',
+    '{% assign hidden = "ASSIGN_DECOY" %}',
+  ].join('\n')
+  const sanitized = sanitizeContractSource(sourceText)
+  assert.match(sanitized, /visible identity and \[guide\]\(\/guides\/visible\/\)/)
+  for (const decoy of ['HTML_DECOY', 'LIQUID_COMMENT_DECOY', 'LIQUID_RAW_DECOY', 'FENCED_BACKTICK_DECOY', 'FENCED_TILDE_DECOY', 'CAPTURE_DECOY', 'ASSIGN_DECOY']) {
+    assert.doesNotMatch(sanitized, new RegExp(decoy))
+  }
+})
+
+test('executableJsonLdSource ignores schema names outside executable JSON-LD script bodies', () => {
+  const extracted = executableJsonLdSource([
+    'WebSite in arbitrary prose',
+    '{% assign hidden = \'"@type": "Organization"\' %}',
+    '<!-- <script type="application/ld+json">{"@type": "Person"}</script> -->',
+    '<script type="application/ld+json">{"@type": "BlogPosting"}</script>',
+  ].join('\n'))
+  assert.equal(extracted, '{"@type": "BlogPosting"}')
+})
+
 test('config defines one exact publisher, author identity, and post default author', async () => {
   const config = withoutYamlComments(await source('_config.yml'))
   const publisherBlocks = topLevelBlocks(config, 'publisher')
@@ -227,9 +331,9 @@ test('default layout invokes the page-type structured-data include', async () =>
     assert.fail(`missing required structured-data include _includes/structured-data.html: ${error.code}`)
   }
   assert.match(layout, /{%\s*include\s+structured-data\.html\s*%}/, '_layouts/default.html must render structured-data.html')
-  const include = withoutComments(await source('_includes/structured-data.html'))
+  const include = executableJsonLdSource(await source('_includes/structured-data.html'))
   for (const pageType of ['WebSite', 'Organization', 'ProfilePage', 'Person', 'BlogPosting', 'BreadcrumbList']) {
-    assert.ok(include.includes(pageType), `_includes/structured-data.html must implement ${pageType}`)
+    assert.match(include, new RegExp(`"@type"\\s*:\\s*"${pageType}"`), `_includes/structured-data.html must emit ${pageType} as a JSON-LD @type`)
   }
   assert.match(include, /\|\s*jsonify\b/, 'structured data must JSON-encode dynamic values with jsonify')
 })
@@ -247,7 +351,7 @@ test('post layout renders trust metadata, conditional review date, author card, 
 })
 
 test('About states the human author, bounded AI role, and review/correction policy', async () => {
-  const about = await source('_pages/about.md')
+  const about = sanitizeContractSource(await source('_pages/about.md'))
   for (const expectation of [/김준우\(리아&서아파파\)/, /AI[^\n]*(?:보조|지원|도움)/, /사람[^\n]*(?:검토|확인|책임)/, /(?:정정|수정)[^\n]*(?:원칙|정책|제보)/]) {
     assert.match(about, expectation, `_pages/about.md must satisfy ${expectation}`)
   }
@@ -273,7 +377,9 @@ test('five topic guide sources define stable routes and useful navigation sectio
     assert.match(metadata, new RegExp(`^title:\\s*["']?${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']?\\s*$`, 'm'), `${relativePath} must use its topic title`)
     assert.match(metadata, new RegExp(`^permalink:\\s*["']?${permalink.replaceAll('/', '\\/')}["']?\\s*$`, 'm'), `${relativePath} must use ${permalink}`)
     assertTopLevelField(metadata, 'description', relativePath)
-    for (const heading of ['범위', '처음 읽을 글', '핵심 가이드', '최신 글', '관련 태그']) assertSection(text, heading, relativePath)
+    const renderedSource = sanitizeContractSource(text)
+    for (const heading of ['범위', '처음 읽을 글', '핵심 가이드', '최신 글', '관련 태그']) assertSection(renderedSource, heading, relativePath)
+    assert.match(renderedSource, /(?:\[[^\]]+\]\((?:https?:\/\/|\/)[^)]+\)|href=["'](?:https?:\/\/|\/)[^"']+["'])/, `${relativePath} must contain a visible navigation link`)
   }
 })
 
@@ -287,7 +393,7 @@ const representativePosts = [
 
 test('one fixed representative post per lane is answer-first and links its guide', async () => {
   for (const [relativePath, guide] of representativePosts) {
-    const post = await source(relativePath)
+    const post = sanitizeContractSource(await source(relativePath))
     assertSection(post, '핵심 답변', relativePath)
     assert.match(post, /^##\s+(?:적용 범위|사실 경계|적용 범위와 사실 경계)\s*$/m, `${relativePath} must state its scope or fact boundary`)
     assertSection(post, '지금 해야 할 일', relativePath)

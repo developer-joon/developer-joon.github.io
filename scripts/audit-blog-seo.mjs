@@ -15,8 +15,34 @@ const auditedFields = [
   'featured_image',
 ]
 
+// This audit intentionally reads only the repository's top-level, inline
+// front-matter subset. It is not a general YAML parser.
+
 function normalizedLines(text) {
   return text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')
+}
+
+function inlineValueWithoutYamlComment(value) {
+  let quote = null
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index]
+    if (quote) {
+      if (character === quote && (quote === "'" || value[index - 1] !== '\\')) quote = null
+    } else if (character === "'" || character === '"') {
+      quote = character
+    } else if (character === '#' && (index === 0 || /\s/.test(value[index - 1]))) {
+      return value.slice(0, index).trimEnd()
+    }
+  }
+  return value
+}
+
+// ECMAScript relational string comparison is lexicographic over UTF-16 code
+// units, so this order does not depend on an installed locale or ICU data.
+function compareCodeUnits(left, right) {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
 }
 
 export function parseFrontMatter(text, relativePath = '<input>') {
@@ -33,7 +59,7 @@ export function parseFrontMatter(text, relativePath = '<input>') {
   for (const line of lines.slice(1, closingFence)) {
     const match = /^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]*(.*))?$/.exec(line)
     if (!match) continue
-    metadata[match[1]] = match[2] ?? ''
+    metadata[match[1]] = inlineValueWithoutYamlComment(match[2] ?? '')
   }
   return metadata
 }
@@ -50,7 +76,7 @@ function hasExplicitValue(metadata, field) {
 
 export function summarizePosts(posts) {
   const missingPaths = Object.fromEntries(auditedFields.map(field => [field, []]))
-  const orderedPosts = [...posts].sort((left, right) => left.path.localeCompare(right.path, 'en'))
+  const orderedPosts = [...posts].sort((left, right) => compareCodeUnits(left.path, right.path))
 
   for (const post of orderedPosts) {
     const metadata = parseFrontMatter(post.source, post.path)
@@ -72,7 +98,7 @@ export async function auditPosts(root) {
   const names = entries
     .filter(entry => entry.isFile() && !entry.name.startsWith('.') && /\.(?:md|markdown|html)$/i.test(entry.name))
     .map(entry => entry.name)
-    .sort((left, right) => left.localeCompare(right, 'en'))
+    .sort(compareCodeUnits)
   const posts = await Promise.all(names.map(async name => ({
     path: path.posix.join('_posts', name),
     source: await readFile(path.join(postsDirectory, name), 'utf8'),
