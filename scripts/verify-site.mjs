@@ -629,6 +629,30 @@ function isContentHashedAsset(assetPath) {
 
 const MAX_ARTIFACT_ENTRIES = 100_000
 const MAX_ARTIFACT_DEPTH = 64
+const MAX_SITEMAP_BYTES = 10 * 1024 * 1024
+const MAX_SITEMAP_LOCATIONS = 100_000
+
+function parseSitemapLocations(xml) {
+  const document = xml.replace(/<!--[\s\S]*?-->/g, '')
+  const locations = []
+  const pattern = /<loc[\t\n\r ]*>([^<]*)<\/loc[\t\n\r ]*>/gi
+  for (const match of document.matchAll(pattern)) {
+    locations.push(match[1].trim())
+    if (locations.length > MAX_SITEMAP_LOCATIONS) {
+      throw new Error(`contains more than ${MAX_SITEMAP_LOCATIONS} locations`)
+    }
+  }
+  return locations
+}
+
+function isCanonicalBlogPaginationUrl(location) {
+  try {
+    const url = new URL(location)
+    return url.search === '' && url.hash === '' && /^\/blog\/page(?:[2-9]|[1-9][0-9]+)\/$/.test(url.pathname)
+  } catch {
+    return false
+  }
+}
 
 function artifactEntryType(entryStat) {
   if (entryStat.isSymbolicLink()) return 'symbolic link'
@@ -1400,7 +1424,18 @@ async function main() {
     fail('community artifact has no compiled JavaScript asset')
   }
 
-  const sitemap = await readText('sitemap.xml')
+  let sitemap = ''
+  let sitemapLocations = []
+  try {
+    sitemap = await readBoundedRegularFile('sitemap.xml', MAX_SITEMAP_BYTES)
+    sitemapLocations = parseSitemapLocations(sitemap)
+  } catch (error) {
+    fail(`sitemap.xml must be a bounded generated XML file: ${error.message}`)
+  }
+  const sitemapLocationSet = new Set(sitemapLocations)
+  for (const location of sitemapLocations.filter(isCanonicalBlogPaginationUrl)) {
+    fail(`sitemap.xml must not contain blog pagination URL: ${location}`)
+  }
   const snapshotPathPattern = /^community\/content\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/index\.html$/i
   const snapshotFiles = new Map()
   for (const relativePath of files) {
@@ -1414,23 +1449,25 @@ async function main() {
     assertIncludes(html, `<meta property="og:url" content="${canonical}">`, relativePath, 'snapshot OpenGraph URL')
     assertIncludes(html, '<script type="application/ld+json">', relativePath, 'snapshot JSON-LD')
     assertIncludes(html, '"@type":"BlogPosting"', relativePath, 'snapshot JSON-LD type')
-    assertIncludes(sitemap, `<loc>${canonical}</loc>`, 'sitemap.xml', 'community snapshot URL')
+    if (!sitemapLocationSet.has(canonical)) fail(`sitemap.xml is missing community snapshot URL: ${canonical}`)
   }
-  for (const match of sitemap.matchAll(/<loc>(https:\/\/www\.breadlab\.ai\/community\/content\/([0-9a-f-]+)\/)<\/loc>/gi)) {
-    if (!snapshotFiles.has(match[1])) {
-      fail(`missing required artifact: community/content/${match[2]}/index.html`)
+  for (const location of sitemapLocations) {
+    const match = /^https:\/\/www\.breadlab\.ai\/community\/content\/([0-9a-f-]+)\/$/i.exec(location)
+    if (match && !snapshotFiles.has(location)) {
+      fail(`missing required artifact: community/content/${match[1]}/index.html`)
     }
   }
   for (const location of [
     'https://www.breadlab.ai/',
     'https://www.breadlab.ai/blog/',
+    'https://www.breadlab.ai/guides/',
     'https://www.breadlab.ai/lab/',
     'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm',
     'https://www.breadlab.ai/privacy',
     'https://breadlab.ai/benefits/',
     'https://breadlab.ai/benefits/company/',
   ]) {
-    assertIncludes(sitemap, `<loc>${location}</loc>`, 'sitemap.xml', 'key route')
+    if (!sitemapLocationSet.has(location)) fail(`sitemap.xml is missing key route: ${location}`)
   }
 
   const robots = await readText('robots.txt')

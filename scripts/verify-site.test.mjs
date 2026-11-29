@@ -129,6 +129,7 @@ async function makeValidArtifact() {
   await put(root, 'sitemap.xml', [
     'https://www.breadlab.ai/',
     'https://www.breadlab.ai/blog/',
+    'https://www.breadlab.ai/guides/',
     'https://www.breadlab.ai/lab/',
     'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm',
     'https://www.breadlab.ai/privacy',
@@ -196,6 +197,33 @@ async function makeValidArtifact() {
 function verify(root) {
   return spawnSync(process.execPath, [verifier, root], { encoding: 'utf8' })
 }
+
+test('sitemap verification keeps useful blog URLs and rejects only actual canonical pagination locs', async () => {
+  await withArtifact(async (root) => {
+    const sitemapPath = path.join(root, 'sitemap.xml')
+    const validSitemap = await readFile(sitemapPath, 'utf8')
+    const accepted = verify(root)
+    assert.equal(accepted.status, 0, accepted.stderr)
+
+    await writeFile(sitemapPath, `${validSitemap}\n<loc>https://www.breadlab.ai/blog/page2/</loc>`)
+    const pagination = verify(root)
+    assert.notEqual(pagination.status, 0)
+    assert.match(pagination.stderr, /sitemap\.xml must not contain blog pagination URL: https:\/\/www\.breadlab\.ai\/blog\/page2\//)
+
+    await writeFile(sitemapPath, `${validSitemap}\n<!-- <loc>https://www.breadlab.ai/blog/page3/</loc> -->\nhttps://www.breadlab.ai/blog/page4/\n<loc>https://www.breadlab.ai/blog/page5/?preview=1</loc>`)
+    const paginationDecoys = verify(root)
+    assert.equal(paginationDecoys.status, 0, paginationDecoys.stderr)
+
+    const blogRootDecoys = validSitemap.replace(
+      '<loc>https://www.breadlab.ai/blog/</loc>',
+      '<!-- <loc>https://www.breadlab.ai/blog/</loc> -->\nhttps://www.breadlab.ai/blog/\n<loc>https://www.breadlab.ai/blog/?preview=1</loc>',
+    )
+    await writeFile(sitemapPath, blogRootDecoys)
+    const missingBlogRoot = verify(root)
+    assert.notEqual(missingBlogRoot.status, 0)
+    assert.match(missingBlogRoot.stderr, /sitemap\.xml is missing key route: https:\/\/www\.breadlab\.ai\/blog\//)
+  })
+})
 
 async function mutateManifest(root, mutate) {
   const manifestPath = path.join(root, 'community/.vite/manifest.json')

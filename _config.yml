@@ -57,6 +57,10 @@ defaults:
       type: "projects"
     values:
       layout: "project"
+  - scope:
+      path: "blog/page"
+    values:
+      sitemap: false
 
 markdown: kramdown
 
