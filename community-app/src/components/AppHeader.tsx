@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 const globalLinks = [
-  { label: 'Revenue Lab', href: '/lab/' },
+  { label: 'Lab', href: '/lab/' },
   { label: 'Blog', href: '/blog/' },
   { label: 'Community', href: '/community/' },
-  { label: 'Benefits', href: '/benefits/' },
+  { label: 'Benefit Atlas', href: '/community/benefits/' },
+  { label: 'app: kkorinote', href: '/kkorinote/' },
   { label: 'Shop', href: '/shop/' },
   { label: 'About', href: '/about' },
 ] as const
 
 export function AppHeader() {
   const pathname = window.location.pathname
-  const onBenefitsRoute = pathname === '/benefits' || pathname.startsWith('/benefits/')
+  const onBenefitsRoute = pathname === '/community/benefits' || pathname.startsWith('/community/benefits/')
   const [menuOpen, setMenuOpen] = useState(false)
   const [mobileNavigation, setMobileNavigation] = useState(() => window.matchMedia?.('(max-width: 1023px)').matches ?? true)
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -93,7 +94,7 @@ export function AppHeader() {
         <nav ref={navigationRef} id="global-navigation" className={mobileNavigation && menuOpen ? 'global-navigation is-open' : 'global-navigation'} aria-label="주요 메뉴">
           <ul className="global-navigation__list">
             {globalLinks.map((link) => {
-              const current = link.href === '/benefits/'
+              const current = link.href === '/community/benefits/'
                 ? onBenefitsRoute
                 : link.href === '/community/' && !onBenefitsRoute
               return (

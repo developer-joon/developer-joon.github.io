@@ -84,6 +84,11 @@
 .post-detail-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 28px; color: var(--muted); font-size: 13px; }
 .post-detail-author { color: var(--ink); font-weight: 900; }
 .post-detail-meta > *, .comment header strong { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.post-owner-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+.post-owner-actions .secondary-action { display: inline-flex; align-items: center; text-decoration: none; }
+.post-owner-actions .danger-action { margin-left: 0; border-radius: 22px; padding: 10px 16px; font-weight: var(--weight-semibold); cursor: pointer; }
+.post-owner-actions .danger-action:disabled { cursor: wait; opacity: .6; }
+.post-owner-error { margin: 14px 0 0; color: var(--error); font-weight: var(--weight-semibold); }
 .post-detail-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .post-detail-tags span { border-bottom: 1px solid var(--blue); padding: 4px 0; color: var(--blue-dark); font-size: 13px; font-weight: 800; }
 .post-detail-tags span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }

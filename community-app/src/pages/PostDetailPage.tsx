@@ -21,6 +21,8 @@ interface PostDetailPageProps {
   repository: CommunityRepository
   search: string
   currentPath: string
+  navigate?: (path: string) => void
+  confirmDelete?: (message: string) => boolean
 }
 
 function appendUnique(current: PublicComment[], incoming: PublicComment[]) {
@@ -48,7 +50,13 @@ function PageState({ title, role, children }: { title: string; role?: 'alert' | 
   )
 }
 
-export function PostDetailPage({ repository, search, currentPath }: PostDetailPageProps) {
+export function PostDetailPage({
+  repository,
+  search,
+  currentPath,
+  navigate = path => window.location.assign(path),
+  confirmDelete = message => window.confirm(message),
+}: PostDetailPageProps) {
   const auth = useAuth()
   const postId = parsePostId(search)
   const [attempt, setAttempt] = useState(0)
@@ -66,12 +74,15 @@ export function PostDetailPage({ repository, search, currentPath }: PostDetailPa
   const [postReactionPending, setPostReactionPending] = useState(false)
   const [postReactionError, setPostReactionError] = useState<string | null>(null)
   const [failedPostReaction, setFailedPostReaction] = useState<boolean | null>(null)
+  const [postDeletePending, setPostDeletePending] = useState(false)
+  const [postDeleteError, setPostDeleteError] = useState<string | null>(null)
   const [commentReactionPending, setCommentReactionPending] = useState<Set<string>>(new Set())
   const [commentMutationError, setCommentMutationError] = useState<string | null>(null)
   const [recovery, consumeRecovery] = useSessionRecoveryNotice()
   const commentRequestGeneration = useRef(0)
   const mutationGeneration = useRef(0)
   const postReactionInvoking = useRef(false)
+  const postDeleteInvoking = useRef(false)
   const postReactionRollback = useRef<{ reacted: boolean; count: number } | null>(null)
   const commentReactionInvoking = useRef(new Set<string>())
   const locallyCreatedCommentIds = useRef(new Set<string>())
@@ -84,11 +95,14 @@ export function PostDetailPage({ repository, search, currentPath }: PostDetailPa
     mutationGeneration.current += 1
     if (postReactionInvoking.current) setPostReaction(postReactionRollback.current)
     postReactionInvoking.current = false
+    postDeleteInvoking.current = false
     postReactionRollback.current = null
     commentReactionInvoking.current.clear()
     setPostReactionPending(false)
     setPostReactionError(null)
     setFailedPostReaction(null)
+    setPostDeletePending(false)
+    setPostDeleteError(null)
     setCommentReactionPending(new Set())
     setCommentMutationError(null)
     setCommentAnnouncement(null)
@@ -184,6 +198,31 @@ export function PostDetailPage({ repository, search, currentPath }: PostDetailPa
       setPostReactionPending(false)
       postReactionInvoking.current = false
       postReactionRollback.current = null
+    })
+  }
+
+  function removePost() {
+    if (!postId || read?.kind !== 'published' || !auth.user || auth.user.id !== read.post.author.id || postDeletePending || postDeleteInvoking.current) return
+    if (!confirmDelete('이 글을 삭제하시겠습니까? 삭제 후에는 본문을 복구할 수 없습니다.')) return
+    const generation = mutationGeneration.current
+    postDeleteInvoking.current = true
+    setPostDeletePending(true)
+    setPostDeleteError(null)
+    void repository.deletePost(postId).then((result) => {
+      if (generation !== mutationGeneration.current) return
+      if (!result.ok) {
+        setPostDeleteError(result.error.message)
+        return
+      }
+      if (result.data !== postId) {
+        setPostDeleteError('서버 응답을 확인할 수 없습니다. 다시 시도해 주세요.')
+        return
+      }
+      navigate('/community/')
+    }).finally(() => {
+      if (generation !== mutationGeneration.current) return
+      postDeleteInvoking.current = false
+      setPostDeletePending(false)
     })
   }
 
@@ -311,6 +350,13 @@ export function PostDetailPage({ repository, search, currentPath }: PostDetailPa
                 <div className="post-detail-tags" aria-label="게시글 태그">
                   {read.post.tags.map((tag) => <span key={tag.id}>#{tag.label}</span>)}
                 </div>
+                {auth.user?.id === read.post.author.id && (
+                  <div className="post-owner-actions" aria-label="게시글 관리">
+                    <a className="secondary-action" href={`/community/edit/?id=${read.post.id}`}>글 수정</a>
+                    <button className="danger-action" type="button" disabled={postDeletePending} aria-busy={postDeletePending} onClick={removePost}>{postDeletePending ? '삭제 중' : '글 삭제'}</button>
+                  </div>
+                )}
+                {postDeleteError && <p className="post-owner-error" role="alert" aria-label="게시글 삭제 오류">{postDeleteError}</p>}
                 <ReactionButton
                   count={postReaction?.count ?? read.post.reactionCount}
                   pressed={postReaction?.reacted ?? read.post.viewerReacted}
