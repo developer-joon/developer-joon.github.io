@@ -59,7 +59,8 @@ layout: default
 			</aside>
 			{% endif %}
 
-			{% if page.related_guide %}
+			{% assign related_guide_prefix = page.related_guide | slice: 0, 8 %}
+			{% if related_guide_prefix == '/guides/' %}
 			<nav class="related-guide" aria-labelledby="related-guide-title">
 				<h2 id="related-guide-title">관련 가이드</h2>
 				<a href="{{ page.related_guide | relative_url | escape }}">이 주제의 가이드 보기</a>

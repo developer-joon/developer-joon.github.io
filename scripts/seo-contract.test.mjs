@@ -33,13 +33,16 @@ function withoutFencedMarkdown(text) {
 
 // Bounded source-contract sanitizer: remove only known regions that cannot
 // satisfy visible-content contracts on this repository's Jekyll stack.
-function sanitizeContractSource(text) {
+function liquidControlSource(text) {
   let sanitized = text.replace(/<!--[\s\S]*?-->/g, '')
   for (const block of ['comment', 'raw', 'capture']) {
     sanitized = sanitized.replace(new RegExp(`{%[-]?\\s*${block}\\b[\\s\\S]*?{%[-]?\\s*end${block}\\s*[-]?%}`, 'gi'), '')
   }
-  sanitized = sanitized.replace(/{%[-]?\s*assign\b[\s\S]*?[-]?%}/gi, '')
   return withoutFencedMarkdown(sanitized)
+}
+
+function sanitizeContractSource(text) {
+  return liquidControlSource(text).replace(/{%[-]?\s*assign\b[\s\S]*?[-]?%}/gi, '')
 }
 
 function layoutContractSource(text) {
@@ -431,6 +434,15 @@ test('post layout context-escapes visible metadata and the generated related-gui
   )
 })
 
+test('related guide validates the raw value against the exact internal guide prefix before URL generation', async () => {
+  const layout = liquidControlSource(await source('_layouts/post.html'))
+  assert.match(
+    layout,
+    /{%\s*assign\s+related_guide_prefix\s*=\s*page\.related_guide\s*\|\s*slice:\s*0,\s*8\s*%}[\s\S]*?{%\s*if\s+related_guide_prefix\s*==\s*["']\/guides\/["']\s*%}[\s\S]*?page\.related_guide\s*\|\s*relative_url\s*\|\s*escape/,
+    'related_guide must pass an exact raw /guides/ prefix gate before relative_url is applied',
+  )
+})
+
 test('post author card exposes the fixed biography only for the configured author', async () => {
   const layout = layoutContractSource(await source('_layouts/post.html'))
   const identityBranch = /{%\s*if\s+page\.author\s*==\s*site\.author\.name\s*%}([\s\S]*?){%\s*else\s*%}([\s\S]*?){%\s*endif\s*%}/.exec(layout)
@@ -443,12 +455,12 @@ test('post author card exposes the fixed biography only for the configured autho
   assert.doesNotMatch(identityBranch[2], /개발, 자동화, 인프라 운영과 수익모델 실험|href=["']\/about\/?["']/, 'override branch must not claim the configured author biography or About identity')
 })
 
-test('related guide uses navigation only when a link exists', async () => {
-  const layout = layoutContractSource(await source('_layouts/post.html'))
+test('related guide uses navigation only after the internal route gate passes', async () => {
+  const layout = liquidControlSource(await source('_layouts/post.html'))
   assert.match(
     layout,
-    /{%\s*if\s+page\.related_guide\s*%}[\s\S]*?<nav\s+class=["'][^"']*related-guide[^"']*["'][\s\S]*?<a\b[\s\S]*?{%\s*else\s*%}[\s\S]*?<aside\s+class=["'][^"']*related-guide[^"']*["'][\s\S]*?{%\s*endif\s*%}/,
-    'related-guide placeholder must be a non-navigation aside',
+    /{%\s*if\s+related_guide_prefix\s*==\s*["']\/guides\/["']\s*%}[\s\S]*?<nav\s+class=["'][^"']*related-guide[^"']*["'][\s\S]*?<a\b[\s\S]*?{%\s*else\s*%}[\s\S]*?<aside\s+class=["'][^"']*related-guide[^"']*["'][\s\S]*?{%\s*endif\s*%}/,
+    'absent or invalid related-guide values must fall back to a non-navigation aside',
   )
 })
 
