@@ -45,8 +45,8 @@ source front matter를 유일한 원본으로 삼아 레이아웃과 생성 meta
 
 발행 완료는 다음 항목이 모두 같은 페이지를 가리킬 때만 성립한다.
 
-1. source front matter의 route·제목·설명·날짜·저자·이미지
-2. 약속한 정확한 export 경로에 생성된 파일
+1. source front matter의 `permalink`(명시한 경우)·제목·설명·날짜·저자·이미지와 파일명에서 Jekyll이 계산한 최종 `page.url`
+2. 최종 `page.url`에 대응하는 약속한 정확한 export 경로에 생성된 파일
 3. 브라우저가 실제 `<head>`에서 해석하는 유일하고 비어 있지 않은 title과 정확히 하나의 canonical
 4. 페이지 유형에 맞는 정확한 JSON-LD identity와 canonical 기반 `@id`/`url`
 5. `sitemap.xml`에 해당 canonical이 직접, 정확히 한 번 존재하는 항목
