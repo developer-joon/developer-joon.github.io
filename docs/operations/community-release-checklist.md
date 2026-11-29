@@ -70,6 +70,15 @@ Complete every checkbox in order. Each evidence record is external to the reposi
 - [ ] Recovery retains additive schema/seed and evidence: stop cutover or revert only the frontend route/link shell, disable writes if needed, preserve receipts/backups, forward-fix DB/read model, and rerun gate/smoke. Never use a destructive down/delete.
 - [ ] Confirm automatic `scripts/release-gate.mjs` contains no hosted migration/import/push/deploy/canary/write; production-readiness is offline evidence aggregation only.
 
+## 2B. Operator-reviewed benefit publication
+
+- [ ] Use the fixed Task 13 subcommands and the reviewed exact clean HEAD, with canonical private external inputs and immutable pins.
+- [ ] Run candidate, review and import dry-runs and builds in order; resume at the earliest missing boundary after fixed production verification. Any drift requires a new workspace and review.
+- [ ] Treat the Task 12 verifier as synthetic only; it does not validate real candidate artifacts.
+- [ ] If separately authorized, run the fixed local importer dry-run and seal its controller-produced ledger and evidence. Stop for inspection.
+- [ ] Local apply requires separate explicit user approval and is not run by this checklist. Approval is created in a separate invocation, expires after 15 minutes and is consumed before dispatch.
+- [ ] Preserve residue and ambiguous results. Do not automatically retry apply; `reconcile` requires an exact importer replay and readback; it does not authorize an automatic retry.
+
 ## 3. production backup/capability evidence
 
 - [ ] Verify current Free Plan capabilities: managed daily backups are not available; PITR, project clone, and managed restore-to-new-project are unavailable Free recovery assumptions.

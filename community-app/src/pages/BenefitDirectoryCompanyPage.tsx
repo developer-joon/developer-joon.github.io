@@ -7,8 +7,12 @@ import { isBenefitCompanyId } from '../lib/benefitCompanyId'
 import { parseBenefitDirectoryQuery, serializeBenefitDirectoryQuery } from '../lib/benefitDirectoryQueryState'
 import { presentPublicDirectoryError } from '../lib/publicDirectoryErrorPresentation'
 import {
+  BENEFIT_DIRECTORY_CATEGORY_LABELS,
   type BenefitCompanyDetail,
   type BenefitDirectoryError,
+  type BenefitDirectoryOperatorLimitationCode,
+  type BenefitDirectoryOperatorPublicationV3,
+  type BenefitDirectoryOperatorSourceKind,
   type BenefitDirectoryPublicationV2,
   type BenefitDirectoryPublicClaim,
 } from '../types/benefitDirectory'
@@ -77,6 +81,10 @@ function formatDate(value: string) {
   return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric' }).format(date)
 }
 
+function PublicDate({ value }: { value: string }) {
+  return <time dateTime={value}>{formatDate(value)}</time>
+}
+
 function ClaimHistory({ claim, companyId }: { claim: BenefitDirectoryPublicClaim; companyId: string }) {
   return <>
     <p className="benefit-company-page__authority">커뮤니티 확인 이력</p>
@@ -103,6 +111,55 @@ function PublicationCard({ item, authority, claim, companyId }: { item: BenefitD
       {item.conditionText && <><dt>조건</dt><dd>{item.conditionText}</dd></>}
     </dl>}
     {claim && <ClaimHistory claim={claim} companyId={companyId} />}
+  </article>
+}
+
+const operatorAuthorityLabels = {
+  official_source_reviewed: '공식 출처 확인',
+  operator_reviewed: '운영자 검토 정보',
+} as const
+const operatorSourceLabels: Record<BenefitDirectoryOperatorSourceKind, string> = {
+  company_owned: '회사 소유 공개 자료',
+  public_agency: '공공기관 공개 자료',
+  third_party_public: '제3자 공개 자료',
+}
+const limitationLabels: Record<BenefitDirectoryOperatorLimitationCode, string> = {
+  currentness_unknown: '현재성 확인 불가',
+  historical: '과거 시점 자료',
+  bounded_scope: '확인 범위가 제한됨',
+  group_scope: '기업집단 범위 자료',
+  conflict_disclosed: '상충 정보 공개',
+  source_unavailable: '일부 출처 이용 불가',
+}
+
+function OperatorPublicationCard({ item }: { item: BenefitDirectoryOperatorPublicationV3 }) {
+  const authorityClass = item.authority === 'official_source_reviewed' ? 'official-source' : 'operator'
+  return <article className={`benefit-company-page__card benefit-company-page__card--${authorityClass}`}>
+    <p className="benefit-company-page__authority">{operatorAuthorityLabels[item.authority]}</p>
+    <p className="benefit-company-page__category">{BENEFIT_DIRECTORY_CATEGORY_LABELS[item.categoryId]}</p>
+    <h3>{item.title}</h3>
+    <p>{item.description}</p>
+    {(item.eligibilityText || item.conditionText) && <dl>
+      {item.eligibilityText && <><dt>대상</dt><dd>{item.eligibilityText}</dd></>}
+      {item.conditionText && <><dt>조건</dt><dd>{item.conditionText}</dd></>}
+    </dl>}
+    <dl className="benefit-company-page__review-facts">
+      {item.observedAt && <><dt>자료 관찰일</dt><dd><PublicDate value={item.observedAt} /></dd></>}
+      <dt>검토일</dt><dd><PublicDate value={item.reviewedAt} /></dd>
+    </dl>
+    {item.limitationCodes.length > 0 && <div className="benefit-company-page__limitations">
+      <p>확인 범위와 제한</p>
+      <ul>{item.limitationCodes.map(code => <li key={code}>{limitationLabels[code]}</li>)}</ul>
+    </div>}
+    <div className="benefit-company-page__sources">
+      <p>공개 출처</p>
+      <ul>{item.sources.map(source => <li key={source.sourceId}>
+        <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+        <span>{operatorSourceLabels[source.sourceKind]}</span>
+        {source.observedAt && <span>출처 관찰일 <PublicDate value={source.observedAt} /></span>}
+        <span>출처 확인일 <PublicDate value={source.checkedAt} /></span>
+      </li>)}</ul>
+    </div>
   </article>
 }
 
@@ -222,10 +279,12 @@ export function BenefitDirectoryCompanyPage({
   </PageShell>
   }
 
-  const { company, publications, claims } = active.detail
+  const { company, publications, claims, operatorPublications } = active.detail
   const facts = [company.industry, company.sizeLabel, company.region].filter((value): value is string => value !== null)
   const official = publications.filter(item => item.trustLabel === '공식 확인')
   const community = publications.filter(item => item.trustLabel === '사용자 제보')
+  const officialSourceReviewed = operatorPublications.filter(item => item.authority === 'official_source_reviewed')
+  const operatorReviewed = operatorPublications.filter(item => item.authority === 'operator_reviewed')
   const claimsById = new Map(claims.map(claim => [claim.claimId, claim]))
   const consumed = new Set(publications.flatMap(publication => publication.originClaimId ? [publication.originClaimId] : []))
   const unmatchedConfirmed = claims.filter(item => item.statusCode === 'community_confirmed' && !consumed.has(item.claimId))
@@ -243,6 +302,14 @@ export function BenefitDirectoryCompanyPage({
       <section className="benefit-company-page__group benefit-company-page__group--official" aria-labelledby="official-benefits-heading">
         <h2 id="official-benefits-heading">공식 확인 혜택</h2>
         {official.length === 0 ? <p className="benefit-company-page__group-empty">게시된 공식 확인 혜택이 아직 없습니다.</p> : <div className="benefit-company-page__cards">{official.map(item => <PublicationCard key={item.publicationId} item={item} authority="official" claim={item.originClaimId ? claimsById.get(item.originClaimId) : undefined} companyId={company.companyId} />)}</div>}
+      </section>
+      <section className="benefit-company-page__group benefit-company-page__group--official-source" aria-labelledby="official-source-benefits-heading">
+        <h2 id="official-source-benefits-heading">공식 출처 확인</h2>
+        {officialSourceReviewed.length === 0 ? <p className="benefit-company-page__group-empty">공식 출처를 검토해 게시한 정보가 아직 없습니다.</p> : <div className="benefit-company-page__cards">{officialSourceReviewed.map(item => <OperatorPublicationCard key={item.publicationId} item={item} />)}</div>}
+      </section>
+      <section className="benefit-company-page__group benefit-company-page__group--operator" aria-labelledby="operator-reviewed-benefits-heading">
+        <h2 id="operator-reviewed-benefits-heading">운영자 검토 정보</h2>
+        {operatorReviewed.length === 0 ? <p className="benefit-company-page__group-empty">운영자가 공개 출처를 검토해 게시한 정보가 아직 없습니다.</p> : <div className="benefit-company-page__cards">{operatorReviewed.map(item => <OperatorPublicationCard key={item.publicationId} item={item} />)}</div>}
       </section>
       <section className="benefit-company-page__group benefit-company-page__group--community" aria-labelledby="community-benefits-heading">
         <h2 id="community-benefits-heading">커뮤니티 확인 혜택</h2>

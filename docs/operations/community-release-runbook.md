@@ -22,6 +22,10 @@ Google is the only enabled community OAuth provider for this release. Kakao and 
 
 Approved company-benefit corrections follow the separate [offline-review runbook](benefit-correction-offline-review.md): immutable candidate export, independent research, normal v2 validation, artifact generation/verification, and only then a separately approved applied transition bound to the verified manifest version. The exporter never mutates a correction, ledger, or artifact.
 
+Operator-reviewed benefit propositions follow the separate [operator publication runbook](operator-benefit-publication.md). Its complete retained-inventory gate, candidate build, independent per-item review receipt, public-only import build, Task 12 synthetic verifier, and local-only importer are distinct authority stages. `official_verified`, `official_source_reviewed`, `operator_reviewed`, and `community_confirmed` remain separate; a source-registry candidate never grants publication authority. Candidate generation, independent review, import build, local verification, local data apply, hosted migration, hosted import, public read-back, remote push, PR, merge, Pages, NTS canary, and production release each require their own approval.
+
+There is no approved hosted operator-benefit importer. The implemented importer rejects `DATABASE_URL`, `DB_URL`, and libpq target authority and binds itself to this repository's loopback Supabase project/container/catalog. Never adapt it for a hosted target, call the apply SQL function manually, or substitute a manual table edit. Replace and withdraw are also unavailable operationally until a reviewed CLI can construct and verify those transitions; preserve revision/event lineage and forward-fix instead of bypassing the ledger.
+
 ## Operator inputs and preflight
 
 Use the repository-pinned Supabase CLI. Values come from the environment; never put a password, access token, privileged key, OAuth secret, or connection string in a CLI literal.
@@ -161,6 +165,10 @@ Task 16 records every created post, comment, attachment, Storage object path, an
 ## Dynamic benefits directory
 
 The repository bytes are the release authority for this read model: the pinned `domestic-search-index-v1` source deterministically generates `supabase/fixtures/benefit-directory`. The tracked manifest is descriptive, not authority. The public contract is the exact-key PostgreSQL RPC projection and the frontend's strict anonymous decoder. Source URL, observation/review dates, reviewer identity, and other provenance stay private; official and community-reviewed labels must remain distinct. Any private field such as `source_url`, `verified_at`, or `reviewer_id` in an anonymous response is a release stop.
+
+Operator-publication data is an additive four-tier authority input to the v3 read model. Follow the operator runbook before this section: fail the whole compile if any manifest-declared retained input or caller-owned pin is absent or changed; never publish only a known-good subset such as `domestic-10`. Public output contains rights-safe concrete paraphrases only. Retained statements, quotes, bodies, private paths, business identity fields, reviewer identities, decision details, private IDs, credentials, and private digests remain outside public logs and payloads.
+
+The exact operator flow is custody → candidate dry-run → candidate build/read-back → independent decision and receipt → receipt verification → public-only import dry-run/build/read-back → Task 12 synthetic verifier → local importer preflight/dry-run/apply/fresh read-back. A changed candidate byte requires a fresh independent review. Local importer exit states distinguish definite precommit rejection, indeterminate commit, committed-but-unverified, verified commit, and cleanup residue; preserve ambiguous residue and reconcile read-only. Do not delete a foreign replacement or manually edit publication/event/receipt tables.
 
 ### Local proof (no hosted credentials)
 

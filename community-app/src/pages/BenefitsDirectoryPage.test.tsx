@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BenefitDirectoryRepository } from '../data/benefitDirectoryRepository'
+import { decodeBenefitDirectoryPageV3 } from '../data/benefitDirectoryRepository'
 import type { BenefitDirectoryPage, BenefitDirectorySearchItem, Result } from '../types/benefitDirectory'
 import { BenefitsDirectoryPage } from './BenefitsDirectoryPage'
 
@@ -9,12 +11,23 @@ const baseItem: BenefitDirectorySearchItem = {
   companyId: 'KR-CRN-1101111111111', displayName: '가나다 공식', identityLabel: '법인', industry: '소프트웨어',
   sizeLabel: '대기업', region: '서울', summary: '기업 설명', benefitCount: 2, officialCount: 1,
   communityCount: 1, categories: ['leave', 'health'],
+  officialSourceReviewedCount: 0, operatorReviewedCount: 0,
+  totalPublicBenefitCount: 2, publicBenefitCategories: ['leave', 'health'],
 }
 const page = (items = [baseItem], overrides: Partial<BenefitDirectoryPage> = {}): BenefitDirectoryPage => ({
   items, hasMore: false, nextCursor: null, total: items.length, ...overrides,
 })
 const ok = (data: BenefitDirectoryPage): Result<BenefitDirectoryPage> => ({ ok: true, data })
 const fail = (message = '검색 실패'): Result<BenefitDirectoryPage> => ({ ok: false, error: { code: 'network', message } })
+const decodedPage = (itemOverrides: Record<string, unknown> = {}): BenefitDirectoryPage => decodeBenefitDirectoryPageV3({
+  items: [{
+    company_id: 'KR-CRN-1101111111111', display_name: '가나다 공식', identity_label: '법인',
+    industry: '소프트웨어', size_label: '대기업', region: '서울', summary: '기업 설명',
+    benefit_count: 3, official_count: 2, community_count: 1, categories: ['health', 'leave'],
+    official_source_reviewed_count: 4, operator_reviewed_count: 5, total_public_benefit_count: 12,
+    public_benefit_categories: ['growth', 'health', 'leave'], ...itemOverrides,
+  }], has_more: false, next_cursor: null, total: 1,
+}, { pageSize: 50 })
 function repository(search: BenefitDirectoryRepository['search']): BenefitDirectoryRepository {
   return { search, detail: vi.fn() }
 }
@@ -22,6 +35,18 @@ function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(done => { resolve = done })
   return { promise, resolve }
+}
+function cssRule(css: string, selector: string) {
+  const start = css.indexOf(`${selector} {`)
+  if (start < 0) return ''
+  const open = css.indexOf('{', start)
+  let depth = 0
+  for (let index = open; index < css.length; index += 1) {
+    if (css[index] === '{') depth += 1
+    if (css[index] === '}') depth -= 1
+    if (depth === 0) return css.slice(start, index + 1)
+  }
+  return ''
 }
 
 afterEach(() => {
@@ -31,6 +56,45 @@ afterEach(() => {
 })
 
 describe('dynamic benefit directory search', () => {
+  it('keeps one stable aggregate status and one H1 through loading, error, retry, empty, and nonempty results', async () => {
+    const first = deferred<Result<BenefitDirectoryPage>>()
+    const retry = deferred<Result<BenefitDirectoryPage>>()
+    const replacement = deferred<Result<BenefitDirectoryPage>>()
+    const searchA = vi.fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => retry.promise)
+    const view = render(<BenefitsDirectoryPage search="" repository={repository(searchA)} />)
+    const expectSinglePageStatus = (copy?: string) => {
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+      const statuses = screen.getAllByRole('status')
+      expect(statuses).toHaveLength(1)
+      expect(statuses[0]).toHaveClass('domestic-directory__results-status')
+      expect(statuses[0]).toHaveAttribute('aria-live', 'polite')
+      expect(statuses[0]).toHaveAttribute('aria-atomic', 'true')
+      if (copy) expect(statuses[0]).toHaveTextContent(copy)
+    }
+
+    expectSinglePageStatus('기업을 검색하고 있습니다.')
+    first.resolve(fail())
+    await act(async () => { await first.promise })
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expectSinglePageStatus()
+
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '다시 시도' }))
+    expectSinglePageStatus('기업을 검색하고 있습니다.')
+    retry.resolve(ok(page([])))
+    await act(async () => { await retry.promise })
+    expect(await screen.findByText('등록된 사업체 중 조건에 맞는 결과가 없습니다.')).toBeVisible()
+    expectSinglePageStatus('검색 결과 0개 기업')
+
+    view.rerender(<BenefitsDirectoryPage search="" repository={repository(vi.fn(() => replacement.promise))} />)
+    expectSinglePageStatus('기업을 검색하고 있습니다.')
+    replacement.resolve(ok(page()))
+    await act(async () => { await replacement.promise })
+    expect(await screen.findByText('가나다 공식')).toBeVisible()
+    expectSinglePageStatus('검색 결과 1개 기업')
+  })
+
   it('keeps one page H1 and a search-first accessible control order in loading and ready states', async () => {
     const pending = deferred<Result<BenefitDirectoryPage>>()
     const { container } = render(<BenefitsDirectoryPage search="" repository={repository(vi.fn(() => pending.promise))} />)
@@ -369,7 +433,7 @@ describe('dynamic benefit directory search', () => {
   })
 
   it('makes benefit availability explicit and removes editorial noise from zero-evidence cards', async () => {
-    const zero = { ...baseItem, benefitCount: 0, officialCount: 0, communityCount: 0, categories: [], summary: '검색 카드에 필요 없는 긴 기업 설명' }
+    const zero = { ...baseItem, benefitCount: 0, officialCount: 0, communityCount: 0, categories: [], officialSourceReviewedCount: 0, operatorReviewedCount: 0, totalPublicBenefitCount: 0, publicBenefitCategories: [], summary: '검색 카드에 필요 없는 긴 기업 설명' }
     render(<BenefitsDirectoryPage search="" repository={repository(vi.fn(async () => ok(page([zero]))))} />)
     const card = await screen.findByRole('article')
     expect(card).toHaveTextContent('공개 확인된 복지 정보 없음')
@@ -384,7 +448,7 @@ describe('dynamic benefit directory search', () => {
   })
 
   it('keeps repeated zero-evidence card metadata visible without creating per-card live regions', async () => {
-    const zero = { ...baseItem, benefitCount: 0, officialCount: 0, communityCount: 0, categories: [], summary: null }
+    const zero = { ...baseItem, benefitCount: 0, officialCount: 0, communityCount: 0, categories: [], officialSourceReviewedCount: 0, operatorReviewedCount: 0, totalPublicBenefitCount: 0, publicBenefitCategories: [], summary: null }
     const secondZero = { ...zero, companyId: 'KR-BIZ-1234567890', displayName: '두번째 기업' }
     render(<BenefitsDirectoryPage search="" repository={repository(vi.fn(async () => ok(page([zero, secondZero]))))} />)
 
@@ -405,21 +469,50 @@ describe('dynamic benefit directory search', () => {
   it('states that the directory is a bounded index rather than every domestic company', async () => {
     render(<BenefitsDirectoryPage search="" repository={repository(vi.fn(async () => ok(page([baseItem]))))} />)
     expect(await screen.findByText('공개 명단과 사용자 검증으로 등록된 국내 사업체를 검색합니다.')).toBeVisible()
-    expect(screen.getByText('국내 전체 사업체 명부는 아닙니다.')).toBeVisible()
-    expect(screen.queryByText(/40,053/)).not.toBeInTheDocument()
+    expect(screen.getByText('40,053개 검색 인덱스이며 전체 기업 명부가 아님을 알려드립니다.')).toBeVisible()
   })
 
-  it('leads benefit-positive cards with a direct availability status and categories', async () => {
-    render(<BenefitsDirectoryPage search="" repository={repository(vi.fn(async () => ok(page([baseItem]))))} />)
+  it('renders the decoded server total, categories, and four nonzero authority tiers in fixed order', async () => {
+    render(<BenefitsDirectoryPage search="" repository={repository(vi.fn(async () => ok(decodedPage())))} />)
     const card = await screen.findByRole('article')
-    expect(card).toHaveTextContent('공개 확인 혜택 1개 · 커뮤니티 확인 혜택 1개')
-    expect(card).toHaveTextContent('휴가')
-    expect(card).toHaveTextContent('건강')
-    expect(card).not.toHaveTextContent('공개 확인된 복지 정보 있음')
+    expect(card).toHaveTextContent('공개 확인된 복지 정보 있음')
+    expect(card).toHaveTextContent('총 12개 복지 제안')
+    expect(within(card).getByLabelText('복지 범주')).toHaveTextContent('성장 · 건강 · 휴가')
+    expect(within(card).getByLabelText('확인 권위별 복지 제안 수').textContent).toBe('공식 확인 2개공식 출처 확인 4개운영자 검토 정보 5개커뮤니티 확인 1개')
     const children = Array.from(card.children)
     const position = (selector: string) => children.findIndex(node => node.matches(selector))
     expect(position('h3')).toBeLessThan(position('.domestic-directory__availability'))
     expect(position('.domestic-directory__availability')).toBeLessThan(position('.domestic-directory__categories'))
     expect(position('.domestic-directory__categories')).toBeLessThan(position('.domestic-directory__size'))
+  })
+
+  it('omits zero authority badges and uses the exact nonabsence zero state', async () => {
+    const positive = decodedPage({ benefit_count: 0, official_count: 0, community_count: 0, categories: [], official_source_reviewed_count: 2, operator_reviewed_count: 0, total_public_benefit_count: 2, public_benefit_categories: ['health'] })
+    const zero = decodedPage({ benefit_count: 0, official_count: 0, community_count: 0, categories: [], official_source_reviewed_count: 0, operator_reviewed_count: 0, total_public_benefit_count: 0, public_benefit_categories: [] })
+    const positiveSearch = vi.fn(async () => ok(positive))
+    const view = render(<BenefitsDirectoryPage search="?q=있음" repository={repository(positiveSearch)} debounceMs={0} />)
+    let card = await screen.findByRole('article')
+    expect(within(card).getByLabelText('확인 권위별 복지 제안 수').textContent).toBe('공식 출처 확인 2개')
+    expect(card).not.toHaveTextContent('운영자 검토 정보')
+    view.unmount()
+    render(<BenefitsDirectoryPage search="?q=없음" repository={repository(vi.fn(async () => ok(zero)))} debounceMs={0} />)
+    card = await screen.findByRole('article')
+    expect(card).toHaveTextContent('공개 확인된 복지 정보 없음')
+    expect(card).toHaveTextContent('복지가 없다는 뜻은 아닙니다.')
+    expect(within(card).queryByLabelText('확인 권위별 복지 제안 수')).not.toBeInTheDocument()
+    expect(within(card).queryByLabelText('복지 범주')).not.toBeInTheDocument()
+  })
+
+  it('keeps authority badges wrapping and visually distinct without relying on color alone', () => {
+    const css = readFileSync('src/styles/benefits.css', 'utf8')
+    const list = cssRule(css, '.benefits-page .domestic-directory__authorities')
+    const badge = cssRule(css, '.benefits-page .domestic-directory__authority')
+    expect(list).toContain('flex-wrap: wrap')
+    expect(list).toContain('min-width: 0')
+    expect(badge).toContain('overflow-wrap: anywhere')
+    expect(cssRule(css, '.benefits-page .domestic-directory__authority--official-source')).toContain('border-style: double')
+    expect(cssRule(css, '.benefits-page .domestic-directory__authority--operator')).toContain('border-style: dashed')
+    expect(cssRule(css, '.benefits-page .domestic-directory__authority--community')).toContain('border-style: dotted')
+    expect(cssRule(css, '.benefit-company-page__sources a')).toContain('min-height: 44px')
   })
 })

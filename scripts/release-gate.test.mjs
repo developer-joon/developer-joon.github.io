@@ -18,22 +18,41 @@ import {
   resolveBrowserExecutable,
   runReleaseGate,
   validateEvidence,
+  validateSelectedV3Release,
+  validateV3ReleaseEvidence,
 } from './release-gate.mjs'
+
+
+test('release gate accepts only the bounded v3 priority lane',()=>{
+  const evidence=structuredClone(V3_RELEASE_EVIDENCE)
+  assert.deepEqual(validateV3ReleaseEvidence(evidence),evidence)
+  for(const mutate of [x=>x.schema='wrong',x=>x.workspace_root='relative',x=>x.inputs_sha256='A'.repeat(64),x=>x.rpc.extra=true,x=>x.head='A'.repeat(40)]){const bad=structuredClone(evidence);mutate(bad);assert.throws(()=>validateV3ReleaseEvidence(bad),/v3 release gate/)}
+})
+
+test('production execution cannot bypass selected v3 evidence',()=>{
+  assert.throws(()=>validateSelectedV3Release({},undefined),/v3 release gate/)
+  assert.throws(()=>validateSelectedV3Release({requireV3Evidence:true},{status:'legacy'}),/v3 release gate/)
+})
+
 
 const ENGINE = '^24.15.0'
 const DEVELOPMENT_REF = 'abcdefghijklmnopqrst'
 const PRODUCTION_REF = 'zyxwvutsrqponmlkjihg'
 const DEVELOPMENT_URL = `https://${DEVELOPMENT_REF}.supabase.co`
 const PRODUCTION_URL = `https://${PRODUCTION_REF}.supabase.co`
+const V3_RELEASE_EVIDENCE=(()=>{const leaf=name=>({path:`/external/${name}`,sha256:'0'.repeat(64)});return{schema:'operator-benefit-v3-release-execution/v1',workspace_root:'/external/workspace',handoff_root:'/external/handoff',inputs_sha256:'1'.repeat(64),head:'0'.repeat(40),rpc:leaf('rpc'),dom:leaf('dom')}})()
 const MANDATORY_DATABASE_COUNTS = [
   { name: 'test-benefit-title-upgrade', count: 4 },
   { name: 'test-benefit-seed-importer', count: 7 },
   { name: 'test-opendart-benefit-importer', count: 1 },
+  { name: 'test-operator-benefit-importer', count: 42 },
   { name: 'test-database', count: 1146 },
 ]
+const MANDATORY_DATABASE_TOTAL = MANDATORY_DATABASE_COUNTS.reduce((total, item) => total + item.count, 0)
 const LOCAL_STEP_NAMES = [
   'repository-preflight',
   'verify-benefit-claims-release',
+  'verify-operator-benefit-release',
   'check-benefit-seed-generation',
   'verify-benefit-seed',
   'check-opendart-benefit-generation',
@@ -43,6 +62,7 @@ const LOCAL_STEP_NAMES = [
   'test-benefit-title-upgrade',
   'test-benefit-seed-importer',
   'test-opendart-benefit-importer',
+  'test-operator-benefit-importer',
   'test-storage-upgrade',
   'test-public-listing-upgrade',
   'test-community-snapshot-upgrade',
@@ -74,8 +94,11 @@ function fixture() {
     local: path.join(evidenceRoot, 'local-e2e.json'),
     development: path.join(evidenceRoot, 'development-cloud-integration.json'),
     backup: path.join(evidenceRoot, 'production-backup.json'),
+    v3: path.join(evidenceRoot, 'release', 'descriptor.json'),
   }
+  mkdirSync(path.dirname(readinessEvidence.v3),{recursive:true})
   for (const evidencePath of Object.values(readinessEvidence)) writeFileSync(evidencePath, '{}\n')
+  writeFileSync(readinessEvidence.v3,JSON.stringify(V3_RELEASE_EVIDENCE)+'\n')
   const context = {
     repoRoot,
     nodeVersion: '24.15.0',
@@ -104,6 +127,10 @@ function parse(argv = [], env = {}, updateContext = {}) {
           ? state.readinessEvidence.development
           : value === '$BACKUP_EVIDENCE'
             ? state.readinessEvidence.backup
+            : value === '$V3_EVIDENCE'
+              ? state.readinessEvidence.v3
+              : value === '$HANDOFF_ROOT'
+                ? path.dirname(path.dirname(state.readinessEvidence.v3))
             : value,
     ]))
     return parseReleaseOptions(
@@ -123,6 +150,9 @@ function productionEnv(overrides = {}) {
     LOCAL_E2E_EVIDENCE_PATH: '$LOCAL_EVIDENCE',
     DEVELOPMENT_CLOUD_INTEGRATION_EVIDENCE_PATH: '$DEVELOPMENT_EVIDENCE',
     PRODUCTION_BACKUP_EVIDENCE_PATH: '$BACKUP_EVIDENCE',
+    OPERATOR_PRIORITY_HANDOFF_ROOT: '$HANDOFF_ROOT',
+    OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH: '$V3_EVIDENCE',
+    OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256: createHash('sha256').update(`${JSON.stringify(V3_RELEASE_EVIDENCE)}\n`).digest('hex'),
     ALLOW_PRODUCTION_READINESS: '1',
     ...overrides,
   }
@@ -175,6 +205,51 @@ test('benefit claims release commands are mandatory, fixed argv, and run before 
   assert.deepEqual(byName['fmt-nts-edge-functions'].args, ['--yes', 'deno@2.9.6', 'fmt', '--check', 'supabase/functions'])
   assert.ok(byName['test-node-scripts'].args.includes('scripts/verify-benefit-claims-release.test.mjs'))
   assert.ok(steps.indexOf(byName['verify-benefit-claims-release']) < steps.indexOf(byName['build-site-a']))
+})
+
+test('operator publication verifier and importer evidence are mandatory in the shared local and development core', () => {
+  const local = buildReleasePlan(parse()).steps
+  const development = buildReleasePlan(parse(
+    ['--mode', 'development', '--evidence', '$EVIDENCE'],
+    { DEVELOPMENT_SUPABASE_URL: DEVELOPMENT_URL, ALLOW_DEVELOPMENT_CLOUD_READS: '1' },
+  )).steps
+  for (const steps of [local, development]) {
+    const byName = Object.fromEntries(steps.map(item => [item.name, item]))
+    assert.deepEqual(byName['verify-operator-benefit-release'], {
+      name: 'verify-operator-benefit-release', command: 'node',
+      args: ['scripts/verify-operator-benefit-release.mjs'], environment: {},
+    })
+    assert.deepEqual(byName['test-operator-benefit-importer'], {
+      name: 'test-operator-benefit-importer', command: 'npm',
+      args: ['--prefix', 'community-app', 'run', 'db:test:operator-benefit-importer'], environment: {},
+    })
+    assert.ok(byName['test-node-scripts'].args.includes('scripts/verify-operator-benefit-release.test.mjs'))
+    assert.ok(steps.indexOf(byName['verify-operator-benefit-release']) < steps.indexOf(byName['test-operator-benefit-importer']))
+    assert.equal(steps.filter(step => step.name === 'verify-operator-benefit-release').length, 1)
+  }
+})
+
+test('operator importer completes cleanup before one dynamic terminal positive summary', () => {
+  const script = readFileSync(path.join(path.resolve(import.meta.dirname, '..'), 'supabase/tests/operator_benefit_importer_integration.sh'), 'utf8')
+  const cleanup = script.lastIndexOf('cleanup 0')
+  const guard = script.lastIndexOf('(( cleanup_status == 0 )) || exit "$cleanup_status"')
+  const summary = script.lastIndexOf("printf 'Tests=%d\\n' \"$tests\"")
+  assert.ok(cleanup >= 0 && cleanup < guard && guard < summary)
+  assert.equal(script.slice(summary).trim(), "printf 'Tests=%d\\n' \"$tests\"")
+  assert.doesNotMatch(script.slice(summary), /Tests=(?:0|64)\\b/)
+})
+
+test('operator importer derives persisted cardinality from checksum-pinned bundle rows', () => {
+  const script = readFileSync(path.join(path.resolve(import.meta.dirname, '..'), 'supabase/tests/operator_benefit_importer_integration.sh'), 'utf8')
+  const fixtureCounts = script.indexOf('expected_persisted_counts=')
+  const databaseStart = script.indexOf('"$cli" start --workdir "$repo"')
+  assert.ok(fixtureCounts >= 0 && fixtureCounts < databaseStart)
+  assert.match(script, /SHA256SUMS/)
+  assert.match(script, /reviewed-items\.jsonl/)
+  assert.match(script, /operator-publications\.jsonl/)
+  assert.match(script, /operator-publication-sources\.jsonl/)
+  assert.equal(script.match(/== "\$expected_persisted_counts"/g)?.length, 3)
+  assert.doesNotMatch(script, /1:1:1:2:1:1/)
 })
 
 test('OpenDART importer reports PASS and count only after successful explicit cleanup', () => {
@@ -558,7 +633,7 @@ test('every default-runner spawn including cleanup receives the sandbox and pref
     }
     const names = [
       'check-benefit-seed-generation', 'start-local-supabase',
-      'test-benefit-title-upgrade', 'test-benefit-seed-importer', 'test-opendart-benefit-importer', 'test-database',
+      'test-benefit-title-upgrade', 'test-benefit-seed-importer', 'test-opendart-benefit-importer', 'test-operator-benefit-importer', 'test-database',
       'frontend-check', 'test-benefits-browser',
     ]
     state.dependencies.plan = compactPlan('local', state.evidence, names)
@@ -568,6 +643,7 @@ test('every default-runner spawn including cleanup receives the sandbox and pref
       'test-benefit-title-upgrade': 'npm',
       'test-benefit-seed-importer': 'npm',
       'test-opendart-benefit-importer': 'npm',
+      'test-operator-benefit-importer': 'npm',
       'test-database': 'npm',
       'frontend-check': 'npm',
       'test-benefits-browser': 'node',
@@ -603,7 +679,7 @@ test('every default-runner spawn including cleanup receives the sandbox and pref
     assert.equal(calls.length, names.length + 1)
     assert.deepEqual(calls.map(call => call.command), [
       '/trusted/bin/node', '/trusted/bin/docker', '/trusted/bin/npm', '/trusted/bin/npm',
-      '/trusted/bin/npm', '/trusted/bin/npm', '/trusted/bin/npm', '/trusted/bin/node', '/trusted/bin/npm',
+      '/trusted/bin/npm', '/trusted/bin/npm', '/trusted/bin/npm', '/trusted/bin/npm', '/trusted/bin/node', '/trusted/bin/npm',
     ])
     for (const call of calls) {
       assert.equal(Object.values(call.options.env).includes(sentinel), false)
@@ -786,6 +862,9 @@ test('production readiness binds validation and bounded read to the originally o
         LOCAL_E2E_EVIDENCE_PATH: state.readinessEvidence.local,
         DEVELOPMENT_CLOUD_INTEGRATION_EVIDENCE_PATH: state.readinessEvidence.development,
         PRODUCTION_BACKUP_EVIDENCE_PATH: state.readinessEvidence.backup,
+        OPERATOR_PRIORITY_HANDOFF_ROOT: path.dirname(path.dirname(state.readinessEvidence.v3)),
+        OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH: state.readinessEvidence.v3,
+        OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256: createHash('sha256').update(readFileSync(state.readinessEvidence.v3)).digest('hex'),
       },
       state.context,
     )
@@ -797,6 +876,7 @@ test('production readiness binds validation and bounded read to the originally o
     const evidence = await runReleaseGate(options, {
       revision,
       clock: () => new Date('2026-10-03T00:00:00.000Z'),
+      verifyV3Descriptor: () => ({kind:'test-v3-artifact-verification'}),
     })
     assert.equal(evidence.status, 'passed')
     assert.equal(JSON.stringify(evidence).includes('must-not-be-read'), false)
@@ -818,6 +898,9 @@ test('production readiness rejects multiply-linked input evidence', () => {
           LOCAL_E2E_EVIDENCE_PATH: state.readinessEvidence.local,
           DEVELOPMENT_CLOUD_INTEGRATION_EVIDENCE_PATH: state.readinessEvidence.development,
           PRODUCTION_BACKUP_EVIDENCE_PATH: state.readinessEvidence.backup,
+        OPERATOR_PRIORITY_HANDOFF_ROOT: path.dirname(path.dirname(state.readinessEvidence.v3)),
+        OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH: state.readinessEvidence.v3,
+        OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256: createHash('sha256').update(readFileSync(state.readinessEvidence.v3)).digest('hex'),
         },
         state.context,
       ),
@@ -1063,6 +1146,7 @@ function executionFixture(mode = 'local') {
       },
       rm: async () => {},
     },
+    verifyV3Descriptor: () => ({kind:'test-v3-artifact-verification'}),
   }
   Object.defineProperty(dependencies, 'runner', {
     configurable: true,
@@ -1083,6 +1167,10 @@ function executionFixture(mode = 'local') {
           localE2eEvidencePath: state.readinessEvidence.local,
           developmentCloudIntegrationEvidencePath: state.readinessEvidence.development,
           productionBackupEvidencePath: state.readinessEvidence.backup,
+          v3ReleaseDescriptorPath: state.readinessEvidence.v3,
+          v3ReleaseDescriptorSha256: createHash('sha256').update(readFileSync(state.readinessEvidence.v3)).digest('hex'),
+          v3ReleaseDescriptor: V3_RELEASE_EVIDENCE,
+          repoRoot: state.repoRoot,
         }
       : {}),
   }
@@ -1133,7 +1221,7 @@ function passingResult(name, overrides = {}) {
     code: 0,
     stdout,
     stderr: '',
-    ...(['test-benefit-title-upgrade', 'test-benefit-seed-importer', 'test-opendart-benefit-importer'].includes(name)
+    ...(['test-benefit-title-upgrade', 'test-benefit-seed-importer', 'test-opendart-benefit-importer', 'test-operator-benefit-importer'].includes(name)
       ? { orderedTranscript: transcript([{ stream: 'stdout', chunk: stdout }]) }
       : {}),
     ...overrides,
@@ -1165,6 +1253,7 @@ function readinessInputs(state, overrides = {}) {
     finishedAt: '2026-10-02T12:00:00.000Z',
   }
   return {
+    [state.readinessEvidence.v3]: V3_RELEASE_EVIDENCE,
     [state.readinessEvidence.local]: {
       ...common,
       type: 'local-e2e',
@@ -1228,6 +1317,7 @@ test('production readiness validates external evidence offline without runner or
       state.readinessEvidence.local,
       state.readinessEvidence.development,
       state.readinessEvidence.backup,
+      state.readinessEvidence.v3,
     ])
     const serialized = JSON.stringify(evidence)
     assert.equal(serialized.includes('local-e2e'), false)
@@ -1447,6 +1537,7 @@ test('default preflight resolves immutable absolute executable identities and pi
       path.join(firstBin, 'git'),
       process.execPath,
       path.join(firstBin, 'tool'),
+      process.execPath,
       process.execPath,
       process.execPath,
       process.execPath,
@@ -1879,7 +1970,7 @@ test('evidence schema rejects missing, unknown, and malformed keys', () => {
     developmentProjectFingerprint: null,
     productionProjectFingerprint: null,
     artifactManifest: { sha256: 'a'.repeat(64), fileCount: 2 },
-    databaseTests: { steps: MANDATORY_DATABASE_COUNTS, total: 1158 },
+    databaseTests: { steps: MANDATORY_DATABASE_COUNTS, total: MANDATORY_DATABASE_TOTAL },
     readinessEvidence: null,
     steps: [{ name: 'check', status: 'passed', startedAt: '2026-10-03T00:00:00.000Z', finishedAt: '2026-10-03T00:00:01.000Z', durationMs: 1000 }],
     failure: null,
@@ -1914,7 +2005,7 @@ test('evidence has revision, mode, UTC timing, step durations, artifact and data
     assert.ok(evidence.startedAt.endsWith('Z') && evidence.finishedAt.endsWith('Z'))
     assert.ok(evidence.steps.every((step) => Number.isInteger(step.durationMs)))
     assert.equal(evidence.artifactManifest, null)
-    assert.deepEqual(evidence.databaseTests, { steps: MANDATORY_DATABASE_COUNTS, total: 1158 })
+    assert.deepEqual(evidence.databaseTests, { steps: MANDATORY_DATABASE_COUNTS, total: MANDATORY_DATABASE_TOTAL })
     assert.equal(evidence.readinessEvidence, null)
   } finally {
     state.close()
@@ -2340,9 +2431,10 @@ test('mandatory database suites reject missing, zero, and duplicate summaries an
     'test-benefit-title-upgrade': 'upgrade fixture passed\nlock race passed\ninvalid-title rollback passed\ncanonical collision rollback passed\nTests=4\n',
     'test-benefit-seed-importer': 'trigger rewrites rolled back\nschema, dry-run, receipt, late-failure, apply, replay verified\nTests=7\n',
     'test-opendart-benefit-importer': 'OpenDART importer integration PASS\nTests=1\n',
+    'test-operator-benefit-importer': 'Tests=42\n',
     'test-database': CANONICAL_PROVE_OUTPUT,
   }
-  for (const suite of ['test-benefit-title-upgrade', 'test-benefit-seed-importer', 'test-opendart-benefit-importer']) {
+  for (const suite of ['test-benefit-title-upgrade', 'test-benefit-seed-importer', 'test-opendart-benefit-importer', 'test-operator-benefit-importer']) {
     for (const [label, output] of [
       ['missing', realSuccess[suite].replace(/^Tests=.*\n$/m, '')],
       ['zero', realSuccess[suite].replace(/^Tests=.*$/m, 'Tests=0')],
@@ -2377,7 +2469,7 @@ test('mandatory database suites reject missing, zero, and duplicate summaries an
       return {
         code: 0,
         stdout,
-        ...(['test-benefit-title-upgrade', 'test-benefit-seed-importer', 'test-opendart-benefit-importer'].includes(name)
+        ...(['test-benefit-title-upgrade', 'test-benefit-seed-importer', 'test-opendart-benefit-importer', 'test-operator-benefit-importer'].includes(name)
           ? { orderedTranscript: transcript([{ stream: 'stdout', chunk: stdout }]) }
           : {}),
       }
@@ -2385,7 +2477,7 @@ test('mandatory database suites reject missing, zero, and duplicate summaries an
     const evidence = await runReleaseGate(state.options, state.dependencies)
     assert.deepEqual(evidence.databaseTests, {
       steps: MANDATORY_DATABASE_COUNTS,
-      total: 1158,
+      total: MANDATORY_DATABASE_TOTAL,
     })
   } finally {
     state.close()
@@ -2472,6 +2564,33 @@ test('mandatory standalone summary is the unique final stdout line in ordered cr
   }
 })
 
+test('operator importer protocol rejects stderr, unterminated, out-of-order, malformed, and truncated summaries', async () => {
+  const suite = 'test-operator-benefit-importer'
+  const cases = [
+    ['stderr', { stdout: '', stderr: 'Tests=42\n', orderedTranscript: transcript([{ stream: 'stderr', chunk: 'Tests=42\n' }]) }],
+    ['pre-summary stderr', { stdout: 'Tests=42\n', stderr: 'private diagnostic\n', orderedTranscript: transcript([{ stream: 'stderr', chunk: 'private diagnostic\n' }, { stream: 'stdout', chunk: 'Tests=42\n' }]) }],
+    ['missing', { stdout: '', stderr: '', orderedTranscript: transcript([]) }],
+    ['duplicate', { stdout: 'Tests=42\nTests=42\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=42\nTests=42\n' }]) }],
+    ['zero', { stdout: 'Tests=0\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=0\n' }]) }],
+    ['conflicting', { stdout: 'Tests=42\nTests=43\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=42\nTests=43\n' }]) }],
+    ['unterminated', { stdout: 'Tests=42', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=42' }]) }],
+    ['out-of-order', { stdout: 'Tests=42\nlate\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=42\n' }, { stream: 'stdout', chunk: 'late\n' }]) }],
+    ['malformed', { stdout: 'Tests=forty-two\n', stderr: '', orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=forty-two\n' }]) }],
+    ['truncated', { stdout: 'Tests=42\n', stderr: '', streamMetadata: { stdout: { bytes: 20_000, truncated: true } }, orderedTranscript: transcript([{ stream: 'stdout', chunk: 'Tests=42\n' }]) }],
+  ]
+  for (const [label, result] of cases) {
+    const state = executionFixture()
+    try {
+      state.dependencies.plan = passingPlan('local', state.evidence, [suite])
+      state.dependencies.runner = async ({ name }) => name === suite ? { code: 0, ...result } : passingResult(name)
+      await assert.rejects(runReleaseGate(state.options, state.dependencies), /Tests|summary|stdout|stderr|protocol|final|truncated|ordered transcript/i, label)
+      assert.equal(state.evidence().databaseTests, null, label)
+    } finally {
+      state.close()
+    }
+  }
+})
+
 test('mandatory ordered transcript rejects combined output over its cap before accepting a final summary', async () => {
   const state = executionFixture()
   try {
@@ -2506,7 +2625,7 @@ test('passed local and development evidence requires each mandatory database cou
     developmentProjectFingerprint: null,
     productionProjectFingerprint: null,
     artifactManifest: null,
-    databaseTests: { steps: MANDATORY_DATABASE_COUNTS, total: 1158 },
+    databaseTests: { steps: MANDATORY_DATABASE_COUNTS, total: MANDATORY_DATABASE_TOTAL },
     readinessEvidence: null,
     steps: [],
     failure: null,
@@ -2516,7 +2635,7 @@ test('passed local and development evidence requires each mandatory database cou
     ...base,
     databaseTests: {
       steps: [...MANDATORY_DATABASE_COUNTS, { name: 'test-storage-upgrade', count: 0 }],
-      total: 1158,
+      total: MANDATORY_DATABASE_TOTAL,
     },
   }))
   for (const databaseTests of [
@@ -3344,10 +3463,13 @@ test('default runner suppresses raw child stdout and stderr from terminal and ev
           'test-benefit-title-upgrade.mjs': 4,
           'test-benefit-seed-importer.mjs': 7,
           'test-opendart-benefit-importer.mjs': 1,
+          'test-operator-benefit-importer.mjs': 42,
           'test-database.mjs': 1146,
         }
         const summary = counts[args?.[0]] === undefined ? '' : '\\nTests=' + counts[args[0]] + '\\n'
-        child.stderr.emit('data', Buffer.from(${JSON.stringify(childOutput)}))
+        if (args?.[0] !== 'test-operator-benefit-importer.mjs') {
+          child.stderr.emit('data', Buffer.from(${JSON.stringify(childOutput)}))
+        }
         child.stdout.emit('data', Buffer.from(${JSON.stringify(childOutput)} + summary))
         child.emit('close', 0, null)
       })
@@ -3365,6 +3487,7 @@ test('default runner suppresses raw child stdout and stderr from terminal and ev
             { name: 'test-benefit-title-upgrade', command: 'node', args: ['test-benefit-title-upgrade.mjs'], environment: {} },
             { name: 'test-benefit-seed-importer', command: 'node', args: ['test-benefit-seed-importer.mjs'], environment: {} },
             { name: 'test-opendart-benefit-importer', command: 'node', args: ['test-opendart-benefit-importer.mjs'], environment: {} },
+            { name: 'test-operator-benefit-importer', command: 'node', args: ['test-operator-benefit-importer.mjs'], environment: {} },
             { name: 'test-database', command: 'node', args: ['test-database.mjs'], environment: {} },
           ],
         },

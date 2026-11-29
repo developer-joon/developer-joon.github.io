@@ -533,6 +533,23 @@ test('hosted seed import binds both calls to the reviewed target and requires po
   ])
 })
 
+test('operator publication documents the fixed production graph and separate approval', async () => {
+  const runbook = await operationText('operator-benefit-publication.md')
+  const checklist = await operationText('community-release-checklist.md')
+  assertMatches(runbook, [
+    /candidate-dry-run[\s\S]*candidate-build[\s\S]*review-dry-run[\s\S]*review-build[\s\S]*import-dry-run[\s\S]*import-build/,
+    /local-import-dry-run[\s\S]*seal-local-dry-run/,
+    /Local apply requires separate explicit user approval and is not run/i,
+    /synthetic only.*does not validate real candidate artifacts/i,
+    /consumes.*before dispatch/i,
+    /approve-local-apply "\$\{COMMON\[@\]\}" --approval-parent "\$APPROVAL_PARENT"/,
+    /local-apply "\$\{COMMON\[@\]\}" --approval-parent "\$APPROVAL_PARENT"/,
+    /reconcile "\$\{COMMON\[@\]\}"/,
+    /documenting them is \*\*not authorization\*\*[\s\S]*Local apply is not currently approved/i,
+  ])
+  assertMatches(checklist, [/earliest missing boundary/i, /Local apply requires separate explicit user approval/i])
+})
+
 test('documents safe credentials and explicit project targeting', async () => {
   const text = await allOperationsText()
   assertMatches(text, [

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { constants } from 'node:fs'
-import { lstat, open, readdir, readFile } from 'node:fs/promises'
+import { lstat, open, opendir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -13,6 +13,7 @@ const DEFAULT_SCAN_LIMITS = Object.freeze({
   maxFileBytes: 32 * 1024 * 1024,
   maxTotalBytes: 512 * 1024 * 1024,
   maxFiles: 10_000,
+  maxEntries: 20_000,
   maxDepth: 32,
 })
 const SKIP_DIRECTORIES = new Set(['.git', 'node_modules'])
@@ -193,6 +194,12 @@ const SYNTHETIC_FIXTURE_SPANS = fixtureSpans({
   'scripts/tests/test_generate_company_benefits_artifacts.py': {
     'raw business number': ['MTIzLTQ1LTY3ODkw', '7IKs7JeF7J6Q65Ox66Gd67KI7Zi4OiAxMjM0NTY3ODkw'],
   },
+  'scripts/tests/test_operator_benefit_candidates.py': {
+    'raw business number': ['MTIzLTQ1LTY3ODkw'],
+  },
+  'scripts/tests/test_operator_benefit_import.py': {
+    'raw business number': ['MTIzLTQ1LTY3ODkw'],
+  },
   'supabase/functions/verify-benefit-company/index.test.ts': {
     'representative name': ['cmVwcmVzZW50YXRpdmVfbmFtZToi7YWM7Iqk7Yq464yA7ZGc', 'cmVwcmVzZW50YXRpdmVOYW1lIjoiJHtSRVBSRVNFTlRBVElWRQ==', 'cmVwcmVzZW50YXRpdmVOYW1lOiAi66+86rCQXG7rjIDtkZw='],
     'opening date': ['b3BlbmluZ19kYXRlOiIyMDI2MDEwMg==', 'T1BFTklOR19EQVRFID0gIjIwMjAwMTAy', 'b3BlbmluZ0RhdGU6ICIyMDIzMDIyOQ=='],
@@ -210,37 +217,19 @@ function sensitiveSpanAllowed(relativePath, label, span) {
   return SYNTHETIC_FIXTURE_SPANS.get(normalized)?.get(label)?.has(span) === true
 }
 
-async function regularFiles(root, limits, relative = '', inventory = { files: [], totalBytes: 0 }) {
-  const depth = relative === '' ? 0 : relative.split(path.sep).length
-  if (depth > limits.maxDepth) throw new Error(`sensitive scan path depth exceeds inventory limit: ${relative}`)
-  const entries = await readdir(path.join(root, relative), { withFileTypes: true })
-  for (const entry of entries) {
-    if (SKIP_DIRECTORIES.has(entry.name)) continue
-    const child = path.join(relative, entry.name)
-    const childDepth = child.split(path.sep).length
-    if (childDepth > limits.maxDepth) throw new Error(`sensitive scan path depth exceeds inventory limit: ${child}`)
-    const stat = await lstat(path.join(root, child))
-    if (stat.isSymbolicLink()) throw new Error(`sensitive scan rejects symbolic link: ${child}`)
-    if (stat.isDirectory()) {
-      await regularFiles(root, limits, child, inventory)
-    } else if (stat.isFile()) {
-      if (stat.size > limits.maxFileBytes) throw new Error(`sensitive scan file exceeds byte limit: ${child}`)
-      inventory.files.push(child)
-      inventory.totalBytes += stat.size
-      if (inventory.files.length > limits.maxFiles) throw new Error('sensitive scan file count exceeds inventory limit')
-      if (inventory.totalBytes > limits.maxTotalBytes) throw new Error('sensitive scan total bytes exceed inventory limit')
-    } else {
-      throw new Error(`sensitive scan rejects non-regular file: ${child}`)
-    }
-  }
-  return inventory.files
+function sameIdentity(left, right) {
+  return left.dev === right.dev && left.ino === right.ino && left.mode === right.mode
+    && left.uid === right.uid && left.size === right.size && left.ctimeMs === right.ctimeMs
+    && left.nlink === right.nlink
 }
 
-async function readBounded(filePath, maxFileBytes) {
-  const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW)
+async function readBounded(filePath, relativePath, expected, limits) {
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+  const handle = await open(filePath, flags)
   try {
     const stat = await handle.stat()
-    if (!stat.isFile() || stat.size > maxFileBytes) throw new Error(`sensitive scan file exceeds byte limit: ${filePath}`)
+    if (!stat.isFile() || stat.nlink !== 1 || !sameIdentity(stat, expected)) throw new Error(`sensitive scan file custody changed or has invalid link count: ${relativePath}`)
+    if (stat.size > limits.maxFileBytes) throw new Error(`sensitive scan file exceeds byte limit: ${relativePath}`)
     const bytes = Buffer.alloc(stat.size)
     let offset = 0
     while (offset < bytes.length) {
@@ -248,11 +237,75 @@ async function readBounded(filePath, maxFileBytes) {
       if (bytesRead === 0) break
       offset += bytesRead
     }
-    if (offset !== bytes.length) throw new Error(`sensitive scan file changed during read: ${filePath}`)
+    if (offset !== bytes.length) throw new Error(`sensitive scan file changed during read: ${relativePath}`)
+    await limits.afterFileRead?.(relativePath)
+    const [afterDescriptor, afterPath] = await Promise.all([handle.stat(), lstat(filePath)])
+    if (!afterPath.isFile() || afterPath.isSymbolicLink() || afterPath.nlink !== 1
+      || !sameIdentity(stat, afterDescriptor) || !sameIdentity(stat, afterPath)) {
+      throw new Error(`sensitive scan file identity changed or pathname rebound: ${relativePath}`)
+    }
     return bytes
   } finally {
     await handle.close()
   }
+}
+
+async function scanRegularFiles(root, limits, inspect) {
+  const stack = ['']
+  let files = 0
+  let entries = 0
+  let totalBytes = 0
+  while (stack.length > 0) {
+    const relative = stack.pop()
+    const depth = relative === '' ? 0 : relative.split(path.sep).length
+    if (depth > limits.maxDepth) throw new Error(`sensitive scan path depth exceeds inventory limit: ${relative}`)
+    const directoryPath = path.join(root, relative)
+    const beforePath = await lstat(directoryPath)
+    if (beforePath.isSymbolicLink() || !beforePath.isDirectory()) throw new Error(`sensitive scan rejects non-directory path: ${relative || '.'}`)
+    const handle = await open(directoryPath, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0))
+    try {
+      const opened = await handle.stat()
+      if (!sameIdentity(beforePath, opened)) throw new Error(`sensitive scan directory identity changed: ${relative || '.'}`)
+      const directory = await opendir(`/proc/self/fd/${handle.fd}`)
+      try {
+        for await (const entry of directory) {
+          entries += 1
+          if (entries > limits.maxEntries) throw new Error('sensitive scan entry count exceeds inventory limit')
+          if (SKIP_DIRECTORIES.has(entry.name)) continue
+          const child = path.join(relative, entry.name)
+          const childDepth = child.split(path.sep).length
+          if (childDepth > limits.maxDepth) throw new Error(`sensitive scan path depth exceeds inventory limit: ${child}`)
+          const childPath = path.join(root, child)
+          const stat = await lstat(childPath)
+          if (stat.isSymbolicLink()) throw new Error(`sensitive scan rejects symbolic link: ${child}`)
+          if (stat.isDirectory()) {
+            stack.push(child)
+          } else if (stat.isFile()) {
+            if (stat.nlink !== 1) throw new Error(`sensitive scan rejects hardlink or invalid link count: ${child}`)
+            if (stat.size > limits.maxFileBytes) throw new Error(`sensitive scan file exceeds byte limit: ${child}`)
+            files += 1
+            totalBytes += stat.size
+            if (files > limits.maxFiles) throw new Error('sensitive scan file count exceeds inventory limit')
+            if (totalBytes > limits.maxTotalBytes) throw new Error('sensitive scan total bytes exceed inventory limit')
+            const bytes = await readBounded(childPath, child, stat, limits)
+            await inspect(child, bytes)
+          } else {
+            throw new Error(`sensitive scan rejects non-regular file: ${child}`)
+          }
+        }
+      } finally {
+        await directory.close().catch(() => {})
+      }
+      const [afterDescriptor, afterPath] = await Promise.all([handle.stat(), lstat(directoryPath)])
+      if (!afterPath.isDirectory() || afterPath.isSymbolicLink()
+        || !sameIdentity(opened, afterDescriptor) || !sameIdentity(opened, afterPath)) {
+        throw new Error(`sensitive scan directory identity changed: ${relative || '.'}`)
+      }
+    } finally {
+      await handle.close()
+    }
+  }
+  return files
 }
 
 function decodedViews(bytes) {
@@ -267,9 +320,8 @@ export async function scanSensitiveReleaseFiles(repoRoot, overrides = {}) {
   const limits = { ...DEFAULT_SCAN_LIMITS, ...overrides }
   const rootStat = await lstat(root)
   if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) throw new Error('sensitive scan root must be a regular directory')
-  const targets = await regularFiles(root, limits)
-  for (const relativePath of targets) {
-    const bytes = await readBounded(path.join(root, relativePath), limits.maxFileBytes)
+  if (await realpath(root) !== root) throw new Error('sensitive scan root must be canonical')
+  const checkedFiles = await scanRegularFiles(root, limits, async (relativePath, bytes) => {
     for (const text of decodedViews(bytes)) {
       for (const { label, pattern } of SENSITIVE_PATTERNS) {
         const matcher = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
@@ -285,8 +337,8 @@ export async function scanSensitiveReleaseFiles(repoRoot, overrides = {}) {
         }
       }
     }
-  }
-  return { checkedFiles: targets.length }
+  })
+  return { checkedFiles }
 }
 
 async function requireText(root, relativePath, patterns) {
@@ -388,11 +440,13 @@ export async function verifyBenefitClaimsRelease(repoRoot) {
     ['community-app/benefits/claim-reaction/index.html', [/복지 제보 반응/]],
     ['community-app/admin/benefit-company-requests/index.html', [/기업 추가 요청 검토/]],
     ['community-app/admin/benefit-claims/index.html', [/복지 claim 검토/]],
+    ['scripts/verify-operator-benefit-release.mjs', [/verifyOperatorBenefitReleaseRepository/, /decodeBenefitCompanyDetailV3/, /candidate-receipt-import-database-v3|actual-v3-search-and-detail-decoders/]],
   ])
   for (const [relativePath, patterns] of inventoryContracts) await requireText(root, relativePath, patterns)
   const packageJson = JSON.parse(await readFile(path.join(root, 'community-app/package.json'), 'utf8'))
   if (packageJson.scripts?.['release:check'] !== 'node ../scripts/release-gate.mjs') throw new Error('release:check must thin-forward to the root release gate')
   if (packageJson.scripts?.['db:test:opendart-benefit-importer'] !== 'bash ../supabase/tests/opendart_benefit_importer_integration.sh') throw new Error('OpenDART importer integration package command mismatch')
+  if (packageJson.scripts?.['db:test:operator-benefit-importer'] !== 'bash ../supabase/tests/operator_benefit_importer_integration.sh') throw new Error('operator benefit importer integration package command mismatch')
   const browserProjectionDecoder = verifyActualBrowserProjectionDecoders()
   const scan = await scanSensitiveReleaseFiles(root)
   return {
@@ -400,6 +454,10 @@ export async function verifyBenefitClaimsRelease(repoRoot) {
     contractFiles: inventoryContracts.size,
     migration: '202611230011_admin_company_review_v2.sql',
     browserProjectionDecoder,
+    // Execution belongs exclusively to the fixed verify-operator-benefit-release
+    // release-plan step. This scanner proves only that its source/wiring contract
+    // remains present while still scanning the verifier artifacts themselves.
+    operatorPublicationVerifier: 'mandatory-separate-release-step',
     databaseProof: 'mandatory-release-gate-test-database-step',
   }
 }

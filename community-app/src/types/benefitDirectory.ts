@@ -43,19 +43,37 @@ export interface BenefitDirectoryCompanySummary {
   summary: string | null
 }
 
-export interface BenefitDirectorySearchItem extends BenefitDirectoryCompanySummary {
+export interface BenefitDirectorySearchItemV1 extends BenefitDirectoryCompanySummary {
   benefitCount: number
   officialCount: number
   communityCount: number
   categories: BenefitDirectoryCategory[]
 }
 
-export interface BenefitDirectoryPage {
-  items: BenefitDirectorySearchItem[]
+export interface BenefitDirectoryPageV1 {
+  items: BenefitDirectorySearchItemV1[]
   hasMore: boolean
   nextCursor: string | null
   total: number
 }
+
+export interface BenefitDirectorySearchItemV3 extends BenefitDirectorySearchItemV1 {
+  officialSourceReviewedCount: number
+  operatorReviewedCount: number
+  totalPublicBenefitCount: number
+  publicBenefitCategories: BenefitDirectoryCategory[]
+}
+
+export interface BenefitDirectoryPageV3 {
+  items: BenefitDirectorySearchItemV3[]
+  hasMore: boolean
+  nextCursor: string | null
+  total: number
+}
+
+/** Deliberate public repository aliases track the current V3 wire contract. */
+export type BenefitDirectorySearchItem = BenefitDirectorySearchItemV3
+export type BenefitDirectoryPage = BenefitDirectoryPageV3
 
 export interface BenefitDirectoryPublicationV1 {
   publicationId: string
@@ -104,7 +122,48 @@ export interface BenefitCompanyDetailV2 extends BenefitCompanyDetailV1 {
   claims: BenefitDirectoryPublicClaim[]
 }
 
-export type BenefitCompanyDetail = BenefitCompanyDetailV2
+export const BENEFIT_DIRECTORY_OPERATOR_AUTHORITIES = ['official_source_reviewed', 'operator_reviewed'] as const
+export type BenefitDirectoryOperatorAuthority = (typeof BENEFIT_DIRECTORY_OPERATOR_AUTHORITIES)[number]
+
+export const BENEFIT_DIRECTORY_OPERATOR_SOURCE_KINDS = ['company_owned', 'public_agency', 'third_party_public'] as const
+export type BenefitDirectoryOperatorSourceKind = (typeof BENEFIT_DIRECTORY_OPERATOR_SOURCE_KINDS)[number]
+
+export const BENEFIT_DIRECTORY_OPERATOR_LIMITATION_CODES = [
+  'currentness_unknown', 'historical', 'bounded_scope', 'group_scope',
+  'conflict_disclosed', 'source_unavailable',
+] as const
+export type BenefitDirectoryOperatorLimitationCode = (typeof BENEFIT_DIRECTORY_OPERATOR_LIMITATION_CODES)[number]
+
+export interface BenefitDirectoryOperatorSourceV3 {
+  sourceId: string
+  sourceKind: BenefitDirectoryOperatorSourceKind
+  title: string
+  url: string
+  observedAt: string | null
+  checkedAt: string
+}
+
+export interface BenefitDirectoryOperatorPublicationV3 {
+  publicationId: string
+  categoryId: BenefitDirectoryCategory
+  title: string
+  description: string
+  eligibilityText: string | null
+  conditionText: string | null
+  authority: BenefitDirectoryOperatorAuthority
+  revision: number
+  observedAt: string | null
+  reviewedAt: string
+  limitationCodes: BenefitDirectoryOperatorLimitationCode[]
+  sources: BenefitDirectoryOperatorSourceV3[]
+}
+
+export interface BenefitCompanyDetailV3 extends BenefitCompanyDetailV2 {
+  operatorPublications: BenefitDirectoryOperatorPublicationV3[]
+}
+
+/** Deliberate public repository alias tracks the current V3 wire contract. */
+export type BenefitCompanyDetail = BenefitCompanyDetailV3
 
 export type BenefitDirectoryErrorCode =
   | 'invalid_argument'

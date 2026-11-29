@@ -22,7 +22,20 @@ test('preflight pins the complete non-internal trigger inventory for every impor
   for(const table of ['benefit_companies','benefit_company_identifiers','benefit_company_sources','benefit_import_receipts']) assert.match(text,new RegExp(`'${table}'`))
   assert.match(text,/pg_get_triggerdef/)
   assert.match(text,/919231c97273f831498ce690575535b562cecca806bad4cff144d90156103a87/)
+  assert.match(text,/83c9ad7c410d62db9da8e27d7c81aafc33865601cb5d4ddfb60118acba15db21/)
   assert.match(text,/complete target trigger inventory mismatch/)
+})
+
+test('preflight pins exact definitions and metadata for both CJ alias seed functions',()=>{
+  const text=sql()
+  const preflight=text.slice(text.indexOf('DO $preflight$'),text.indexOf('END $preflight$'))
+  assert.match(preflight,/pg_catalog\.pg_get_functiondef/)
+  assert.match(preflight,/seed_cj_enm_benefit_company_aliases_after_company_insert/)
+  assert.match(preflight,/seed_cj_enm_benefit_company_aliases/)
+  assert.match(preflight,/8d61ff401735cda9df8cb5c06cff522e61cd1474a2cf32eac6ccdae093b1667f/)
+  assert.match(preflight,/86d5e39177db41f7d13d28eecd83cd0a2a322d6c5890d313889d3341061f97ab/)
+  for(const field of ['pg_get_userbyid','lanname','prokind','pronargs','provolatile','proparallel','prosecdef','proleakproof','proisstrict','prorettype','proconfig','proacl']) assert.match(preflight,new RegExp(field))
+  assert.ok(preflight.indexOf('pg_get_functiondef')<text.indexOf('CREATE TEMP TABLE'))
 })
 
 test('apply descriptor independently rejects invalid authority text and requires exact manifest copies',()=>{

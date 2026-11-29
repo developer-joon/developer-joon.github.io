@@ -1822,6 +1822,7 @@ export type Database = {
       };
       get_benefit_company_v1: { Args: { p_company_id: string }; Returns: Json };
       get_benefit_company_v2: { Args: { p_company_id: string }; Returns: Json };
+      get_benefit_company_v3: { Args: { p_company_id: string }; Returns: Json };
       get_public_post: {
         Args: { p_post_id: string };
         Returns: {
@@ -2144,6 +2145,19 @@ export type Database = {
         Returns: Json;
       };
       search_benefit_companies_v1: {
+        Args: {
+          p_categories?: ("leave" | "family" | "health" | "growth" | "housing" | "commute" | "remote" | "retirement" | "meals" | "inclusion")[] | null;
+          p_cursor?: string | null;
+          p_has_benefits_only?: boolean;
+          p_industry?: string | null;
+          p_page_size?: number;
+          p_query?: string | null;
+          p_region?: string | null;
+          p_size?: "large" | "medium" | "small" | "large_affiliate" | "unclassified" | null;
+        };
+        Returns: Json;
+      };
+      search_benefit_companies_v3: {
         Args: {
           p_categories?: ("leave" | "family" | "health" | "growth" | "housing" | "commute" | "remote" | "retirement" | "meals" | "inclusion")[] | null;
           p_cursor?: string | null;

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getAnonymousSupabaseClient = vi.hoisted(() => vi.fn())
 vi.mock('../lib/supabase', () => ({ getAnonymousSupabaseClient }))
@@ -7,6 +7,8 @@ import {
   createBenefitDirectoryRepository,
   decodeBenefitCompanyDetailV1,
   decodeBenefitCompanyDetailV2,
+  decodeBenefitCompanyDetailV3,
+  decodeBenefitDirectoryPageV3,
 } from './benefitDirectoryRepository'
 
 const company = {
@@ -15,6 +17,8 @@ const company = {
 }
 const searchItem = {
   ...company, benefit_count: 1, official_count: 1, community_count: 0, categories: ['health'],
+  official_source_reviewed_count: 0, operator_reviewed_count: 0,
+  total_public_benefit_count: 1, public_benefit_categories: ['health'],
 }
 const publication = {
   publication_id: 'b1000000-0000-0000-0000-000000000001', category_id: 'health', title: '건강검진',
@@ -33,6 +37,17 @@ const publicClaim = {
   confirm_count: 3, dispute_count: 0, last_confirmation_at: '2026-11-22T02:00:00.000000+00:00',
 }
 const detailV2 = { ...detail, publications: [publication], claims: [publicClaim] }
+const operatorSource = {
+  source_id: 'company-benefits', source_kind: 'company_owned', title: '복지 안내',
+  url: 'https://example.com/benefits', observed_at: '2026-11-21T00:00:00Z', checked_at: '2026-11-22T00:00:00Z',
+}
+const operatorPublication = {
+  publication_id: 'b3000000-0000-0000-0000-000000000001', category_id: 'health', title: '건강 지원',
+  description: '건강 지원 설명', eligibility_text: null, condition_text: null,
+  authority: 'operator_reviewed', revision: 1, observed_at: '2026-11-21T00:00:00Z',
+  reviewed_at: '2026-11-22T00:00:00Z', limitation_codes: [], sources: [operatorSource],
+}
+const detailV3 = { ...detailV2, operator_publications: [operatorPublication] }
 
 function sparseAtZero<T>(value: T): T[] {
   const values = Array<T>(2)
@@ -81,8 +96,120 @@ function rpcClient(response: Response | Promise<Response>) {
 }
 
 beforeEach(() => vi.clearAllMocks())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 describe('benefit directory repository', () => {
+  it('decodes production-shaped v3 search and detail payloads', () => {
+    expect(decodeBenefitDirectoryPageV3(page, { pageSize: 20 })).toMatchObject({
+      items: [{ officialSourceReviewedCount: 0, operatorReviewedCount: 0, totalPublicBenefitCount: 1, publicBenefitCategories: ['health'] }],
+    })
+    expect(decodeBenefitCompanyDetailV3(detailV3, company.company_id)).toMatchObject({
+      operatorPublications: [{ publicationId: operatorPublication.publication_id, sources: [{ sourceId: operatorSource.source_id }] }],
+    })
+  })
+
+  it('rejects oversized operator text before Array.from can allocate from it', () => {
+    const oversized = '가'.repeat(2_000_000)
+    const originalArrayFrom = Array.from
+    const arrayFrom = vi.spyOn(Array, 'from').mockImplementation(value => {
+      if (value === oversized) throw new Error('allocation guard touched oversized text')
+      return originalArrayFrom(value)
+    })
+
+    try {
+      expect(() => decodeBenefitCompanyDetailV3({
+        ...detailV3,
+        operator_publications: [{ ...operatorPublication, title: oversized }],
+      }, company.company_id)).toThrow('invalid operator publication')
+    } finally {
+      arrayFrom.mockRestore()
+    }
+  })
+
+  it('enforces v3 operator timestamp future skew at the exact boundary without changing v2', () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-22T00:00:00Z'))
+    const boundary = '2026-11-22T00:05:00Z'
+    const accepted = { ...detailV3, operator_publications: [{
+      ...operatorPublication, observed_at: boundary, reviewed_at: boundary,
+      sources: [{ ...operatorSource, observed_at: boundary, checked_at: boundary }],
+    }] }
+    expect(() => decodeBenefitCompanyDetailV3(accepted, company.company_id)).not.toThrow()
+    const rejected = { ...accepted, operator_publications: [{
+      ...accepted.operator_publications[0], reviewed_at: '2026-11-22T00:05:00.000001Z',
+    }] }
+    expect(() => decodeBenefitCompanyDetailV3(rejected, company.company_id)).toThrow()
+    expect(() => decodeBenefitCompanyDetailV2({ ...detailV2, claims: [{
+      ...publicClaim, submitted_at: '9999-01-01T00:00:00Z', last_confirmation_at: '9999-01-02T00:00:00Z',
+    }] }, company.company_id)).not.toThrow()
+  })
+
+  it.each([
+    { ...detailV3, reviewer_identity: 'private' },
+    { ...detailV3, operator_publications: sparseAtZero(operatorPublication) },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, publication_id: operatorPublication.publication_id.toUpperCase() }] },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, title: String.fromCharCode(0xd800) }] },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, title: '😀'.repeat(201) }] },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, sources: [{ ...operatorSource, url: 'http://example.com' }] }] },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, sources: [{ ...operatorSource, url: 'https://user:pass@example.com' }] }] },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, limitation_codes: ['historical', 'currentness_unknown'] }] },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, limitation_codes: ['historical', 'historical'] }] },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, sources: [operatorSource, operatorSource] }] },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, observed_at: '2026-11-23T00:00:00Z' }] },
+    { ...detailV3, operator_publications: [{ ...operatorPublication, sources: [{ ...operatorSource, checked_at: '2026-11-23T00:00:00Z' }] }] },
+  ])('rejects malformed v3 detail projections %#', wire => {
+    expect(() => decodeBenefitCompanyDetailV3(wire, company.company_id)).toThrow()
+  })
+
+  it('validates only limitation enum/order/uniqueness and does not infer currentness from age', () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-25T00:00:00Z'))
+    expect(() => decodeBenefitCompanyDetailV3(detailV3, company.company_id)).not.toThrow()
+    for (const limitation_codes of [[], ['currentness_unknown'], ['historical']]) {
+      expect(() => decodeBenefitCompanyDetailV3({ ...detailV3, operator_publications: [{ ...operatorPublication, limitation_codes }] }, company.company_id)).not.toThrow()
+    }
+  })
+
+  it('rejects duplicate operator publication IDs even when comparator order is ascending', () => {
+    const duplicateId = operatorPublication.publication_id
+    const operatorPublications = [
+      { ...operatorPublication, publication_id: duplicateId, category_id: 'leave', title: '가족 휴가' },
+      { ...operatorPublication, publication_id: duplicateId, category_id: 'health', title: '건강 지원' },
+    ]
+
+    expect(() => decodeBenefitCompanyDetailV3({ ...detailV3, operator_publications: operatorPublications }, company.company_id))
+      .toThrow()
+  })
+
+  it('rejects legacy categories outside the four-tier public category union', () => {
+    const wire = {
+      ...page,
+      items: [{ ...searchItem, categories: ['health'], public_benefit_categories: ['leave'] }],
+    }
+
+    expect(() => decodeBenefitDirectoryPageV3(wire, { pageSize: 20 })).toThrow()
+  })
+
+  it.each([
+    { ...page, items: [{ ...searchItem, total_public_benefit_count: 2 }] },
+    { ...page, items: [{ ...searchItem, public_benefit_categories: [] }] },
+    { ...page, items: [{ ...searchItem, public_benefit_categories: ['health', 'health'] }] },
+    { ...page, items: [{ ...searchItem, public_benefit_categories: ['leave', 'health'] }] },
+    { ...page, items: [{ ...searchItem, official_source_reviewed_count: -1 }] },
+  ])('rejects inconsistent v3 four-tier search aggregates %#', wire => {
+    expect(() => decodeBenefitDirectoryPageV3(wire, { pageSize: 20 })).toThrow()
+  })
+
+  it('rejects operator publications and sources outside frozen unsigned UTF-8 ordering', () => {
+    const publication2 = { ...operatorPublication, publication_id: 'b3000000-0000-0000-0000-000000000002', title: '가나다' }
+    expect(() => decodeBenefitCompanyDetailV3({ ...detailV3, operator_publications: [operatorPublication, publication2] }, company.company_id)).toThrow()
+    expect(() => decodeBenefitCompanyDetailV3({ ...detailV3, operator_publications: [{
+      ...operatorPublication,
+      sources: [{ ...operatorSource, source_id: 'z-source' }, { ...operatorSource, source_id: 'a-source' }],
+    }] }, company.company_id)).toThrow()
+  })
+
   it('accepts a v1 publication without linkage only in the v1 decoder', () => {
     expect(decodeBenefitCompanyDetailV1(detail, company.company_id)).toEqual({
       company: expect.objectContaining({ companyId: company.company_id }),
@@ -111,10 +238,10 @@ describe('benefit directory repository', () => {
     }, signal)
 
     expect(result).toEqual({ ok: true, data: {
-      items: [{ companyId: company.company_id, displayName: company.display_name, identityLabel: '법인', industry: 'software', sizeLabel: '대기업', region: '서울', summary: '공식 기업', benefitCount: 1, officialCount: 1, communityCount: 0, categories: ['health'] }],
+      items: [{ companyId: company.company_id, displayName: company.display_name, identityLabel: '법인', industry: 'software', sizeLabel: '대기업', region: '서울', summary: '공식 기업', benefitCount: 1, officialCount: 1, communityCount: 0, categories: ['health'], officialSourceReviewedCount: 0, operatorReviewedCount: 0, totalPublicBenefitCount: 1, publicBenefitCategories: ['health'] }],
       hasMore: false, nextCursor: null, total: 1,
     } })
-    expect(transport.rpc).toHaveBeenCalledWith('search_benefit_companies_v1', {
+    expect(transport.rpc).toHaveBeenCalledWith('search_benefit_companies_v3', {
       p_query: '가나', p_categories: ['health'], p_industry: 'software', p_size: 'large', p_region: '서울',
       p_has_benefits_only: true, p_page_size: 20, p_cursor: 'opaque-cursor',
     })
@@ -130,7 +257,7 @@ describe('benefit directory repository', () => {
     })
 
     expect(result).toMatchObject({ ok: true })
-    expect(transport.rpc).toHaveBeenCalledWith('search_benefit_companies_v1', expect.objectContaining({
+    expect(transport.rpc).toHaveBeenCalledWith('search_benefit_companies_v3', expect.objectContaining({
       p_categories: ['health', 'leave', 'health'],
     }))
   })
@@ -139,7 +266,7 @@ describe('benefit directory repository', () => {
     const transport = rpcClient(success(page))
     getAnonymousSupabaseClient.mockReturnValue(transport.client)
     await expect(createBenefitDirectoryRepository().search({ pageSize: 20 })).resolves.toMatchObject({ ok: true })
-    expect(transport.rpc).toHaveBeenCalledWith('search_benefit_companies_v1', {
+    expect(transport.rpc).toHaveBeenCalledWith('search_benefit_companies_v3', {
       p_query:null,p_categories:null,p_industry:null,p_size:null,p_region:null,
       p_has_benefits_only:false,p_page_size:20,p_cursor:null,
     })
@@ -173,37 +300,37 @@ describe('benefit directory repository', () => {
     expect(getAnonymousSupabaseClient).not.toHaveBeenCalled()
   })
 
-  it('calls public v2 detail through the anonymous client and decodes strict public claims', async () => {
-    const transport = rpcClient(success({ ...detailV2, publications: [{ ...publication, origin_claim_id: publicClaim.claim_id }] }))
+  it('calls public v3 detail through the anonymous client and decodes strict inherited public claims', async () => {
+    const transport = rpcClient(success({ ...detailV3, publications: [{ ...publication, origin_claim_id: publicClaim.claim_id }] }))
     getAnonymousSupabaseClient.mockReturnValue(transport.client)
     const result = await createBenefitDirectoryRepository().detail(company.company_id)
     expect(result).toMatchObject({ ok: true, data: {
       publications: [{ originClaimId: publicClaim.claim_id }],
       claims: [{ claimId: publicClaim.claim_id, statusCode: 'community_confirmed', confirmCount: 3 }],
     } })
-    expect(transport.rpc).toHaveBeenCalledWith('get_benefit_company_v2', { p_company_id: company.company_id })
+    expect(transport.rpc).toHaveBeenCalledWith('get_benefit_company_v3', { p_company_id: company.company_id })
     expect(getAnonymousSupabaseClient).toHaveBeenCalledTimes(1)
   })
 
   it.each([
-    { ...detailV2, claims: [{ ...publicClaim, email: 'private@example.test' }] },
-    { ...detailV2, claims: [{ ...publicClaim, submitter_id: 'private' }] },
-    { ...detailV2, claims: [{ ...publicClaim, source_url: 'https://private.example' }] },
-    { ...detailV2, claims: [{ ...publicClaim, reviewer_id: 'private' }] },
-    { ...detailV2, claims: [{ ...publicClaim, confirm_count: -1 }] },
-    { ...detailV2, claims: [{ ...publicClaim, status_label: '잘못됨' }] },
-    { ...detailV2, claims: [{ ...publicClaim, last_confirmation_at: '2026-11-21T00:00:00Z' }] },
-    { ...detailV2, claims: [publicClaim, publicClaim] },
-    { ...detailV2, claims: Array.from({ length: 201 }, (_, index) => ({ ...publicClaim, claim_id: `b2000000-0000-0000-0000-${index.toString(16).padStart(12, '0')}` })) },
+    { ...detailV3, claims: [{ ...publicClaim, email: 'private@example.test' }] },
+    { ...detailV3, claims: [{ ...publicClaim, submitter_id: 'private' }] },
+    { ...detailV3, claims: [{ ...publicClaim, source_url: 'https://private.example' }] },
+    { ...detailV3, claims: [{ ...publicClaim, reviewer_id: 'private' }] },
+    { ...detailV3, claims: [{ ...publicClaim, confirm_count: -1 }] },
+    { ...detailV3, claims: [{ ...publicClaim, status_label: '잘못됨' }] },
+    { ...detailV3, claims: [{ ...publicClaim, last_confirmation_at: '2026-11-21T00:00:00Z' }] },
+    { ...detailV3, claims: [publicClaim, publicClaim] },
+    { ...detailV3, claims: Array.from({ length: 201 }, (_, index) => ({ ...publicClaim, claim_id: `b2000000-0000-0000-0000-${index.toString(16).padStart(12, '0')}` })) },
   ])('rejects malformed or private public-v2 claims', async wire => {
     const transport = rpcClient(success(wire)); getAnonymousSupabaseClient.mockReturnValue(transport.client)
     expect(await createBenefitDirectoryRepository().detail(company.company_id)).toMatchObject({ ok: false, error: { code: 'invalid_response' } })
   })
 
   it.each([
-    { ...detailV2, publications: [{ ...publication, origin_claim_id: 'not-a-uuid' }] },
-    { ...detailV2, publications: [{ ...publication, origin_claim_id: publicClaim.claim_id, provenance: { claim_id: publicClaim.claim_id } }] },
-    { ...detailV2, publications: [{ ...publication, origin_claim_id: undefined }] },
+    { ...detailV3, publications: [{ ...publication, origin_claim_id: 'not-a-uuid' }] },
+    { ...detailV3, publications: [{ ...publication, origin_claim_id: publicClaim.claim_id, provenance: { claim_id: publicClaim.claim_id } }] },
+    { ...detailV3, publications: [{ ...publication, origin_claim_id: undefined }] },
   ])('rejects malformed, leaked, or version-inexact v2 publication linkage', async wire => {
     const transport = rpcClient(success(wire)); getAnonymousSupabaseClient.mockReturnValue(transport.client)
     expect(await createBenefitDirectoryRepository().detail(company.company_id)).toMatchObject({ ok: false, error: { code: 'invalid_response' } })
@@ -213,39 +340,39 @@ describe('benefit directory repository', () => {
     const linked = { ...publication, origin_claim_id: publicClaim.claim_id }
     expect(() => decodeBenefitCompanyDetailV2({ ...detailV2, publications: [linked], claims: [] }, company.company_id))
       .toThrow('inconsistent detail projection')
-    const transport = rpcClient(success({ ...detailV2, publications: [linked], claims: [] })); getAnonymousSupabaseClient.mockReturnValue(transport.client)
+    const transport = rpcClient(success({ ...detailV3, publications: [linked], claims: [] })); getAnonymousSupabaseClient.mockReturnValue(transport.client)
     await expect(createBenefitDirectoryRepository().detail(company.company_id)).resolves.toMatchObject({ ok: false, error: { code: 'invalid_response' } })
   })
 
   it('rejects duplicate publication linkage before duplicate DOM anchors are possible', async () => {
     const linked = { ...publication, origin_claim_id: publicClaim.claim_id }
     for (const publications of [[linked, { ...linked, publication_id: 'b1000000-0000-0000-0000-000000000002' }]]) {
-      const transport = rpcClient(success({ ...detailV2, publications })); getAnonymousSupabaseClient.mockReturnValue(transport.client)
+      const transport = rpcClient(success({ ...detailV3, publications })); getAnonymousSupabaseClient.mockReturnValue(transport.client)
       await expect(createBenefitDirectoryRepository().detail(company.company_id)).resolves.toMatchObject({ ok: false, error: { code: 'invalid_response' } })
     }
   })
 
   it('calls the public detail RPC and preserves PostgreSQL UUID text without version restrictions', async () => {
-    const transport = rpcClient(success(detailV2))
+    const transport = rpcClient(success(detailV3))
     getAnonymousSupabaseClient.mockReturnValue(transport.client)
     const result = await createBenefitDirectoryRepository().detail(company.company_id)
     expect(result).toMatchObject({ ok: true, data: {
       company: { companyId: company.company_id, displayName: company.display_name, identityLabel: '법인', industry: 'software', sizeLabel: '대기업', region: '서울', summary: '공식 기업' },
       publications: [{ publicationId: publication.publication_id, categoryId: 'health', title: '건강검진', description: '연 1회 건강검진', eligibilityText: '재직자', conditionText: '회사 기준', trustLabel: '공식 확인', revision: 1, originClaimId: null }],
     } })
-    expect(transport.rpc).toHaveBeenCalledWith('get_benefit_company_v2', { p_company_id: company.company_id })
+    expect(transport.rpc).toHaveBeenCalledWith('get_benefit_company_v3', { p_company_id: company.company_id })
   })
 
   it('accepts an opaque canonical company ID in detail responses without rewriting it', async () => {
     const companyId = `KR-CAN-${'a'.repeat(32)}`
-    const opaqueDetail = { ...detailV2, company: { ...company, company_id: companyId } }
+    const opaqueDetail = { ...detailV3, company: { ...company, company_id: companyId } }
     const transport = rpcClient(success(opaqueDetail))
     getAnonymousSupabaseClient.mockReturnValue(transport.client)
     await expect(createBenefitDirectoryRepository().detail(companyId)).resolves.toMatchObject({
       ok: true,
       data: { company: { companyId } },
     })
-    expect(transport.rpc).toHaveBeenCalledWith('get_benefit_company_v2', { p_company_id: companyId })
+    expect(transport.rpc).toHaveBeenCalledWith('get_benefit_company_v3', { p_company_id: companyId })
   })
 
   it.each([
@@ -258,11 +385,11 @@ describe('benefit directory repository', () => {
   })
 
   it.each([
-    [{ ...detailV2, submitter_id: 'private' }, 'top-level'],
-    [{ ...detailV2, company: { ...company, provenance: { private: true } } }, 'company'],
-    [{ ...detailV2, publications: [{ ...publication, reviewer_id: 'private' }] }, 'publication'],
-    [{ ...detailV2, publications: [{ ...publication, source_url: 'https://private.example' }] }, 'publication source'],
-    [{ ...detailV2, publications: [{ ...publication, verified_at: '2026-01-01T00:00:00Z' }] }, 'publication timestamp'],
+    [{ ...detailV3, submitter_id: 'private' }, 'top-level'],
+    [{ ...detailV3, company: { ...company, provenance: { private: true } } }, 'company'],
+    [{ ...detailV3, publications: [{ ...publication, reviewer_id: 'private' }] }, 'publication'],
+    [{ ...detailV3, publications: [{ ...publication, source_url: 'https://private.example' }] }, 'publication source'],
+    [{ ...detailV3, publications: [{ ...publication, verified_at: '2026-01-01T00:00:00Z' }] }, 'publication timestamp'],
   ])('rejects an unknown/private detail key at the %s object level', async (wire, level) => {
     void level
     const transport = rpcClient(success(wire)); getAnonymousSupabaseClient.mockReturnValue(transport.client)
@@ -328,12 +455,12 @@ describe('benefit directory repository', () => {
   })
 
   it.each([
-    { ...detailV2, publications: [{ ...publication, publication_id: 'not-a-uuid' }] },
-    { ...detailV2, publications: [{ ...publication, category_id: 'unknown' }] },
-    { ...detailV2, publications: [{ ...publication, trust_label: '검증 안 됨' }] },
-    { ...detailV2, publications: [{ ...publication, revision: -1 }] },
-    { ...detailV2, publications: [publication, publication] },
-    { ...detailV2, publications: null },
+    { ...detailV3, publications: [{ ...publication, publication_id: 'not-a-uuid' }] },
+    { ...detailV3, publications: [{ ...publication, category_id: 'unknown' }] },
+    { ...detailV3, publications: [{ ...publication, trust_label: '검증 안 됨' }] },
+    { ...detailV3, publications: [{ ...publication, revision: -1 }] },
+    { ...detailV3, publications: [publication, publication] },
+    { ...detailV3, publications: null },
   ])('rejects malformed detail wire data', async (wire) => {
     const transport = rpcClient(success(wire)); getAnonymousSupabaseClient.mockReturnValue(transport.client)
     expect(await createBenefitDirectoryRepository().detail(company.company_id)).toMatchObject({ ok: false, error: { code: 'invalid_response' } })
@@ -343,7 +470,7 @@ describe('benefit directory repository', () => {
     { publications: sparseAtZero(publication) },
     { publications: sparseInMiddle(publication, { ...publication, publication_id: 'b1000000-0000-0000-0000-000000000002' }) },
   ])('rejects sparse detail publication arrays', async ({ publications }) => {
-    const transport = rpcClient(success({ ...detailV2, publications })); getAnonymousSupabaseClient.mockReturnValue(transport.client)
+    const transport = rpcClient(success({ ...detailV3, publications })); getAnonymousSupabaseClient.mockReturnValue(transport.client)
     expect(await createBenefitDirectoryRepository().detail(company.company_id)).toMatchObject({ ok: false, error: { code: 'invalid_response' } })
   })
 
@@ -352,14 +479,14 @@ describe('benefit directory repository', () => {
       ...publication,
       publication_id: `b1000000-0000-0000-0000-${index.toString(16).padStart(12, '0')}`,
     }))
-    const transport = rpcClient(success({ company, publications, claims: [publicClaim] }))
+    const transport = rpcClient(success({ company, publications, claims: [publicClaim], operator_publications: [operatorPublication] }))
     getAnonymousSupabaseClient.mockReturnValue(transport.client)
     expect(await createBenefitDirectoryRepository().detail(company.company_id)).toMatchObject({ ok: false, error: { code: 'invalid_response' } })
   })
 
   it('rejects oversized sparse detail publications before traversing their indexes', async () => {
     const publications = oversizedSparseArray(1_000_000, publication)
-    const transport = rpcClient(success({ company, publications: publications.values, claims: [publicClaim] })); getAnonymousSupabaseClient.mockReturnValue(transport.client)
+    const transport = rpcClient(success({ company, publications: publications.values, claims: [publicClaim], operator_publications: [operatorPublication] })); getAnonymousSupabaseClient.mockReturnValue(transport.client)
     const indexChecks = countDenseIndexChecks()
     expect(await createBenefitDirectoryRepository().detail(company.company_id)).toMatchObject({ ok: false, error: { code: 'invalid_response' } })
     const checks = indexChecks.checks(); indexChecks.restore()
@@ -535,10 +662,10 @@ describe('benefit directory repository', () => {
     const publication2 = { ...publication, publication_id: 'b1000000-0000-0000-0000-000000000002', title: '가나다' }
     const claim2 = { ...publicClaim, claim_id: 'b2000000-0000-0000-0000-000000000002', title: '가나다' }
     for (const wire of [
-      { ...detailV2, publications: [{ ...publication, title: '하하하' }, publication2] },
-      { ...detailV2, publications: [{ ...publication, title: '같음', publication_id: publication2.publication_id }, { ...publication, title: '같음' }] },
-      { ...detailV2, claims: [{ ...publicClaim, title: '하하하' }, claim2] },
-      { ...detailV2, claims: [{ ...publicClaim, title: '같음', claim_id: claim2.claim_id }, { ...publicClaim, title: '같음' }] },
+      { ...detailV3, publications: [{ ...publication, title: '하하하' }, publication2] },
+      { ...detailV3, publications: [{ ...publication, title: '같음', publication_id: publication2.publication_id }, { ...publication, title: '같음' }] },
+      { ...detailV3, claims: [{ ...publicClaim, title: '하하하' }, claim2] },
+      { ...detailV3, claims: [{ ...publicClaim, title: '같음', claim_id: claim2.claim_id }, { ...publicClaim, title: '같음' }] },
     ]) {
       const transport = rpcClient(success(wire)); getAnonymousSupabaseClient.mockReturnValue(transport.client)
       await expect(createBenefitDirectoryRepository().detail(company.company_id)).resolves.toMatchObject({ ok: true })

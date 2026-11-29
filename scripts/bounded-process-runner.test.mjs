@@ -59,6 +59,29 @@ test('production runner preserves ordinary success across repeated runs',async()
   assert.deepEqual({SIGINT:process.listenerCount('SIGINT'),SIGTERM:process.listenerCount('SIGTERM')},baselineSignalListeners)
 })
 
+test('production runner requires a complete readiness event before successful exit', async()=>{
+  const required = {readinessText:'READY',readinessTimeoutMs:500,label:'readiness fixture'}
+  for (const script of [
+    'exit 0',
+    "printf 'NOT READY\\n'",
+    "printf 'READY'",
+    "parent=$$; (while kill -0 \"$parent\" 2>/dev/null; do :; done; printf 'READY\\n') & exit 0",
+  ]) {
+    await assert.rejects(
+      runBoundedProcess({...options,...required,args:['-c',script]}),
+      error => {
+        assert.equal(error.code,'PROCESS_READINESS_MISSING')
+        assert.equal(error.message,'readiness fixture exited before required readiness event')
+        assert.equal(error.cleanupSafe,true)
+        return true
+      },
+    )
+  }
+  const result=await runBoundedProcess({...options,...required,args:['-c',"printf 'READY\\n'"]})
+  assert.equal(result.code,0)
+  assert.equal(result.quiescent,true)
+})
+
 test('production runner bounds a TERM-ignoring version probe and redacts diagnostics', async()=>{
   const {rejection}=await rejectedRun("trap '' TERM; echo very-secret >&2; while :; do sleep 1; done",{label:'psql version probe'})
   assert.match(rejection.message,/version probe.*timed out/i)

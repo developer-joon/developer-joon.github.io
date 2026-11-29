@@ -22,6 +22,8 @@
     "db:test:benefit-title-upgrade-isolation": "bash ../supabase/tests/benefit_title_upgrade_isolation_test.sh",
     "db:test:benefit-seed-importer": "bash ../supabase/tests/benefit_seed_importer_integration.sh",
     "db:test:opendart-benefit-importer": "bash ../supabase/tests/opendart_benefit_importer_integration.sh",
+    "db:test:operator-task5-compatibility": "bash ../supabase/tests/operator_benefit_task5_compatibility.sh",
+    "db:test:operator-benefit-importer": "bash ../supabase/tests/operator_benefit_importer_integration.sh",
     "db:lint": "supabase db lint --level error",
     "db:stop": "supabase stop",
     "benefit-seed:generate": "node ../scripts/generate-benefit-directory-seed.mjs",
@@ -33,6 +35,8 @@
     "opendart-benefit:verify": "node ../scripts/verify-opendart-benefit-directory.mjs",
     "opendart-benefit:apply": "node ../scripts/apply-opendart-benefit-directory.mjs --apply",
     "opendart-benefit:apply:dry-run": "node ../scripts/apply-opendart-benefit-directory.mjs --dry-run",
+    "operator-benefit:apply:dry-run": "node ../scripts/apply-operator-benefit-import.mjs --dry-run",
+    "operator-benefit:apply": "node ../scripts/apply-operator-benefit-import.mjs --apply",
     "release:check": "node ../scripts/release-gate.mjs"
   },
   "dependencies": {
