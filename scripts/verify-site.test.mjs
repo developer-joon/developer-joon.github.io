@@ -423,10 +423,35 @@ for (const [label, injected] of [
 test('Nextick permits unavailable-launch copy and the Apple standard EULA URL', async () => {
   await withArtifact(async (root) => {
     const route = path.join(root, 'nextick/terms/index.html')
-    const allowed = '<p>개발 중 · 곧 출시</p><a href="https://www.apple.com/legal/internetservices/itunes/dev/stdeula/">Apple 표준 EULA</a>'
+    const allowed = '<p>개발 중 · 곧 출시</p><a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/">Apple 표준 EULA</a>'
     await writeFile(route, (await readFile(route, 'utf8')).replace('</main>', `${allowed}</main>`))
     const result = verify(root)
     assert.equal(result.status, 0, result.stderr)
+  })
+})
+
+test('Nextick rejects an HTML-comment decoy for its only page heading', async () => {
+  await withArtifact(async (root) => {
+    const route = path.join(root, 'nextick/index.html')
+    const html = await readFile(route, 'utf8')
+    await writeFile(route, html.replace('<h1>Nextick</h1>', '<!-- <h1>Nextick</h1> -->'))
+    const result = verify(root)
+    assert.notEqual(result.status, 0, 'verifier unexpectedly accepted a commented-out Nextick heading')
+    assert.match(result.stderr, /nextick\/index\.html.*Nextick page heading/i)
+  })
+})
+
+test('Nextick rejects an HTML-comment decoy for its only required footer link', async () => {
+  await withArtifact(async (root) => {
+    const route = path.join(root, 'nextick/index.html')
+    const html = await readFile(route, 'utf8')
+    await writeFile(route, html.replace(
+      '<a href="/nextick/support/">지원</a>',
+      '<!-- <a href="/nextick/support/">지원</a> -->',
+    ))
+    const result = verify(root)
+    assert.notEqual(result.status, 0, 'verifier unexpectedly accepted a commented-out Nextick footer link')
+    assert.match(result.stderr, /nextick\/index\.html.*Nextick common footer link/i)
   })
 })
 
@@ -445,7 +470,7 @@ test('Nextick source pages use exact routes, canonicals, layout, and approved co
   const sourceContracts = [
     ['_pages/nextick-index.md', '/nextick/', 'https://breadlab.ai/nextick/', ['남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', '여행 준비', '저축', '학습', '시작일', '목표일', 'iPhone', 'Apple Watch', '완료', '다음 할 일', '기기와 개인 iCloud', '개발 중 · 곧 출시']],
     ['_pages/nextick-privacy.md', '/nextick/privacy/', 'https://breadlab.ai/nextick/privacy/', ['# Nextick 개인정보처리방침', '2026년 11월 29일', '김준우(개인 개발자, 이하 “운영자”)', 'Google AdMob', '개인정보의 국외 이전', '광고 개인정보', '운영자는 이용자의 기록에 접근하거나 복구할 수 없습니다', 'nextick.support@gmail.com', '민감한 일정 내용은 보내지 마세요']],
-    ['_pages/nextick-terms.md', '/nextick/terms/', 'https://breadlab.ai/nextick/terms/', ['일정·알림 관리 도구', '알림이 정해진 시각에 도착하거나 반드시 표시된다고 보장하지 않습니다', '중요한 의무와 일정은 별도 수단으로도 확인', '집중 모드', '배터리', '네트워크', '알림 권한', 'iCloud 저장 공간', '복구할 수 없습니다', '광고', 'https://www.apple.com/legal/internetservices/itunes/dev/stdeula/', '/nextick/privacy/', '/nextick/support/']],
+    ['_pages/nextick-terms.md', '/nextick/terms/', 'https://breadlab.ai/nextick/terms/', ['일정·알림 관리 도구', '알림이 정해진 시각에 도착하거나 반드시 표시된다고 보장하지 않습니다', '중요한 의무와 일정은 별도 수단으로도 확인', '집중 모드', '배터리', '네트워크', '알림 권한', 'iCloud 저장 공간', '복구할 수 없습니다', '광고', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/', '/nextick/privacy/', '/nextick/support/']],
     ['_pages/nextick-support.md', '/nextick/support/', 'https://breadlab.ai/nextick/support/', ['mailto:nextick.support@gmail.com', '2~3영업일', '앱 버전', 'iOS 버전', 'watchOS 버전', '기기 모델', 'iPhone 알림', 'Apple Watch', 'iCloud', '시작일', '목표일', '시간대', '광고 개인정보', '데이터를 초기화하거나 삭제', '민감한 일정 내용', 'Apple 계정 정보']],
   ]
   for (const [relativePath, permalink, canonical, copy] of sourceContracts) {
@@ -455,6 +480,9 @@ test('Nextick source pages use exact routes, canonicals, layout, and approved co
     assert.ok(source.includes(`canonical_url: ${canonical}`), relativePath)
     for (const expected of copy) assert.ok(source.includes(expected), `${relativePath} missing ${expected}`)
     assert.ok(!source.includes(privateEmail), `${relativePath} contains private email`)
+    if (relativePath === '_pages/nextick-terms.md') {
+      assert.ok(!source.includes('https://www.apple.com/legal/internetservices/itunes/dev/stdeula/'), `${relativePath} contains obsolete Apple EULA URL`)
+    }
     assert.doesNotMatch(source, /\b(?:TODO|TBD)\b/i)
     assert.doesNotMatch(source, /App Store에서 다운로드|지금 다운로드/)
     assert.doesNotMatch(source.replaceAll('[이름]', ''), /\[(?:이름|앱 이름|개발자 이름|이메일|날짜|URL)\]/i)

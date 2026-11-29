@@ -16,7 +16,7 @@ description: Nextick 일정·알림 기능, 알림과 iCloud의 한계, 광고 �
 
 이 약관은 Apple의 **Apple 표준 최종 사용자 사용권 계약(EULA)**을 보충합니다. 두 문서가 충돌하는 경우 Apple 표준 EULA가 우선합니다.
 
-- [Apple 표준 최종 사용자 사용권 계약](https://www.apple.com/legal/internetservices/itunes/dev/stdeula/)
+- [Apple 표준 최종 사용자 사용권 계약](https://www.apple.com/legal/internet-services/itunes/dev/stdeula/)
 
 ## 2. 앱의 역할
 

@@ -156,6 +156,10 @@ function assertIncludes(content, expected, relativePath, behavior) {
   }
 }
 
+function withoutHtmlComments(html) {
+  return html.replace(/<!--[\s\S]*?-->/g, '')
+}
+
 const htmlWhitespace = /[\t\n\f\r ]/
 const htmlWhitespaceSequence = /[\t\n\f\r ]+/
 const rawTextElements = new Set(['iframe', 'noembed', 'noframes', 'noscript', 'script', 'style', 'textarea', 'title', 'xmp'])
@@ -1238,31 +1242,32 @@ async function main() {
   const nextickCompletedLaunchClaim = /(?:출시\s*완료|정식(?:으로)?\s*출시|출시(?:되었|됐|했)(?:습니다|어요))/
   for (const [relativePath, heading, coreCopy] of nextickChecks) {
     const html = await readText(relativePath)
+    const renderedHtml = withoutHtmlComments(html)
     const escapedHeading = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    if (!new RegExp(`<h1(?:\\s[^>]*)?>${escapedHeading}</h1>`).test(html)) {
+    if (!new RegExp(`<h1(?:\\s[^>]*)?>${escapedHeading}</h1>`).test(renderedHtml)) {
       fail(`${relativePath} is missing its Nextick page heading`)
     }
-    assertIncludes(html, coreCopy, relativePath, 'Nextick core copy')
-    assertIncludes(html, '<link rel="stylesheet" href="/css/nextick.css">', relativePath, 'Nextick stylesheet')
-    assertIncludes(html, '© 2026 김준우', relativePath, 'Nextick common footer copyright')
+    assertIncludes(renderedHtml, coreCopy, relativePath, 'Nextick core copy')
+    assertIncludes(renderedHtml, '<link rel="stylesheet" href="/css/nextick.css">', relativePath, 'Nextick stylesheet')
+    assertIncludes(renderedHtml, '© 2026 김준우', relativePath, 'Nextick common footer copyright')
     for (const [href, label] of [
       ['/nextick/privacy/', '개인정보처리방침'],
       ['/nextick/terms/', '이용약관'],
       ['/nextick/support/', '지원'],
     ]) {
-      assertIncludes(html, `<a href="${href}">${label}</a>`, relativePath, 'Nextick common footer link')
+      assertIncludes(renderedHtml, `<a href="${href}">${label}</a>`, relativePath, 'Nextick common footer link')
     }
-    if (/<script\b/i.test(html) || /(?:googletagmanager|google-analytics|facebook|giscus)/i.test(html)) {
+    if (/<script\b/i.test(renderedHtml) || /(?:googletagmanager|google-analytics|facebook|giscus)/i.test(renderedHtml)) {
       fail(`${relativePath} contains a forbidden script or tracking integration`)
     }
-    if (html.toLowerCase().includes(privateEmail)) fail(`${relativePath} contains a private email`)
-    if (/\b(?:TODO|TBD)\b/i.test(html) || /\[(?:앱 이름|개발자 이름|이메일|날짜|URL)\]/i.test(html)) {
+    if (renderedHtml.toLowerCase().includes(privateEmail)) fail(`${relativePath} contains a private email`)
+    if (/\b(?:TODO|TBD)\b/i.test(renderedHtml) || /\[(?:앱 이름|개발자 이름|이메일|날짜|URL)\]/i.test(renderedHtml)) {
       fail(`${relativePath} contains a placeholder or TODO marker`)
     }
-    if (nextickAppStoreDestination.test(html) || nextickDownloadCtas.some(pattern => pattern.test(html))) {
+    if (nextickAppStoreDestination.test(renderedHtml) || nextickDownloadCtas.some(pattern => pattern.test(renderedHtml))) {
       fail(`${relativePath} contains an unverified App Store download claim`)
     }
-    if (nextickCompletedLaunchClaim.test(html)) {
+    if (nextickCompletedLaunchClaim.test(renderedHtml)) {
       fail(`${relativePath} contains an unverified completed launch claim`)
     }
   }
