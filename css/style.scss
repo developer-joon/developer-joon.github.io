@@ -23,6 +23,7 @@ $text-medium-color: {{ site.data.settings.color_settings.text_medium_color }};
 $text-light-color: {{ site.data.settings.color_settings.text_light_color }};
 
 $accent-color: {{ site.data.settings.color_settings.accent_color }};
+$topic-card-eyebrow-color: #1f6f9f;
 
 $hero-background-color: {{ site.data.settings.color_settings.hero_background_color }};
 $hero-text-color: {{ site.data.settings.color_settings.hero_text_color }};
@@ -190,13 +191,19 @@ $grid-spacing: {{ site.data.settings.post_settings.grid_spacing }}px;
   margin: 6px 0 10px;
 }
 
-.topic-navigation__eyebrow,
-.topic-card__eyebrow {
-  color: $accent-color;
+.topic-navigation__eyebrow, .topic-card__eyebrow {
   font-size: 13px;
   font-weight: $bold-weight;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.topic-navigation__eyebrow {
+  color: $accent-color;
+}
+
+.topic-card__eyebrow {
+  color: $topic-card-eyebrow-color;
 }
 
 .topic-grid {
@@ -213,7 +220,7 @@ $grid-spacing: {{ site.data.settings.post_settings.grid_spacing }}px;
   border: 1px solid $border-color;
   border-radius: 8px;
   background: $background-color;
-  color: $text-medium-color;
+  color: $text-dark-color;
   flex-direction: column;
   justify-content: space-between;
   text-decoration: none;

@@ -102,6 +102,39 @@ function directMappingValues(block, key) {
   })
 }
 
+function scssRule(sourceText, selector) {
+  const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const opening = new RegExp(`^${escapedSelector}[ \\t]*\\{`, 'm').exec(sourceText)
+  assert.ok(opening, `css/style.scss must define a standalone ${selector} rule`)
+
+  const bodyStart = sourceText.indexOf('{', opening.index) + 1
+  let depth = 1
+  for (let index = bodyStart; index < sourceText.length; index += 1) {
+    if (sourceText[index] === '{') depth += 1
+    if (sourceText[index] === '}') depth -= 1
+    if (depth === 0) return sourceText.slice(bodyStart, index)
+  }
+  assert.fail(`css/style.scss must close the ${selector} rule`)
+}
+
+function hexRgb(hex, label) {
+  const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex)
+  assert.ok(match, `${label} must be a six-digit hex color`)
+  return match.slice(1).map(channel => Number.parseInt(channel, 16) / 255)
+}
+
+function relativeLuminance(hex, label) {
+  return hexRgb(hex, label)
+    .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+    .reduce((total, channel, index) => total + channel * [0.2126, 0.7152, 0.0722][index], 0)
+}
+
+function contrastRatio(foreground, background) {
+  const luminances = [relativeLuminance(foreground, 'foreground'), relativeLuminance(background, 'background')]
+    .sort((left, right) => right - left)
+  return (luminances[0] + 0.05) / (luminances[1] + 0.05)
+}
+
 async function temporaryRepository() {
   assert.ok(process.env.TMPDIR, 'TMPDIR must point to the Hermes scratch directory')
   const root = await mkdtemp(path.join(process.env.TMPDIR, 'seo-audit-contract-'))
@@ -539,6 +572,38 @@ test('guides index exposes one semantic list of all five topic lanes', async () 
     const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const links = [...renderedSource.matchAll(new RegExp(`<a\\b[^>]*href=["']${escapedRoute}["'][^>]*>[\\s\\S]*?${escapedTitle}[\\s\\S]*?<\\/a>`, 'g'))]
     assert.equal(links.length, 1, `${relativePath} must list ${title} exactly once`)
+  }
+})
+
+test('topic card text colors retain WCAG AA contrast on site card backgrounds', async () => {
+  const styles = await source('css/style.scss')
+  const settings = withoutYamlComments(await source('_data/settings.yml'))
+  const setting = key => {
+    const matches = [...settings.matchAll(new RegExp(`^\\s{2}${key}:\\s*["']?(#[\\da-fA-F]{6})["']?\\s*$`, 'gm'))]
+    assert.equal(matches.length, 1, `_data/settings.yml must define exactly one ${key}`)
+    return matches[0][1]
+  }
+
+  assert.match(styles, /^\$topic-card-eyebrow-color:\s*#1f6f9f;\s*$/m, 'topic cards must use the deliberate darker eyebrow accent')
+  assert.match(scssRule(styles, '.topic-card__eyebrow'), /color:\s*\$topic-card-eyebrow-color;/, 'the darker accent must remain scoped to topic card eyebrows')
+  assert.match(scssRule(styles, '.topic-navigation__eyebrow'), /color:\s*\$accent-color;/, 'topic navigation must retain the global accent')
+  assert.match(scssRule(styles, '.topic-card'), /color:\s*\$text-dark-color;/, 'topic card descriptive text must use the dark text token')
+  assert.match(scssRule(styles, '.topic-card strong'), /color:\s*\$text-dark-color;/, 'topic card titles must retain strong dark text')
+  assert.equal(setting('accent_color').toLowerCase(), '#3498db', 'the global accent theme must remain unchanged')
+
+  const foregrounds = [
+    ['topic card eyebrow', '#1f6f9f'],
+    ['topic card description', setting('text_dark_color')],
+  ]
+  const backgrounds = [
+    ['card', setting('background_color')],
+    ['alternate section', setting('background_alt_color')],
+  ]
+  for (const [foregroundLabel, foreground] of foregrounds) {
+    for (const [backgroundLabel, background] of backgrounds) {
+      const ratio = contrastRatio(foreground, background)
+      assert.ok(ratio >= 4.5, `${foregroundLabel} ${foreground} must have WCAG AA contrast on ${backgroundLabel} ${background}; received ${ratio.toFixed(2)}:1`)
+    }
   }
 })
 
