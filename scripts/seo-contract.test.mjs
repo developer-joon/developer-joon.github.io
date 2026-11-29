@@ -669,20 +669,36 @@ test('five topic guide sources define stable routes and useful navigation sectio
 })
 
 const representativePosts = [
-  ['_posts/2026-11-28-agentcore-hooks-fail-closed.md', '/guides/ai-agent-operations/'],
-  ['_posts/2026-11-28-nginx-http2-active-path-patch-verification.md', '/guides/development-infrastructure/'],
-  ['_posts/2026-11-28-xen-orchestra-breach-recovery.md', '/guides/security-response/'],
-  ['_posts/2026-11-28-short-term-parental-leave-guide.md', '/guides/work-benefits/'],
-  ['_posts/2026-10-17-kkorinote-first-app-revenue-experiment.md', '/guides/revenue-products/'],
+  ['_posts/2026-11-28-agentcore-hooks-fail-closed.md', '/guides/ai-agent-operations/', 4],
+  ['_posts/2026-11-28-nginx-http2-active-path-patch-verification.md', '/guides/development-infrastructure/', 3],
+  ['_posts/2026-11-28-xen-orchestra-breach-recovery.md', '/guides/security-response/', 3],
+  ['_posts/2026-11-28-short-term-parental-leave-guide.md', '/guides/work-benefits/', 4],
+  ['_posts/2026-10-17-kkorinote-first-app-revenue-experiment.md', '/guides/revenue-products/', 6],
 ]
 
 test('one fixed representative post per lane is answer-first and links its guide', async () => {
-  for (const [relativePath, guide] of representativePosts) {
-    const post = sanitizeContractSource(await source(relativePath))
-    assertSection(post, '핵심 답변', relativePath)
-    assert.match(post, /^##\s+(?:적용 범위|사실 경계|적용 범위와 사실 경계)\s*$/m, `${relativePath} must state its scope or fact boundary`)
-    assertSection(post, '지금 해야 할 일', relativePath)
-    assert.match(post, new RegExp(`\\([^)]*${guide.replaceAll('/', '\\/')}[^)]*\\)`), `${relativePath} must link ${guide}`)
+  assert.equal(representativePosts.length, 5, 'the answer-first contract must cover exactly five fixed posts')
+  assert.equal(new Set(representativePosts.map(([relativePath]) => relativePath)).size, 5, 'representative post paths must be unique')
+
+  for (const [relativePath, guide, sourceCount] of representativePosts) {
+    const rawPost = await source(relativePath)
+    const post = sanitizeContractSource(rawPost)
+    const metadata = frontMatter(rawPost, relativePath)
+    const headingCount = heading => [...post.matchAll(new RegExp(`^##\\s+${heading}\\s*$`, 'gm'))].length
+
+    assert.equal(headingCount('핵심 답변'), 1, `${relativePath} must contain exactly one 핵심 답변 section`)
+    assert.equal(headingCount('(?:적용 범위|사실 경계|적용 범위와 사실 경계)'), 1, `${relativePath} must contain exactly one scope or fact boundary section`)
+    assert.equal(headingCount('지금 해야 할 일'), 1, `${relativePath} must contain exactly one 지금 해야 할 일 section`)
+
+    const actionSection = post.match(/^##\s+지금 해야 할 일\s*$([\s\S]*?)(?=^##\s+|\Z)/m)?.[1] ?? ''
+    const actionCount = [...actionSection.matchAll(/^\s*(?:[-*]|\d+\.)\s+\S/gm)].length
+    assert.ok(actionCount >= 3 && actionCount <= 5, `${relativePath} 지금 해야 할 일 must contain 3-5 actions`)
+
+    assert.match(post, new RegExp(`\\[[^\\]\\n]+\\]\\(${guide.replaceAll('/', '\\/')}\\)`), `${relativePath} must visibly link the exact guide route ${guide}`)
+    assert.doesNotMatch(metadata, /^last_modified_at\s*:/m, `${relativePath} must not fabricate last_modified_at`)
+    assert.equal(headingCount('Sources'), 1, `${relativePath} must preserve exactly one Sources section`)
+    const sources = [...post.matchAll(/^\[(\d+)\]\s+https?:\/\/\S+\s*$/gm)].map(match => Number(match[1]))
+    assert.deepEqual(sources, Array.from({ length: sourceCount }, (_, index) => index + 1), `${relativePath} must preserve its numbered Sources continuity`)
   }
 })
 

@@ -9,6 +9,21 @@ tags: [amazon-bedrock-agentcore, agent-harness, lifecycle-hooks, fail-closed, re
 
 ![흰 배경 앞에서 꽃잎을 펼친 데이지 한 송이](https://picsum.photos/seed/agentcore-hooks-fail-closed/1600/900)
 
+## 핵심 답변
+
+AgentCore의 관리형 기본값은 변경될 수 있으므로 model, instruction, tool, context 정책을 inventory로 남기고 canary trace로 실행 계약의 변화를 확인해야 한다. lifecycle hook은 checkpoint이지 transaction·rollback·IAM이 아니므로, 고위험 action은 실행 전 승인 검증과 tool authorization을 함께 적용해야 한다. 관련 운영 글은 [AI 에이전트 운영 가이드](/guides/ai-agent-operations/)에서 이어서 볼 수 있다.
+
+## 적용 범위와 사실 경계
+
+공식 문서가 설명하는 hook event와 deny 효과, harness와 built-in tool의 리전 표는 문서화된 사실이다. 이 글의 fixture와 canary, fail-closed 판정표는 sandbox와 mock tool을 대상으로 한 제안이며 실제 AgentCore 환경에서 실행한 결과가 아니다.
+
+## 지금 해야 할 일
+
+- 관리형 기본값과 명시적으로 pin한 model·instruction·tool·context 설정을 inventory에서 구분한다.
+- 고위험 action은 `before_tool_call`에서 승인 계약을 확인하고 tool authorization에서도 차단한다.
+- deny 뒤 다른 tool로 우회하는지와 hook target 장애 때 side effect가 0인지 sandbox에서 확인한다.
+- 동일한 canary의 tool inventory, hook event 순서, usage metadata와 stop reason을 비교한다.
+
 관리형 agent harness는 모델 호출 주변의 반복 작업을 줄인다. 반대로 권장 모델, system prompt, context management와 built-in tool 같은 기본값이 공급자 변경 표면이 된다. 애플리케이션 코드가 그대로여도 agent가 보는 prompt, 유지하는 context, 선택할 수 있는 tool이 달라질 수 있다.
 
 AWS는 Amazon Bedrock AgentCore harness를 Apache 2.0 Strands harness 기반으로 업그레이드하고, 권장 모델·task-oriented system prompt·Anthropic 모델용 자동 prompt caching·proactive context management와 planning, web retrieval, filesystem, delegation 도구를 관리형 기본값에 포함한다고 발표했다.[1] 동시에 agent loop의 특정 지점에서 Lambda, SNS 또는 EventBridge로 event를 보내는 lifecycle hook을 제공한다.[2] 공식 개발자 문서는 AgentCore harness 자체를 GA로 명시한다.[3] 다만 GA는 전 리전 공통 가용이라는 뜻이 아니다. 공식 지원 리전 표에서 harness는 일부 리전에만 `Yes`이고, `AgentCore Built-in Tools`는 별도 행으로 관리된다.[4] 이 글은 그 hook을 “안전 보증”으로 부르지 않고, 기본값 변경을 탐지하고 고위험 tool을 차단하기 위한 **제안형 회귀 테스트**로 다룬다.

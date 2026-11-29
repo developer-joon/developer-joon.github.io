@@ -9,6 +9,21 @@ tags: [nginx, http2, cve-2026-123007, cve-2026-123633, vulnerability-management,
 
 ![가로등이 늘어선 다리 위로 해 질 무렵 안개가 낀 풍경](https://picsum.photos/seed/nginx-http2-active-path-patch-verification/1600/900)
 
+## 핵심 답변
+
+NGINX HTTP/2 패치는 버전 문자열만 확인해서 끝내면 안 된다. 제품별 advisory를 적용하고, 실제 HTTP/2 요청 경로와 실행 바이너리를 찾은 뒤, 트래픽을 받는 모든 worker가 수정 아티팩트에서 시작됐는지 확인해야 한다. 관련 절차는 [개발·인프라 가이드](/guides/development-infrastructure/)에서도 찾을 수 있다.
+
+## 사실 경계
+
+공식 출처는 두 CVE의 Open Source 취약 범위 하한을 서로 다르게 제시하므로, 공급자 정정 전에는 충돌 구간을 비영향으로 닫지 않는다. 이 글의 확인 명령은 정상 endpoint의 협상 결과를 읽는 계획이며, 실행하지 않은 결과나 내부 각 hop의 protocol을 증명했다고 가정하지 않는다.
+
+## 지금 해야 할 일
+
+- edge, ingress, sidecar, reverse proxy와 backend까지 각 hop의 제품·버전·protocol을 기록한다.
+- 자산별 제품과 branch에 맞는 advisory로 두 CVE의 수정선을 각각 대조한다.
+- 배포 뒤 package·image digest와 각 instance·Pod의 실제 artifact, master·worker 시작 시각을 확인한다.
+- 정상 HTTP/1.1·HTTP/2·gRPC 경로와 오류율을 관찰하고 패치 전 노출 기간의 이상 신호를 검토한다.
+
 NGINX 버전이 취약 범위에 있다는 사실만으로 모든 서버의 위험이 같지는 않다. 반대로 패키지 목록이 최신이라는 사실만으로 실제 요청 경로가 수정됐다고 말할 수도 없다. 2026년 11월 18일 공개된 HTTP/2 관련 두 취약점은 모두 데이터 플레인의 메모리 안전 문제지만, 도달 조건이 다르다.
 
 CVE-2026-123007은 HTTP/2 흐름 제어 처리에서 윈도 크기가 허용 한계를 넘을 때 힙 버퍼 오버플로가 발생할 수 있는 문제다. F5 공지는 NGINX Open Source 1.9.5~1.30.6과 1.31.0~1.31.8을 취약 범위로, 1.30.7과 1.31.9를 수정이 도입된 버전으로 제시한다. 반면 nginx.org 공식 보안 목록은 취약 범위를 0.6.18~1.31.8로 적어 하한이 충돌한다. NGINX Plus 37 계열은 세부 포인트 릴리스가 따로 제시되므로 오픈소스 번호를 그대로 적용하면 안 된다.[1]
