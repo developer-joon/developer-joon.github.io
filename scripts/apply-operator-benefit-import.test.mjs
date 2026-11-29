@@ -226,10 +226,21 @@ test('production runner forwards parent SIGINT and SIGTERM and exits 130/143', a
   const root=await mkdtemp(path.join(tmpdir(),'operator-signal-runner-'));t.after(()=>rm(root,{recursive:true,force:true}))
   const moduleUrl=new URL('./apply-operator-benefit-import.mjs',import.meta.url).href
   const fixture=path.join(root,'runner.mjs')
-  await writeFile(fixture,`import {runBoundedProcess,exitCodeForFailure} from ${JSON.stringify(moduleUrl)};try{await runBoundedProcess({executable:process.execPath,args:['-e','process.on("SIGTERM",()=>{});process.on("SIGINT",()=>{});setInterval(()=>{},1000)'],env:{PATH:'/usr/bin:/bin',LANG:'C',LC_ALL:'C'},input:null,timeoutMs:10000,termGraceMs:30,pipeDrainMs:100,stdoutLimitBytes:128,stderrLimitBytes:128,combinedLimitBytes:256,label:'signal-fixture'})}catch(e){process.exitCode=exitCodeForFailure(e)}`)
+  await writeFile(fixture,`import {writeFile,rename} from 'node:fs/promises';import {runBoundedProcess,exitCodeForFailure} from ${JSON.stringify(moduleUrl)};const ready=process.argv[2],pending=runBoundedProcess({executable:process.execPath,args:['-e','process.on("SIGTERM",()=>{});process.on("SIGINT",()=>{});setInterval(()=>{},1000)'],env:{PATH:'/usr/bin:/bin',LANG:'C',LC_ALL:'C'},input:null,timeoutMs:10000,termGraceMs:30,pipeDrainMs:100,stdoutLimitBytes:128,stderrLimitBytes:128,combinedLimitBytes:256,label:'signal-fixture'});await writeFile(ready+'.tmp','ready',{flag:'wx'});await rename(ready+'.tmp',ready);try{await pending}catch(e){process.exitCode=exitCodeForFailure(e)}`)
   for(const [signal,expected] of [['SIGINT',130],['SIGTERM',143]]){
-    const child=spawn(process.execPath,[fixture],{stdio:'ignore'});await new Promise(resolve=>setTimeout(resolve,100));child.kill(signal)
-    const outcome=await new Promise(resolve=>child.once('exit',(code,signalCode)=>resolve({code,signalCode})))
+    const ready=path.join(root,`ready-${signal}`),child=spawn(process.execPath,[fixture,ready],{stdio:'ignore'})
+    const outcomePending=new Promise(resolve=>child.once('exit',(code,signalCode)=>resolve({code,signalCode})))
+    const deadline=Date.now()+5000
+    for(;;){
+      try{assert.equal(await readFile(ready,'utf8'),'ready');break}catch(error){if(error.code!=='ENOENT')throw error}
+      assert.equal(child.exitCode,null,`${signal} fixture exited before readiness`)
+      assert.ok(Date.now()<deadline,`${signal} fixture readiness timed out`)
+      await new Promise(resolve=>setImmediate(resolve))
+    }
+    assert.equal(child.exitCode,null,`${signal} fixture exited before signal`)
+    assert.equal(child.signalCode,null,`${signal} fixture was signaled before readiness`)
+    assert.equal(child.kill(signal),true,`${signal} fixture was not alive`)
+    const outcome=await outcomePending
     assert.deepEqual(outcome,{code:expected,signalCode:null})
   }
 })
@@ -322,26 +333,28 @@ test('production local identity verifier classifies psql version and live probe 
   }
 })
 
-test('executable Docker/psql shims exercise production version and live-probe failures', async t => {
+test('executable Docker/psql shims classify nonzero failures and hostile stderr overflow deterministically', async t => {
   const root=await mkdtemp(path.join(tmpdir(),'operator-identity-shim-'));t.after(()=>rm(root,{recursive:true,force:true}))
   for(const stage of ['version','probe']){
-    const shim=path.join(root,`shim-${stage}.mjs`)
-    const container=identityFixture().state.container
-    await writeFile(shim,`#!/usr/bin/env node\nconst a=process.argv.slice(2);if(a[0]==='status'){console.log(${JSON.stringify(identityFixture().state.status)});process.exit()}if(a[0]==='ps'){console.log('${identityId.slice(0,12)}');process.exit()}if(a[0]==='inspect'){console.log(${JSON.stringify(JSON.stringify([container]))});process.exit()}if(a.includes('--version')){if('${stage}'==='version'){process.stderr.write('HOSTILE_PSQL_VERSION'.repeat(30000));process.exit(19)}console.log('psql (PostgreSQL) 17.6');process.exit()}if(a[0]==='exec'){if('${stage}'==='probe'){process.stderr.write('HOSTILE_PSQL_PROBE'.repeat(30000));process.exit(20)}console.log(${JSON.stringify(JSON.stringify(identityLive))});process.exit()}process.exit(21)\n`)
-    await chmod(shim,0o700)
-    let failure
-    try{await resolveLocalIdentity({supabase:shim,docker:shim},{repo:'/repo',read:async()=>identityConfig})}catch(error){failure=error}
-    assert.match(failure.message,stage==='version'?/local psql version failed/:/local postgres identity failed/)
-    assert.equal(sanitizeFailure(failure),'operator benefit import failed')
-    assert.doesNotMatch(sanitizeFailure(failure),/HOSTILE|PSQL|repo|postgres/i)
+    for(const [mode,pattern] of [['nonzero',/failed/],['overflow',/output limit/]]){
+      const shim=path.join(root,`shim-${stage}-${mode}.mjs`)
+      const container=identityFixture().state.container
+      await writeFile(shim,`#!/usr/bin/env node\nconst a=process.argv.slice(2);if(a[0]==='status'){console.log(${JSON.stringify(identityFixture().state.status)});process.exit()}if(a[0]==='ps'){console.log('${identityId.slice(0,12)}');process.exit()}if(a[0]==='inspect'){console.log(${JSON.stringify(JSON.stringify([container]))});process.exit()}if(a.includes('--version')){if('${stage}'==='version'){process.stderr.write('HOSTILE_PSQL_VERSION'.repeat('${mode}'==='overflow'?30000:1));if('${mode}'==='overflow')setInterval(()=>{},1000);else process.exit(19)}else{console.log('psql (PostgreSQL) 17.6');process.exit()}}else if(a[0]==='exec'){if('${stage}'==='probe'){process.stderr.write('HOSTILE_PSQL_PROBE'.repeat('${mode}'==='overflow'?30000:1));if('${mode}'==='overflow')setInterval(()=>{},1000);else process.exit(20)}else{console.log(${JSON.stringify(JSON.stringify(identityLive))});process.exit()}}else process.exit(21)\n`)
+      await chmod(shim,0o700)
+      let failure
+      try{await resolveLocalIdentity({supabase:shim,docker:shim},{repo:'/repo',read:async()=>identityConfig})}catch(error){failure=error}
+      assert.match(failure.message,pattern,`${stage} ${mode}`)
+      assert.equal(sanitizeFailure(failure),'operator benefit import failed')
+      assert.doesNotMatch(sanitizeFailure(failure),/HOSTILE|PSQL|repo|postgres/i)
+    }
   }
 })
 
 test('production Docker command path bounds hostile stderr, crash, timeout, and combined streams', async t => {
   const root=await mkdtemp(path.join(tmpdir(),'operator-docker-shim-'));t.after(()=>rm(root,{recursive:true,force:true}))
   const shim=path.join(root,'shim.mjs')
-  await writeFile(shim,`const mode=process.argv[2];if(mode==='nonzero'){process.stderr.write('HOSTILE_PRIVATE_SENTINEL'.repeat(20000));process.exit(23)}if(mode==='crash'){process.kill(process.pid,'SIGKILL')}if(mode==='timeout'){process.stdout.write(String(process.pid)+'\\n');setInterval(()=>{},1000)}if(mode==='combined'){process.stdout.write('o'.repeat(700000));process.stderr.write('e'.repeat(700000))}`)
-  for(const [mode,pattern,timeoutMs] of [['nonzero',/failed/,2000],['crash',/failed/,2000],['timeout',/timed out/,60],['combined',/output limit/,2000]]){
+  await writeFile(shim,`const mode=process.argv[2];if(mode==='nonzero'){process.exit(23)}if(mode==='overflow'){process.stderr.write('HOSTILE_PRIVATE_SENTINEL'.repeat(20000));setInterval(()=>{},1000)}if(mode==='crash'){process.kill(process.pid,'SIGKILL')}if(mode==='timeout'){process.stdout.write(String(process.pid)+'\\n');setInterval(()=>{},1000)}if(mode==='combined'){process.stdout.write('o'.repeat(700000));process.stderr.write('e'.repeat(700000));setInterval(()=>{},1000)}`)
+  for(const [mode,pattern,timeoutMs] of [['nonzero',/failed/,2000],['overflow',/output limit/,2000],['crash',/failed/,2000],['timeout',/timed out/,2000],['combined',/output limit/,2000]]){
     let failure
     try{await executeCommand(process.execPath,[shim,mode],{label:'docker cli',timeoutMs,stdoutLimitBytes:800000})}catch(error){failure=error}
     assert.match(failure.message,pattern,mode)
