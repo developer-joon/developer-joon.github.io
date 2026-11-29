@@ -98,7 +98,7 @@ async function makeValidArtifact() {
   const root = await mkdtemp(path.join(tmpdir(), 'verify-site-test-'))
   const routes = [
     ['index.html', '<title>Ria & Seoa PaPa – 수익실험실</title>', 'https://www.breadlab.ai/', '<ul class="menu__list"><li><a class="menu__list__item__link js-no-ajax" href="/community/">Community</a></li><li><a class="menu__list__item__link js-no-ajax" href="/benefits/">Benefits</a></li><li><a class="menu__list__item__link js-no-ajax" href="/kkorinote/">app: kkorinote</a></li><li><a class="menu__list__item__link js-no-ajax" href="/nextick/">app: nextick</a></li></ul>'],
-    ['blog/index.html', '<title>Blog – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/', ''],
+    ['blog/index.html', '<title>Bread Lab 블로그 – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/', ''],
     ['lab/index.html', '<title>수익실험실 – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/lab/', ''],
 
     ['blog/ceph-cluster-install-with-helm.html', '<title>[Kubernets] Ceph Cluster install with helm – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm', ''],
@@ -1018,6 +1018,26 @@ for (const [relativePath, staleTitle] of [
     })
   })
 }
+
+test('accepts the current Bread Lab blog title and rejects the old title', async () => {
+  await withArtifact(async (root) => {
+    const artifactPath = path.join(root, 'blog/index.html')
+    const accepted = verify(root)
+    assert.equal(accepted.status, 0, accepted.stderr)
+
+    const html = await readFile(artifactPath, 'utf8')
+    await writeFile(
+      artifactPath,
+      html.replace(
+        '<title>Bread Lab 블로그 – Ria & Seoa PaPa</title>',
+        '<title>Blog – Ria & Seoa PaPa</title>',
+      ),
+    )
+    const rejected = verify(root)
+    assert.notEqual(rejected.status, 0, 'verifier unexpectedly accepted the old blog title')
+    assert.match(rejected.stderr, /blog\/index\.html has unexpected document title/)
+  })
+})
 
 const routeTitleDecoys = [
   ['index.html', 'Ria & Seoa PaPa – 수익실험실', 'Ria & Seoa PaPa – 0 → 1'],

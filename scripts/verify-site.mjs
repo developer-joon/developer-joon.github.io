@@ -1175,7 +1175,7 @@ async function main() {
 
   const routeChecks = [
     ['index.html', 'Ria & Seoa PaPa – 수익실험실', 'https://www.breadlab.ai/'],
-    ['blog/index.html', 'Blog – Ria & Seoa PaPa', 'https://www.breadlab.ai/blog/'],
+    ['blog/index.html', 'Bread Lab 블로그 – Ria & Seoa PaPa', 'https://www.breadlab.ai/blog/'],
     ['lab/index.html', '수익실험실 – Ria & Seoa PaPa', 'https://www.breadlab.ai/lab/'],
     ['kkorinote/index.html', '꼬리노트', 'https://breadlab.ai/kkorinote/'],
     ['kkorinote/privacy/index.html', '꼬리노트 개인정보처리방침', 'https://breadlab.ai/kkorinote/privacy/'],
