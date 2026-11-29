@@ -1228,6 +1228,14 @@ async function main() {
     ['nextick/terms/index.html', 'Nextick 이용약관', 'Apple 표준 최종 사용자 사용권 계약'],
     ['nextick/support/index.html', 'Nextick 지원', 'nextick.support@gmail.com'],
   ]
+  const nextickAppStoreDestination = /(?:https?:)?\/\/apps\.apple\.com(?:[/?#"'<>\s]|$)/i
+  const nextickDownloadCtas = [
+    /App\s*Store(?:에서|를\s*통해)?\s*(?:지금\s*)?다운로드(?:하세요|하기|받기)?/i,
+    /App\s*Store(?:에서|를\s*통해)?\s*받아\s*(?:보세요|주세요)/i,
+    /App\s*Store(?:에서|를\s*통해)?\s*설치(?:하세요|하기)?/i,
+    /지금\s*(?:다운로드|설치)(?:하세요|하기)?/i,
+  ]
+  const nextickCompletedLaunchClaim = /(?:출시\s*완료|정식(?:으로)?\s*출시|출시(?:되었|됐|했)(?:습니다|어요))/
   for (const [relativePath, heading, coreCopy] of nextickChecks) {
     const html = await readText(relativePath)
     const escapedHeading = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -1251,8 +1259,11 @@ async function main() {
     if (/\b(?:TODO|TBD)\b/i.test(html) || /\[(?:앱 이름|개발자 이름|이메일|날짜|URL)\]/i.test(html)) {
       fail(`${relativePath} contains a placeholder or TODO marker`)
     }
-    if (/App Store에서 다운로드|지금 다운로드/.test(html)) {
+    if (nextickAppStoreDestination.test(html) || nextickDownloadCtas.some(pattern => pattern.test(html))) {
       fail(`${relativePath} contains an unverified App Store download claim`)
+    }
+    if (nextickCompletedLaunchClaim.test(html)) {
+      fail(`${relativePath} contains an unverified completed launch claim`)
     }
   }
   const home = await readText('index.html')

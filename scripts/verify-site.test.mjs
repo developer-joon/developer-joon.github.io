@@ -404,6 +404,32 @@ for (const [label, injected, expected] of [
   })
 }
 
+for (const [label, injected] of [
+  ['an App Store destination', '<a href="https://apps.apple.com/kr/app/nextick/id1234567890">앱 보기</a>'],
+  ['a differently worded App Store download CTA', '<a href="#download">App Store에서 받아보세요</a>'],
+  ['a completed-launch claim', '<p>출시 완료</p>'],
+]) {
+  test(`Nextick rejects ${label} while launch is unavailable`, async () => {
+    await withArtifact(async (root) => {
+      const route = path.join(root, 'nextick/index.html')
+      await writeFile(route, (await readFile(route, 'utf8')).replace('</main>', `${injected}</main>`))
+      const result = verify(root)
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /unverified (?:App Store download|completed launch) claim/i)
+    })
+  })
+}
+
+test('Nextick permits unavailable-launch copy and the Apple standard EULA URL', async () => {
+  await withArtifact(async (root) => {
+    const route = path.join(root, 'nextick/terms/index.html')
+    const allowed = '<p>개발 중 · 곧 출시</p><a href="https://www.apple.com/legal/internetservices/itunes/dev/stdeula/">Apple 표준 EULA</a>'
+    await writeFile(route, (await readFile(route, 'utf8')).replace('</main>', `${allowed}</main>`))
+    const result = verify(root)
+    assert.equal(result.status, 0, result.stderr)
+  })
+})
+
 test('Nextick rejects a missing heading and common footer link', async () => {
   await withArtifact(async (root) => {
     const route = path.join(root, 'nextick/index.html')
