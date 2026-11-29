@@ -16,7 +16,7 @@ layout: default
 
 	<div class="wrap">
 
-		<h1>{{ page.title }}</h1>
+		<h1>{{ page.title | escape }}</h1>
 		<div class="post-byline" aria-label="글 정보">
 			<p class="post-byline__row">
 				<span>작성자 {{ page.author | escape }}</span>

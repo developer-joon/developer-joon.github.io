@@ -374,6 +374,39 @@ test('every dynamic JSON-LD interpolation uses script-safe JSON encoding', async
   }
 })
 
+test('every page.title HTML sink is context-escaped', async () => {
+  const layouts = {
+    '_layouts/default.html': {
+      '<title> text': [/<title>[\s\S]*?<\/title>/g, 2],
+      'twitter:title content attribute': [/<meta\s+name="twitter:title"\s+content="[^\n]*">/g, 2],
+      'og:title content attribute': [/<meta\s+property="og:title"\s+content="[^\n]*"\s*\/>/g, 2],
+      'data-page-title attribute': [/<div\s+class="page__content"\s+data-page-title="[^\n]*">/g, 2],
+    },
+    '_layouts/post.html': {
+      'visible h1 text': [/<h1>[\s\S]*?<\/h1>/g, 1],
+    },
+  }
+
+  for (const [relativePath, sinks] of Object.entries(layouts)) {
+    const layout = layoutContractSource(await source(relativePath))
+    const allTitleInterpolations = [...layout.matchAll(/{{\s*page\.title\b([\s\S]*?)}}/g)]
+    const expectedTotal = Object.values(sinks).reduce((total, [, count]) => total + count, 0)
+    assert.equal(allTitleInterpolations.length, expectedTotal, `${relativePath} page.title sink inventory changed`)
+    for (const interpolation of allTitleInterpolations) {
+      assert.match(interpolation[1], /\|\s*escape\s*$/, `${relativePath} page.title must be HTML-escaped: ${interpolation[0]}`)
+    }
+    for (const [sinkName, [expression, expectedCount]] of Object.entries(sinks)) {
+      const regions = [...layout.matchAll(expression)].map(match => match[0])
+      assert.equal(regions.length, 1, `${relativePath} must contain exactly one ${sinkName} region`)
+      const titleInterpolations = [...regions[0].matchAll(/{{\s*page\.title\b([\s\S]*?)}}/g)]
+      assert.equal(titleInterpolations.length, expectedCount, `${relativePath} ${sinkName} must contain ${expectedCount} escaped page.title branches`)
+      for (const interpolation of titleInterpolations) {
+        assert.match(interpolation[1], /\|\s*escape\s*$/, `${relativePath} ${sinkName} must HTML-escape page.title`)
+      }
+    }
+  }
+})
+
 test('post layout renders trust metadata, conditional review date, author card, and related guide', async () => {
   const layout = layoutContractSource(await source('_layouts/post.html'))
   assert.match(layout, /class=["'][^"']*post-byline/, 'post layout must render a visible byline')
