@@ -78,7 +78,6 @@ function htmlFor(entry, { decoys = false } = {}) {
     '<!-- <title>decoy</title><link rel="canonical" href="https://evil.example/"><script type="application/ld+json">bad</script> -->',
     '<template><title>decoy</title><link rel="canonical" href="https://evil.example/"><script type="application/ld+json">bad</script></template>',
     '<select><option><title>decoy</title><link rel="canonical" href="https://evil.example/"><script type="application/ld+json">bad</script></option></select>',
-    '<frameset><title>decoy</title><link rel="canonical" href="https://evil.example/"><script type="application/ld+json">bad</script></frameset>',
     '<textarea><title>decoy</title><link rel="canonical" href="https://evil.example/"><script type="application/ld+json">bad</script></textarea>',
     '<p>&lt;title&gt;plain text&lt;/title&gt; <span>application/ld+json</span></p>',
   ].join('') : ''
@@ -128,6 +127,43 @@ test('accepts the complete fixed SEO artifact matrix and ignores inert decoys', 
     assert.match(result.stdout, /Verified SEO artifact: 13 routes, 7 JSON-LD documents, 14 graph entities/)
   }, { decoys: true })
 })
+
+for (const [label, relativePath, transform, expected] of [
+  ['plaintext before the document', 'index.html', html => `<plaintext>${html}`, /unsupported plaintext/i],
+  ['plaintext in the body before metadata-shaped text', 'index.html', html => html.replace('<main>fixture</main>', '<plaintext><title>stale</title><link rel="canonical" href="https://evil.example/">'), /unsupported plaintext/i],
+  ['head before html', 'about.html', html => html.replace('<html lang="ko"><head>', '<head></head><html lang="ko"><head>'), /head.*before.*html|expected.*html/i],
+  ['head after body', 'about.html', html => html.replace('</body>', '</body><head></head>'), /head.*after.*body|expected.*html/i],
+  ['duplicate html', 'about.html', html => html.replace('<html lang="ko">', '<html lang="ko"><html>'), /duplicate|unexpected.*html/i],
+  ['duplicate head', 'about.html', html => html.replace('</head>', '</head><head></head>'), /duplicate|unexpected.*head/i],
+  ['duplicate body', 'about.html', html => html.replace('</body>', '</body><body></body>'), /duplicate|unexpected.*body/i],
+  ['unclosed html', 'about.html', html => html.replace('</html>', ''), /unclosed.*html/i],
+  ['unclosed head', 'about.html', html => html.replace('</head>', ''), /body.*head|unclosed.*head/i],
+  ['misordered body and head close', 'about.html', html => html.replace('</head><body>', '<body></head>'), /body.*head|mismatched|unexpected/i],
+  ['text before root', 'about.html', html => `ordinary text${html}`, /text.*outside.*html/i],
+  ['element before root', 'about.html', html => `<div></div>${html}`, /element.*outside.*html|expected.*html/i],
+  ['text after root', 'about.html', html => `${html}ordinary text`, /text.*outside.*html/i],
+  ['element after root', 'about.html', html => `${html}<div></div>`, /element.*outside.*html|after.*html/i],
+  ['canonical after body begins', 'about.html', html => html.replace('<body>', `<body><link rel="canonical" href="${aboutUrl}">`), /canonical.*head|metadata.*body/i],
+  ['title after body begins', 'about.html', html => html.replace('<body>', '<body><title>stale</title>'), /title.*head|metadata.*body/i],
+  ['frameset replacing body', 'about.html', html => html.replace('<body><main>fixture</main></body>', '<frameset></frameset>'), /unsupported frameset/i],
+  ['malformed raw less-than', 'about.html', html => html.replace('fixture', 'fixture < prose'), /malformed.*tag|raw.*</i],
+]) {
+  test(`rejects generated HTML boundary mutation: ${label}`, async () => rejectsMutation(label, relativePath, transform, expected))
+}
+
+test('allows one leading BOM plus comments and whitespace around the explicit document', async () => withFixture(async root => {
+  await mutateFile(root, 'about.html', html => `\uFEFF \n<!-- before -->${html}<!-- after -->\n`)
+  const result = run(root)
+  assert.equal(result.status, 0, result.stderr)
+}))
+
+test('rejects metadata-shaped decoys when the real head metadata is stale', async () => rejectsMutation(
+  'stale metadata with decoys', 'about.html',
+  html => html
+    .replace(`href="${aboutUrl}"`, 'href="https://stale.example/about"')
+    .replace('</body>', `<template><link rel="canonical" href="${aboutUrl}"><title>decoy</title></template><!-- <link rel="canonical" href="${aboutUrl}"> --></body>`),
+  /about\.html.*canonical.*expected/i,
+))
 
 test('requires an explicit site root argument', () => {
   const result = run(undefined, [])
@@ -301,6 +337,37 @@ test('accepts sitemap root attributes, standard URL siblings, declarations, comm
   const result = run(root)
   assert.equal(result.status, 0, result.stderr)
 }))
+
+test('rejects sitemap element floods at a fixed parser ceiling', async () => withFixture(async root => {
+  const flood = '<lastmod/>'.repeat(50_000)
+  await writeFile(path.join(root, 'sitemap.xml'), `<urlset><url><loc>https://example.test/</loc>${flood}</url></urlset>`)
+  const result = run(root)
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /maximum element count.*50000/i)
+}))
+
+test('rejects sitemap URL floods at a fixed parser ceiling', async () => withFixture(async root => {
+  const flood = Array.from({ length: 10_001 }, (_, index) => `<url><loc>https://example.test/${index}</loc></url>`).join('')
+  await writeFile(path.join(root, 'sitemap.xml'), `<urlset>${flood}</urlset>`)
+  const result = run(root)
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /maximum URL count.*10000/i)
+}))
+
+for (const [label, field, content, expected] of [
+  ['oversized loc', 'loc', 'x'.repeat(8 * 1024 + 1), /loc.*maximum text length.*8192/i],
+  ['oversized lastmod', 'lastmod', 'x'.repeat(1024 + 1), /lastmod.*maximum text length.*1024/i],
+]) {
+  test(`rejects sitemap ${label} before unbounded accumulation`, async () => withFixture(async root => {
+    await mutateFile(root, 'sitemap.xml', xml => xml.replace(
+      `<loc>${routes[0].canonical}</loc>`,
+      field === 'loc' ? `<loc>${content}</loc>` : `<loc>${routes[0].canonical}</loc><${field}>${content}</${field}>`,
+    ))
+    const result = run(root)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, expected)
+  }))
+}
 
 test('rejects a route symlink', async () => withFixture(async root => {
   await rm(path.join(root, 'about.html'))

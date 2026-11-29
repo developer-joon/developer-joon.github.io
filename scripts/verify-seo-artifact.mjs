@@ -34,7 +34,7 @@ const errors = []
 const fail = message => errors.push(message)
 const htmlSpace = /[\t\n\f\r ]/
 const rawInertElements = new Set(['iframe', 'noembed', 'noframes', 'noscript', 'style', 'textarea', 'xmp'])
-const inertElements = new Set(['frameset', 'select', 'template'])
+const inertElements = new Set(['select', 'template'])
 
 function findTagEnd(source, start) {
   let quote = null
@@ -120,81 +120,122 @@ function scanHtml(html) {
   const canonicals = []
   const jsonLd = []
   const inertStack = []
-  let inHead = false
-  let headCount = 0
-  let position = 0
+  let phase = 'beforeHtml'
+  let position = html.startsWith('\uFEFF') ? 1 : 0
+  let doctypeCount = 0
   let parseError = null
 
-  while (position < html.length) {
-    const start = html.indexOf('<', position)
-    if (start === -1) break
-    if (html.startsWith('<!--', start)) {
-      const end = html.indexOf('-->', start + 4)
-      if (end === -1) { parseError = 'unclosed HTML comment'; break }
-      position = end + 3
-      continue
-    }
-    if (html.startsWith('<!', start) || html.startsWith('<?', start)) {
-      const end = findTagEnd(html, start + 2)
-      if (end === -1) { parseError = 'unclosed declaration'; break }
-      position = end + 1
-      continue
-    }
-    const end = findTagEnd(html, start + 1)
-    if (end === -1) { parseError = 'unclosed HTML tag'; break }
-    let tagSource = html.slice(start + 1, end)
-    if (tagSource.startsWith('/')) {
-      const match = /^\/\s*([A-Za-z0-9:-]+)\s*$/.exec(tagSource)
-      if (!match) { parseError = 'malformed closing tag'; position = end + 1; continue }
-      const name = match[1].toLowerCase()
-      if (name === 'head' && inertStack.length === 0) inHead = false
-      if (inertElements.has(name) && inertStack.at(-1) === name) inertStack.pop()
-      position = end + 1
-      continue
-    }
-    const tag = parseStartTag(tagSource)
-    if (!tag) { parseError = 'malformed start tag'; position = end + 1; continue }
-    if (inertElements.has(tag.name)) {
-      if (!tag.selfClosing) inertStack.push(tag.name)
-      position = end + 1
-      continue
-    }
-    const inert = inertStack.length > 0
-    if (tag.name === 'head' && !inert) {
-      headCount += 1
-      inHead = true
-      position = end + 1
-      continue
-    }
-    if (rawInertElements.has(tag.name)) {
-      const closing = findRawClosing(html, lower, end + 1, tag.name)
-      if (!closing) { parseError = `unclosed ${tag.name}`; break }
-      position = closing.end
-      continue
-    }
-    if (tag.name === 'title') {
-      const closing = findRawClosing(html, lower, end + 1, 'title')
-      if (!closing) { parseError = 'unclosed title'; break }
-      if (!inert && inHead) titles.push(html.slice(end + 1, closing.start).trim())
-      position = closing.end
-      continue
-    }
-    if (tag.name === 'script') {
-      const closing = findRawClosing(html, lower, end + 1, 'script')
-      if (!closing) { parseError = 'unclosed script'; break }
-      if (!inert && (tag.attributes.get('type') ?? '').trim().toLowerCase() === 'application/ld+json') {
-        jsonLd.push(html.slice(end + 1, closing.start))
+  try {
+    while (position < html.length) {
+      const start = html.indexOf('<', position)
+      const textEnd = start === -1 ? html.length : start
+      const text = html.slice(position, textEnd)
+      if (!['inHead', 'inBody'].includes(phase) && /[^\t\n\f\r ]/.test(text)) {
+        throw new Error('ordinary text is not allowed outside the html document body')
       }
-      position = closing.end
-      continue
+      if (start === -1) { position = html.length; break }
+      if (html.startsWith('<!--', start)) {
+        const end = html.indexOf('-->', start + 4)
+        if (end === -1) throw new Error('unclosed HTML comment')
+        position = end + 3
+        continue
+      }
+      const end = findTagEnd(html, start + 1)
+      if (end === -1) throw new Error('unclosed HTML tag')
+      const tagSource = html.slice(start + 1, end)
+      if (/^!doctype\s+html\s*$/i.test(tagSource)) {
+        if (phase !== 'beforeHtml') throw new Error('doctype is allowed only before the html root')
+        doctypeCount += 1
+        if (doctypeCount > 1) throw new Error('expected at most one doctype before the html root')
+        position = end + 1
+        continue
+      }
+      if (tagSource.startsWith('!') || tagSource.startsWith('?')) throw new Error('unsupported HTML declaration')
+      if (tagSource.startsWith('/')) {
+        const match = /^\/\s*([A-Za-z0-9:-]+)\s*$/.exec(tagSource)
+        if (!match) throw new Error('malformed closing tag')
+        const name = match[1].toLowerCase()
+        if (inertStack.length > 0) {
+          if (inertStack.at(-1) === name) inertStack.pop()
+          position = end + 1
+          continue
+        }
+        if (name === 'head') {
+          if (phase !== 'inHead') throw new Error('unexpected head closing tag')
+          phase = 'beforeBody'
+        } else if (name === 'body') {
+          if (phase !== 'inBody') throw new Error('unexpected body closing tag')
+          phase = 'beforeHtmlClose'
+        } else if (name === 'html') {
+          if (phase !== 'beforeHtmlClose') throw new Error('html root closed before head and body were closed in order')
+          phase = 'afterHtml'
+        } else if (!['inHead', 'inBody'].includes(phase)) {
+          throw new Error(`element </${name}> is not allowed outside the html root content`)
+        }
+        position = end + 1
+        continue
+      }
+
+      const tag = parseStartTag(tagSource)
+      if (!tag) throw new Error('malformed start tag after raw <')
+      const inert = inertStack.length > 0
+      if (tag.name === 'plaintext') throw new Error('unsupported plaintext element')
+      if (!inert && tag.name === 'frameset') throw new Error('unsupported frameset body replacement')
+      if (!inert && ['html', 'head', 'body'].includes(tag.name)) {
+        if (tag.selfClosing) throw new Error(`${tag.name} must have an explicit closing tag`)
+        if (tag.name === 'html' && phase === 'beforeHtml') phase = 'beforeHead'
+        else if (tag.name === 'head' && phase === 'beforeHead') phase = 'inHead'
+        else if (tag.name === 'body' && phase === 'beforeBody') phase = 'inBody'
+        else throw new Error(`duplicate or unexpected ${tag.name} element in ${phase}`)
+        position = end + 1
+        continue
+      }
+      if (!inert && !['inHead', 'inBody'].includes(phase)) {
+        throw new Error(`element <${tag.name}> is not allowed outside the html root content`)
+      }
+      if (inertElements.has(tag.name)) {
+        if (!tag.selfClosing) inertStack.push(tag.name)
+        position = end + 1
+        continue
+      }
+      if (rawInertElements.has(tag.name)) {
+        const closing = findRawClosing(html, lower, end + 1, tag.name)
+        if (!closing) throw new Error(`unclosed ${tag.name}`)
+        position = closing.end
+        continue
+      }
+      if (tag.name === 'title') {
+        const closing = findRawClosing(html, lower, end + 1, 'title')
+        if (!closing) throw new Error('unclosed title')
+        if (!inert) {
+          if (phase !== 'inHead') throw new Error('title metadata must be in head')
+          titles.push(html.slice(end + 1, closing.start).trim())
+        }
+        position = closing.end
+        continue
+      }
+      if (tag.name === 'script') {
+        const closing = findRawClosing(html, lower, end + 1, 'script')
+        if (!closing) throw new Error('unclosed script')
+        if (!inert && (tag.attributes.get('type') ?? '').trim().toLowerCase() === 'application/ld+json') {
+          jsonLd.push(html.slice(end + 1, closing.start))
+        }
+        position = closing.end
+        continue
+      }
+      if (tag.name === 'link' && !inert) {
+        const rel = (tag.attributes.get('rel') ?? '').toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean)
+        if (rel.includes('canonical')) {
+          if (phase !== 'inHead') throw new Error('canonical metadata must be in head')
+          canonicals.push(tag.attributes.get('href'))
+        }
+      }
+      position = end + 1
     }
-    if (tag.name === 'link' && !inert && inHead) {
-      const rel = (tag.attributes.get('rel') ?? '').toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean)
-      if (rel.includes('canonical')) canonicals.push(tag.attributes.get('href'))
-    }
-    position = end + 1
+    if (phase !== 'afterHtml') throw new Error(`unclosed or incomplete html document at ${phase}`)
+  } catch (error) {
+    parseError = error.message
   }
-  if (headCount !== 1) parseError ??= `expected one document head, found ${headCount}`
   return { titles, canonicals, jsonLd, parseError }
 }
 
@@ -377,71 +418,133 @@ function parseXmlStartTag(source) {
   return { name, selfClosing }
 }
 
+const MAX_SITEMAP_ELEMENTS = 50_000
+const MAX_SITEMAP_URLS = 10_000
+const MAX_SITEMAP_TOKENS = 200_000
+const SITEMAP_FIELD_LIMITS = new Map([
+  ['loc', 8 * 1024],
+  ['lastmod', 1024],
+  ['changefreq', 1024],
+  ['priority', 1024],
+])
+
 function parseSitemapLocations(xml) {
-  const document = { name: '#document', children: [], text: '' }
-  const stack = [document]
+  const locations = []
+  const seen = new Set()
+  const stack = []
+  let currentUrl = null
+  let currentField = null
+  let rootSeen = false
+  let rootClosed = false
+  let elementCount = 0
+  let urlCount = 0
+  let tokenCount = 0
   let position = 0
+
+  const countToken = () => {
+    tokenCount += 1
+    if (tokenCount > MAX_SITEMAP_TOKENS) throw new Error(`sitemap exceeds maximum processing token count ${MAX_SITEMAP_TOKENS}`)
+  }
+  const acceptText = raw => {
+    if (raw === '') return
+    countToken()
+    const decoded = decodeXmlText(raw)
+    if (currentField) {
+      const limit = SITEMAP_FIELD_LIMITS.get(currentField.name)
+      if (currentField.text.length + decoded.length > limit) {
+        throw new Error(`${currentField.name} exceeds maximum text length ${limit}`)
+      }
+      currentField.text += decoded
+    } else if (decoded.trim() !== '') {
+      if (stack.length === 0) throw new Error('text is not allowed outside the urlset root')
+      if (stack.length === 1) throw new Error('urlset may contain only direct url children')
+      throw new Error('url may contain only standard direct children')
+    }
+  }
+  const closeField = () => {
+    if (currentField.name === 'loc') {
+      currentUrl.locCount += 1
+      currentUrl.location = currentField.text.trim()
+    }
+    currentField = null
+  }
+  const closeUrl = () => {
+    if (currentUrl.locCount !== 1) throw new Error(`url must contain exactly one direct loc (found ${currentUrl.locCount})`)
+    if (currentUrl.location === '') throw new Error('loc must contain nonempty text')
+    if (seen.has(currentUrl.location)) throw new Error(`duplicate sitemap location: ${currentUrl.location}`)
+    seen.add(currentUrl.location)
+    locations.push(currentUrl.location)
+    currentUrl = null
+  }
+
   while (position < xml.length) {
     const start = xml.indexOf('<', position)
     const textEnd = start === -1 ? xml.length : start
-    stack.at(-1).text += decodeXmlText(xml.slice(position, textEnd))
+    acceptText(xml.slice(position, textEnd))
     if (start === -1) break
     if (xml.startsWith('<!--', start)) {
+      countToken()
       const end = xml.indexOf('-->', start + 4)
       if (end === -1) throw new Error('unclosed XML comment')
       position = end + 3
       continue
     }
     if (xml.startsWith('<?', start)) {
+      countToken()
       const end = xml.indexOf('?>', start + 2)
       if (end === -1) throw new Error('unclosed XML declaration')
       position = end + 2
       continue
     }
     if (xml.startsWith('<!', start)) throw new Error('unsupported XML declaration')
+    countToken()
     const end = findTagEnd(xml, start + 1)
     if (end === -1) throw new Error('unclosed XML tag')
     const source = xml.slice(start + 1, end)
     if (source.startsWith('/')) {
       const closing = /^\/\s*([A-Za-z_:][A-Za-z0-9_.:-]*)\s*$/.exec(source)
       if (!closing) throw new Error('malformed XML closing tag')
-      if (stack.length === 1) throw new Error(`unexpected closing tag ${closing[1]}`)
-      const open = stack.pop()
-      if (open.name !== closing[1]) throw new Error(`mismatched XML tags: expected </${open.name}>, found </${closing[1]}>`)
+      if (stack.length === 0) throw new Error(`unexpected closing tag ${closing[1]}`)
+      const open = stack.at(-1)
+      if (open !== closing[1]) throw new Error(`mismatched XML tags: expected </${open}>, found </${closing[1]}>`)
+      stack.pop()
+      if (SITEMAP_FIELD_LIMITS.has(open)) closeField()
+      else if (open === 'url') closeUrl()
+      else if (open === 'urlset') rootClosed = true
     } else {
+      elementCount += 1
+      if (elementCount > MAX_SITEMAP_ELEMENTS) throw new Error(`sitemap exceeds maximum element count ${MAX_SITEMAP_ELEMENTS}`)
       const tag = parseXmlStartTag(source)
-      const node = { name: tag.name, children: [], text: '' }
-      stack.at(-1).children.push(node)
-      if (!tag.selfClosing) stack.push(node)
+      const parent = stack.at(-1)
+      if (stack.length === 0) {
+        if (rootSeen || rootClosed || tag.name !== 'urlset') {
+          throw new Error(`sitemap must contain exactly one urlset root (unexpected ${tag.name})`)
+        }
+        rootSeen = true
+      } else if (stack.length === 1 && parent === 'urlset') {
+        if (tag.name !== 'url') throw new Error(`urlset may contain only direct url children; unexpected ${tag.name}`)
+        urlCount += 1
+        if (urlCount > MAX_SITEMAP_URLS) throw new Error(`sitemap exceeds maximum URL count ${MAX_SITEMAP_URLS}`)
+        currentUrl = { locCount: 0, location: '' }
+      } else if (stack.length === 2 && parent === 'url') {
+        if (!SITEMAP_FIELD_LIMITS.has(tag.name)) throw new Error(`url may contain only standard direct children; unexpected ${tag.name}`)
+        currentField = { name: tag.name, text: '' }
+      } else {
+        throw new Error(`${parent} must contain text only`)
+      }
+
+      if (tag.selfClosing) {
+        if (SITEMAP_FIELD_LIMITS.has(tag.name)) closeField()
+        else if (tag.name === 'url') closeUrl()
+        else if (tag.name === 'urlset') rootClosed = true
+      } else {
+        stack.push(tag.name)
+      }
     }
     position = end + 1
   }
-  if (stack.length !== 1) throw new Error(`unclosed XML element ${stack.at(-1).name}`)
-  if (document.text.trim() !== '') throw new Error('text is not allowed outside the urlset root')
-  if (document.children.length !== 1 || document.children[0].name !== 'urlset') {
-    throw new Error(`sitemap must contain exactly one urlset root (found ${document.children.length})`)
-  }
-  const root = document.children[0]
-  if (root.text.trim() !== '') throw new Error('urlset may contain only direct url children')
-  const locations = []
-  const seen = new Set()
-  const standardFields = new Set(['loc', 'lastmod', 'changefreq', 'priority'])
-  for (const url of root.children) {
-    if (url.name !== 'url') throw new Error(`urlset may contain only direct url children; unexpected ${url.name}`)
-    if (url.text.trim() !== '') throw new Error('url may contain only standard direct children')
-    const unexpected = url.children.find(child => !standardFields.has(child.name))
-    if (unexpected) throw new Error(`url may contain only standard direct children; unexpected ${unexpected.name}`)
-    for (const child of url.children) {
-      if (child.children.length !== 0) throw new Error(`${child.name} must contain text only`)
-    }
-    const locs = url.children.filter(child => child.name === 'loc')
-    if (locs.length !== 1) throw new Error(`url must contain exactly one direct loc (found ${locs.length})`)
-    const location = locs[0].text.trim()
-    if (location === '') throw new Error('loc must contain nonempty text')
-    if (seen.has(location)) throw new Error(`duplicate sitemap location: ${location}`)
-    seen.add(location)
-    locations.push(location)
-  }
+  if (stack.length !== 0) throw new Error(`unclosed XML element ${stack.at(-1)}`)
+  if (!rootSeen || !rootClosed) throw new Error(`sitemap must contain exactly one urlset root (found ${rootSeen ? 1 : 0})`)
   return locations
 }
 
