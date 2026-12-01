@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "frozen_manifest": "docs/research/2026-12-02-developer-tools-10-source-map.json",
+  "as_of": "2026-12-02T04:36:00+09:00",
+  "amendments": [
+    {
+      "item_id": "extenddb",
+      "field": "image_seed",
+      "original_value": "extenddb-dynamodb-compatibility-contract",
+      "effective_value": "extenddb-dynamodb-compatibility-contract-banner",
+      "reason": "The originally resolved banner contained a prominent product trademark. The replacement was downloaded, dimension-checked at 1600x900, and pixel-reviewed.",
+      "primary_url": "https://picsum.photos/seed/extenddb-dynamodb-compatibility-contract-banner/1600/900",
+      "review_receipt": "pixel-review-2026-12-02-extenddb"
+    },
+    {
+      "item_id": "spatial-css",
+      "field": "image_seed",
+      "original_value": "spatial-css-progressive-enhancement",
+      "effective_value": "spatial-css-portal-scene-banner",
+      "reason": "The originally resolved banner contained a prominent TIMEX trademark. The replacement was downloaded, dimension-checked at 1600x900, and pixel-reviewed.",
+      "primary_url": "https://picsum.photos/seed/spatial-css-portal-scene-banner/1600/900",
+      "review_receipt": "pixel-review-2026-12-02-spatial-css"
+    }
+  ]
+}
