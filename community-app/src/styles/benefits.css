@@ -1074,3 +1074,9 @@
 .benefit-reaction-page__actions button { min-height: 48px; padding: 11px 18px; border: 1px solid #315b70; background: #315b70; color: #fff; font-weight: 700; }
 .benefit-reaction-page__actions button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 520px) { .community-page.benefits-page main.benefit-service-form { width: 100%; margin: 0; padding: 24px 16px 48px; border-inline: 0; } .benefit-service-form__body fieldset { display: grid; } .benefit-service-actions > * { width: 100%; } }
+.benefits-page:has(.vacancy-history) .benefit-atlas-hero__inner { padding-block: 24px; }
+.vacancy-history { margin-bottom: 24px; padding: 16px 20px; border: 1px solid #c8d9cf; border-radius: 8px; background: #f6faf7; color: #17372e; }
+.vacancy-history h2 { margin: 0; font-size: 1.35rem; }
+.vacancy-history p, .vacancy-history ul { margin: 8px 0; }
+.vacancy-history ul { padding-left: 1.25rem; }
+.vacancy-history li + li { margin-top: 10px; }

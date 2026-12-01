@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BenefitsExplorerShell } from '../components/benefits/BenefitsExplorerShell'
+import { HistoricalVacancies } from '../components/benefits/HistoricalVacancies'
 import { getBenefitDirectoryRepository, type BenefitDirectoryRepository } from '../data/benefitDirectoryRepository'
 import {
   canonicalizeBenefitDirectoryQuery,
@@ -214,7 +215,10 @@ export function BenefitsDirectoryPage({
   const staleResults = Boolean(activeVisible && !currentResults)
 
   return <BenefitsExplorerShell route="directory" query="">
+    <HistoricalVacancies />
     <section className="domestic-directory" aria-label="국내 기업 복지 검색">
+      <h2>국내 기업 복지 검색</h2>
+      <p>아래 검색은 현재 데이터베이스에 등록된 자료를 조회합니다. 과거 공고 자료는 별도로 제공되며 이 검색의 승인 건수에 포함되지 않습니다.</p>
       <div className="domestic-directory__search">
         <label>기업명 검색
           <input type="search" value={draft.q} maxLength={200} placeholder="기업명을 입력하세요" onChange={event => setDraft(current => ({ ...current, q: event.target.value.slice(0, 200) }))} onBlur={() => { applyTextDraft(draft); setDraft(current => ({ ...current, q: canonicalizeBenefitDirectoryQuery(current).q })) }} />

@@ -56,6 +56,16 @@ afterEach(() => {
 })
 
 describe('dynamic benefit directory search', () => {
+  it('keeps reviewed historical vacancies searchable when the live directory fails', async () => {
+    render(<BenefitsDirectoryPage search="" repository={repository(async () => fail())} />)
+    await screen.findByRole('alert')
+    const archive = within(screen.getByRole('region', { name: '과거 채용 공고에서 확인된 복지' }))
+    expect(archive.getByText(/106개 기업 · 219개 공고 · 복지 224건/)).toBeVisible()
+    fireEvent.change(archive.getByLabelText('과거 공고 기업명'), { target: { value: '한국교육시스템' } })
+    expect(archive.getByText(/CS 및 주문수집/)).toBeVisible()
+    expect(archive.getByText(/2024-07-31/)).toBeVisible()
+    expect(archive.getByRole('link', { name: /중소벤처기업진흥공단/ })).toHaveAttribute('href', 'https://www.data.go.kr/data/15100246/fileData.do')
+  })
   it('keeps one stable aggregate status and one H1 through loading, error, retry, empty, and nonempty results', async () => {
     const first = deferred<Result<BenefitDirectoryPage>>()
     const retry = deferred<Result<BenefitDirectoryPage>>()
@@ -209,7 +219,7 @@ describe('dynamic benefit directory search', () => {
     replace.mockClear()
     fireEvent.popState(window)
     await waitFor(() => expect(search).toHaveBeenCalledTimes(2))
-    expect(screen.getByRole('searchbox')).toHaveValue('뒤로')
+    expect(screen.getByRole('searchbox', { name: '기업명 검색' })).toHaveValue('뒤로')
     expect(screen.getByRole('checkbox', { name: '휴가' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: '건강' })).toBeChecked()
     expect(screen.getByRole('combobox', { name: '기업 규모' })).toHaveValue('small')
@@ -225,7 +235,7 @@ describe('dynamic benefit directory search', () => {
     const push = vi.spyOn(window.history, 'pushState')
     render(<BenefitsDirectoryPage search="?q=처음&industry=제조" repository={repository(search)} debounceMs={300} />)
     await act(async () => { await Promise.resolve() })
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '보류 중 ' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: '기업명 검색' }), { target: { value: '보류 중 ' } })
     fireEvent.change(screen.getByRole('textbox', { name: '업종' }), { target: { value: '소프트웨어 ' } })
     replace.mockClear(); push.mockClear(); search.mockClear()
 
@@ -234,7 +244,7 @@ describe('dynamic benefit directory search', () => {
     fireEvent.popState(window)
     await act(async () => { await Promise.resolve(); await vi.advanceTimersByTimeAsync(300) })
 
-    expect(screen.getByRole('searchbox')).toHaveValue('뒤로')
+    expect(screen.getByRole('searchbox', { name: '기업명 검색' })).toHaveValue('뒤로')
     expect(screen.getByRole('textbox', { name: '업종' })).toHaveValue('개발')
     expect(search).toHaveBeenCalledTimes(1)
     expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ query: '뒤로', industry: '개발' }), expect.any(AbortSignal))
@@ -249,7 +259,7 @@ describe('dynamic benefit directory search', () => {
     const search = vi.fn<BenefitDirectoryRepository['search']>((_input, signal) => { signals.push(signal!); return signals.length === 1 ? a.promise : b.promise })
     const view = render(<BenefitsDirectoryPage search="?q=A" repository={repository(search)} debounceMs={0} />)
     await waitFor(() => expect(search).toHaveBeenCalledTimes(1))
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'B' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: '기업명 검색' }), { target: { value: 'B' } })
     await waitFor(() => expect(search).toHaveBeenCalledTimes(2))
     expect(signals[0].aborted).toBe(true)
     b.resolve(ok(page([{ ...baseItem, displayName: 'B 기업' }]))); await act(async () => { await b.promise })
@@ -271,7 +281,7 @@ describe('dynamic benefit directory search', () => {
     render(<BenefitsDirectoryPage search="?q=A" repository={repository(search)} debounceMs={0} />)
     expect(await screen.findByText('가나다 공식')).toBeInTheDocument()
     expect(screen.getByText((_, element) => element?.classList.contains('domestic-directory__count') ?? false)).toHaveTextContent('검색 결과 7개 기업')
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'B' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: '기업명 검색' }), { target: { value: 'B' } })
     expect(await screen.findByText('새 조건으로 검색하고 있습니다. 이전 결과를 잠시 표시합니다.')).toBeInTheDocument()
     expect(screen.getByText('가나다 공식')).toBeInTheDocument()
     expect(screen.queryByText(/B 검색 결과 7개/)).not.toBeInTheDocument()
