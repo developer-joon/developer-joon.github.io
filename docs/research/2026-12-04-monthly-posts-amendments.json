@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "batch": "2026-12-04-monthly-posts",
+  "amendments": [
+    {
+      "item_id": "P08",
+      "field": "title_and_description",
+      "reason": "기존 Java4Shell 글과의 검색 의도 중복을 줄이고 이번 CSPU의 고유 판정 경계로 범위를 좁힘",
+      "original": {
+        "title": "OpenJDK 11월 CSPU 버전표만 믿지 마라: JDK 17·21·25·27과 컨테이너 런타임 provenance 검증",
+        "description": "2026년 11월 OpenJDK CSPU의 JDK 17·21·25·27 수정 버전을 공급자별 전체 빌드로 구분하고, 컨테이너의 manifest list부터 실행 중 JVM hash까지 패치 provenance를 승인하는 방법을 정리한다."
+      },
+      "effective": {
+        "title": "OpenJDK 2026년 11월 CSPU: Oracle·Temurin 전체 빌드와 multi-arch child digest 판정",
+        "description": "2026년 11월 OpenJDK CSPU의 JDK 17·21·25·27 수정 버전을 Oracle·Temurin 전체 빌드로 구분하고, multi-arch 컨테이너의 플랫폼별 child digest와 Temurin cacerts 변경을 검증한다."
+      },
+      "review_basis": "cross-batch editorial review: existing Java4Shell overlap"
+    }
+  ]
+}
