@@ -11,6 +11,11 @@
 	}
 }
 
+// Keep the blog cover visible without changing overlays on other pages.
+.hero.hero--blog .hero__overlay {
+	background: rgba($hero-background-color, 0.5);
+}
+
 .single {
 	margin-top: 0;
 	padding-bottom: 40px;
