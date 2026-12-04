@@ -37,6 +37,11 @@ import type { Database } from '../types/database.ts'
 type GeneratedSearchRpcArgs = Database['public']['Functions']['search_benefit_companies_v3']['Args']
 type SearchRpcArgs = { [Key in keyof GeneratedSearchRpcArgs]-?: Exclude<GeneratedSearchRpcArgs[Key], undefined> }
 type DetailRpcArgs = Database['public']['Functions']['get_benefit_company_v3']['Args']
+type PublicDirectoryRpc =
+  | 'search_benefit_companies_v1'
+  | 'search_benefit_companies_v3'
+  | 'get_benefit_company_v1'
+  | 'get_benefit_company_v3'
 
 export interface BenefitDirectoryRepository {
   search(input: BenefitDirectorySearchInput, signal?: AbortSignal): Promise<Result<BenefitDirectoryPage>>
@@ -192,6 +197,20 @@ export function decodeBenefitDirectoryPageV3(value: unknown, input: BenefitDirec
     throw new Error('inconsistent v3 search page')
   }
   return { items, hasMore: value.has_more, nextCursor: value.next_cursor as string | null, total: value.total }
+}
+
+function decodeCompatibleBenefitDirectoryPage(value: unknown, input: BenefitDirectorySearchInput): BenefitDirectoryPage {
+  const legacy = decodeBenefitDirectoryPage(value, input)
+  return {
+    ...legacy,
+    items: legacy.items.map(item => ({
+      ...item,
+      officialSourceReviewedCount: 0,
+      operatorReviewedCount: 0,
+      totalPublicBenefitCount: item.benefitCount,
+      publicBenefitCategories: item.categories,
+    })),
+  }
 }
 
 function decodePublicationBase(value: unknown, exactKeys: readonly string[]): BenefitDirectoryPublicationV1 {
@@ -419,6 +438,16 @@ export function decodeBenefitCompanyDetailV3(value: unknown, requestedCompanyId:
   return { ...legacy, operatorPublications }
 }
 
+function decodeCompatibleBenefitCompanyDetail(value: unknown, requestedCompanyId: string): BenefitCompanyDetail {
+  const legacy = decodeBenefitCompanyDetailV1(value, requestedCompanyId)
+  return {
+    company: legacy.company,
+    publications: legacy.publications.map(publication => ({ ...publication, originClaimId: null })),
+    claims: [],
+    operatorPublications: [],
+  }
+}
+
 function invalidArgument<T>(): Result<T> {
   return { ok: false, error: { code: 'invalid_argument', message: '입력 내용을 확인해 주세요.' } }
 }
@@ -464,7 +493,7 @@ function validTransportError(value: unknown): value is Record<string, unknown> {
 
 function mapTransportError<T>(
   transport: { error: unknown; status?: unknown; statusText?: unknown },
-  operation?: 'search_benefit_companies_v3' | 'get_benefit_company_v3',
+  operation?: PublicDirectoryRpc,
 ): Result<T> {
   const { error } = transport
   if (isAbortError(error)) return aborted()
@@ -474,7 +503,7 @@ function mapTransportError<T>(
   const code = errorCode(error)
   const status = responseStatus(transport.status)
   if (code === 'PGRST202') return failure('configuration', '서비스 설정을 확인할 수 없습니다.')
-  if (operation === 'get_benefit_company_v3' && code === 'PGRST116') return failure('not_found', '기업 정보를 찾을 수 없습니다.')
+  if (operation?.startsWith('get_benefit_company_') && code === 'PGRST116') return failure('not_found', '기업 정보를 찾을 수 없습니다.')
   if (status === 400 || code === '22023') return invalidArgument()
   if (code === '57014' || code === 'PGRST504') return failure('timeout', '요청 시간이 초과되었습니다.')
   if (code === 'PGRST429') return failure('rate_limited', '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.')
@@ -510,17 +539,29 @@ function getAnonymousClient() {
 }
 
 export function createBenefitDirectoryRepository(): BenefitDirectoryRepository {
+  type Client = ReturnType<typeof getAnonymousSupabaseClient>
+  type RequestFactory = (client: Client) => PromiseLike<unknown> & { abortSignal(signal: AbortSignal): PromiseLike<unknown> }
+  type Fallback<T> = { name: PublicDirectoryRpc; requestFor: RequestFactory; decode: (value: unknown) => T }
+
   async function execute<T>(
-    name: 'search_benefit_companies_v3' | 'get_benefit_company_v3',
-    requestFor: (client: ReturnType<typeof getAnonymousSupabaseClient>) => PromiseLike<unknown> & { abortSignal(signal: AbortSignal): PromiseLike<unknown> },
-    decode: (value: unknown) => T, signal?: AbortSignal,
+    name: PublicDirectoryRpc,
+    requestFor: RequestFactory,
+    decode: (value: unknown) => T,
+    signal?: AbortSignal,
+    fallback?: Fallback<T>,
   ): Promise<Result<T>> {
     if (signal?.aborted) return aborted()
     const clientResult = getAnonymousClient()
     if (!clientResult.ok) return failure('configuration', '서비스 설정을 확인할 수 없습니다.')
     const client = clientResult.client
-    try {
-      const request = requestFor(client)
+
+    const perform = async (
+      currentName: PublicDirectoryRpc,
+      currentRequestFor: RequestFactory,
+      currentDecode: (value: unknown) => T,
+      allowFallback: boolean,
+    ): Promise<Result<T>> => {
+      const request = currentRequestFor(client)
       const response = signal ? await request.abortSignal(signal) : await request
       if (signal?.aborted) return aborted()
       if (!isRecord(response)
@@ -537,17 +578,26 @@ export function createBenefitDirectoryRepository(): BenefitDirectoryRepository {
       } else if (status >= 200 && status <= 299
         || !validTransportError(response.error) || response.data !== null) {
         return failure('invalid_response', '서버 응답을 확인할 수 없습니다.')
-      } else return mapTransportError({
-        error: response.error,
-        status,
-        statusText: response.statusText,
-      }, name)
-      try { return { ok: true, data: decode(response.data) } }
+      } else {
+        if (allowFallback && fallback && errorCode(response.error) === 'PGRST202') {
+          return perform(fallback.name, fallback.requestFor, fallback.decode, false)
+        }
+        return mapTransportError({
+          error: response.error,
+          status,
+          statusText: response.statusText,
+        }, currentName)
+      }
+      try { return { ok: true, data: currentDecode(response.data) } }
       catch (error) {
         return error instanceof BenefitDirectoryNotFoundError
           ? failure('not_found', '기업 정보를 찾을 수 없습니다.')
           : failure('invalid_response', '서버 응답을 확인할 수 없습니다.')
       }
+    }
+
+    try {
+      return await perform(name, requestFor, decode, true)
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) return aborted()
       return mapTransportError({ error }, name)
@@ -567,15 +617,38 @@ export function createBenefitDirectoryRepository(): BenefitDirectoryRepository {
         p_page_size: input.pageSize,
         p_cursor: input.cursor ?? null,
       } satisfies SearchRpcArgs
-      return execute('search_benefit_companies_v3', client => client.rpc('search_benefit_companies_v3', args), value => decodeBenefitDirectoryPageV3(value, input), signal)
+      return execute(
+        'search_benefit_companies_v3',
+        client => client.rpc('search_benefit_companies_v3', args),
+        value => decodeBenefitDirectoryPageV3(value, input),
+        signal,
+        {
+          name: 'search_benefit_companies_v1',
+          requestFor: client => client.rpc('search_benefit_companies_v1', args),
+          decode: value => decodeCompatibleBenefitDirectoryPage(value, input),
+        },
+      )
     },
     detail(companyId, signal) {
       if (!isCompanyId(companyId)) return Promise.resolve(invalidArgument())
       const args = { p_company_id: companyId } satisfies DetailRpcArgs
-      return execute('get_benefit_company_v3', client => client.rpc('get_benefit_company_v3', args), value => {
-        if (value === null) throw new BenefitDirectoryNotFoundError()
-        return decodeBenefitCompanyDetailV3(value, companyId)
-      }, signal)
+      return execute(
+        'get_benefit_company_v3',
+        client => client.rpc('get_benefit_company_v3', args),
+        value => {
+          if (value === null) throw new BenefitDirectoryNotFoundError()
+          return decodeBenefitCompanyDetailV3(value, companyId)
+        },
+        signal,
+        {
+          name: 'get_benefit_company_v1',
+          requestFor: client => client.rpc('get_benefit_company_v1', args),
+          decode: value => {
+            if (value === null) throw new BenefitDirectoryNotFoundError()
+            return decodeCompatibleBenefitCompanyDetail(value, companyId)
+          },
+        },
+      )
     },
   }
 }

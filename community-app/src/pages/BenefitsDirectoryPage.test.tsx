@@ -56,6 +56,14 @@ afterEach(() => {
 })
 
 describe('dynamic benefit directory search', () => {
+  it('shows several concrete historical benefit records before any interaction', () => {
+    render(<BenefitsDirectoryPage search="" repository={repository(async () => fail())} />)
+    const archive = within(screen.getByRole('region', { name: '과거 채용 공고에서 확인된 복지' }))
+
+    expect(archive.getAllByRole('listitem')).toHaveLength(6)
+    expect(archive.getByRole('button', { name: '과거 공고 더 보기' })).toBeVisible()
+  })
+
   it('keeps reviewed historical vacancies searchable when the live directory fails', async () => {
     render(<BenefitsDirectoryPage search="" repository={repository(async () => fail())} />)
     await screen.findByRole('alert')
