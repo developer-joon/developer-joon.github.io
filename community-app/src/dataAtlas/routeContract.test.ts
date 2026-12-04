@@ -3,8 +3,10 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import viteConfig from '../../vite.config'
 import { legacyBenefitsRedirect } from '../benefitsRoutes'
 import { benefitAtlasRouteContract } from './routeContract'
+import { getViteInputPaths } from './viteRouteInputs'
 
 type ExpectedRouteMetadata = {
   input: string
@@ -121,9 +123,11 @@ describe('existing Benefit Atlas route ownership contract', () => {
   })
 
   it('covers the explicit expected Vite input-to-route mapping', () => {
-    const viteConfig = readFileSync(resolve(process.cwd(), 'vite.config.ts'), 'utf8')
-    const relevantInputs = [...viteConfig.matchAll(/\w+: page\('(\.\/(?:benefits(?:-root)?|admin\/benefit[^/]*|auth\/callback)[^']*index\.html)'\)/g)]
-      .map(match => match[1])
+    const relevantInputs = getViteInputPaths(viteConfig, resolve(process.cwd()))
+      .filter(input => input.startsWith('./benefits/')
+        || input.startsWith('./benefits-root/')
+        || input.startsWith('./admin/benefit')
+        || input === './auth/callback/index.html')
 
     expect(relevantInputs).toEqual([...expectedViteInputPathToRoute.keys()])
     expect(relevantInputs.map(input => expectedViteInputPathToRoute.get(input))).toEqual(expectedPaths)
