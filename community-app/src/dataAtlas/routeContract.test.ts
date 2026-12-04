@@ -1,12 +1,12 @@
 /// <reference types="node" />
 
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
+import type { UserConfig } from 'vite'
 import { describe, expect, it } from 'vitest'
 import viteConfig from '../../vite.config'
 import { legacyBenefitsRedirect } from '../benefitsRoutes'
 import { benefitAtlasRouteContract } from './routeContract'
-import { getViteInputPaths } from './viteRouteInputs'
 
 type ExpectedRouteMetadata = {
   input: string
@@ -97,9 +97,27 @@ const expectedRouteMetadata = {
 } as const satisfies Record<string, ExpectedRouteMetadata>
 
 const expectedPaths = Object.keys(expectedRouteMetadata)
-const expectedViteInputPathToRoute = new Map<string, string>(
-  Object.entries(expectedRouteMetadata).map(([path, metadata]) => [metadata.input, path]),
-)
+const expectedViteInputKeyToRoute = new Map<string, keyof typeof expectedRouteMetadata>([
+  ['benefitsRoot', '/benefits/'],
+  ['benefitsRootCompany', '/benefits/company/'],
+  ['benefits', '/community/benefits/'],
+  ['benefitsDirectory', '/community/benefits/directory/'],
+  ['benefitsFit', '/community/benefits/fit/'],
+  ['benefitsCompany', '/community/benefits/company/'],
+  ['benefitsMethodology', '/community/benefits/methodology/'],
+  ['benefitsCorrection', '/community/benefits/correction/'],
+  ['benefitsMyCorrections', '/community/benefits/my-corrections/'],
+  ['benefitsSubmit', '/community/benefits/submit/'],
+  ['benefitsMySubmissions', '/community/benefits/my-submissions/'],
+  ['benefitsCompanyRequest', '/community/benefits/company-request/'],
+  ['benefitsClaim', '/community/benefits/claim/'],
+  ['benefitsClaimReaction', '/community/benefits/claim-reaction/'],
+  ['adminBenefitCorrections', '/community/admin/benefit-corrections/'],
+  ['adminBenefitSubmissions', '/community/admin/benefit-submissions/'],
+  ['adminBenefitCompanyRequests', '/community/admin/benefit-company-requests/'],
+  ['adminBenefitClaims', '/community/admin/benefit-claims/'],
+  ['authCallback', '/community/auth/callback/'],
+])
 const byPath = new Map<string, (typeof benefitAtlasRouteContract)[number]>(
   benefitAtlasRouteContract.map(route => [route.path, route]),
 )
@@ -114,6 +132,30 @@ const parseHtmlMetadata = (inputPath: string) => {
   }
 }
 
+const normalizeViteInputs = (config: UserConfig, root: string) => {
+  const input = config.build?.rollupOptions?.input
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('Vite rollup input must be a named input object')
+  }
+
+  const inputPathByKey: Record<string, string> = Object.fromEntries(Object.entries(input).map(([key, inputPath]) => {
+    if (typeof inputPath !== 'string' || !isAbsolute(inputPath)) {
+      throw new TypeError('Vite rollup input paths must be absolute strings')
+    }
+    return [key, `./${relative(root, inputPath).split(sep).join('/')}`] as const
+  }).sort(([left], [right]) => left.localeCompare(right)))
+
+  return {
+    inputPathByKey,
+    paths: Object.values(inputPathByKey).sort(),
+  }
+}
+
+const isBenefitAtlasInput = (input: string) => input.startsWith('./benefits/')
+  || input.startsWith('./benefits-root/')
+  || input.startsWith('./admin/benefit')
+  || input === './auth/callback/index.html'
+
 describe('existing Benefit Atlas route ownership contract', () => {
   it('covers the independent expected route set exactly with unique Vite-owned routes', () => {
     const contractPaths = benefitAtlasRouteContract.map(route => route.path)
@@ -123,14 +165,41 @@ describe('existing Benefit Atlas route ownership contract', () => {
   })
 
   it('covers the explicit expected Vite input-to-route mapping', () => {
-    const relevantInputs = getViteInputPaths(viteConfig, resolve(process.cwd()))
-      .filter(input => input.startsWith('./benefits/')
-        || input.startsWith('./benefits-root/')
-        || input.startsWith('./admin/benefit')
-        || input === './auth/callback/index.html')
+    const relevantInputPathByKey = Object.fromEntries(
+      Object.entries(normalizeViteInputs(viteConfig, resolve(process.cwd())).inputPathByKey)
+        .filter(([, inputPath]) => isBenefitAtlasInput(inputPath)),
+    )
 
-    expect(relevantInputs).toEqual([...expectedViteInputPathToRoute.keys()])
-    expect(relevantInputs.map(input => expectedViteInputPathToRoute.get(input))).toEqual(expectedPaths)
+    expect(Object.keys(relevantInputPathByKey).sort())
+      .toEqual([...expectedViteInputKeyToRoute.keys()].sort())
+    expect(Object.values(relevantInputPathByKey).sort())
+      .toEqual(Object.values(expectedRouteMetadata).map(({ input }) => input).sort())
+    for (const [inputKey, route] of expectedViteInputKeyToRoute) {
+      expect(relevantInputPathByKey[inputKey]).toBe(expectedRouteMetadata[route].input)
+    }
+  })
+
+  it('normalizes a reordered clone of the Vite inputs identically', () => {
+    const input = viteConfig.build?.rollupOptions?.input
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new TypeError('Vite rollup input must be a named input object')
+    }
+    const reorderedConfig = {
+      ...viteConfig,
+      build: {
+        ...viteConfig.build,
+        rollupOptions: {
+          ...viteConfig.build?.rollupOptions,
+          input: Object.fromEntries(Object.entries(input).reverse()),
+        },
+      },
+    }
+
+    const normalized = normalizeViteInputs(viteConfig, resolve(process.cwd()))
+    const reordered = normalizeViteInputs(reorderedConfig, resolve(process.cwd()))
+
+    expect(reordered.inputPathByKey).toEqual(normalized.inputPathByKey)
+    expect(reordered.paths).toEqual(normalized.paths)
   })
 
   it('freezes the assembled-site artifact paths and compatibility redirects', () => {
