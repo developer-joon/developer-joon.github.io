@@ -57,40 +57,40 @@ const expectedRouteMetadata = {
     observedRobots: 'index,follow',
   },
   '/community/benefits/correction/': {
-    input: './benefits/correction/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './benefits/correction/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/benefits/my-corrections/': {
-    input: './benefits/my-corrections/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './benefits/my-corrections/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/benefits/submit/': {
-    input: './benefits/submit/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './benefits/submit/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/benefits/my-submissions/': {
-    input: './benefits/my-submissions/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './benefits/my-submissions/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/benefits/company-request/': {
-    input: './benefits/company-request/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './benefits/company-request/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/benefits/claim/': {
-    input: './benefits/claim/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './benefits/claim/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/benefits/claim-reaction/': {
-    input: './benefits/claim-reaction/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './benefits/claim-reaction/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/admin/benefit-corrections/': {
-    input: './admin/benefit-corrections/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './admin/benefit-corrections/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/admin/benefit-submissions/': {
-    input: './admin/benefit-submissions/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './admin/benefit-submissions/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/admin/benefit-company-requests/': {
-    input: './admin/benefit-company-requests/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './admin/benefit-company-requests/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/admin/benefit-claims/': {
-    input: './admin/benefit-claims/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './admin/benefit-claims/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
   '/community/auth/callback/': {
-    input: './auth/callback/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+    input: './auth/callback/index.html', canonical: null, robots: 'noindex,follow', observedRobots: 'index,follow',
   },
 } as const satisfies Record<string, ExpectedRouteMetadata>
 
