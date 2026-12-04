@@ -1,9 +1,12 @@
+export type RobotsDirective = 'index,follow' | 'noindex,follow' | 'noindex,nofollow'
+
 export type BenefitAtlasRouteContract = {
   path: string
   owner: 'vite' | 'jekyll'
   finalArtifact: string
   canonical: string | null
-  robots: 'index,follow' | 'noindex,nofollow'
+  robots: RobotsDirective
+  observedRobots: RobotsDirective
   redirectTo: string | null
   preservesQuery: boolean
   preservesHash: boolean
@@ -18,6 +21,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'benefits/index.html',
     canonical: 'https://breadlab.ai/benefits/',
     robots: 'index,follow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: true,
@@ -29,7 +33,8 @@ export const benefitAtlasRouteContract = [
     owner: 'vite',
     finalArtifact: 'benefits/company/index.html',
     canonical: 'https://breadlab.ai/benefits/company/',
-    robots: 'index,follow',
+    robots: 'noindex,follow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: true,
@@ -42,6 +47,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/index.html',
     canonical: 'https://www.breadlab.ai/community/benefits/',
     robots: 'index,follow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: false,
@@ -54,6 +60,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/directory/index.html',
     canonical: 'https://www.breadlab.ai/community/benefits/directory/',
     robots: 'index,follow',
+    observedRobots: 'index,follow',
     redirectTo: '/benefits/',
     preservesQuery: true,
     preservesHash: true,
@@ -66,6 +73,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/fit/index.html',
     canonical: 'https://www.breadlab.ai/community/benefits/fit/',
     robots: 'index,follow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: false,
@@ -78,6 +86,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/company/index.html',
     canonical: 'https://www.breadlab.ai/community/benefits/company/',
     robots: 'index,follow',
+    observedRobots: 'index,follow',
     redirectTo: '/benefits/company/',
     preservesQuery: true,
     preservesHash: true,
@@ -90,6 +99,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/methodology/index.html',
     canonical: 'https://www.breadlab.ai/community/benefits/methodology/',
     robots: 'index,follow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: false,
@@ -102,6 +112,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/correction/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: true,
@@ -114,6 +125,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/my-corrections/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: false,
     preservesHash: false,
@@ -126,6 +138,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/submit/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: true,
@@ -138,6 +151,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/my-submissions/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: true,
@@ -150,6 +164,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/company-request/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: false,
@@ -162,6 +177,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/claim/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: false,
@@ -174,6 +190,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/benefits/claim-reaction/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: false,
@@ -186,6 +203,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/admin/benefit-corrections/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: true,
@@ -198,6 +216,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/admin/benefit-submissions/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: true,
@@ -210,6 +229,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/admin/benefit-company-requests/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: true,
@@ -222,6 +242,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/admin/benefit-claims/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: true,
@@ -234,6 +255,7 @@ export const benefitAtlasRouteContract = [
     finalArtifact: 'community/auth/callback/index.html',
     canonical: null,
     robots: 'noindex,nofollow',
+    observedRobots: 'index,follow',
     redirectTo: null,
     preservesQuery: true,
     preservesHash: false,

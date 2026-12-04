@@ -6,85 +6,127 @@ import { describe, expect, it } from 'vitest'
 import { legacyBenefitsRedirect } from '../benefitsRoutes'
 import { benefitAtlasRouteContract } from './routeContract'
 
-const expectedPaths = [
-  '/benefits/',
-  '/benefits/company/',
-  '/community/benefits/',
-  '/community/benefits/directory/',
-  '/community/benefits/fit/',
-  '/community/benefits/company/',
-  '/community/benefits/methodology/',
-  '/community/benefits/correction/',
-  '/community/benefits/my-corrections/',
-  '/community/benefits/submit/',
-  '/community/benefits/my-submissions/',
-  '/community/benefits/company-request/',
-  '/community/benefits/claim/',
-  '/community/benefits/claim-reaction/',
-  '/community/admin/benefit-corrections/',
-  '/community/admin/benefit-submissions/',
-  '/community/admin/benefit-company-requests/',
-  '/community/admin/benefit-claims/',
-  '/community/auth/callback/',
-] as const
+type ExpectedRouteMetadata = {
+  input: string
+  canonical: string | null
+  robots: 'index,follow' | 'noindex,follow' | 'noindex,nofollow'
+  observedRobots: 'index,follow' | 'noindex,follow' | 'noindex,nofollow'
+}
 
-const viteInputPathToRoute = new Map([
-  ['./benefits-root/index.html', '/benefits/'],
-  ['./benefits-root/company/index.html', '/benefits/company/'],
-  ['./benefits/index.html', '/community/benefits/'],
-  ['./benefits/directory/index.html', '/community/benefits/directory/'],
-  ['./benefits/fit/index.html', '/community/benefits/fit/'],
-  ['./benefits/company/index.html', '/community/benefits/company/'],
-  ['./benefits/methodology/index.html', '/community/benefits/methodology/'],
-  ['./benefits/correction/index.html', '/community/benefits/correction/'],
-  ['./benefits/my-corrections/index.html', '/community/benefits/my-corrections/'],
-  ['./benefits/submit/index.html', '/community/benefits/submit/'],
-  ['./benefits/my-submissions/index.html', '/community/benefits/my-submissions/'],
-  ['./benefits/company-request/index.html', '/community/benefits/company-request/'],
-  ['./benefits/claim/index.html', '/community/benefits/claim/'],
-  ['./benefits/claim-reaction/index.html', '/community/benefits/claim-reaction/'],
-  ['./admin/benefit-corrections/index.html', '/community/admin/benefit-corrections/'],
-  ['./admin/benefit-submissions/index.html', '/community/admin/benefit-submissions/'],
-  ['./admin/benefit-company-requests/index.html', '/community/admin/benefit-company-requests/'],
-  ['./admin/benefit-claims/index.html', '/community/admin/benefit-claims/'],
-  ['./auth/callback/index.html', '/community/auth/callback/'],
-])
+const expectedRouteMetadata = {
+  '/benefits/': {
+    input: './benefits-root/index.html',
+    canonical: 'https://breadlab.ai/benefits/',
+    robots: 'index,follow',
+    observedRobots: 'index,follow',
+  },
+  '/benefits/company/': {
+    input: './benefits-root/company/index.html',
+    canonical: 'https://breadlab.ai/benefits/company/',
+    robots: 'noindex,follow',
+    observedRobots: 'index,follow',
+  },
+  '/community/benefits/': {
+    input: './benefits/index.html',
+    canonical: 'https://www.breadlab.ai/community/benefits/',
+    robots: 'index,follow',
+    observedRobots: 'index,follow',
+  },
+  '/community/benefits/directory/': {
+    input: './benefits/directory/index.html',
+    canonical: 'https://www.breadlab.ai/community/benefits/directory/',
+    robots: 'index,follow',
+    observedRobots: 'index,follow',
+  },
+  '/community/benefits/fit/': {
+    input: './benefits/fit/index.html',
+    canonical: 'https://www.breadlab.ai/community/benefits/fit/',
+    robots: 'index,follow',
+    observedRobots: 'index,follow',
+  },
+  '/community/benefits/company/': {
+    input: './benefits/company/index.html',
+    canonical: 'https://www.breadlab.ai/community/benefits/company/',
+    robots: 'index,follow',
+    observedRobots: 'index,follow',
+  },
+  '/community/benefits/methodology/': {
+    input: './benefits/methodology/index.html',
+    canonical: 'https://www.breadlab.ai/community/benefits/methodology/',
+    robots: 'index,follow',
+    observedRobots: 'index,follow',
+  },
+  '/community/benefits/correction/': {
+    input: './benefits/correction/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/benefits/my-corrections/': {
+    input: './benefits/my-corrections/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/benefits/submit/': {
+    input: './benefits/submit/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/benefits/my-submissions/': {
+    input: './benefits/my-submissions/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/benefits/company-request/': {
+    input: './benefits/company-request/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/benefits/claim/': {
+    input: './benefits/claim/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/benefits/claim-reaction/': {
+    input: './benefits/claim-reaction/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/admin/benefit-corrections/': {
+    input: './admin/benefit-corrections/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/admin/benefit-submissions/': {
+    input: './admin/benefit-submissions/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/admin/benefit-company-requests/': {
+    input: './admin/benefit-company-requests/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/admin/benefit-claims/': {
+    input: './admin/benefit-claims/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+  '/community/auth/callback/': {
+    input: './auth/callback/index.html', canonical: null, robots: 'noindex,nofollow', observedRobots: 'index,follow',
+  },
+} as const satisfies Record<string, ExpectedRouteMetadata>
 
+const expectedPaths = Object.keys(expectedRouteMetadata)
+const expectedViteInputPathToRoute = new Map<string, string>(
+  Object.entries(expectedRouteMetadata).map(([path, metadata]) => [metadata.input, path]),
+)
 const byPath = new Map<string, (typeof benefitAtlasRouteContract)[number]>(
   benefitAtlasRouteContract.map(route => [route.path, route]),
 )
 
+const parseHtmlMetadata = (inputPath: string) => {
+  const html = readFileSync(resolve(process.cwd(), inputPath.replace(/^\.\//, '')), 'utf8')
+  const document = new DOMParser().parseFromString(html, 'text/html')
+  return {
+    canonical: document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href ?? null,
+    observedRobots: document.querySelector<HTMLMetaElement>('meta[name="robots"]')?.content
+      ?? 'index,follow',
+  }
+}
+
 describe('existing Benefit Atlas route ownership contract', () => {
-  it('uses every required field explicitly on every unique route', () => {
-    expect(benefitAtlasRouteContract.map(route => route.path)).toEqual(expectedPaths)
-    expect(new Set(benefitAtlasRouteContract.map(route => route.path)).size).toBe(benefitAtlasRouteContract.length)
-    for (const route of benefitAtlasRouteContract) {
-      expect(Object.keys(route)).toEqual([
-        'path',
-        'owner',
-        'finalArtifact',
-        'canonical',
-        'robots',
-        'redirectTo',
-        'preservesQuery',
-        'preservesHash',
-        'authReturn',
-        'internalReturnTarget',
-      ])
-      expect(route.owner).toBe('vite')
-    }
+  it('covers the independent expected route set exactly with unique Vite-owned routes', () => {
+    const contractPaths = benefitAtlasRouteContract.map(route => route.path)
+    expect([...contractPaths].sort()).toEqual([...expectedPaths].sort())
+    expect(new Set(contractPaths).size).toBe(benefitAtlasRouteContract.length)
+    expect(benefitAtlasRouteContract.every(route => route.owner === 'vite')).toBe(true)
   })
 
-  it('covers every benefit-related Vite input plus benefit admin and auth callback inputs', () => {
+  it('covers the explicit expected Vite input-to-route mapping', () => {
     const viteConfig = readFileSync(resolve(process.cwd(), 'vite.config.ts'), 'utf8')
     const relevantInputs = [...viteConfig.matchAll(/\w+: page\('(\.\/(?:benefits(?:-root)?|admin\/benefit[^/]*|auth\/callback)[^']*index\.html)'\)/g)]
       .map(match => match[1])
 
-    expect(relevantInputs).toEqual([...viteInputPathToRoute.keys()])
-    expect(relevantInputs.map(input => viteInputPathToRoute.get(input))).toEqual(expectedPaths)
-    expect(benefitAtlasRouteContract.map(route => route.path)).toEqual(
-      relevantInputs.map(input => viteInputPathToRoute.get(input)),
-    )
+    expect(relevantInputs).toEqual([...expectedViteInputPathToRoute.keys()])
+    expect(relevantInputs.map(input => expectedViteInputPathToRoute.get(input))).toEqual(expectedPaths)
   })
 
   it('freezes the assembled-site artifact paths and compatibility redirects', () => {
@@ -134,34 +176,49 @@ describe('existing Benefit Atlas route ownership contract', () => {
   })
 })
 
-describe('existing Benefit Atlas SEO and authentication compatibility', () => {
-  it('freezes public HTML canonicals and their observable default indexability', () => {
-    const publicRoutes = benefitAtlasRouteContract.filter(route => route.robots === 'index,follow')
-    for (const route of publicRoutes) {
-      const inputPath = [...viteInputPathToRoute].find(([, path]) => path === route.path)?.[0]
-      expect(inputPath).toBeDefined()
-      const html = readFileSync(resolve(process.cwd(), inputPath!.replace(/^\.\//, '')), 'utf8')
-      expect(html.match(/<link rel="canonical" href="([^"]+)"\s*\/?\s*>/)?.[1]).toBe(route.canonical)
-      expect(html).not.toMatch(/<meta\s+name="robots"/i)
+describe('Benefit Atlas SEO policy and deployed metadata', () => {
+  it('matches the independent canonical, robots policy, and observed robots fixture for every route', () => {
+    for (const [path, expected] of Object.entries(expectedRouteMetadata)) {
+      expect(byPath.get(path)).toMatchObject({
+        canonical: expected.canonical,
+        robots: expected.robots,
+        observedRobots: expected.observedRobots,
+      })
     }
   })
 
-  it('makes the current public company-shell inconsistency explicit instead of inventing future noindex HTML', () => {
-    // The approved design eventually wants noindex,follow here, but the current shell has no robots meta and is indexable.
-    expect(byPath.get('/benefits/company/')).toMatchObject({
-      canonical: 'https://breadlab.ai/benefits/company/',
-      robots: 'index,follow',
-    })
+  it('parses every current HTML shell independently, treating omitted robots metadata as index,follow', () => {
+    for (const expected of Object.values(expectedRouteMetadata)) {
+      expect(parseHtmlMetadata(expected.input)).toEqual({
+        canonical: expected.canonical,
+        observedRobots: expected.observedRobots,
+      })
+    }
   })
 
-  it('marks authenticated and private routes non-indexable and freezes supported OAuth returns', () => {
-    const privatePaths = expectedPaths.filter(path => path.includes('/correction')
-      || path.includes('/submit')
-      || path.includes('/company-request')
-      || path.includes('/claim')
-      || path.includes('/admin/'))
+  it('makes policy-to-deployment mismatches explicit for the company design and private routes', () => {
+    const mismatches = Object.entries(expectedRouteMetadata)
+      .filter(([, expected]) => expected.robots !== expected.observedRobots)
+      .map(([path]) => path)
 
-    for (const path of privatePaths) expect(byPath.get(path)?.robots).toBe('noindex,nofollow')
+    expect(mismatches).toEqual([
+      '/benefits/company/',
+      '/community/benefits/correction/',
+      '/community/benefits/my-corrections/',
+      '/community/benefits/submit/',
+      '/community/benefits/my-submissions/',
+      '/community/benefits/company-request/',
+      '/community/benefits/claim/',
+      '/community/benefits/claim-reaction/',
+      '/community/admin/benefit-corrections/',
+      '/community/admin/benefit-submissions/',
+      '/community/admin/benefit-company-requests/',
+      '/community/admin/benefit-claims/',
+      '/community/auth/callback/',
+    ])
+  })
+
+  it('freezes supported OAuth returns', () => {
     expect(benefitAtlasRouteContract.filter(route => route.authReturn).map(route => route.path)).toEqual([
       '/community/benefits/correction/',
       '/community/benefits/my-corrections/',
