@@ -95,6 +95,21 @@ function rpcClient(response: Response | Promise<Response>) {
   return { client: { rpc }, rpc, abortSignal }
 }
 
+function versionedRpcClient(responses: Record<string, Response>) {
+  const abortSignal = vi.fn((signal: AbortSignal, response: Response) => {
+    void signal
+    return Promise.resolve(response)
+  })
+  const rpc = vi.fn((name: string) => {
+    const response = responses[name]
+    const request = Promise.resolve(response)
+    return Object.assign(request, {
+      abortSignal: (signal: AbortSignal) => abortSignal(signal, response),
+    })
+  })
+  return { client: { rpc }, rpc, abortSignal }
+}
+
 beforeEach(() => vi.clearAllMocks())
 afterEach(() => {
   vi.useRealTimers()
@@ -310,6 +325,101 @@ describe('benefit directory repository', () => {
     } })
     expect(transport.rpc).toHaveBeenCalledWith('get_benefit_company_v3', { p_company_id: company.company_id })
     expect(getAnonymousSupabaseClient).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to the deployed v1 search only when the v3 RPC is missing', async () => {
+    const missing = {
+      data: null,
+      count: null,
+      error: { code: 'PGRST202', message: 'missing v3', details: null, hint: null },
+      status: 404,
+      statusText: 'Not Found',
+    }
+    const v1Page = {
+      ...page,
+      items: [{
+        ...company,
+        benefit_count: 1,
+        official_count: 1,
+        community_count: 0,
+        categories: ['health'],
+      }],
+    }
+    const transport = versionedRpcClient({
+      search_benefit_companies_v3: missing,
+      search_benefit_companies_v1: success(v1Page),
+    })
+    getAnonymousSupabaseClient.mockReturnValue(transport.client)
+
+    const result = await createBenefitDirectoryRepository().search({ pageSize: 20 })
+
+    expect(result).toEqual({ ok: true, data: {
+      items: [expect.objectContaining({
+        companyId: company.company_id,
+        totalPublicBenefitCount: 1,
+        publicBenefitCategories: ['health'],
+        officialSourceReviewedCount: 0,
+        operatorReviewedCount: 0,
+      })],
+      hasMore: false,
+      nextCursor: null,
+      total: 1,
+    } })
+    expect(transport.rpc.mock.calls.map((call: [string]) => call[0])).toEqual([
+      'search_benefit_companies_v3',
+      'search_benefit_companies_v1',
+    ])
+  })
+
+  it('does not fall back to v1 for any v3 error other than a missing RPC', async () => {
+    const transport = versionedRpcClient({
+      search_benefit_companies_v3: {
+        data: null,
+        count: null,
+        error: { code: 'PGRST116', message: 'not a missing RPC', details: null, hint: null },
+        status: 404,
+        statusText: 'Not Found',
+      },
+    })
+    getAnonymousSupabaseClient.mockReturnValue(transport.client)
+
+    const result = await createBenefitDirectoryRepository().search({ pageSize: 20 })
+
+    expect(result).toEqual({ ok: false, error: { code: 'unknown', message: '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.' } })
+    expect(transport.rpc.mock.calls.map((call: [string]) => call[0])).toEqual([
+      'search_benefit_companies_v3',
+    ])
+  })
+
+  it('falls back to the deployed v1 detail and keeps unavailable v2/v3 fields empty', async () => {
+    const missing = {
+      data: null,
+      count: null,
+      error: { code: 'PGRST202', message: 'missing v3', details: null, hint: null },
+      status: 404,
+      statusText: 'Not Found',
+    }
+    const transport = versionedRpcClient({
+      get_benefit_company_v3: missing,
+      get_benefit_company_v1: success(detail),
+    })
+    getAnonymousSupabaseClient.mockReturnValue(transport.client)
+
+    const result = await createBenefitDirectoryRepository().detail(company.company_id)
+
+    expect(result).toEqual({ ok: true, data: {
+      company: expect.objectContaining({ companyId: company.company_id }),
+      publications: [expect.objectContaining({
+        publicationId: publication.publication_id,
+        originClaimId: null,
+      })],
+      claims: [],
+      operatorPublications: [],
+    } })
+    expect(transport.rpc.mock.calls.map((call: [string]) => call[0])).toEqual([
+      'get_benefit_company_v3',
+      'get_benefit_company_v1',
+    ])
   })
 
   it.each([

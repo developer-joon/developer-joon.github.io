@@ -7,7 +7,7 @@ const normalize = (text: string) => text.normalize('NFKC').replace(/\s+/g, '').t
 
 export function HistoricalVacancies() {
   const [query, setQuery] = useState('')
-  const [limit, setLimit] = useState(1)
+  const [limit, setLimit] = useState(6)
   const matches = facts.filter(fact => normalize(fact.employer).includes(normalize(query)))
   return <section className="vacancy-history" aria-labelledby="vacancy-history-title">
     <h2 id="vacancy-history-title">과거 채용 공고에서 확인된 복지</h2>
