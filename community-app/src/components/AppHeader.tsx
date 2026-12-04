@@ -4,7 +4,7 @@ const globalLinks = [
   { label: 'Lab', href: '/lab/' },
   { label: 'Blog', href: '/blog/' },
   { label: 'Community', href: '/community/' },
-  { label: 'Benefit Atlas', href: '/community/benefits/' },
+  { label: 'Data Atlas', href: '/data/' },
   { label: 'app: kkorinote', href: '/kkorinote/' },
   { label: 'app: nextick', href: '/nextick/' },
   { label: 'Shop', href: '/shop/' },
@@ -13,7 +13,11 @@ const globalLinks = [
 
 export function AppHeader() {
   const pathname = window.location.pathname
-  const onBenefitsRoute = pathname === '/community/benefits' || pathname.startsWith('/community/benefits/')
+  const isRouteFamily = (root: string) => pathname === root || pathname.startsWith(`${root}/`)
+  const onDataAtlasRoute = isRouteFamily('/data')
+    || isRouteFamily('/benefits')
+    || isRouteFamily('/community/benefits')
+  const onCommunityRoute = isRouteFamily('/community') && !onDataAtlasRoute
   const [menuOpen, setMenuOpen] = useState(false)
   const [mobileNavigation, setMobileNavigation] = useState(() => window.matchMedia?.('(max-width: 1023px)').matches ?? true)
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -95,9 +99,9 @@ export function AppHeader() {
         <nav ref={navigationRef} id="global-navigation" className={mobileNavigation && menuOpen ? 'global-navigation is-open' : 'global-navigation'} aria-label="주요 메뉴">
           <ul className="global-navigation__list">
             {globalLinks.map((link) => {
-              const current = link.href === '/community/benefits/'
-                ? onBenefitsRoute
-                : link.href === '/community/' && !onBenefitsRoute
+              const current = link.href === '/data/'
+                ? onDataAtlasRoute
+                : link.href === '/community/' && onCommunityRoute
               return (
                 <li key={link.href}>
                   <a

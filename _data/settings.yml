@@ -15,8 +15,8 @@ menu_settings:
     - title: "Community"
       url: "/community/"
       no_ajax: true
-    - title: "Benefit Atlas"
-      url: "/community/benefits/"
+    - title: "Data Atlas"
+      url: "/data/"
       no_ajax: true
     - title: "app: kkorinote"
       url: "/kkorinote/"

@@ -29,6 +29,7 @@ const communityCss = read('src/styles/community.css')
 const benefitsCss = read('src/styles/benefits.css')
 const jekyllHeaderScss = read('../_sass/_includes/_header.scss')
 const jekyllSettings = read('../_data/settings.yml')
+const jekyllHeader = read('../_includes/header.html')
 const entryHtml = [
   'index.html',
   'write/index.html',
@@ -661,9 +662,27 @@ describe('shared shell contract', () => {
     }
   })
 
-  it('exposes the benefits explorer in the Jekyll menu with full-document navigation', () => {
-    expect(jekyllSettings).toMatch(/- title: "Benefit Atlas"\s+url: "\/community\/benefits\/"\s+no_ajax: true/)
-    expect(jekyllSettings).not.toContain('- title: "기업 복지 탐색기"')
+  it('exposes one authoritative Data Atlas Jekyll item with full-document navigation', () => {
+    expect(jekyllSettings.match(/- title: "Data Atlas"/g)).toHaveLength(1)
+    expect(jekyllSettings).toMatch(/- title: "Data Atlas"\s+url: "\/data\/"\s+no_ajax: true/)
+    expect(jekyllSettings).not.toContain('- title: "Benefit Atlas"')
+  })
+
+  it('uses boundary-safe Data Atlas and Community current-state policy in the Jekyll header', () => {
+    expect(jekyllHeader).toContain("{% if page.url == '/data' or data_prefix == '/data/' %}{% assign data_atlas_current = true %}{% endif %}")
+    expect(jekyllHeader).toContain("{% if page.url == '/benefits' or benefits_prefix == '/benefits/' %}{% assign data_atlas_current = true %}{% endif %}")
+    expect(jekyllHeader).toContain("{% if page.url == '/community/benefits' or community_benefits_prefix == '/community/benefits/' %}{% assign data_atlas_current = true %}{% endif %}")
+    expect(jekyllHeader).toContain("{% if page.url == '/community' or community_prefix == '/community/' %}{% assign community_current = true %}{% endif %}")
+    expect(jekyllHeader).toContain('{% if data_atlas_current %}{% assign community_current = false %}{% endif %}')
+    expect(jekyllHeader).not.toMatch(/page\.url contains ['"]\/(?:data|benefits|community\/benefits)/)
+  })
+
+  it('uses settings labels and URLs without the old Benefit Atlas rewrite exception', () => {
+    expect(jekyllHeader).toContain('href="{{ item.url | relative_url }}"')
+    expect(jekyllHeader).toContain('{{ item.title }}')
+    expect(jekyllHeader).not.toContain("{% if item.title == 'Benefit Atlas' %}")
+    expect(jekyllHeader).not.toContain("{% assign menu_title = 'Benefits' %}")
+    expect(jekyllHeader).not.toContain("{% assign menu_url = '/benefits/' %}")
   })
 
   it('keeps the Benefit Atlas hero full bleed with the shared responsive inner wrap', () => {
