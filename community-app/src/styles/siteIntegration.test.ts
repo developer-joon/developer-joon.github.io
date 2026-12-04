@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { dataAtlasRouteMatrix } from '../test/dataAtlasRouteMatrix'
 
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8')
 
@@ -30,6 +31,19 @@ const benefitsCss = read('src/styles/benefits.css')
 const jekyllHeaderScss = read('../_sass/_includes/_header.scss')
 const jekyllSettings = read('../_data/settings.yml')
 const jekyllHeader = read('../_includes/header.html')
+
+function readDataAtlasCurrentPolicy() {
+  const item = jekyllSettings.match(/^ {4}- title: ["']Data Atlas["']\n(?<body>(?: {6}.*\n|\s*\n)*)/mu)?.groups?.body
+  if (!item) throw new Error('Data Atlas menu item not found')
+
+  const values = (key: 'current_paths' | 'current_prefixes') => {
+    const block = item.match(new RegExp(`^ {6}${key}:\\n(?<values>(?: {8}- ["'][^"']+["']\\n)+)`, 'mu'))?.groups?.values
+    if (!block) throw new Error(`Data Atlas ${key} not found`)
+    return [...block.matchAll(/^ {8}- ["'](?<value>[^"']+)["']$/gmu)].map((match) => match.groups!.value)
+  }
+
+  return { paths: values('current_paths'), prefixes: values('current_prefixes') }
+}
 const entryHtml = [
   'index.html',
   'write/index.html',
@@ -668,13 +682,21 @@ describe('shared shell contract', () => {
     expect(jekyllSettings).not.toContain('- title: "Benefit Atlas"')
   })
 
-  it('uses boundary-safe Data Atlas and Community current-state policy in the Jekyll header', () => {
-    expect(jekyllHeader).toContain("{% if page.url == '/data' or data_prefix == '/data/' %}{% assign data_atlas_current = true %}{% endif %}")
-    expect(jekyllHeader).toContain("{% if page.url == '/benefits' or benefits_prefix == '/benefits/' %}{% assign data_atlas_current = true %}{% endif %}")
-    expect(jekyllHeader).toContain("{% if page.url == '/community/benefits' or community_benefits_prefix == '/community/benefits/' %}{% assign data_atlas_current = true %}{% endif %}")
-    expect(jekyllHeader).toContain("{% if page.url == '/community' or community_prefix == '/community/' %}{% assign community_current = true %}{% endif %}")
-    expect(jekyllHeader).toContain('{% if data_atlas_current %}{% assign community_current = false %}{% endif %}')
-    expect(jekyllHeader).not.toMatch(/page\.url contains ['"]\/(?:data|benefits|community\/benefits)/)
+  it.each(dataAtlasRouteMatrix)('applies the configured Data Atlas policy to $pathname', ({ pathname, dataAtlasCurrent }) => {
+    const policy = readDataAtlasCurrentPolicy()
+    const configuredCurrent = policy.paths.includes(pathname)
+      || policy.prefixes.some((prefix) => pathname.slice(0, prefix.length) === prefix)
+
+    expect(configuredCurrent).toBe(dataAtlasCurrent)
+  })
+
+  it('generically consumes configured current paths and dynamically sized prefixes', () => {
+    expect(jekyllHeader).toContain('item.current_paths')
+    expect(jekyllHeader).toContain('item.current_prefixes')
+    expect(jekyllHeader).toMatch(/assign prefix_size = prefix \| size/)
+    expect(jekyllHeader).toMatch(/slice: 0, prefix_size/)
+    expect(jekyllHeader).not.toMatch(/slice:\s*0,\s*\d+/)
+    expect(jekyllHeader).not.toMatch(/Benefit Atlas|menu_title|menu_url/)
   })
 
   it('uses settings labels and URLs without the old Benefit Atlas rewrite exception', () => {

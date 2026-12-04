@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, AuthProvider, type AuthClient, type AuthContextValue } from '../auth/AuthProvider'
 import { DEFAULT_AUTH_PROVIDER } from '../auth/providers'
+import { dataAtlasRouteMatrix } from '../test/dataAtlasRouteMatrix'
 import { AppHeader } from './AppHeader'
 import { CommunityActions } from './CommunityActions'
 
@@ -117,46 +118,19 @@ describe('AppHeader global shell', () => {
     expect(within(menuList).getAllByRole('listitem')).toHaveLength(8)
   })
 
-  it.each([
-    '/data',
-    '/data/',
-    '/data/company/',
-    '/benefits',
-    '/benefits/',
-    '/benefits/company/',
-    '/community/benefits',
-    '/community/benefits/',
-    '/community/benefits/company/',
-  ])('marks Data Atlas current and Community inactive on %s', (pathname: string) => {
+  it.each(dataAtlasRouteMatrix)(
+    'renders Data Atlas=$dataAtlasCurrent and Community=$communityCurrent on $pathname',
+    ({ pathname, dataAtlasCurrent, communityCurrent }) => {
     window.history.replaceState({}, '', pathname)
     render(<AuthContext.Provider value={authValue()}><AppHeader /></AuthContext.Provider>)
 
     const navigation = screen.getByRole('navigation', { name: '주요 메뉴' })
-    expect(within(navigation).getByRole('link', { name: 'Data Atlas' })).toHaveAttribute('aria-current', 'page')
-    expect(within(navigation).getByRole('link', { name: 'Community' })).not.toHaveAttribute('aria-current')
-  })
-
-  it.each([
-    '/data-extra',
-    '/benefits-extra',
-    '/community/benefits-extra',
-  ])('does not mark Data Atlas current for lookalike prefix %s', (pathname: string) => {
-    window.history.replaceState({}, '', pathname)
-    render(<AuthContext.Provider value={authValue()}><AppHeader /></AuthContext.Provider>)
-    expect(screen.getByRole('link', { name: 'Data Atlas' })).not.toHaveAttribute('aria-current')
-  })
-
-  it.each([
-    '/community',
-    '/community/',
-    '/community/posts/example',
-    '/community/benefits-extra',
-  ])('keeps Community current on ordinary community route %s', (pathname: string) => {
-    window.history.replaceState({}, '', pathname)
-    render(<AuthContext.Provider value={authValue()}><AppHeader /></AuthContext.Provider>)
-
-    expect(screen.getByRole('link', { name: 'Community' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('link', { name: 'Data Atlas' })).not.toHaveAttribute('aria-current')
+    const dataAtlasLink = within(navigation).getByRole('link', { name: 'Data Atlas' })
+    const communityLink = within(navigation).getByRole('link', { name: 'Community' })
+    if (dataAtlasCurrent) expect(dataAtlasLink).toHaveAttribute('aria-current', 'page')
+    else expect(dataAtlasLink).not.toHaveAttribute('aria-current')
+    if (communityCurrent) expect(communityLink).toHaveAttribute('aria-current', 'page')
+    else expect(communityLink).not.toHaveAttribute('aria-current')
   })
 
   it('keeps account controls and identity outside the global header and navigation', () => {

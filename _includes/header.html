@@ -17,22 +17,21 @@
 				<div class="menu__toggle__icon"><span></span></div>
 			</div>
 			<div class="menu__wrap">
-				{% assign data_atlas_current = false %}
-				{% assign data_prefix = page.url | slice: 0, 6 %}
-				{% assign benefits_prefix = page.url | slice: 0, 10 %}
-				{% assign community_benefits_prefix = page.url | slice: 0, 20 %}
-				{% if page.url == '/data' or data_prefix == '/data/' %}{% assign data_atlas_current = true %}{% endif %}
-				{% if page.url == '/benefits' or benefits_prefix == '/benefits/' %}{% assign data_atlas_current = true %}{% endif %}
-				{% if page.url == '/community/benefits' or community_benefits_prefix == '/community/benefits/' %}{% assign data_atlas_current = true %}{% endif %}
-				{% assign community_current = false %}
-				{% assign community_prefix = page.url | slice: 0, 11 %}
-				{% if page.url == '/community' or community_prefix == '/community/' %}{% assign community_current = true %}{% endif %}
-				{% if data_atlas_current %}{% assign community_current = false %}{% endif %}
 				<ul class="menu__list">
 					{% for item in site.data.settings.menu_settings.menu_items %}
 					{% assign item_current = false %}
-					{% if item.title == 'Data Atlas' and data_atlas_current %}{% assign item_current = true %}{% endif %}
-					{% if item.title == 'Community' and community_current %}{% assign item_current = true %}{% endif %}
+					{% if item.current_paths contains page.url %}{% assign item_current = true %}{% endif %}
+					{% for prefix in item.current_prefixes %}
+						{% assign prefix_size = prefix | size %}
+						{% assign page_prefix = page.url | slice: 0, prefix_size %}
+						{% if page_prefix == prefix %}{% assign item_current = true %}{% endif %}
+					{% endfor %}
+					{% if item.current_exclude_paths contains page.url %}{% assign item_current = false %}{% endif %}
+					{% for prefix in item.current_exclude_prefixes %}
+						{% assign prefix_size = prefix | size %}
+						{% assign page_prefix = page.url | slice: 0, prefix_size %}
+						{% if page_prefix == prefix %}{% assign item_current = false %}{% endif %}
+					{% endfor %}
 					<li class="menu__list__item">
 						<a href="{{ item.url | relative_url }}" class="menu__list__item__link{% if item.no_ajax %} js-no-ajax{% endif %}{% if item_current %} active-link{% endif %}"{% if item_current %} aria-current="page"{% endif %}>{{ item.title }}</a>
 					</li>
