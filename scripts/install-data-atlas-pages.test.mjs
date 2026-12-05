@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -207,6 +207,51 @@ for (const pagePath of [
     await assert.rejects(stat(path.join(f.site, 'data/certifications/alpha/index.html')))
   })
 }
+
+test('bounds sitemap attributes at the supported shape before attribute-map growth', () => {
+  const rootFlood = `urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" a="1" b="2" c="3"${' ignored="x"'.repeat(10_000)}`
+  assert.throws(
+    () => installerModule.parseSitemapStartTag(rootFlood, { root: true }),
+    error => {
+      assert.equal(error.message, 'installation-failed')
+      assert.equal(error.code, 'SITEMAP_ATTRIBUTE_LIMIT')
+      assert.equal(error.attributeCount, 4)
+      assert.equal(error.attributeLimit, 3)
+      return true
+    },
+  )
+  assert.throws(
+    () => installerModule.parseSitemapStartTag('url id="first" id2="never-reached"'),
+    error => {
+      assert.equal(error.code, 'SITEMAP_ATTRIBUTE_LIMIT')
+      assert.equal(error.attributeCount, 1)
+      assert.equal(error.attributeLimit, 0)
+      return true
+    },
+  )
+})
+
+test('CLI rejects a one-million-attribute sitemap without changing output', async t => {
+  const f = await fixture(); t.after(() => f.cleanup())
+  const sitemapPath = path.join(f.site, 'sitemap.xml')
+  const sitemap = await open(sitemapPath, 'w')
+  try {
+    await sitemap.write('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"')
+    for (let start = 0; start < 1_000_000; start += 10_000) {
+      let attributes = ''
+      for (let index = start; index < start + 10_000; index++) attributes += ` a${index}=""`
+      await sitemap.write(attributes)
+    }
+    await sitemap.write('></urlset>')
+  } finally { await sitemap.close() }
+  assert.ok((await stat(sitemapPath)).size < 20 * 1024 * 1024)
+  const beforeDigest = digest(await readFile(sitemapPath))
+  const result = f.run()
+  assert.notEqual(result.status, 0)
+  assert.equal(result.stderr, 'data-atlas-page-installer: installation-failed\n')
+  assert.equal(digest(await readFile(sitemapPath)), beforeDigest)
+  await assert.rejects(stat(path.join(f.site, 'data/certifications/alpha/index.html')))
+})
 
 test('rejects sitemap XML outside the exact supported grammar and leaves pages uninstalled', async t => {
   for (const xml of [

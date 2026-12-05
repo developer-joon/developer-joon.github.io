@@ -15,8 +15,15 @@ const MAX_HTML = 4 * 1024 * 1024
 const MAX_SITEMAP = 20 * 1024 * 1024
 const MAX_PAGES = 10_000
 const MAX_AGGREGATE_HTML = 256 * 1024 * 1024
+const MAX_SITEMAP_START_TAG = 1024
+const MAX_SITEMAP_XML_NAME = 128
+const MAX_SITEMAP_ATTRIBUTE_VALUE = 256
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const fail = () => { throw new Error('installation-failed') }
+const fail = details => {
+  const error = new Error('installation-failed')
+  if (details) Object.assign(error, details)
+  throw error
+}
 
 export function assertPageCountWithinLimit(count) { if (!Number.isInteger(count) || count < 0 || count > MAX_PAGES) fail() }
 export function addAggregateHtmlBytes(total, size) {
@@ -94,32 +101,68 @@ function decodeXml(value) {
   return value.replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&apos;', "'")
 }
 
-function parseStartTag(source) {
+function isAsciiLetter(code) { return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) }
+function isXmlNameStart(character) {
+  const code = character?.charCodeAt(0) ?? -1
+  return isAsciiLetter(code) || code === 58 || code === 95
+}
+function isXmlNameCharacter(character) {
+  const code = character?.charCodeAt(0) ?? -1
+  return isAsciiLetter(code) || (code >= 48 && code <= 57) || code === 45 || code === 46 || code === 58 || code === 95
+}
+function isXmlWhitespace(character) { return character === '\t' || character === '\n' || character === '\r' || character === ' ' }
+
+function boundedPosition(position) {
+  if (position > MAX_SITEMAP_START_TAG) fail({ code: 'SITEMAP_START_TAG_LIMIT' })
+}
+
+function scanXmlName(source, position) {
+  if (!isXmlNameStart(source[position])) fail()
+  const start = position++
+  while (isXmlNameCharacter(source[position])) {
+    position++
+    if (position - start > MAX_SITEMAP_XML_NAME) fail({ code: 'SITEMAP_XML_NAME_LIMIT' })
+    boundedPosition(position)
+  }
+  return position
+}
+
+export function parseSitemapStartTag(source, { root = false } = {}) {
   let position = 0
-  while (/[\t\n\r ]/.test(source[position] ?? '')) position++
-  const nameMatch = /^[A-Za-z_:][A-Za-z0-9_.:-]*/.exec(source.slice(position))
-  if (!nameMatch) fail()
-  const name = nameMatch[0]
-  position += name.length
+  while (isXmlWhitespace(source[position])) { position++; boundedPosition(position) }
+  const nameStart = position
+  position = scanXmlName(source, position)
+  const name = source.slice(nameStart, position)
+  const attributeLimit = root && name === 'urlset' ? 3 : 0
   const attributes = new Map()
   let selfClosing = false
   while (position < source.length) {
-    while (/[\t\n\r ]/.test(source[position] ?? '')) position++
+    while (isXmlWhitespace(source[position])) { position++; boundedPosition(position) }
     if (position === source.length) break
     if (source[position] === '/' && position === source.length - 1) { selfClosing = true; break }
-    const attributeMatch = /^[A-Za-z_:][A-Za-z0-9_.:-]*/.exec(source.slice(position))
-    if (!attributeMatch || attributes.has(attributeMatch[0])) fail()
-    const attribute = attributeMatch[0]
-    position += attribute.length
-    while (/[\t\n\r ]/.test(source[position] ?? '')) position++
+    const attributeStart = position
+    position = scanXmlName(source, position)
+    const attribute = source.slice(attributeStart, position)
+    const attributeCount = attributes.size + 1
+    if (attributeCount > attributeLimit) fail({
+      code: 'SITEMAP_ATTRIBUTE_LIMIT', attributeCount, attributeLimit,
+    })
+    if (attributes.has(attribute)) fail()
+    while (isXmlWhitespace(source[position])) { position++; boundedPosition(position) }
     if (source[position++] !== '=') fail()
-    while (/[\t\n\r ]/.test(source[position] ?? '')) position++
+    boundedPosition(position)
+    while (isXmlWhitespace(source[position])) { position++; boundedPosition(position) }
     const quote = source[position]
     if (quote !== '"' && quote !== "'") fail()
     const start = ++position
-    while (position < source.length && source[position] !== quote) position++
+    while (position < source.length && source[position] !== quote) {
+      position++
+      if (position - start > MAX_SITEMAP_ATTRIBUTE_VALUE) fail({ code: 'SITEMAP_ATTRIBUTE_VALUE_LIMIT' })
+      boundedPosition(position)
+    }
     if (position === source.length || source.slice(start, position).includes('<')) fail()
     attributes.set(attribute, decodeXml(source.slice(start, position))); position++
+    boundedPosition(position)
   }
   return { name, attributes, selfClosing }
 }
@@ -180,7 +223,7 @@ function sitemapLocations(xml) {
         rootClosed = true; rootCloseOffset = start
       }
     } else {
-      const opening = parseStartTag(token)
+      const opening = parseSitemapStartTag(token, { root: stack.length === 0 })
       const name = opening.name, parent = stack.at(-1)
       if (!stack.length) {
         const minimalRoot = opening.attributes.size === 1
