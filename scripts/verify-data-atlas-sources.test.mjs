@@ -52,3 +52,42 @@ test('runtime HTTPS URL grammar is identical to checked schema acceptance', asyn
     assert.equal(compiled.safeParse(value).success, expected, `schema ${candidate}`)
   }
 })
+
+test('tracked OpenDART research source validates without external review custody', () => {
+  const registry = JSON.parse(readFileSync(join(original, REG)))
+  const expected = {
+    sourceId: 'opendart-employees',
+    service: 'company-employment',
+    officialDatasetId: 'opendart-empSttus',
+    provider: '금융감독원 전자공시시스템 OpenDART',
+    canonicalDocumentUrl: 'https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS002&apiId=2019011',
+    endpoints: [{
+      url: 'https://opendart.fss.or.kr/api/empSttus.json',
+      credentialEnv: 'OPENDART_API_KEY',
+      maxRequestsPerMinute: 10,
+      maxPageSize: 1000,
+    }],
+    collection: {
+      pagination: 'none',
+      closure: 'single-response',
+      retryableStatuses: [429, 500, 502, 503, 504],
+    },
+    license: {
+      type: 'OpenDART terms; redistribution review pending',
+      termsUrl: 'https://opendart.fss.or.kr/intro/terms.do',
+      attribution: '금융감독원 전자공시시스템 OpenDART 직원 현황',
+      rawRetentionDays: 30,
+      correctionUrl: 'https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS001&apiId=2019001',
+    },
+    status: 'research',
+    reviewSeal: null,
+  }
+  assert.deepEqual(registry.sources, [expected])
+  assert.doesNotThrow(() => validateRegistry(registry))
+  const result = spawnSync(process.execPath, [join(original, 'scripts/verify-data-atlas-sources.mjs'), REG], {
+    cwd: original,
+    env: { ...process.env, DATA_ATLAS_REVIEW_ROOT: '' },
+    encoding: 'utf8',
+  })
+  assert.equal(result.status, 0, result.stderr)
+})
