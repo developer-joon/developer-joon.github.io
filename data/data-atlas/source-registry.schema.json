@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://breadlab.dev/data-atlas/source-registry.schema.json",
+  "$comment": "Cross-field review chronology (request.observedAt <= terms.observedAt <= decision.decidedAt) is enforced at runtime because JSON Schema cannot express ordering across these retained documents.",
   "title": "source-registry-v1",
   "type": "object",
   "additionalProperties": false,
