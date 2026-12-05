@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "opendart-company-identities-v1",
+  "fixtureKind": "synthetic",
+  "sourceId": "synthetic-opendart-identities-golden-v1",
+  "companies": [
+    {
+      "corpCode": "90000001",
+      "corpName": "(주)가상새벽",
+      "stockCode": "900001",
+      "businessRegistrationNumber": "9000000001",
+      "modifyDate": "20260101",
+      "sourceReceipt": {
+        "fixtureKind": "synthetic",
+        "sourceId": "synthetic-opendart-identities-golden-v1"
+      }
+    },
+    {
+      "corpCode": "90000002",
+      "corpName": "가상푸른(유)",
+      "corporateRegistrationNumber": "9000000000002",
+      "modifyDate": "20260102",
+      "sourceReceipt": {
+        "fixtureKind": "synthetic",
+        "sourceId": "synthetic-opendart-identities-golden-v1"
+      }
+    },
+    {
+      "corpCode": "90000003",
+      "corpName": "(주)가상별빛",
+      "modifyDate": "20260103",
+      "sourceReceipt": {
+        "fixtureKind": "synthetic",
+        "sourceId": "synthetic-opendart-identities-golden-v1"
+      }
+    },
+    {
+      "corpCode": "90000004",
+      "corpName": "가상충돌자료",
+      "stockCode": "900005",
+      "businessRegistrationNumber": "9000000004",
+      "modifyDate": "20260104",
+      "sourceReceipt": {
+        "fixtureKind": "synthetic",
+        "sourceId": "synthetic-opendart-identities-golden-v1"
+      }
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "company-identity-ledger-v1",
+  "generatedFrom": {
+    "status": "not_acquired",
+    "benefit": null,
+    "opendart": null
+  },
+  "linked": [],
+  "reviewCandidates": [],
+  "quarantined": [],
+  "unmatched": []
+}

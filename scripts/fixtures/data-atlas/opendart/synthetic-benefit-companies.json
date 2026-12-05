@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "benefit-company-identities-v1",
+  "fixtureKind": "synthetic",
+  "sourceId": "synthetic-benefit-identities-golden-v1",
+  "companies": [
+    {
+      "canonicalCompanyId": "KR-BIZ-9000000001",
+      "legalName": "가상새벽 주식회사",
+      "aliases": [
+        "가상새벽"
+      ],
+      "identifiers": {
+        "businessRegistrationNumber": "9000000001",
+        "stockCode": "900001"
+      }
+    },
+    {
+      "canonicalCompanyId": "KR-CRN-9000000000002",
+      "legalName": "가상푸른 유한회사",
+      "aliases": [],
+      "identifiers": {
+        "corporateRegistrationNumber": "9000000000002"
+      }
+    },
+    {
+      "canonicalCompanyId": "KR-BIZ-9000000003",
+      "legalName": "주식회사 가상별빛",
+      "aliases": [],
+      "identifiers": {}
+    },
+    {
+      "canonicalCompanyId": "KR-BIZ-9000000004",
+      "legalName": "가상충돌하나",
+      "aliases": [],
+      "identifiers": {
+        "businessRegistrationNumber": "9000000004",
+        "stockCode": "900004"
+      }
+    },
+    {
+      "canonicalCompanyId": "KR-BIZ-9000000005",
+      "legalName": "가상충돌둘",
+      "aliases": [],
+      "identifiers": {
+        "businessRegistrationNumber": "9000000005",
+        "stockCode": "900005"
+      }
+    }
+  ]
+}
