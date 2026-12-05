@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "support-program-v1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "recordState": {
+      "type": "string",
+      "enum": [
+        "in_scope",
+        "out_of_scope",
+        "not_collected",
+        "not_reported"
+      ]
+    },
+    "sourceRefs": {
+      "minItems": 0,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "sourceObservedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 40,
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sourcePayloadSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "projectionSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "licenseRefs": {
+      "minItems": 0,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "programId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "leadAgency": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "executingAgency": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "fields": {
+      "minItems": 1,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "applicationStart": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "applicationEnd": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "officialEligibility": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000
+    },
+    "derived": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tags": {
+          "minItems": 0,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "derived",
+            "not_allowed",
+            "not_available"
+          ]
+        },
+        "derivationAllowed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "summary",
+        "tags",
+        "status",
+        "derivationAllowed"
+      ],
+      "additionalProperties": false
+    },
+    "applicationMethod": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "officialUrl": {
+      "type": "string",
+      "maxLength": 2048,
+      "format": "uri"
+    },
+    "region": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "lastCheckedAt": {
+      "type": "string",
+      "maxLength": 40,
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+    },
+    "lineageIds": {
+      "minItems": 1,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "recordState",
+    "sourceRefs",
+    "sourceObservedAt",
+    "sourcePayloadSha256",
+    "projectionSha256",
+    "licenseRefs",
+    "programId",
+    "title",
+    "leadAgency",
+    "executingAgency",
+    "fields",
+    "applicationStart",
+    "applicationEnd",
+    "officialEligibility",
+    "derived",
+    "applicationMethod",
+    "officialUrl",
+    "region",
+    "lastCheckedAt",
+    "lineageIds"
+  ],
+  "additionalProperties": false,
+  "$id": "https://breadlab.dev/data-atlas/schemas/support-program-v1.schema.json",
+  "title": "support-program-v1"
+}

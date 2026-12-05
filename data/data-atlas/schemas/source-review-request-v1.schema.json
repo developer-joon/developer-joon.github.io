@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "source-review-request-v1"
+    },
+    "sourceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "locator": {
+      "type": "string",
+      "maxLength": 2048,
+      "format": "uri"
+    },
+    "snapshotSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "observedAt": {
+      "type": "string",
+      "maxLength": 40,
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+    },
+    "implementerActor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "reviewRuleVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "status": {
+      "type": "string",
+      "const": "draft"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "sourceId",
+    "locator",
+    "snapshotSha256",
+    "observedAt",
+    "implementerActor",
+    "reviewRuleVersion",
+    "status"
+  ],
+  "additionalProperties": false,
+  "$id": "https://breadlab.dev/data-atlas/schemas/source-review-request-v1.schema.json",
+  "title": "source-review-request-v1"
+}

@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "active-pointer-v1"
+    },
+    "service": {
+      "type": "string",
+      "enum": [
+        "company-employment",
+        "certifications",
+        "apartments",
+        "support-programs",
+        "medical-costs"
+      ]
+    },
+    "generatedAt": {
+      "type": "string",
+      "maxLength": 40,
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+    },
+    "current": {
+      "type": "object",
+      "properties": {
+        "datasetVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "manifestUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 768,
+          "pattern": "^\\/data-artifacts\\/[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+\\/manifest\\.json$"
+        },
+        "manifestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "datasetVersion",
+        "manifestUrl",
+        "manifestSha256"
+      ],
+      "additionalProperties": false
+    },
+    "previous": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "datasetVersion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "manifestUrl": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 768,
+              "pattern": "^\\/data-artifacts\\/[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+\\/manifest\\.json$"
+            },
+            "manifestSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          "required": [
+            "datasetVersion",
+            "manifestUrl",
+            "manifestSha256"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "service",
+    "generatedAt",
+    "current",
+    "previous"
+  ],
+  "additionalProperties": false,
+  "$id": "https://breadlab.dev/data-atlas/schemas/active-pointer-v1.schema.json",
+  "title": "active-pointer-v1"
+}
