@@ -608,9 +608,16 @@ def _open_directory_at(parent_fd: int, name: str) -> int:
 
 
 def _inventory_from_fd(root_fd: int, *, max_entries: int, max_bytes: int) -> dict[str, tuple[Any, ...]]:
-    """Inventory one bounded tree entirely through non-following descriptors."""
+    """Inventory one tree; bound every descendant entry, excluding its root."""
     inventory: dict[str, tuple[Any, ...]] = {}
+    descendant_entries = 0
     total_bytes = 0
+
+    def count_descendant() -> None:
+        nonlocal descendant_entries
+        descendant_entries += 1
+        if descendant_entries > max_entries:
+            raise CollectionError("output entry limit exceeded")
 
     def add_directory(directory_fd: int, relative: str) -> None:
         nonlocal total_bytes
@@ -618,8 +625,8 @@ def _inventory_from_fd(root_fd: int, *, max_entries: int, max_bytes: int) -> dic
         if not stat.S_ISDIR(opened.st_mode):
             raise CollectionError("invalid staged tree")
         inventory[relative] = ("directory", opened.st_dev, opened.st_ino)
-        if len(inventory) > max_entries:
-            raise CollectionError("output entry limit exceeded")
+        if relative != ".":
+            count_descendant()
         try:
             names = sorted(os.listdir(directory_fd))
         except OSError:
@@ -658,8 +665,7 @@ def _inventory_from_fd(root_fd: int, *, max_entries: int, max_bytes: int) -> dic
                         inventory[child_relative] = ("regular", opened_child.st_dev,
                                                      opened_child.st_ino, size, digest.hexdigest())
                         total_bytes += size
-                        if len(inventory) > max_entries:
-                            raise CollectionError("output entry limit exceeded")
+                        count_descendant()
                     finally:
                         os.close(child_fd)
                 else:
@@ -685,8 +691,9 @@ def _staged_tree_inventory(path: Path, *, max_entries: int,
 
 def _tree_matches_inventory(root_fd: int, expected: dict[str, tuple[Any, ...]]) -> bool:
     expected_bytes = sum(entry[3] for entry in expected.values() if entry[0] == "regular")
+    expected_descendants = len(expected) - (1 if "." in expected else 0)
     try:
-        return _inventory_from_fd(root_fd, max_entries=len(expected),
+        return _inventory_from_fd(root_fd, max_entries=expected_descendants,
                                   max_bytes=expected_bytes) == expected
     except (CollectionError, OSError):
         return False

@@ -266,6 +266,74 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaises(CollectionError):
             collect(self.args(), adapters={SERVICE: false_count})
 
+    def test_archive_entry_limit_counts_descendants_but_not_inventory_root(self):
+        empty_tree = self.base / "empty-inventory"
+        empty_tree.mkdir()
+        self.assertEqual(set(_staged_tree_inventory(empty_tree, max_entries=0, max_bytes=0)), {"."})
+
+        tree = self.base / "inventory-boundary"
+        (tree / "nested").mkdir(parents=True)
+        (tree / "one.json").write_bytes(b"[]")
+        (tree / "nested" / "two.json").write_bytes(b"[]")
+
+        inventory = _staged_tree_inventory(tree, max_entries=3, max_bytes=10)
+        self.assertEqual(set(inventory), {".", "one.json", "nested", "nested/two.json"})
+
+        (tree / "fourth.json").write_bytes(b"[]")
+        with self.assertRaisesRegex(CollectionError, "^output entry limit exceeded$"):
+            _staged_tree_inventory(tree, max_entries=3, max_bytes=10)
+
+    def test_archive_entry_limit_is_inclusive_for_raw_and_candidate_publication(self):
+        class BoundaryAdapter(Adapter):
+            def __init__(self, raw_files, candidate_files):
+                super().__init__()
+                self.raw_files = raw_files
+                self.candidate_files = candidate_files
+
+            def _raw(self):
+                identities = [str(index) for index in range(1, self.raw_files + 1)]
+                return {
+                    "rawPayloads": [
+                        {"content": b"[]", "sourceId": "source-a", "pageIdentity": identity,
+                         "rowCount": 0}
+                        for identity in identities
+                    ],
+                    "pageCount": self.raw_files,
+                    "rowCount": 0,
+                    "sources": [{"sourceId": "source-a", "declaredTotal": 0, "rowCount": 0,
+                                 "pageCount": self.raw_files, "paginationClosure": True,
+                                 "pageIdentities": identities}],
+                }
+
+            def normalize(self, raw_result, context):
+                return [{"path": f"candidate-{index}.json", "bytes": b"[]", "rows": 0}
+                        for index in range(1, self.candidate_files + 1)]
+
+        collect(self.args(), adapters={SERVICE: BoundaryAdapter(3, 3)},
+                limits={"pages": 4, "archive_entries": 3})
+        self.assertTrue(self.receipt.is_file())
+        shutil.rmtree(self.raw / SERVICE / VERSION)
+        shutil.rmtree(self.candidate)
+        self.receipt.unlink()
+
+        for adapter in (BoundaryAdapter(4, 3), BoundaryAdapter(3, 4)):
+            with self.subTest(raw=adapter.raw_files, candidate=adapter.candidate_files), \
+                    self.assertRaisesRegex(CollectionError, "^output entry limit exceeded$"):
+                collect(self.args(), adapters={SERVICE: adapter},
+                        limits={"pages": 4, "archive_entries": 3})
+            self.assertFalse((self.raw / SERVICE / VERSION).exists())
+            self.assertFalse(self.candidate.exists())
+            self.assertFalse(self.receipt.exists())
+
+    def test_empty_candidate_output_remains_rejected_before_publication(self):
+        adapter = Adapter()
+        adapter.normalize = lambda raw_result, context: []
+        with self.assertRaisesRegex(CollectionError, "^invalid candidate output$"):
+            collect(self.args(), adapters={SERVICE: adapter}, limits={"archive_entries": 3})
+        self.assertFalse((self.raw / SERVICE / VERSION).exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertFalse(self.receipt.exists())
+
     def test_raw_and_receipt_must_share_exact_external_run_layout(self):
         elsewhere = self.base / "elsewhere"
         elsewhere.mkdir(mode=0o700)

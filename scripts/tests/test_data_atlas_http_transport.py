@@ -379,6 +379,15 @@ class ParserTests(unittest.TestCase):
                 archive.writestr(info, body)
         return out.getvalue()
 
+    def test_zip_entry_limit_counts_archive_members_without_a_root_container(self):
+        exact = self.zip_bytes([(f"{name}.json", b"{}", 0) for name in ("a", "b", "c")])
+        self.assertEqual(set(read_bounded_zip(exact, max_entries=3)),
+                         {"a.json", "b.json", "c.json"})
+
+        over = self.zip_bytes([(f"{name}.json", b"{}", 0) for name in ("a", "b", "c", "d")])
+        with self.assertRaisesRegex(TransportError, "^archive entry limit exceeded$"):
+            read_bounded_zip(over, max_entries=3)
+
     def test_zip_inventory_rejects_count_paths_links_duplicates_and_bombs(self):
         good = self.zip_bytes([("a.json", b"{}", 0), ("d/b.txt", b"x", 0)])
         self.assertEqual(set(read_bounded_zip(good)), {"a.json", "d/b.txt"})
