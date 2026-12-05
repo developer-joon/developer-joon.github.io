@@ -53,32 +53,39 @@ function duplicateKeyPreflight(text: string): void {
 }
 
 async function readBounded(response: Response, limit: number): Promise<Uint8Array> {
-  if (!response.ok) throw new ReadFailure('corrupt')
-  const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
-  if (contentType !== 'application/json') throw new ReadFailure('corrupt')
-  const declared = response.headers.get('content-length')
-  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit)) {
-    void response.body?.cancel().catch(() => undefined)
+  const rejectBeforeRead = async (): Promise<never> => {
+    try { await response.body?.cancel() } catch { /* preserve the framing failure */ }
     throw new ReadFailure('corrupt')
   }
+  if (!response.ok) return await rejectBeforeRead()
+  const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+  if (contentType !== 'application/json') return await rejectBeforeRead()
+  const declared = response.headers.get('content-length')
+  if (declared !== null && (!/^\d+$/.test(declared) || BigInt(declared) > BigInt(limit))) return await rejectBeforeRead()
+  const declaredLength = declared === null ? null : Number(declared)
   if (!response.body) throw new ReadFailure('corrupt')
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let length = 0
+  let failed = true
   try {
     while (true) {
       const result = await reader.read()
       if (result.done) break
       length += result.value.byteLength
-      if (length > limit) {
-        void reader.cancel().catch(() => undefined)
-        throw new ReadFailure('corrupt')
-      }
+      if (length > limit || (declaredLength !== null && length > declaredLength)) throw new ReadFailure('corrupt')
       chunks.push(result.value)
     }
+    if (declaredLength !== null && length !== declaredLength) throw new ReadFailure('corrupt')
+    failed = false
   } catch (error) {
     if (error instanceof ReadFailure) throw error
     throw new ReadFailure('unavailable')
+  } finally {
+    if (failed) {
+      try { await reader.cancel() } catch { /* preserve the primary read failure */ }
+    }
+    try { reader.releaseLock() } catch { /* preserve the primary read failure */ }
   }
   const bytes = new Uint8Array(length)
   let offset = 0
@@ -130,29 +137,37 @@ async function attemptPointer(service: Service, fetcher: ArtifactFetch, cache: R
   catch (error) { return { failure: error instanceof ReadFailure ? error : new ReadFailure('corrupt') } }
 }
 
-async function attemptManifest(service: Service, pointer: ActivePointer, binding: ActivePointer['current'], fetcher: ArtifactFetch, hash: ArtifactDigest): Promise<Manifest | undefined> {
-  try { return await readManifest(service, pointer, binding, fetcher, hash) } catch { return undefined }
+async function attemptManifest(service: Service, pointer: ActivePointer, binding: ActivePointer['current'], fetcher: ArtifactFetch, hash: ArtifactDigest): Promise<{ manifest?: Manifest, failure?: ReadFailure }> {
+  try { return { manifest: await readManifest(service, pointer, binding, fetcher, hash) } }
+  catch (error) { return { failure: error instanceof ReadFailure ? error : new ReadFailure('corrupt') } }
 }
 
 export async function loadDataAtlasArtifact(service: Service, options: ArtifactClientOptions = {}): Promise<ArtifactLoadResult> {
   const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis)
   const hash = options.digest ?? defaultDigest
+  const failures: ReadFailure[] = []
+  const recordFailure = (failure: ReadFailure | undefined) => { if (failure) failures.push(failure) }
+  const failedStatus = (): 'unavailable' | 'corrupt' => failures.length > 0 && failures.every(failure => failure.kind === 'unavailable') ? 'unavailable' : 'corrupt'
   const first = await attemptPointer(service, fetcher, 'no-cache')
+  recordFailure(first.failure)
   if (first.pointer) {
     const current = await attemptManifest(service, first.pointer, first.pointer.current, fetcher, hash)
-    if (current) return { status: 'current', service, datasetVersion: current.datasetVersion, manifest: current, stale: false }
+    if (current.manifest) return { status: 'current', service, datasetVersion: current.manifest.datasetVersion, manifest: current.manifest, stale: false }
+    recordFailure(current.failure)
   }
 
   const reread = await attemptPointer(service, fetcher, 'no-store')
+  recordFailure(reread.failure)
   if (!reread.pointer) {
-    const unavailable = first.failure?.kind === 'unavailable' && reread.failure?.kind === 'unavailable'
-    return { status: unavailable ? 'unavailable' : 'corrupt', service }
+    return { status: failedStatus(), service }
   }
   const current = await attemptManifest(service, reread.pointer, reread.pointer.current, fetcher, hash)
-  if (current) return { status: 'current', service, datasetVersion: current.datasetVersion, manifest: current, stale: false }
+  if (current.manifest) return { status: 'current', service, datasetVersion: current.manifest.datasetVersion, manifest: current.manifest, stale: false }
+  recordFailure(current.failure)
   if (reread.pointer.previous) {
     const previous = await attemptManifest(service, reread.pointer, reread.pointer.previous, fetcher, hash)
-    if (previous) return { status: 'fallback', service, datasetVersion: previous.datasetVersion, manifest: previous, stale: true }
+    if (previous.manifest) return { status: 'fallback', service, datasetVersion: previous.manifest.datasetVersion, manifest: previous.manifest, stale: true }
+    recordFailure(previous.failure)
   }
-  return { status: 'corrupt', service }
+  return { status: failedStatus(), service }
 }

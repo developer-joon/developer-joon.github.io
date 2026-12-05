@@ -8,7 +8,7 @@ import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import {
   apartmentCostSchema, candidateSchema, certificationSchema, companyEmploymentSchema,
-  manifestSchema, medicalCostSchema, searchIndexSchema, shardSchema,
+  compareCodeUnits, manifestSchema, medicalCostSchema, searchIndexSchema, shardSchema,
   sourceDecisionSetSchema, supportProgramSchema, verifierReceiptSchema,
 } from '../community-app/src/dataAtlas/contracts.ts'
 
@@ -60,7 +60,7 @@ export function canonicalJsonBytes(value) {
     }
     if (Array.isArray(current)) return `[${current.map(item => serialize(item, depth + 1)).join(',')}]`
     if (typeof current === 'object' && Object.getPrototypeOf(current) === Object.prototype) {
-      const keys = Object.keys(current).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
+      const keys = Object.keys(current).sort(compareCodeUnits)
       return `{${keys.map(key => {
         assertScalarString(key)
         return `${JSON.stringify(key)}:${serialize(current[key], depth + 1)}`
@@ -181,7 +181,7 @@ export async function inventory(root, options = {}) {
       } else fail('artifact inventory contains a special entry')
     }
   }
-  result.sort((a, b) => a.path.localeCompare(b.path, 'en'))
+  result.sort((a, b) => compareCodeUnits(a.path, b.path))
   return result
 }
 
@@ -212,7 +212,8 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   const decisionSet = parseWith(sourceDecisionSetSchema, parseJson(decisionBytes, 'source decision set'), 'source decision set')
   if (digest(decisionBytes) !== candidate.sourceDecisionSetSha256) fail('source decision set digest mismatch')
   if (decisionSet.service !== candidate.service) fail('source decision set service mismatch')
-  if (!equalPaths(decisionSet.entries.map(entry => entry.sourceId), candidate.sources)) fail('source decision sources mismatch')
+  const decisionSources = decisionSet.entries.map(entry => entry.sourceId)
+  if (!equalPaths(decisionSources, candidate.sources)) fail('source decision sources mismatch')
   if (candidate.datasetVersion !== path.basename(root)) fail('candidate dataset binding mismatch')
 
   const actualPaths = rootInventory.map(entry => entry.path)
@@ -231,6 +232,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   if (!manifestBytes || digest(manifestBytes) !== candidate.manifestSha256) fail('candidate manifest digest mismatch')
   const manifest = parseWith(manifestSchema, parseJson(manifestBytes, 'manifest'), 'manifest')
   if (manifest.service !== candidate.service || manifest.datasetVersion !== candidate.datasetVersion) fail('manifest service or dataset binding mismatch')
+  if (!equalPaths(manifest.sources, candidate.sources) || !equalPaths(manifest.sources, decisionSources)) fail('manifest source authority binding mismatch')
 
   const operational = new Set(['manifest.json', candidate.verifierReceiptPath])
   const publicPaths = actualPaths.filter(value => !operational.has(value))
@@ -239,6 +241,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   const records = new Map()
   const recordOrigins = new Map()
   const indexRecords = new Map()
+  let searchIndexCount = 0
   let countedRecords = 0
   let totalBytes = 0
   for (const descriptor of manifest.files) {
@@ -261,6 +264,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
         recordOrigins.set(id, descriptor.path)
       }
     } else if (descriptor.schemaVersion === 'search-index-v1') {
+      searchIndexCount++
       const index = parseWith(searchIndexSchema, parseJson(bytes, 'search index'), 'search index')
       if (index.service !== manifest.service || index.datasetVersion !== manifest.datasetVersion) fail('search index binding mismatch')
       actualCount = index.records.length
@@ -277,7 +281,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     if (descriptor.recordCount !== actualCount) fail('declared record count mismatch')
   }
   if (countedRecords !== manifest.recordCount) fail('manifest record count mismatch')
-  if (indexRecords.size > 0) {
+  if (searchIndexCount > 0) {
     if (indexRecords.size !== records.size) fail('search index record inventory mismatch')
     for (const [id, shardPath] of indexRecords) {
       if (!records.has(id) || recordOrigins.get(id) !== shardPath) fail('search index record shard binding mismatch')
@@ -303,7 +307,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     if (page.datasetVersion !== manifest.datasetVersion || digest(html) !== page.htmlSha256 || digest(canonicalJsonBytes(record)) !== page.recordSha256) fail('page record or HTML hash mismatch')
   }
   const htmlPaths = manifest.files.filter(file => file.schemaVersion === 'page-html-v1').map(file => file.path)
-  if (!equalPaths([...pagePaths].sort((a, b) => a.localeCompare(b, 'en')), htmlPaths)) fail('orphan or missing page receipt')
+  if (!equalPaths([...pagePaths].sort(compareCodeUnits), htmlPaths)) fail('orphan or missing page receipt')
 
   const receiptBytes = bytesByPath.get(candidate.verifierReceiptPath)
   if (!receiptBytes || digest(receiptBytes) !== candidate.verifierReceiptSha256) fail('verifier receipt digest mismatch')

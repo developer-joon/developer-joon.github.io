@@ -29,6 +29,7 @@ export type FreshnessState = z.infer<typeof freshnessStateSchema>
 export type RecordState = z.infer<typeof recordStateSchema>
 const SAFE_PATH_PATTERN = '^(?!/)(?!.*[\\\\%?#])(?![\\s\\S]*[\\u0000-\\u001F\\u007F])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$'
 const path = z.string().min(1).max(512).regex(new RegExp(SAFE_PATH_PATTERN))
+export const compareCodeUnits = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 
 const absoluteArtifactPath = z.string().min(1).max(768).regex(/^\/data-artifacts\/(?:company-employment|certifications|apartments|support-programs|medical-costs)\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/manifest\.json$/)
 const HTTPS_URL_PATTERN = '^https://(?![^/?#]*@)(?!(?:[^./?#]+\\.)*[lL][oO][cC][aA][lL][hH][oO][sS][tT](?::\\d+)?(?:[/?#]|$))(?!(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?(?:[/?#]|$))(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?::\\d+)?(?:[/?#]|$)'
@@ -48,7 +49,7 @@ export type SafeRelativePath = z.infer<typeof safeRelativePathSchema>
 
 function sortedUnique(schema = id, min = 0, max = MAX_SOURCES) {
   return z.array(schema).min(min).max(max).superRefine((values, ctx) => {
-    for (let i = 1; i < values.length; i++) if (!(values[i - 1] < values[i])) ctx.addIssue({ code: 'custom', message: 'must be sorted and unique', path: [i] })
+    for (let i = 1; i < values.length; i++) if (compareCodeUnits(values[i - 1], values[i]) >= 0) ctx.addIssue({ code: 'custom', message: 'must be sorted and unique', path: [i] })
   })
 }
 const sourceRefs = sortedUnique(id)
@@ -75,8 +76,8 @@ function requireNonnegative(value: SourcedNumber, ctx: z.RefinementCtx, path: (s
 
 function compareTuple(left: readonly string[], right: readonly string[]): number {
   for (let i=0;i<left.length;i++) {
-    if (left[i] < right[i]) return -1
-    if (left[i] > right[i]) return 1
+    const comparison = compareCodeUnits(left[i], right[i])
+    if (comparison !== 0) return comparison
   }
   return 0
 }
@@ -93,7 +94,7 @@ export const manifestSchema = z.strictObject({
   releaseState, freshnessState, recordCount: z.number().int().nonnegative().max(MAX_RECORDS), schemaSha256: sha256,
   generatorVersion: text(64), generatorCommit: sha256, previousDatasetVersion: datasetVersion.nullable(), files: z.array(fileDescriptor).max(10_000), pages: z.array(pageReceiptSchema).max(10_000),
 }).superRefine((value, ctx) => {
-  const sorted = (values: string[], field: string) => { for (let i=1;i<values.length;i++) if (!(values[i-1] < values[i])) ctx.addIssue({code:'custom',message:`${field} must be sorted and unique`,path:[field,i]}) }
+  const sorted = (values: string[], field: string) => { for (let i=1;i<values.length;i++) if (compareCodeUnits(values[i-1], values[i]) >= 0) ctx.addIssue({code:'custom',message:`${field} must be sorted and unique`,path:[field,i]}) }
   sorted(value.files.map(v=>v.path),'files'); sorted(value.pages.map(v=>v.path),'pages')
   if (value.pages.some(v=>v.datasetVersion !== value.datasetVersion)) ctx.addIssue({code:'custom',message:'page dataset mismatch',path:['pages']})
   if (value.files.some(v=>v.path === 'manifest.json')) ctx.addIssue({code:'custom',message:'manifest inventory excludes itself',path:['files']})
@@ -105,7 +106,7 @@ export const candidateSchema = z.strictObject({
   schemaVersion:z.literal('candidate-v1'),service,datasetVersion,generatedAt:timestamp,sources:sortedUnique(id,1),sourceDecisionSetSha256:sha256,
   manifestPath:path,manifestSha256:sha256,verifierReceiptPath:path,verifierReceiptSha256:sha256,files:z.array(inventoryPin).min(2).max(10_000),
 }).superRefine((v,ctx)=>{
-  for(let i=1;i<v.files.length;i++) if(!(v.files[i-1].path < v.files[i].path)) ctx.addIssue({code:'custom',message:'files sorted unique',path:['files',i]})
+  for(let i=1;i<v.files.length;i++) if(compareCodeUnits(v.files[i-1].path, v.files[i].path) >= 0) ctx.addIssue({code:'custom',message:'files sorted unique',path:['files',i]})
   const exact=(p:string,h:string)=>v.files.filter(f=>f.path===p&&f.sha256===h).length===1
   if(!exact(v.manifestPath,v.manifestSha256)) ctx.addIssue({code:'custom',message:'manifest binding mismatch'})
   if(!exact(v.verifierReceiptPath,v.verifierReceiptSha256)) ctx.addIssue({code:'custom',message:'verifier binding mismatch'})
@@ -115,7 +116,7 @@ export type Candidate = z.infer<typeof candidateSchema>
 
 const indexRecord = z.strictObject({id,shard:path,label:text(256),searchTokens:sortedUnique(text(128),0,32)})
 export const searchIndexSchema = z.strictObject({schemaVersion:z.literal('search-index-v1'),service,datasetVersion,records:z.array(indexRecord).max(MAX_RECORDS)}).superRefine((v,ctx)=>{
-  for(let i=1;i<v.records.length;i++) if(!(v.records[i-1].id < v.records[i].id)) ctx.addIssue({code:'custom',message:'records sorted unique',path:['records',i,'id']})
+  for(let i=1;i<v.records.length;i++) if(compareCodeUnits(v.records[i-1].id, v.records[i].id) >= 0) ctx.addIssue({code:'custom',message:'records sorted unique',path:['records',i,'id']})
 })
 export type SearchIndex = z.infer<typeof searchIndexSchema>
 
@@ -134,7 +135,7 @@ const publicRecord = z.record(publicKey,publicJsonValue).superRefine((record,ctx
   if(!Object.hasOwn(record,'id')||!id.safeParse(record.id).success)ctx.addIssue({code:'custom',message:'public record id required',path:['id']})
 })
 export const shardSchema = z.strictObject({schemaVersion:z.literal('shard-v1'),service,datasetVersion,shard:id,records:z.array(publicRecord).max(MAX_RECORDS)}).superRefine((v,ctx)=>{
-  for(let i=1;i<v.records.length;i++) if(!((v.records[i-1] as {id:string}).id < (v.records[i] as {id:string}).id))ctx.addIssue({code:'custom',message:'records sorted unique',path:['records',i,'id']})
+  for(let i=1;i<v.records.length;i++) if(compareCodeUnits((v.records[i-1] as {id:string}).id, (v.records[i] as {id:string}).id) >= 0)ctx.addIssue({code:'custom',message:'records sorted unique',path:['records',i,'id']})
 })
 export type Shard = z.infer<typeof shardSchema>
 
@@ -156,7 +157,7 @@ const terms = z.strictObject({url:httpsUrl,observedAt:timestamp,bodySha256:sha25
 export const sourceReviewDecisionSchema = z.strictObject({schemaVersion:z.literal('source-review-decision-v1'),sourceId:id,requestSha256:sha256,snapshotSha256:sha256,reviewerActor:id,decidedAt:timestamp,reviewRuleVersion:text(64),status:z.enum(['approved','blocked','retired']),permissions,terms,attribution:text(1000),notes:nullableText(4000)})
 export type SourceReviewDecision = z.infer<typeof sourceReviewDecisionSchema>
 const decisionEntry=z.strictObject({sourceId:id,decisionPath:path,decisionSha256:sha256})
-export const sourceDecisionSetSchema=z.strictObject({schemaVersion:z.literal('source-decision-set-v1'),service,generatedAt:timestamp,entries:z.array(decisionEntry).min(1).max(64)}).superRefine((v,ctx)=>{for(let i=1;i<v.entries.length;i++)if(!(v.entries[i-1].sourceId<v.entries[i].sourceId))ctx.addIssue({code:'custom',message:'entries sorted unique',path:['entries',i]})})
+export const sourceDecisionSetSchema=z.strictObject({schemaVersion:z.literal('source-decision-set-v1'),service,generatedAt:timestamp,entries:z.array(decisionEntry).min(1).max(64)}).superRefine((v,ctx)=>{for(let i=1;i<v.entries.length;i++)if(compareCodeUnits(v.entries[i-1].sourceId,v.entries[i].sourceId)>=0)ctx.addIssue({code:'custom',message:'entries sorted unique',path:['entries',i]})})
 export type SourceDecisionSet=z.infer<typeof sourceDecisionSetSchema>
 
 const common = {id,recordState,sourceRefs,sourceObservedAt:timestamp.nullable(),sourcePayloadSha256:sha256,projectionSha256:sha256,licenseRefs:sortedUnique(id,0,64)}
@@ -206,7 +207,7 @@ export const apartmentCostSchema=z.strictObject({schemaVersion:z.literal('apartm
   if(v.heatingType!==v.cohort.heatingType)ctx.addIssue({code:'custom',message:'cohort heating type mismatch'})
   if(v.cohort.sampleSize<10&&v.comparison!=='insufficient_sample')ctx.addIssue({code:'custom',message:'small cohort comparison unavailable'})
   if(v.cohort.sampleSize>=10&&v.comparison==='insufficient_sample')ctx.addIssue({code:'custom',message:'qualified cohort comparison required'})
-  for(let i=1;i<v.costs.length;i++)if(!(v.costs[i-1].kind<v.costs[i].kind))ctx.addIssue({code:'custom',message:'costs must be sorted and unique',path:['costs',i]})
+  for(let i=1;i<v.costs.length;i++)if(compareCodeUnits(v.costs[i-1].kind,v.costs[i].kind)>=0)ctx.addIssue({code:'custom',message:'costs must be sorted and unique',path:['costs',i]})
 })
 export type ApartmentCost=z.infer<typeof apartmentCostSchema>
 

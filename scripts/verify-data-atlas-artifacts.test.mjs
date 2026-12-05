@@ -13,6 +13,7 @@ const fixtureRoot = path.join(here, 'fixtures/data-atlas-artifacts')
 const sha = value => createHash('sha256').update(value).digest('hex')
 const json = value => Buffer.from(`${JSON.stringify(value)}\n`)
 const generatedAt = '2026-12-05T01:02:03Z'
+const compareCodeUnits = (left, right) => left < right ? -1 : left > right ? 1 : 0
 
 function sortJson(value) {
   if (Array.isArray(value)) return value.map(sortJson)
@@ -45,7 +46,7 @@ async function buildFixture() {
     byteCount: bytes.length,
     recordCount: relative === 'shards/a.json' || relative === 'search-index.json' ? 1 : 0,
     schemaVersion: relative === 'shards/a.json' ? 'shard-v1' : relative === 'search-index.json' ? 'search-index-v1' : relative.endsWith('.html') ? 'page-html-v1' : 'json-schema-v1',
-  })).sort((a, b) => a.path.localeCompare(b.path, 'en'))
+  })).sort((a, b) => compareCodeUnits(a.path, b.path))
   const manifest = {
     schemaVersion: 'manifest-v1', service: 'certifications', datasetVersion: 'synthetic-2026.1', generatedAt,
     sourceObservedAt: null, sources: ['synthetic-source'], scopeText: 'Synthetic contract fixture only', coverage: ['synthetic'], exclusions: [],
@@ -74,7 +75,7 @@ async function buildFixture() {
     }
   }
   await walk()
-  inventory.sort((a, b) => a.path.localeCompare(b.path, 'en'))
+  inventory.sort((a, b) => compareCodeUnits(a.path, b.path))
   const candidate = {
     schemaVersion: 'candidate-v1', service: 'certifications', datasetVersion: 'synthetic-2026.1', generatedAt, sources: ['synthetic-source'],
     sourceDecisionSetSha256: sha(decisionSet), manifestPath: 'manifest.json', manifestSha256: sha(manifestBytes),
@@ -195,10 +196,22 @@ test('inventory bounds every descendant entry including empty directories', asyn
   } finally { await rm(parent, { recursive: true, force: true }) }
 })
 
+test('inventory uses ECMAScript code-unit order rather than locale collation', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'data-atlas-order-test-'))
+  try {
+    const names = ['Z.json', '_meta.json', 'a.json', 'é.json']
+    for (const name of names) await writeFile(path.join(root, name), '{}')
+    const localeOrder = [...names].sort((left, right) => left.localeCompare(right, 'en'))
+    assert.notDeepEqual(localeOrder, names)
+    const { inventory } = await loadVerifier()
+    assert.deepEqual((await inventory(root)).map(entry => entry.path), names)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 async function snapshot(root) {
   const result = []
   async function walk(relative = '') {
-    for (const entry of (await readdir(path.join(root, relative), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
+    for (const entry of (await readdir(path.join(root, relative), { withFileTypes: true })).sort((a, b) => compareCodeUnits(a.name, b.name))) {
       const child = relative ? `${relative}/${entry.name}` : entry.name
       if (entry.isDirectory()) await walk(child)
       else result.push([child, sha(await readFile(path.join(root, child)))])
@@ -237,6 +250,23 @@ test('rejects a search index record bound to the wrong declared shard', async ()
   await repinPublicFile(fixture.parent, fixture.root, 'search-index.json')
   const { verifyDataAtlasArtifact } = await loadVerifier()
   await assert.rejects(verifyDataAtlasArtifact(fixture.root), /search index.*shard|record.*shard/)
+}))
+
+test('rejects manifest sources repinned to an unreviewed authority', async () => withFixture(async fixture => {
+  await mutateJson(path.join(fixture.root, 'manifest.json'), manifest => { manifest.sources = ['unreviewed-source'] })
+  await repinArtifact(fixture.parent, fixture.root)
+  const { verifyDataAtlasArtifact } = await loadVerifier()
+  await assert.rejects(verifyDataAtlasArtifact(fixture.root), /manifest.*source.*authority|source.*binding/)
+}))
+
+test('requires an explicitly present empty search index to cover nonempty records', async () => withFixture(async fixture => {
+  await mutateJson(path.join(fixture.root, 'search-index.json'), index => { index.records = [] })
+  await mutateJson(path.join(fixture.root, 'manifest.json'), manifest => {
+    manifest.files.find(file => file.path === 'search-index.json').recordCount = 0
+  })
+  await repinPublicFile(fixture.parent, fixture.root, 'search-index.json')
+  const { verifyDataAtlasArtifact } = await loadVerifier()
+  await assert.rejects(verifyDataAtlasArtifact(fixture.root), /search index record inventory/)
 }))
 
 test('rejects symlinks, special files, noncanonical roots and traversal declarations', { skip: process.platform === 'win32' }, async () => {

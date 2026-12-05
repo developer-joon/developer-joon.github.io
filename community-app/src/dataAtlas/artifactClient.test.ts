@@ -25,6 +25,28 @@ const response = (bytes: Uint8Array, init: { status?: number, type?: string, len
   },
 )
 
+function trackedResponse(chunks: (Uint8Array | Error)[], init: { status?: number, type?: string, length?: string, holdOpen?: boolean, cancelError?: boolean } = {}) {
+  const cancelled: unknown[] = []
+  let index = 0
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const item = chunks[index++]
+      if (item instanceof Error) controller.error(item)
+      else if (item) controller.enqueue(item)
+      else if (!init.holdOpen) controller.close()
+    },
+    cancel(reason) {
+      cancelled.push(reason)
+      if (init.cancelError) throw new Error('cleanup failed')
+    },
+  })
+  const result = new Response(body, {
+    status: init.status ?? 200,
+    headers: { 'content-type': init.type ?? 'application/json', ...(init.length !== undefined ? { 'content-length': init.length } : {}) },
+  })
+  return { response: result, body, cancelled }
+}
+
 function sequence(...items: (Response | Error)[]) {
   const calls: [RequestInfo | URL, RequestInit | undefined][] = []
   const fetcher: ArtifactFetch = vi.fn(async (url, init) => {
@@ -107,15 +129,15 @@ describe('artifact reader state machine', () => {
   it('rejects status, content type, oversized declared/actual bodies, malformed and duplicate-key JSON', async () => {
     const valid = pointer()
     const cases = [
-      response(raw(valid), { status: 500 }),
-      response(raw(valid), { type: 'text/html' }),
-      response(raw(valid), { length: '9999999' }),
-      response(new Uint8Array(65_537).fill(32)),
-      response(new TextEncoder().encode('{')),
-      response(new TextEncoder().encode('{"schemaVersion":"active-pointer-v1","schemaVersion":"active-pointer-v2"}')),
+      () => response(raw(valid), { status: 500 }),
+      () => response(raw(valid), { type: 'text/html' }),
+      () => response(raw(valid), { length: '9999999' }),
+      () => response(new Uint8Array(65_537).fill(32)),
+      () => response(new TextEncoder().encode('{')),
+      () => response(new TextEncoder().encode('{"schemaVersion":"active-pointer-v1","schemaVersion":"active-pointer-v2"}')),
     ]
-    for (const bad of cases) {
-      const { fetcher } = sequence(bad.clone(), bad.clone())
+    for (const makeBad of cases) {
+      const { fetcher } = sequence(makeBad(), makeBad())
       expect(await loadDataAtlasArtifact(service, { fetcher })).toEqual({ status: 'corrupt', service })
     }
   })
@@ -126,5 +148,67 @@ describe('artifact reader state machine', () => {
     const changedBytes = raw(manifest('v2', { scopeText: 'changed after digest' }))
     const { fetcher } = sequence(response(raw(p)), response(changedBytes), response(raw(p)), response(changedBytes), response(changedBytes))
     expect(await loadDataAtlasArtifact(service, { fetcher })).toEqual({ status: 'corrupt', service })
+  })
+
+  it.each([
+    ['status', { status: 500 }, [raw(pointer())], true, 'corrupt'],
+    ['status with failed cleanup', { status: 500, cancelError: true }, [raw(pointer())], true, 'corrupt'],
+    ['content type', { type: 'text/html' }, [raw(pointer())], true, 'corrupt'],
+    ['malformed length', { length: '1.0' }, [raw(pointer())], true, 'corrupt'],
+    ['declared oversize', { length: '65537' }, [raw(pointer())], true, 'corrupt'],
+    ['stream read error', {}, [new Error('network read failed')], false, 'unavailable'],
+    ['actual overflow', { holdOpen: true }, [new Uint8Array(65_537)], true, 'corrupt'],
+    ['declared too small', { length: '1', holdOpen: true }, [raw(pointer())], true, 'corrupt'],
+    ['declared too large / early EOF', { length: '65536' }, [raw(pointer())], false, 'corrupt'],
+  ] as const)('cancels rejected %s bodies and releases their reader lock', async (
+    _name: string,
+    init: { status?: number, type?: string, length?: string, holdOpen?: boolean, cancelError?: boolean },
+    chunks: readonly (Uint8Array | Error)[],
+    expectsUnderlyingCancel: boolean,
+    expectedStatus: 'unavailable' | 'corrupt',
+  ) => {
+    const first = trackedResponse([...chunks], init)
+    const second = trackedResponse([...chunks], init)
+    const { fetcher } = sequence(first.response, second.response)
+    expect(await loadDataAtlasArtifact(service, { fetcher })).toEqual({ status: expectedStatus, service })
+    expect(first.body.locked).toBe(false)
+    expect(second.body.locked).toBe(false)
+    expect(first.cancelled.length > 0).toBe(expectsUnderlyingCancel)
+    expect(second.cancelled.length > 0).toBe(expectsUnderlyingCancel)
+  })
+
+  it('requires exact declared framing and releases a successful body reader', async () => {
+    const pointerBytes = raw(pointer())
+    const manifestBytes = raw(manifest('v2'))
+    const pointerResponse = trackedResponse([pointerBytes], { length: String(pointerBytes.byteLength) })
+    const manifestResponse = trackedResponse([manifestBytes], { length: String(manifestBytes.byteLength) })
+    const { fetcher } = sequence(pointerResponse.response, manifestResponse.response)
+    expect(await loadDataAtlasArtifact(service, { fetcher })).toMatchObject({ status: 'current', datasetVersion: 'v2' })
+    expect(pointerResponse.body.locked).toBe(false)
+    expect(manifestResponse.body.locked).toBe(false)
+    expect(pointerResponse.cancelled).toEqual([])
+    expect(manifestResponse.cancelled).toEqual([])
+  })
+
+  it('classifies all manifest availability failures as unavailable with or without previous', async () => {
+    for (const previous of [null, binding('v1')]) {
+      const p = pointer(binding('v2'), previous)
+      const items: (Response | Error)[] = [response(raw(p)), new Error('cached manifest unavailable'), response(raw(p)), new Error('current unavailable')]
+      if (previous) items.push(new Error('previous unavailable'))
+      const { fetcher } = sequence(...items)
+      expect(await loadDataAtlasArtifact(service, { fetcher })).toEqual({ status: 'unavailable', service })
+    }
+  })
+
+  it('keeps observed corruption authoritative across later availability failures', async () => {
+    const corruptPointer = raw({ ...pointer(), schemaVersion: 'active-pointer-v2' })
+    const p = pointer()
+    const afterCorruptPointer = sequence(response(corruptPointer), response(raw(p)), new Error('current unavailable'), new Error('previous unavailable'))
+    expect(await loadDataAtlasArtifact(service, { fetcher: afterCorruptPointer.fetcher })).toEqual({ status: 'corrupt', service })
+
+    const corruptManifest = raw(manifest('v2', { service: 'apartments' }))
+    const first = pointer(binding('v2', corruptManifest))
+    const mixed = sequence(response(raw(first)), response(corruptManifest), response(raw(p)), new Error('current unavailable'), new Error('previous unavailable'))
+    expect(await loadDataAtlasArtifact(service, { fetcher: mixed.fetcher })).toEqual({ status: 'corrupt', service })
   })
 })

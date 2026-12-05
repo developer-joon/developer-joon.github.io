@@ -99,7 +99,12 @@ describe('boundary contracts', () => {
     fails(candidateSchema, { ...candidate, files:[{...candidate.files[0],path:'inventory/%2e%2e.json'},candidate.files[1]] })
   })
 
-  it('requires exact sorted index rows and safe sorted shard records', () => {
+  it('requires exact code-unit-sorted index rows and safe sorted shard records', () => {
+    const contractOrder = ['Z', '_', 'a', 'é']
+    const localeOrder = [...contractOrder].sort((left, right) => left.localeCompare(right, 'en'))
+    expect(localeOrder).not.toEqual(contractOrder)
+    expect(manifestSchema.safeParse({ ...manifest, sources: contractOrder }).success).toBe(true)
+    expect(manifestSchema.safeParse({ ...manifest, sources: localeOrder }).success).toBe(false)
     const index = { schemaVersion:'search-index-v1', service:'certifications', datasetVersion, records:[{id:'a',shard:'shards/a.json',label:'A',searchTokens:['a','b']}] }
     expect(searchIndexSchema.parse(index)).toEqual(index)
     fails(searchIndexSchema, { ...index, records:[{...index.records[0], extra:true}] })

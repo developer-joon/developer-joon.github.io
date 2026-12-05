@@ -143,7 +143,7 @@ const normalizeViteInputs = (config: UserConfig, root: string) => {
       throw new TypeError('Vite rollup input paths must be absolute strings')
     }
     return [key, `./${relative(root, inputPath).split(sep).join('/')}`] as const
-  }).sort(([left], [right]) => left.localeCompare(right)))
+  }).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0))
 
   return {
     inputPathByKey,
