@@ -2,9 +2,10 @@
 
 - 공식 문서 기준 시각(as-of): `2026-12-06T05:49:20+09:00`
 - credential 환경 재확인: `2026-12-06T07:11:39+09:00`
-- 상태: `research` — **BLOCKED**
+- 독립 권리 결정 시각: `2026-12-06T07:18:30+09:00`
+- 상태: `approved` — **APPROVED (bounded)**
 - source ID: `opendart-employees`
-- 결론: 현재 프로세스에 40자리 `OPENDART_API_KEY`가 설정되어 있다. 값 자체는 읽거나 기록하지 않았고 실제 API 유효성도 아직 호출로 확인하지 않았다. 확인한 공식 문서에는 정규화한 직원 현황 행의 재배포를 명시적으로 허용하는 문구가 없으므로 Task 12로 진행하지 않으며 `reviewSeal`은 `null`로 유지한다.
+- 결론: 독립 reviewer `conan-rights-reviewer`가 이 제품의 정규화·파생 OpenDART 직원 지표와 레코드에 한정해 승인했다. 초기 구현 조사에서는 명시적 재배포 근거를 독자적으로 확정하지 못해 `research`/`BLOCKED`로 유지했으나, 공식 서비스 소개와 사용자의 API 신청 목적·공개 재배포 적합성 확인을 근거로 별도 decision이 승인되었고 production seal로 registry에 고정했다. credential 값은 읽거나 기록하지 않았으며 실제 API 유효성도 여전히 호출로 확인하지 않았다.
 
 ## 공식 자료
 
@@ -19,7 +20,7 @@
 
 ## 관찰 자료와 무결성
 
-공식 페이지는 Lightpanda 브라우저에서 로드된 DOM의 `outerHTML`을 저장한 변환 캡처다. 따라서 아래 해시는 원시 HTTP 응답 바이트의 해시가 아니다. 캡처 HTML과 추출 텍스트는 저장소에 넣지 않았으며, source-review 요청에 결합된 직원 현황 스냅샷만 caller-owned 외부 custody에 보관한다.
+공식 페이지는 Lightpanda 브라우저에서 로드된 DOM의 `outerHTML`을 저장한 변환 캡처다. 따라서 아래 해시는 원시 HTTP 응답 바이트의 해시가 아니다. 캡처 HTML과 추출 텍스트는 저장소에 넣지 않았다. source-review 요청에 결합된 직원 현황 스냅샷, 약관·서비스 소개 캡처, decision은 제한된 repository-external custody에 보관한다.
 
 | 캡처 | SHA-256 |
 | --- | --- |
@@ -29,7 +30,7 @@
 | 공시검색 개발가이드 | `1b27ff3a396d3dfae2ac04ff26bf8dfb436b42b380e84a59bbd0fa9a813d07b8` |
 | 정기보고서 주요정보조회 | `80650216b878cdb064ba9f3d0fa14f9501930080fa58e632123444fbd5f3ce49` |
 
-실제 production `data-atlas-source-review.mjs init`로 생성한 요청 파일의 SHA-256은 `1466f0e8b6d71c27dec6fe2f18a82308d5c2cd98e2a206002af46d771595d180`이며, 요청 안의 `snapshotSha256`은 외부 직원 현황 스냅샷 해시와 동일하다.
+실제 production `data-atlas-source-review.mjs init`로 생성한 요청 파일의 SHA-256은 `1466f0e8b6d71c27dec6fe2f18a82308d5c2cd98e2a206002af46d771595d180`이며, 요청 안의 `snapshotSha256`은 외부 직원 현황 스냅샷 해시와 동일하다. 승인 decision의 SHA-256은 `5ca5f16204bf21dff65121578f9927d4f55ab36cc00efaac07effea1943e8d95`다. production seal은 request·snapshot·decision pin, rule version, chronology, locator, reviewer/implementer 분리를 검증해 이 값을 `reviewSeal`에 고정했다.
 
 ## API 계약 조사
 
@@ -51,28 +52,28 @@
 
 ## 권리 검토
 
-서비스 소개는 공시원문에서 원하는 자료를 자유롭게 추출해 사용할 수 있다고 안내하고, 조회 화면은 정보를 이용·가공할 수 있음을 전제로 한다. 반면 약관은 회원/인증키 이용계약, 변경 가능한 허용량, 인증키 공유 금지, OpenAPI 서비스 및 관련 프로그램의 금융감독원 저작권을 규정하고, 명시되지 않은 저작권 사항은 저작권법과 공공데이터법을 따른다고 한다. 확인한 문서에는 정규화된 직원 현황 행을 제3자에게 대량 재배포할 권리가 명시되어 있지 않다. 관련 법률의 적용을 이 문서에서 법적 결론으로 단정하지 않는다.
+서비스 소개는 누구나 공시원문에서 원하는 자료를 자유롭게 추출·사용할 수 있다고 안내하고, 조회 화면은 정보의 이용·가공을 전제로 한다. 별도 reviewer는 이 근거와 사용자가 확인한 API 신청 목적 및 정규화 직원 데이터의 공개 재배포 적합성을 함께 적용해 아래 범위를 승인했다. 약관은 회원/인증키 이용계약, 변경 가능한 허용량, 인증키 공유 금지, OpenAPI 서비스 및 관련 프로그램의 금융감독원 저작권을 규정하고, 명시되지 않은 저작권 사항은 저작권법과 공공데이터법을 따른다고 한다. 이 승인은 법률 일반에 대한 결론이 아니라 decision에 적힌 제품·출력 범위에만 적용된다.
 
-| 행위 | 검토 상태 | 사유 |
+| 행위 | permission | 승인 범위 |
 | --- | --- | --- |
-| `storeRaw` | `not approved` | 외부 독립 decision과 명시적 허용 범위가 없음 |
-| `quote` | `not approved` | 인용 범위에 대한 독립 승인 없음 |
-| `summarize` | `not approved` | 요약 이용에 대한 독립 승인 없음 |
-| `normalize` | `not approved` | 정규화 이용에 대한 독립 승인 없음 |
-| `derive` | `not approved` | 파생 데이터 이용에 대한 독립 승인 없음 |
-| `redistribute` | `not approved` | 정규화 행 재배포의 명시적 허용 근거가 없음 |
+| `storeRaw` | `true` | 전체 API 응답은 저장소 밖의 제한된 custody에서만 registry의 30일 이내 보관 |
+| `quote` | `false` | 원문 인용은 필요하지 않으며 승인 범위에서 제외 |
+| `summarize` | `true` | 이 제품의 직원 현황 요약 |
+| `normalize` | `true` | 이 제품의 정규화 직원 현황 레코드 |
+| `derive` | `true` | 정규화 레코드에서 계산한 직원 지표 |
+| `redistribute` | `true` | 위 정규화·파생 레코드와 지표의 공개 배포 |
 
-위 표는 독립 reviewer의 boolean permission decision이 아니라 현재 구현 단계에서 모두 미승인임을 기록한 조사 결과다. decision 파일을 만들거나 승인/차단 decision을 가장하지 않았고 seal도 생성하지 않았다.
+공개 출력에는 `금융감독원 전자공시시스템 OpenDART 직원 현황`을 표시하고, `rcept_no`, 출처 보고서 링크, 정정 lineage를 보존해야 한다. API key, 전체 raw API-response 다운로드, 공시 원문은 공개·공유하지 않는다. `jan_salary_am`은 1인평균 급여액이며 개인 급여 또는 입사 초봉으로 표시하거나 추론하지 않는다.
 
 ## 정확성·완전성 제한
 
-약관과 정기보고서 주요정보조회 주의사항에 따르면 공시정보는 공시제출인의 책임으로 작성되며 금융감독원은 추출 정보의 정확성 및 완전성을 보장하지 않는다. 결과를 원문 보고서와 접수번호에 연결하고, 누락·정정·단위·보고기간 차이를 사용자에게 숨기지 않아야 한다.
+약관과 정기보고서 주요정보조회 주의사항에 따르면 공시정보는 공시제출인의 책임으로 작성되며 금융감독원은 추출 정보의 정확성 및 완전성을 보장하지 않는다. 이 면책을 공개 출력에 고지해야 한다. 결과를 원문 보고서와 접수번호에 연결하고, 누락·정정·단위·보고기간 차이를 사용자에게 숨기지 않아야 한다.
 
-## 해제 조건
+## 지속 조건과 재검토 트리거
 
-다음 조건을 모두 충족하기 전에는 Task 12 및 실제 API 수집을 시작하지 않는다.
+초기 `BLOCKED` 상태의 해제 조건은 독립 decision과 production seal로 충족되었다. 다음 경계는 승인 후에도 계속 적용한다.
 
-1. 현재 설정된 인증키가 의도한 사용 목적과 본인/조직 명의로 발급된 키인지 확인하고 비밀 관리 절차를 확정한다. 실제 수집 전에는 값을 노출하지 않는 최소 probe로 유효성도 확인한다.
-2. 금융감독원의 서면 확인 또는 공식 라이선스로 정규화한 직원 현황 행의 저장·가공·재배포 허용 범위를 입증한다.
-3. 최신 공식 페이지를 독립적으로 다시 캡처하고, 별도 reviewer가 fresh decision을 외부 custody에 작성한다.
-4. request·snapshot·decision pin과 reviewer 독립성을 검증한 뒤에만 production `seal` 절차를 실행한다.
+1. credential 유효성은 이 decision과 seal이 검증하지 않았다. 실제 수집 전 별도 절차에서 값을 노출하지 않는 최소 probe와 비밀 관리 경계를 확인한다.
+2. 약관, API 신청 시 선언한 사용 목적, 공개 출력 범위, registry의 raw 보관 기간 중 하나라도 바뀌면 재검토한다.
+3. raw API 응답은 제한된 저장소 외부 custody에서 최대 30일만 보관하고 공개하지 않는다.
+4. attribution, `rcept_no`, 출처 보고서 링크, 정정 lineage, 정확성·완전성 면책을 모든 공개 산출물에 유지한다.

@@ -53,7 +53,7 @@ test('runtime HTTPS URL grammar is identical to checked schema acceptance', asyn
   }
 })
 
-test('tracked OpenDART research source validates without external review custody', () => {
+test('tracked OpenDART approved source pins the bounded decision and requires external custody', () => {
   const registry = JSON.parse(readFileSync(join(original, REG)))
   const expected = {
     sourceId: 'opendart-employees',
@@ -79,8 +79,24 @@ test('tracked OpenDART research source validates without external review custody
       rawRetentionDays: 30,
       correctionUrl: 'https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS001&apiId=2019001',
     },
-    status: 'research',
-    reviewSeal: null,
+    status: 'approved',
+    reviewSeal: {
+      requestPath: 'data/data-atlas/source-reviews/opendart-employees.request.json',
+      requestSha256: '1466f0e8b6d71c27dec6fe2f18a82308d5c2cd98e2a206002af46d771595d180',
+      snapshotSha256: '6ea18c6f8687ce19009f720fd784bf74ec1ba8a4d1c9c9a4a9e76cac955582b3',
+      decisionSha256: '5ca5f16204bf21dff65121578f9927d4f55ab36cc00efaac07effea1943e8d95',
+      reviewerActor: 'conan-rights-reviewer',
+      decidedAt: '2026-12-06T07:18:30+09:00',
+      reviewRuleVersion: 'data-atlas-source-review-v1',
+      permissions: { storeRaw: true, quote: false, summarize: true, normalize: true, derive: true, redistribute: true },
+      terms: {
+        url: 'https://opendart.fss.or.kr/intro/terms.do',
+        observedAt: '2026-12-06T07:18:30+09:00',
+        bodySha256: 'fa3929a8b3dd50b7e0a64774ed840235749dde32dcbcdb54ab121b3a4656fbe9',
+      },
+      attribution: '금융감독원 전자공시시스템 OpenDART 직원 현황',
+      notes: 'BOUNDARY: Approval is limited to this product’s normalized/derived OpenDART employee metrics and records. It relies on the official service description permitting anyone to freely extract and use desired report materials and on the user’s attestation that public redistribution of normalized employee data presents no issue and that this intended use was declared in the accepted API application. Raw API responses may be retained only in restricted repository-external custody for no more than the registry’s 30 days. Do not publish or share the API key, full raw API-response downloads, or filing originals; quote permission is false because quotation is not needed. Public output must carry the stated attribution, preserve rcept_no and source-report links plus correction lineage, and disclose that submitters are responsible and FSS does not guarantee accuracy or completeness. jan_salary_am is per-employee average salary, not an individual salary or starting salary. Re-review if terms, declared intended use, output scope, or registry retention changes. This decision does not validate the credential.',
+    },
   }
   assert.deepEqual(registry.sources, [expected])
   assert.doesNotThrow(() => validateRegistry(registry))
@@ -89,5 +105,6 @@ test('tracked OpenDART research source validates without external review custody
     env: { ...process.env, DATA_ATLAS_REVIEW_ROOT: '' },
     encoding: 'utf8',
   })
-  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.status, 1, result.stderr)
+  assert.equal(result.stderr, 'data-atlas-source-verifier: verification-failed\n')
 })
