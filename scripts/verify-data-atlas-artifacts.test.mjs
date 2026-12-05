@@ -196,6 +196,12 @@ test('inventory bounds every descendant entry including empty directories', asyn
   } finally { await rm(parent, { recursive: true, force: true }) }
 })
 
+test('rejects empty directories outside the exact candidate structure', async () => withFixture(async fixture => {
+  await mkdir(path.join(fixture.root, 'unclaimed-empty'))
+  const { verifyDataAtlasArtifact } = await loadVerifier()
+  await assert.rejects(verifyDataAtlasArtifact(fixture.root), /director|inventory|structure/)
+}))
+
 test('inventory uses ECMAScript code-unit order rather than locale collation', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'data-atlas-order-test-'))
   try {
@@ -222,6 +228,7 @@ async function snapshot(root) {
 
 for (const [name, mutate, pattern] of [
   ['missing file', ({ root }) => rm(path.join(root, 'pages/a.html')), /inventory|missing/],
+  ['file replaced by directory', async ({ root }) => { await rm(path.join(root, 'pages/a.html')); await mkdir(path.join(root, 'pages/a.html')) }, /inventory|missing|director/],
   ['extra file', ({ root }) => put(root, 'extra.json', '{}'), /inventory|undeclared/],
   ['file hash', ({ root }) => writeFile(path.join(root, 'pages/a.html'), 'changed'), /hash|byte/],
   ['file byte count', async ({ root, parent }) => { await mutateJson(path.join(root, 'manifest.json'), m => { m.files.find(f => f.path === 'pages/a.html').byteCount++ }); await repinArtifact(parent, root) }, /byte count/],

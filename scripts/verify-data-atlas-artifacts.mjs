@@ -154,11 +154,12 @@ function parseJson(bytes, label) {
   try { return JSON.parse(text) } catch { fail(`${label} is malformed JSON`) }
 }
 
-export async function inventory(root, options = {}) {
+async function inventoryTree(root, options = {}) {
   const maxEntries = Math.min(options.maxEntries ?? MAX_ENTRIES, MAX_ENTRIES)
   const maxFiles = Math.min(options.maxFiles ?? MAX_FILES, MAX_FILES)
   if (!Number.isInteger(maxEntries) || maxEntries < 0 || !Number.isInteger(maxFiles) || maxFiles < 0) fail('artifact inventory has invalid limits')
-  const result = []
+  const files = []
+  const directories = []
   const pending = ['']
   let total = 0
   let fileCount = 0
@@ -174,17 +175,20 @@ export async function inventory(root, options = {}) {
       const absolute = path.join(root, ...relative.split('/'))
       const stat = await lstat(absolute)
       if (stat.isSymbolicLink()) fail('artifact inventory contains a symbolic link')
-      if (stat.isDirectory()) pending.push(relative)
+      if (stat.isDirectory()) { directories.push(relative); pending.push(relative) }
       else if (stat.isFile()) {
         if (++fileCount > maxFiles) fail('artifact inventory exceeds file limit')
         if (stat.size > MAX_FILE_BYTES || (total += stat.size) > MAX_TOTAL_BYTES) fail('artifact inventory exceeds byte limit')
-        result.push({ path: relative, size: stat.size })
+        files.push({ path: relative, size: stat.size })
       } else fail('artifact inventory contains a special entry')
     }
   }
-  result.sort((a, b) => compareCodeUnits(a.path, b.path))
-  return result
+  files.sort((a, b) => compareCodeUnits(a.path, b.path))
+  directories.sort(compareCodeUnits)
+  return { files, directories }
 }
+
+export async function inventory(root, options = {}) { return (await inventoryTree(root, options)).files }
 
 function parseWith(schema, value, label) {
   const parsed = schema.safeParse(value)
@@ -193,6 +197,17 @@ function parseWith(schema, value, label) {
 }
 
 function equalPaths(left, right) { return left.length === right.length && left.every((value, index) => value === right[index]) }
+
+export function exactArtifactDirectories(candidate, { retained = false } = {}) {
+  const directories = new Set()
+  const paths = candidate.files.map(entry => entry.path).concat(retained ? ['verification/candidate-v1.json'] : [])
+  for (const relative of paths) {
+    if (!safeRelative(relative)) fail('candidate inventory has unsafe path')
+    const parts = relative.split('/')
+    for (let length = 1; length < parts.length; length++) directories.add(parts.slice(0, length).join('/'))
+  }
+  return [...directories].sort(compareCodeUnits)
+}
 
 export async function verifyDataAtlasArtifact(root, options = {}) {
   assertCanonicalAbsolute(root)
@@ -209,7 +224,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
 
   const [candidateBytes, decisionBytes, rootInventory] = await Promise.all([
     readRegular(candidatePath, 'candidate descriptor', 2 * 1024 * 1024),
-    retained ? Promise.resolve(null) : readRegular(decisionPath, 'source decision set', 2 * 1024 * 1024), inventory(root, options.inventoryLimits),
+    retained ? Promise.resolve(null) : readRegular(decisionPath, 'source decision set', 2 * 1024 * 1024), inventoryTree(root, options.inventoryLimits),
   ])
   const candidate = parseWith(candidateSchema, parseJson(candidateBytes, 'candidate descriptor'), 'candidate descriptor')
   const decisionSet = retained ? null : parseWith(sourceDecisionSetSchema, parseJson(decisionBytes, 'source decision set'), 'source decision set')
@@ -219,9 +234,10 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   if (!equalPaths(decisionSources, candidate.sources)) fail('source decision sources mismatch')
   if (candidate.datasetVersion !== path.basename(root)) fail('candidate dataset binding mismatch')
 
-  const actualPaths = rootInventory.map(entry => entry.path)
+  const actualPaths = rootInventory.files.map(entry => entry.path)
   const candidatePaths = candidate.files.map(entry => entry.path).concat(retained ? ['verification/candidate-v1.json'] : []).sort(compareCodeUnits)
   if (!equalPaths(actualPaths, candidatePaths)) fail('candidate inventory does not exactly match artifact files')
+  if (!equalPaths(rootInventory.directories, exactArtifactDirectories(candidate, { retained }))) fail('candidate directory structure does not exactly match artifact files')
   const bytesByPath = new Map()
   for (const pin of candidate.files) {
     if (!safeRelative(pin.path)) fail('candidate inventory has unsafe path')
@@ -330,6 +346,8 @@ export async function verifyDataAtlasService(serviceRoot, { decisionSetPath, sou
   const pointer = parseWith(activePointerSchema, parseJson(pointerBytes, 'active pointer'), 'active pointer')
   if (path.basename(serviceRoot) !== pointer.service) fail('active pointer service binding mismatch')
   const verifyBinding = async binding => {
+    const expectedUrl = `/data-artifacts/${pointer.service}/${binding.datasetVersion}/manifest.json`
+    if (binding.manifestUrl !== expectedUrl) fail('active version URL binding mismatch')
     const versionRoot = path.join(serviceRoot, binding.datasetVersion)
     const context = await verifyDataAtlasArtifact(versionRoot, { retainedCandidate: true, returnContext: true })
     if (context.candidate.service !== pointer.service || context.candidate.datasetVersion !== binding.datasetVersion) fail('active version candidate binding mismatch')

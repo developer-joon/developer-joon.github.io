@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
-import { chmod, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readFile, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
@@ -43,6 +43,30 @@ await test('idempotent existing version is accepted only with exact complete byt
   await writeFile(path.join(f.serviceRoot,'synthetic-2026.1/pages/a.html'),'changed')
   const result=run(f,c,{receipt:path.join(f.receipts,'changed.json')});assert.notEqual(result.status,0);assert.deepEqual(await readFile(path.join(f.serviceRoot,'active.json')),before);await assert.rejects(readFile(path.join(f.receipts,'changed.json')))
 }))
+
+await test('rejects a candidate with an extra empty directory before publication',async()=>fixtureTest(async f=>{
+  const c=await buildCandidate(f,'synthetic-extra-directory');await mkdir(path.join(c.candidate,'unclaimed-empty'))
+  const result=run(f,c);assert.notEqual(result.status,0);assert.deepEqual(await readdir(f.serviceRoot),[]);await assert.rejects(readFile(path.join(f.receipts,'synthetic-extra-directory.json')))
+}))
+
+await test('verifies the complete prior current structure before starting a transition',async()=>{
+  const cases=['html','data','receipt','candidate','extra-file','missing-file','extra-directory','pointer-url']
+  for(const kind of cases)await fixtureTest(async f=>{
+    const first=await buildCandidate(f,'synthetic-2026.1');assert.equal(run(f,first).status,0,kind)
+    const activePath=path.join(f.serviceRoot,'active.json'),prior=path.join(f.serviceRoot,'synthetic-2026.1')
+    if(kind==='html')await writeFile(path.join(prior,'pages/a.html'),'changed')
+    else if(kind==='data')await writeFile(path.join(prior,'shards/a.json'),'{}\n')
+    else if(kind==='receipt')await writeFile(path.join(prior,'verification/receipt.json'),'{}\n')
+    else if(kind==='candidate')await writeFile(path.join(prior,'verification/candidate-v1.json'),'{}\n')
+    else if(kind==='extra-file')await writeFile(path.join(prior,'extra'),'extra')
+    else if(kind==='missing-file')await rm(path.join(prior,'pages/a.html'))
+    else if(kind==='extra-directory')await mkdir(path.join(prior,'unclaimed-empty'))
+    else{const active=JSON.parse(await readFile(activePath));active.current.manifestUrl='/wrong';await writeFile(activePath,json(active))}
+    const before=await readFile(activePath),second=await buildCandidate(f,'synthetic-2026.2','synthetic-2026.1'),receipt=path.join(f.receipts,`prior-${kind}.json`),result=run(f,second,{receipt})
+    assert.notEqual(result.status,0,kind);assert.deepEqual(await readFile(activePath),before,kind)
+    await assert.rejects(stat(path.join(f.serviceRoot,'synthetic-2026.2')),undefined,kind);await assert.rejects(readFile(receipt),undefined,kind);await assertNoResidue(f)
+  })
+})
 
 await test('rejects symlinks, unapproved permissions, and a missing page receipt before public mutation',async()=>fixtureTest(async f=>{
   for(const kind of ['symlink','unapproved','page']){
@@ -88,8 +112,8 @@ await test('retains the exact safe candidate projection and service verifier che
   assert.equal(publicText.includes(f.custody),false);assert.equal(publicText.includes('source-review-decision-v1'),false)
 }))
 
-await test('service verification fails closed on retained authority, pointer, prior payload, raw decision, and registry mutations',async()=>{
-  for(const kind of ['candidate-digest','pointer-url','previous-payload','raw-decision','registry-status'])await fixtureTest(async f=>{
+await test('service verification fails closed on retained authority, pointer, prior payload, exact directories, raw decision, and registry mutations',async()=>{
+  for(const kind of ['candidate-digest','pointer-url','previous-payload','current-empty-directory','previous-empty-directory','raw-decision','registry-status'])await fixtureTest(async f=>{
     const first=await buildCandidate(f,'synthetic-2026.1');assert.equal(run(f,first).status,0)
     const second=await buildCandidate(f,'synthetic-2026.2','synthetic-2026.1');assert.equal(run(f,second).status,0)
     if(kind==='candidate-digest'){
@@ -97,6 +121,8 @@ await test('service verification fails closed on retained authority, pointer, pr
     }else if(kind==='pointer-url'){
       const file=path.join(f.serviceRoot,'active.json'),value=JSON.parse(await readFile(file));value.current.manifestUrl='/wrong';await writeFile(file,json(value))
     }else if(kind==='previous-payload')await writeFile(path.join(f.serviceRoot,'synthetic-2026.1/pages/a.html'),'changed')
+    else if(kind==='current-empty-directory')await mkdir(path.join(f.serviceRoot,'synthetic-2026.2/unclaimed-empty'))
+    else if(kind==='previous-empty-directory')await mkdir(path.join(f.serviceRoot,'synthetic-2026.1/unclaimed-empty'))
     else if(kind==='raw-decision')await writeFile(f.decisionPath,Buffer.from('{}\n'),{mode:0o600})
     else{const registry=JSON.parse(await readFile(f.registryPath));registry.sources[0].status='blocked';await writeFile(f.registryPath,json(registry))}
     const verify=spawnSync(process.execPath,[verifierCli,'--service-root',f.serviceRoot,'--decision-set',second.decisionSetPath,'--source-registry',f.registryPath],{encoding:'utf8'})
@@ -187,12 +213,26 @@ await test('foreign or authority-mismatched prepared receipts remain byte-identi
   assert.notEqual(run(f,second,{receipt:preparedPath}).status,0);assert.deepEqual(await readFile(preparedPath),prepared);assert.deepEqual(await readFile(activePath),before)
 }))
 
-await test('foreign lock is preserved and two cooperating publishers serialize without stale residue',async()=>fixtureTest(async f=>{
-  const locked=await buildCandidate(f,'synthetic-locked');const lock=path.join(f.serviceRoot,'.publish.lock');await writeFile(lock,'foreign',{mode:0o600});const blocked=run(f,locked);assert.notEqual(blocked.status,0);assert.equal(await readFile(lock,'utf8'),'foreign');await (await import('node:fs/promises')).rm(lock)
-  const candidate=await buildCandidate(f,'synthetic-concurrent');const outputs=[path.join(f.receipts,'one.json'),path.join(f.receipts,'two.json')]
-  const children=outputs.map((receipt,index)=>spawn(process.execPath,args(f,candidate,receipt),{env:{...envBase,...(index===0?{DATA_ATLAS_HOLD_LOCK_MS:'150'}:{})},stdio:['ignore','pipe','pipe']}))
-  const results=await Promise.all(children.map(child=>new Promise(resolve=>{let stderr='';child.stderr.on('data',chunk=>stderr+=chunk);child.on('close',status=>resolve({status,stderr}))})))
-  assert.equal(results.filter(r=>r.status===0).length>=1,true,JSON.stringify(results));assert.equal((await pointer(f)).current.datasetVersion,'synthetic-concurrent');await assertNoResidue(f)
+await test('foreign lock is preserved and a verified owned lock makes contention deterministic',async()=>fixtureTest(async f=>{
+  const locked=await buildCandidate(f,'synthetic-locked');const lock=path.join(f.serviceRoot,'.publish.lock');await writeFile(lock,'foreign',{mode:0o600});const blocked=run(f,locked);assert.notEqual(blocked.status,0);assert.equal(await readFile(lock,'utf8'),'foreign');await rm(lock)
+  const candidate=await buildCandidate(f,'synthetic-concurrent'),one=path.join(f.receipts,'one.json'),two=path.join(f.receipts,'two.json')
+  const a=spawn(process.execPath,args(f,candidate,one),{env:{...envBase,DATA_ATLAS_HOLD_LOCK_MS:'5000'},stdio:['ignore','pipe','pipe']});let aStderr='';a.stderr.on('data',chunk=>aStderr+=chunk)
+  const aDone=new Promise(resolve=>a.once('close',(code,signal)=>resolve({code,signal})));let failure=null
+  try{
+    let lockStat
+    for(let attempt=0;attempt<250;attempt++){try{lockStat=await lstat(lock);break}catch{await new Promise(resolve=>setTimeout(resolve,20))}}
+    assert.equal(lockStat?.isFile(),true,'publisher A did not expose a regular lock')
+    if(process.platform==='linux'){
+      const descriptors=await readdir(`/proc/${a.pid}/fd`);let owned=false
+      for(const descriptor of descriptors){try{const target=await readlink(`/proc/${a.pid}/fd/${descriptor}`);if(target===lock){const fdStat=await stat(`/proc/${a.pid}/fd/${descriptor}`);owned=fdStat.dev===lockStat.dev&&fdStat.ino===lockStat.ino;break}}catch{}}
+      assert.equal(owned,true,'lock inode is not owned by publisher A')
+    }
+    const lockBytes=await readFile(lock),lockInode=lockStat.ino
+    const b=run(f,candidate,{receipt:two});assert.notEqual(b.status,0);assert.equal(b.stderr,'data-atlas-publisher: publication-failed\n');assert.deepEqual(await readFile(lock),lockBytes);assert.equal((await lstat(lock)).ino,lockInode);await assert.rejects(readFile(two))
+  }catch(error){failure=error}finally{if(failure&&a.exitCode===null)a.kill('SIGTERM')}
+  const aExit=await aDone;if(failure)throw failure
+  assert.deepEqual(aExit,{code:0,signal:null},aStderr)
+  const active=await pointer(f);assert.equal(active.current.datasetVersion,'synthetic-concurrent');assert.equal(active.previous,null);assert.equal((await readFile(one)).length>0,true);await assert.rejects(readFile(two));assert.deepEqual(await readdir(f.receipts),['one.json']);await assertNoResidue(f)
 }))
 
 await test('SIGTERM removes only the owned lock and an immediate retry can publish',async()=>fixtureTest(async f=>{

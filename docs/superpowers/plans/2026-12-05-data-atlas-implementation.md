@@ -315,7 +315,8 @@ node scripts/data-atlas-decision-set.mjs \
 **Run:**
 
 ```bash
-node --test scripts/data-atlas-decision-set.test.mjs scripts/publish-data-atlas-artifact.test.mjs
+node --test scripts/data-atlas-decision-set.test.mjs scripts/publish-data-atlas-artifact.test.mjs scripts/verify-data-atlas-artifacts.test.mjs
+npm --prefix community-app run test -- --run src/dataAtlas/contracts.test.ts
 ```
 
 **Commit:** `feat: publish versioned data atlas artifacts`
