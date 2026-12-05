@@ -73,7 +73,7 @@ test('tracked OpenDART approved source pins the bounded decision and requires ex
       retryableStatuses: [429, 500, 502, 503, 504],
     },
     license: {
-      type: 'OpenDART terms; redistribution review pending',
+      type: 'OpenDART terms; bounded normalized redistribution approved',
       termsUrl: 'https://opendart.fss.or.kr/intro/terms.do',
       attribution: '금융감독원 전자공시시스템 OpenDART 직원 현황',
       rawRetentionDays: 30,
