@@ -11,9 +11,11 @@ import unittest
 from unittest import mock
 
 from scripts.data_atlas.collect import (
+    AdapterContext,
     CollectionError,
     HTTPStatusError,
     TransientCollectionError,
+    _rename_noreplace,
     collect,
     retry_page,
 )
@@ -40,7 +42,7 @@ def seal():
     }
 
 
-def source(status="approved", credential="DATA_ATLAS_KEY", extra=None):
+def source(status: str = "approved", credential: str | None = "DATA_ATLAS_KEY", extra=None):
     value = {
         "sourceId": "source-a",
         "service": SERVICE,
@@ -83,12 +85,12 @@ class Adapter:
         if self.fail:
             raise self.fail
         return {
-            "rawPayloads": [{"path": "page-1.json", "bytes": b'{"rows":[1,2]}', "sourceId": "source-a", "pageIdentity": "1"}],
+            "rawPayloads": [{"content": b'{"rows":[1,2]}', "sourceId": "source-a", "pageIdentity": "1", "rowCount": 2}],
             "pageCount": self.page_count,
             "rowCount": self.row_count,
-            "sourceTotal": self.source_total,
-            "paginationClosure": self.closure,
-            "pageIdentities": ["1"] if self.page_count == 1 else [str(i) for i in range(self.page_count)],
+            "sources": [{"sourceId": "source-a", "declaredTotal": self.source_total, "rowCount": self.row_count,
+                         "pageCount": self.page_count, "paginationClosure": self.closure,
+                         "pageIdentities": ["1"] if self.page_count == 1 else [str(i) for i in range(self.page_count)]}],
         }
 
     def normalize(self, raw_result, context):
@@ -144,12 +146,18 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(len(adapter.normalized), 1)
         self.assertEqual(adapter.contexts[0].credential_for("source-a", "https://api.example.go.kr/v1"), SECRET)
         raw_leaf = self.raw / SERVICE / VERSION
-        self.assertEqual([p.name for p in raw_leaf.iterdir()], ["page-1.json"])
+        self.assertEqual(len(list(raw_leaf.iterdir())), 1)
         self.assertEqual([p.name for p in self.candidate.iterdir()], ["records.json"])
         receipt = json.loads(self.receipt.read_text())
-        raw_bytes = (raw_leaf / "page-1.json").read_bytes()
-        self.assertEqual(receipt["rawFiles"], [{"path": "page-1.json", "sha256": hashlib.sha256(raw_bytes).hexdigest(), "bytes": len(raw_bytes)}])
-        self.assertEqual(receipt["candidateFiles"][0]["path"], "records.json")
+        raw_bytes = next(raw_leaf.iterdir()).read_bytes()
+        self.assertEqual(set(receipt), {"schemaVersion", "service", "mode", "datasetVersion", "sourceIds", "sources",
+                                       "endpointOrigins", "startedAt", "finishedAt", "pageCount", "rowCount", "rawFiles",
+                                       "candidateFiles", "failedPages", "generatorCommit"})
+        self.assertEqual(receipt["rawFiles"], [{"path": next(raw_leaf.iterdir()).name, "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                                                "bytes": len(raw_bytes), "sourceId": "source-a", "pageIdentity": "1", "rowCount": 2}])
+        self.assertEqual(receipt["candidateFiles"][0]["recordCount"], 2)
+        self.assertEqual(receipt["sources"], [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2,
+                                                "pageCount": 1, "paginationClosure": True, "pageIdentities": ["1"]}])
         self.assertEqual(receipt["sourceIds"], ["source-a"])
         self.assertEqual(receipt["endpointOrigins"], ["https://api.example.go.kr"])
         self.assertEqual(receipt["failedPages"], [])
@@ -197,8 +205,10 @@ class CollectorTests(unittest.TestCase):
     def test_secret_echo_in_adapter_outputs_is_rejected_without_files(self):
         adapter = Adapter()
         adapter._raw = lambda: {
-            "rawPayloads": [{"path": "page-1.json", "bytes": SECRET.encode(), "sourceId": "source-a", "pageIdentity": "1"}],
-            "pageCount": 1, "rowCount": 2, "sourceTotal": 2, "paginationClosure": True, "pageIdentities": ["1"],
+            "rawPayloads": [{"content": SECRET.encode(), "sourceId": "source-a", "pageIdentity": "1", "rowCount": 2}],
+            "pageCount": 1, "rowCount": 2,
+            "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2, "pageCount": 1,
+                         "paginationClosure": True, "pageIdentities": ["1"]}],
         }
         with mock.patch.dict(os.environ, {"DATA_ATLAS_KEY": SECRET}), self.assertRaises(CollectionError) as caught:
             collect(self.args("live"), adapters={SERVICE: adapter})
@@ -235,6 +245,18 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaises(CollectionError):
             collect(self.args(raw_root=str(self.run)), adapters={SERVICE: Adapter()})
 
+    def test_valid_layout_reaches_explicit_overlap_guard(self):
+        raw_target = self.raw / SERVICE / VERSION
+        nested_parent = raw_target / "data-atlas-candidates" / SERVICE
+        nested_parent.mkdir(parents=True)
+        os.chmod(raw_target, 0o700)
+        os.chmod(raw_target / "data-atlas-candidates", 0o700)
+        os.chmod(nested_parent, 0o700)
+        nested_candidate = nested_parent / VERSION
+        with mock.patch.dict(os.environ, {"TMPDIR": str(raw_target)}):
+            with self.assertRaisesRegex(CollectionError, "^overlapping outputs$"):
+                collect(self.args(candidate=str(nested_candidate)), adapters={SERVICE: Adapter()})
+
     def test_retry_matrix_is_three_total_attempts(self):
         for error, expected in [(TransientCollectionError(), 3), (HTTPStatusError(429), 3), (HTTPStatusError(503), 3), (HTTPStatusError(401), 1), (ValueError(), 1)]:
             calls = []
@@ -244,6 +266,157 @@ class CollectorTests(unittest.TestCase):
             with self.subTest(error=type(error).__name__, status=getattr(error, "status", None)), self.assertRaises(Exception):
                 retry_page(operation, retryable_statuses={401, 429, 503}, sleep=lambda _: None)
             self.assertEqual(len(calls), expected)
+
+    def test_context_retry_override_is_lower_only_and_exact(self):
+        context = AdapterContext(SERVICE, "fixture", VERSION, (source(credential=None),))
+        for attempts in (1, 2, 3):
+            calls = []
+            with self.subTest(attempts=attempts), self.assertRaises(TransientCollectionError):
+                context.fetch_page(lambda: calls.append(1) or (_ for _ in ()).throw(TransientCollectionError()),
+                                   "source-a", max_attempts=attempts)
+            self.assertEqual(len(calls), attempts)
+        for attempts in (0, 4, True):
+            with self.subTest(attempts=attempts), self.assertRaises(CollectionError):
+                context.fetch_page(lambda: None, "source-a", max_attempts=attempts)
+
+    def test_context_transport_rejects_unapproved_endpoint_before_factory_call(self):
+        calls = []
+        context = AdapterContext(SERVICE, "live", VERSION, (source(credential=None),),
+                                 _transport_factory=lambda endpoint, **limits: calls.append(endpoint))
+        with self.assertRaisesRegex(CollectionError, "transport endpoint rejected"):
+            context.transport("source-a", "https://other.example.go.kr/v1")
+        self.assertEqual(calls, [])
+
+    def test_exact_page_and_source_closure_rejects_duplicate_missing_extra(self):
+        mutations = []
+        duplicate = Adapter(); duplicate._raw = lambda: {"rawPayloads": [
+            {"content": b"[]", "sourceId": "source-a", "pageIdentity": "1", "rowCount": 1},
+            {"content": b"[]", "sourceId": "source-a", "pageIdentity": "1", "rowCount": 1}],
+            "pageCount": 2, "rowCount": 2, "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2,
+            "pageCount": 2, "paginationClosure": True, "pageIdentities": ["1", "2"]}]}; mutations.append(duplicate)
+        missing = Adapter(); missing._raw = lambda: {"rawPayloads": [], "pageCount": 1, "rowCount": 2,
+            "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2, "pageCount": 1,
+            "paginationClosure": True, "pageIdentities": ["1"]}]}; mutations.append(missing)
+        extra = Adapter(); extra._raw = lambda: {"rawPayloads": [
+            {"content": b"[]", "sourceId": "source-a", "pageIdentity": "2", "rowCount": 2}],
+            "pageCount": 1, "rowCount": 2, "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2,
+            "pageCount": 1, "paginationClosure": True, "pageIdentities": ["1"]}]}; mutations.append(extra)
+        for adapter in mutations:
+            with self.subTest(adapter=adapter), self.assertRaises(CollectionError):
+                collect(self.args(), adapters={SERVICE: adapter})
+
+    def test_registry_duplicate_keys_incomplete_seal_and_bad_chronology_rejected(self):
+        original = json.loads(self.registry.read_text())
+        raw = self.registry.read_text()
+        for mutated in [raw[:-1] + ',"sources":[]} ',
+                        raw.replace('"terms": {', '"terms": {"url":"https://duplicate.example.go.kr",', 1)]:
+            self.registry.write_text(mutated.strip(), encoding="utf-8")
+            with self.assertRaises(CollectionError): collect(self.args(), adapters={SERVICE: Adapter()})
+        for mutation in (lambda x: x["reviewSeal"].pop("permissions"),
+                         lambda x: x["reviewSeal"]["terms"].update(observedAt="2027-01-01T00:00:00Z"),
+                         lambda x: x["reviewSeal"].update(decidedAt="not-a-time")):
+            item = source(); mutation(item); self.write_registry([item])
+            with self.assertRaises(CollectionError): collect(self.args(), adapters={SERVICE: Adapter()})
+        self.registry.write_text(json.dumps(original), encoding="utf-8")
+
+    def test_adapter_collection_error_is_sanitized(self):
+        sentinel = "ADAPTER-SENTINEL"
+        with self.assertRaisesRegex(CollectionError, "^adapter collection failed$") as caught:
+            collect(self.args(), adapters={SERVICE: Adapter(fail=CollectionError(sentinel))})
+        self.assertNotIn(sentinel, str(caught.exception))
+
+    def test_atomic_noreplace_preserves_real_directory_inode(self):
+        source_dir = self.base / "atomic-source"
+        target_dir = self.base / "atomic-target"
+        source_dir.mkdir(); target_dir.mkdir()
+        (source_dir / "owned").write_bytes(b"owned")
+        (target_dir / "foreign").write_bytes(b"foreign")
+        inode = target_dir.stat().st_ino
+        with self.assertRaisesRegex(CollectionError, "output collision"):
+            _rename_noreplace(source_dir, target_dir)
+        self.assertEqual(target_dir.stat().st_ino, inode)
+        self.assertEqual((target_dir / "foreign").read_bytes(), b"foreign")
+        self.assertEqual((source_dir / "owned").read_bytes(), b"owned")
+
+    def test_post_preflight_destination_races_preserve_foreign_outputs(self):
+        for event, destination in (("before_raw_install", self.raw / SERVICE / VERSION),
+                                   ("before_candidate_install", self.candidate)):
+            with self.subTest(event=event):
+                def hook(name, event=event, destination=destination):
+                    if name == event:
+                        destination.mkdir(parents=True)
+                        (destination / "foreign").write_bytes(b"foreign")
+                with self.assertRaises(CollectionError):
+                    collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+                self.assertEqual((destination / "foreign").read_bytes(), b"foreign")
+                self.assertFalse(self.receipt.exists())
+                other = self.candidate if destination != self.candidate else self.raw / SERVICE / VERSION
+                self.assertFalse(other.exists())
+                shutil.rmtree(destination)
+
+    def test_foreign_replacement_of_installed_raw_is_preserved_and_indeterminate(self):
+        raw_target = self.raw / SERVICE / VERSION
+        moved = self.base / "moved-owned-raw"
+        def hook(name):
+            if name == "after_raw_install":
+                os.rename(raw_target, moved)
+                raw_target.mkdir()
+                (raw_target / "foreign").write_bytes(b"foreign")
+                raise RuntimeError("untrusted failure")
+        with self.assertRaisesRegex(CollectionError, "publication ownership indeterminate"):
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertEqual((raw_target / "foreign").read_bytes(), b"foreign")
+        self.assertFalse(self.candidate.exists())
+        self.assertFalse(self.receipt.exists())
+
+    def test_interruptions_clean_owned_stages_parents_and_partial_installs(self):
+        for event in ("after_raw_staging", "during_candidate_staging", "after_raw_install"):
+            with self.subTest(event=event):
+                def hook(name, event=event):
+                    if name == event:
+                        raise KeyboardInterrupt()
+                with self.assertRaises(KeyboardInterrupt):
+                    collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+                self.assertFalse(self.receipt.exists())
+                self.assertFalse(self.candidate.exists())
+                self.assertFalse((self.raw / SERVICE).exists())
+                self.assertFalse(any(path.name.startswith(".stage-") for path in self.candidate_parent.iterdir()))
+
+    def test_primitive_unavailable_fails_before_adapter_collection(self):
+        adapter = Adapter()
+        def unavailable(source_path, target_path):
+            raise CollectionError("atomic no-replace unavailable")
+        with self.assertRaisesRegex(CollectionError, "atomic no-replace unavailable"):
+            collect(self.args(), adapters={SERVICE: adapter}, rename_noreplace=unavailable)
+        self.assertEqual(adapter.modes, [])
+
+    def test_every_selected_source_requires_payload_or_explicit_zero_closure(self):
+        second = source(credential=None)
+        second.update(sourceId="source-b", officialDatasetId="dataset-b",
+                      canonicalDocumentUrl="https://docs-b.example.go.kr/data")
+        second["endpoints"] = [{"url": "https://api-b.example.go.kr/v1", "credentialEnv": None,
+                                "maxRequestsPerMinute": 60, "maxPageSize": 100}]
+        self.write_registry([source(credential=None), second])
+        with self.assertRaisesRegex(CollectionError, "incomplete source closure"):
+            collect(self.args(), adapters={SERVICE: Adapter()})
+        adapter = Adapter()
+        result = adapter._raw()
+        result["sources"].append({"sourceId": "source-b", "declaredTotal": 0, "rowCount": 0,
+                                  "pageCount": 0, "paginationClosure": True, "pageIdentities": []})
+        adapter._raw = lambda: result
+        receipt = collect(self.args(), adapters={SERVICE: adapter})
+        self.assertEqual(receipt["sourceIds"], ["source-a", "source-b"])
+        self.assertEqual(receipt["sources"][1]["pageCount"], 0)
+
+    def test_untrusted_record_content_never_leaks_through_failure(self):
+        sentinel = "RECORD-CONTENT-SENTINEL"
+        adapter = Adapter()
+        adapter.normalize = lambda raw, context: [{"path": "records.json", "bytes": sentinel.encode(), "rows": 2}]
+        with self.assertRaises(CollectionError) as caught:
+            collect(self.args(), adapters={SERVICE: adapter})
+        self.assertNotIn(sentinel, str(caught.exception))
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse(self.candidate.exists())
 
     def test_registry_symlink_alias_is_rejected(self):
         target = self.registry

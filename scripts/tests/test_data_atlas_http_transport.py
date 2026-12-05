@@ -4,6 +4,7 @@ import json
 import socket
 import ssl
 import unittest
+import warnings
 import zipfile
 
 from scripts.data_atlas.http_transport import (
@@ -116,6 +117,8 @@ class TransportTests(unittest.TestCase):
             "https://api.example.go.kr/v1#fragment",
             "https://other.example.go.kr/v1",
             "https://api.example.go.kr:444/v1",
+            "https://api.example.go.kr:0/v1",
+            "https://api.example.go.kr:65536/v1",
         ]
         for url in bad:
             with self.subTest(url=url), self.assertRaises(TransportError):
@@ -123,7 +126,8 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(calls["resolve"], 0)
 
     def test_rejects_entire_dns_set_when_large_or_non_global(self):
-        for answers in [("93.184.216.34",) * 9, ("93.184.216.34", "10.0.0.1"), ("::ffff:10.0.0.1",)]:
+        for answers in [("93.184.216.34",) * 9, ("93.184.216.34", "10.0.0.1"),
+                        ("::ffff:10.0.0.1",), ("::ffff:93.184.216.34",)]:
             transport, calls, _, _, _ = self.make(answers=answers)
             with self.subTest(answers=answers), self.assertRaises(TransportError):
                 transport.request("https://api.example.go.kr/v1")
@@ -137,7 +141,20 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(calls["connect"], [(('93.184.216.34', 443), 10)])
         self.assertEqual(context.server_hostname, "api.example.go.kr")
         self.assertIn(b"Host: api.example.go.kr\r\n", context.tls.sent)
-        self.assertIn(30, context.tls.timeouts)
+        self.assertEqual(context.tls.timeouts, [30])
+
+    def test_hypothetical_second_resolution_cannot_rebind_pinned_answers(self):
+        calls = []
+        response = FakeResponse(headers=[("Content-Type", "application/json")], body=b"{}")
+        def resolver(host, port, **kwargs):
+            calls.append(1)
+            answer = "93.184.216.34" if len(calls) == 1 else "10.0.0.1"
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (answer, port))]
+        transport = PinnedHTTPSConnection("https://api.example.go.kr/v1", resolver=resolver,
+                                          socket_factory=lambda address, timeout: FakeSocket(address[0]),
+                                          ssl_context_factory=FakeContext, response_factory=lambda _: response)
+        self.assertEqual(transport.request().body, b"{}")
+        self.assertEqual(len(calls), 1)
 
     def test_fallback_is_only_within_validated_set_and_peer_must_match(self):
         answers = ("93.184.216.34", "1.1.1.1")
@@ -218,6 +235,23 @@ class TransportTests(unittest.TestCase):
                 with self.assertRaises(TransportError):
                     transport.request("https://api.example.go.kr/v1")
 
+    def test_lower_decoded_limits_and_charset_are_exact(self):
+        for size, rejected in ((32, False), (33, True)):
+            response = FakeResponse(headers=[("Content-Type", "application/json; charset=utf-8")], body=b"x" * size)
+            transport, _, _, _, response = self.make(response=response)
+            transport.limits["decoded_bytes"] = 32
+            if rejected:
+                with self.assertRaisesRegex(TransportError, "decoded body too large"):
+                    transport.request("https://api.example.go.kr/v1")
+            else:
+                self.assertEqual(len(transport.request("https://api.example.go.kr/v1").body), 32)
+            self.assertTrue(response.closed)
+        response = FakeResponse(headers=[("Content-Type", "application/json; charset=latin-1")], body=b"{}")
+        transport, _, _, _, response = self.make(response=response)
+        with self.assertRaisesRegex(TransportError, "unsupported charset"):
+            transport.request("https://api.example.go.kr/v1")
+        self.assertTrue(response.closed)
+
 
 class ParserTests(unittest.TestCase):
     def test_json_charset_depth_and_rows(self):
@@ -231,6 +265,8 @@ class ParserTests(unittest.TestCase):
             bounded_json_loads(b"\xff", charset="utf-8")
         with self.assertRaises(TransportError):
             bounded_json_loads(b"\xef\xbb\xbf{}")
+        with self.assertRaisesRegex(TransportError, "duplicate JSON key"):
+            bounded_json_loads(b'{"a":1,"a":2}')
 
     def test_xml_depth_rows_and_clearing_iterator(self):
         self.assertEqual(len(list(iter_bounded_xml(b"<r><row/><row/></r>", row_tag="row", max_rows=2))), 2)
@@ -268,6 +304,24 @@ class ParserTests(unittest.TestCase):
             with self.subTest(index=index), self.assertRaises(TransportError):
                 read_bounded_zip(self.zip_bytes(entries), max_entries=1 if index == 0 else 10,
                                  max_decoded=100 if index == 7 else 10000, max_ratio=2 if index == 7 else 20)
+
+    def test_zip_true_duplicate_and_encrypted_flags_hit_unsafe_guard(self):
+        out = io.BytesIO()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with zipfile.ZipFile(out, "w") as archive:
+                archive.writestr("same.json", b"one")
+                archive.writestr("same.json", b"two")
+        with self.assertRaisesRegex(TransportError, "unsafe archive entry"):
+            read_bounded_zip(out.getvalue())
+
+        encrypted = bytearray(self.zip_bytes([("a.json", b"{}", 0)]))
+        local = encrypted.find(b"PK\x03\x04")
+        central = encrypted.find(b"PK\x01\x02")
+        encrypted[local + 6:local + 8] = (1).to_bytes(2, "little")
+        encrypted[central + 8:central + 10] = (1).to_bytes(2, "little")
+        with self.assertRaisesRegex(TransportError, "unsafe archive entry"):
+            read_bounded_zip(bytes(encrypted))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -25,7 +27,10 @@ ADAPTERS: dict[str, Any] = {}
 _SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?$")
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_RULE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_REQUEST_PATH = re.compile(r"^data/data-atlas/source-reviews/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.request\.json$")
 _REGISTRY_BYTES = 1024 * 1024
+_RFC3339 = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$")
 
 
 class CollectionError(RuntimeError):
@@ -58,12 +63,33 @@ def _integer(value: Any, low: int, high: int, label: str) -> None:
 
 
 def _https_url(value: Any, label: str) -> None:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > 2048:
         raise CollectionError(f"invalid {label}")
     try:
         PinnedHTTPSConnection(value)
     except TransportError as exc:
         raise CollectionError(f"invalid {label}") from None
+
+
+def _timestamp_value(value: Any, label: str) -> datetime:
+    if not isinstance(value, str) or len(value) > 40 or not _RFC3339.fullmatch(value):
+        raise CollectionError(f"invalid {label}")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise CollectionError(f"invalid {label}") from None
+    if parsed.utcoffset() is None:
+        raise CollectionError(f"invalid {label}")
+    return parsed.astimezone(timezone.utc)
+
+
+def _reject_duplicate_keys(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise CollectionError("invalid source registry")
+        value[key] = item
+    return value
 
 
 def _validate_seal(seal: Any) -> None:
@@ -79,10 +105,19 @@ def _validate_seal(seal: Any) -> None:
     _https_url(seal["terms"]["url"], "terms URL")
     if not isinstance(seal["terms"]["bodySha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", seal["terms"]["bodySha256"]):
         raise CollectionError("invalid terms")
-    for key in ("requestPath", "reviewerActor", "decidedAt", "reviewRuleVersion", "attribution"):
-        _text(seal[key], 1000, key)
+    if not isinstance(seal["requestPath"], str) or not _REQUEST_PATH.fullmatch(seal["requestPath"]):
+        raise CollectionError("invalid request path")
+    if not isinstance(seal["reviewerActor"], str) or not _ID.fullmatch(seal["reviewerActor"]):
+        raise CollectionError("invalid reviewer actor")
+    if not isinstance(seal["reviewRuleVersion"], str) or not _RULE.fullmatch(seal["reviewRuleVersion"]):
+        raise CollectionError("invalid review rule")
+    _text(seal["attribution"], 1000, "attribution")
     if seal["notes"] is not None:
         _text(seal["notes"], 4000, "notes")
+    observed = _timestamp_value(seal["terms"]["observedAt"], "terms timestamp")
+    decided = _timestamp_value(seal["decidedAt"], "decision timestamp")
+    if observed > decided:
+        raise CollectionError("invalid review chronology")
 
 
 def _validate_source(value: Any) -> None:
@@ -126,13 +161,9 @@ def _validate_source(value: Any) -> None:
     _integer(license_value["rawRetentionDays"], 0, 3650, "retention")
     if license_value["correctionUrl"] is not None:
         _https_url(license_value["correctionUrl"], "correction URL")
-    if value["status"] not in {"research", "approved", "blocked", "retired"}:
+    if value["status"] != "approved":
         raise CollectionError("invalid source status")
-    if value["status"] == "research":
-        if value["reviewSeal"] is not None:
-            raise CollectionError("invalid research source")
-    else:
-        _validate_seal(value["reviewSeal"])
+    _validate_seal(value["reviewSeal"])
 
 
 def _load_registry(path: str) -> dict[str, Any]:
@@ -148,7 +179,7 @@ def _load_registry(path: str) -> dict[str, Any]:
         data = registry_path.read_bytes()
         if len(data) > _REGISTRY_BYTES or data.startswith(b"\xef\xbb\xbf"):
             raise CollectionError("invalid source registry")
-        value = json.loads(data.decode("utf-8", "strict"))
+        value = json.loads(data.decode("utf-8", "strict"), object_pairs_hook=_reject_duplicate_keys)
     except CollectionError:
         raise
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -166,16 +197,18 @@ def _load_registry(path: str) -> dict[str, Any]:
 
 
 def retry_page(operation: Callable[[], Any], *, retryable_statuses: set[int] | frozenset[int],
-               sleep: Callable[[float], None] = time.sleep) -> Any:
+               sleep: Callable[[float], None] = time.sleep, max_attempts: int = 3) -> Any:
     """Run at most three total attempts; only explicit transient failures retry."""
-    for attempt in range(3):
+    if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or not 1 <= max_attempts <= 3:
+        raise CollectionError("invalid retry attempts")
+    for attempt in range(max_attempts):
         try:
             return operation()
         except BaseException as exc:
             retryable_status = (isinstance(exc, HTTPStatusError) and exc.status in retryable_statuses
                                 and (exc.status == 429 or 500 <= exc.status <= 599))
             retryable = isinstance(exc, TransientCollectionError) or retryable_status
-            if not retryable or attempt == 2:
+            if not retryable or attempt == max_attempts - 1:
                 raise
             sleep(2 ** attempt)
     raise AssertionError("unreachable")
@@ -198,11 +231,11 @@ class AdapterContext:
             raise CollectionError("transport endpoint rejected")
         return self._transport_factory(endpoint, **limits)
 
-    def fetch_page(self, operation: Callable[[], Any], source_id: str) -> Any:
+    def fetch_page(self, operation: Callable[[], Any], source_id: str, *, max_attempts: int = 3) -> Any:
         source = next((item for item in self.sources if item["sourceId"] == source_id), None)
         if source is None:
             raise CollectionError("unknown source")
-        return retry_page(operation, retryable_statuses=set(source["collection"]["retryableStatuses"]))
+        return retry_page(operation, retryable_statuses=set(source["collection"]["retryableStatuses"]), max_attempts=max_attempts)
 
 
 def _canonical_private_directory(path: Path, label: str) -> Path:
@@ -256,22 +289,22 @@ def _prepare_paths(args) -> tuple[Path, Path, Path, Path, Path]:
     paths = (raw_root, raw_target, candidate, receipt, repo)
     if any(_within(path, repo) for path in (raw_root, raw_target, candidate, receipt)):
         raise CollectionError("repository output rejected")
-    if candidate.exists() or raw_target.exists() or receipt.exists():
-        raise CollectionError("output collision")
     if any(_within(a, b) or _within(b, a) for index, a in enumerate((raw_target, candidate, receipt)) for b in (raw_target, candidate, receipt)[index + 1:]):
         raise CollectionError("overlapping outputs")
+    if candidate.exists() or raw_target.exists() or receipt.exists():
+        raise CollectionError("output collision")
     return paths
 
 
-def _bytes_descriptor(item: Any, *, candidate: bool) -> tuple[str, bytes, int | None]:
-    required = {"path", "bytes", "rows"} if candidate else {"path", "bytes", "sourceId", "pageIdentity"}
+def _bytes_descriptor(item: Any, *, candidate: bool, raw_index: int = 0) -> tuple[str, bytes, int]:
+    required = {"path", "bytes", "rows"} if candidate else {"sourceId", "pageIdentity", "content", "rowCount"}
     _exact(item, required, "output descriptor")
-    path = _safe_relative(item["path"])
-    body = item["bytes"]
+    path = _safe_relative(item["path"]) if candidate else f"page-{raw_index:06d}.payload"
+    body = item["bytes"] if candidate else item["content"]
     if not isinstance(body, bytes):
         raise CollectionError("invalid output bytes")
-    rows = item.get("rows")
-    if candidate and (isinstance(rows, bool) or not isinstance(rows, int) or rows < 0):
+    rows = item["rows"] if candidate else item["rowCount"]
+    if isinstance(rows, bool) or not isinstance(rows, int) or rows < 0:
         raise CollectionError("invalid row count")
     return path, body, rows
 
@@ -300,13 +333,14 @@ def _actual_candidate_rows(relative: str, body: bytes, max_rows: int) -> int:
 
 
 def _write_stage(parent: Path, descriptors: list[Any], *, candidate: bool,
-                 max_bytes: int, max_rows: int) -> tuple[Path, list[dict[str, Any]], int]:
+                 max_bytes: int, max_rows: int,
+                 stage_hook: Callable[[], None] | None = None) -> tuple[Path, list[dict[str, Any]], int]:
     stage = parent / f".stage-{uuid.uuid4().hex}"
     stage.mkdir(mode=0o700)
     inventory, names, rows, total_bytes = [], set(), 0, 0
     try:
-        for item in descriptors:
-            relative, body, row_count = _bytes_descriptor(item, candidate=candidate)
+        for index, item in enumerate(descriptors, 1):
+            relative, body, row_count = _bytes_descriptor(item, candidate=candidate, raw_index=index)
             total_bytes += len(body)
             if len(body) > max_bytes or total_bytes > max_bytes:
                 raise CollectionError("output byte limit exceeded")
@@ -327,7 +361,14 @@ def _write_stage(parent: Path, descriptors: list[Any], *, candidate: bool,
                 handle.write(body)
                 handle.flush()
                 os.fsync(handle.fileno())
-            inventory.append({"path": relative, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)})
+            if stage_hook is not None:
+                stage_hook()
+            entry = {"path": relative, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}
+            if candidate:
+                entry["recordCount"] = row_count
+            else:
+                entry.update(sourceId=item["sourceId"], pageIdentity=item["pageIdentity"], rowCount=row_count)
+            inventory.append(entry)
             rows += actual
             if rows > max_rows:
                 raise CollectionError("candidate row limit exceeded")
@@ -379,11 +420,69 @@ def _verify_inventory(root: Path, expected: list[dict[str, Any]]) -> None:
             raise CollectionError("published output is not regular")
         body = path.read_bytes()
         actual.append({"path": path.relative_to(root).as_posix(), "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)})
-    if actual != expected:
+    physical_expected = [{key: item[key] for key in ("path", "sha256", "bytes")} for item in expected]
+    if actual != physical_expected:
         raise CollectionError("published inventory mismatch")
 
 
-def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection, limits: Mapping[str, int] | None = None):
+def _rename_noreplace(source: Path, target: Path) -> None:
+    """Atomically install one directory without replacing any target inode."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    function = getattr(libc, "renameat2", None)
+    if function is None:
+        raise CollectionError("atomic no-replace unavailable")
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    result = function(-100, os.fsencode(source), -100, os.fsencode(target), 1)
+    if result:
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise CollectionError("output collision")
+        if error in {errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP}:
+            raise CollectionError("atomic no-replace unavailable")
+        raise CollectionError("atomic install failed")
+
+
+def _preflight_noreplace(parent: Path, install: Callable[[Path, Path], None]) -> None:
+    token = uuid.uuid4().hex
+    source = parent / f".noreplace-source-{token}"
+    target = parent / f".noreplace-target-{token}"
+    source.mkdir(mode=0o700)
+    target.mkdir(mode=0o700)
+    target_inode = (target.stat().st_dev, target.stat().st_ino)
+    try:
+        try:
+            install(source, target)
+        except CollectionError as exc:
+            if str(exc) != "output collision":
+                raise
+        else:
+            raise CollectionError("atomic no-replace unavailable")
+        if not source.is_dir() or (target.stat().st_dev, target.stat().st_ino) != target_inode:
+            raise CollectionError("atomic no-replace unavailable")
+        target.rmdir()
+        install(source, target)
+        if source.exists() or not target.is_dir():
+            raise CollectionError("atomic no-replace unavailable")
+    finally:
+        shutil.rmtree(source, ignore_errors=True)
+        shutil.rmtree(target, ignore_errors=True)
+
+
+def _remove_owned_directory(path: Path, inode: tuple[int, int]) -> bool:
+    try:
+        current = path.lstat()
+    except FileNotFoundError:
+        return True
+    if (current.st_dev, current.st_ino) != inode or not stat.S_ISDIR(current.st_mode):
+        return False
+    shutil.rmtree(path)
+    return True
+
+
+def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection, limits: Mapping[str, int] | None = None,
+            rename_noreplace: Callable[[Path, Path], None] = _rename_noreplace,
+            mutation_hook: Callable[[str], None] | None = None):
     """Collect one service using an explicitly injected, registered adapter."""
     started = _timestamp()
     if args.service not in SERVICES or args.mode not in {"fixture", "live"}:
@@ -401,6 +500,11 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
         raise CollectionError("service sources are not fully approved")
     raw_root, raw_target, candidate, receipt_path, repo = _prepare_paths(args)
 
+    # Prove the actual target filesystems support atomic no-replace before the
+    # adapter can collect data or any canonical/staging output can be written.
+    _preflight_noreplace(raw_root, rename_noreplace)
+    _preflight_noreplace(candidate.parent, rename_noreplace)
+
     credentials: dict[tuple[str, str], str] = {}
     if args.mode == "live":
         for source in service_sources:
@@ -413,35 +517,84 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
                     credentials[(source["sourceId"], endpoint["url"])] = secret
     context = AdapterContext(args.service, args.mode, args.dataset_version, tuple(service_sources), credentials, transport_factory)
     raw_stage = candidate_stage = None
-    installed: list[Path] = []
+    raw_parent = raw_target.parent
+    owned_parent: tuple[Path, tuple[int, int]] | None = None
+    installed: list[tuple[Path, tuple[int, int]]] = []
+    cleanup_indeterminate = False
     try:
-        producer = getattr(adapter, args.mode, None)
-        normalizer = getattr(adapter, "normalize", None)
+        try:
+            producer = getattr(adapter, args.mode, None)
+            normalizer = getattr(adapter, "normalize", None)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
+            raise CollectionError("adapter collection failed") from None
         if not callable(producer) or not callable(normalizer):
             raise CollectionError("invalid service adapter")
-        raw_result = producer(context)
-        _exact(raw_result, {"rawPayloads", "pageCount", "rowCount", "sourceTotal", "paginationClosure", "pageIdentities"}, "adapter result")
-        for key in ("pageCount", "rowCount", "sourceTotal"):
-            if isinstance(raw_result[key], bool) or not isinstance(raw_result[key], int) or raw_result[key] < 0:
-                raise CollectionError("invalid adapter counts")
-        if (raw_result["pageCount"] > validated_limits["pages"] or raw_result["rowCount"] > validated_limits["rows"]
-                or raw_result["sourceTotal"] != raw_result["rowCount"] or raw_result["paginationClosure"] is not True):
-            raise CollectionError("collection closure failed")
+        try:
+            raw_result = producer(context)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
+            raise CollectionError("adapter collection failed") from None
+
+        _exact(raw_result, {"rawPayloads", "pageCount", "rowCount", "sources"}, "adapter result")
+        for key in ("pageCount", "rowCount"):
+            _integer(raw_result[key], 0, validated_limits["pages" if key == "pageCount" else "rows"], "adapter count")
         payloads = raw_result["rawPayloads"]
-        identities = raw_result["pageIdentities"]
-        if (not isinstance(payloads, list) or not isinstance(identities, list) or len(payloads) != raw_result["pageCount"]
-                or len(identities) != raw_result["pageCount"] or len(set(identities)) != len(identities)
-                or any(not isinstance(item, str) or not item for item in identities)):
-            raise CollectionError("invalid page inventory")
+        summaries = raw_result["sources"]
+        if not isinstance(payloads, list) or not isinstance(summaries, list):
+            raise CollectionError("invalid adapter result")
+
         known_sources = {item["sourceId"] for item in service_sources}
+        source_rules = {item["sourceId"]: item["collection"]["closure"] for item in service_sources}
+        summary_by_id: dict[str, dict[str, Any]] = {}
+        expected_pages: set[tuple[str, str]] = set()
+        for summary in summaries:
+            _exact(summary, {"sourceId", "declaredTotal", "rowCount", "pageCount", "paginationClosure", "pageIdentities"}, "source summary")
+            source_id = summary["sourceId"]
+            if source_id not in known_sources or source_id in summary_by_id:
+                raise CollectionError("invalid source closure")
+            for key in ("declaredTotal", "rowCount", "pageCount"):
+                _integer(summary[key], 0, validated_limits["pages" if key == "pageCount" else "rows"], "source count")
+            identities = summary["pageIdentities"]
+            if (summary["paginationClosure"] is not True or not isinstance(identities, list)
+                    or len(identities) != summary["pageCount"] or len(set(identities)) != len(identities)
+                    or any(not isinstance(identity, str) or not identity or len(identity) > 512 for identity in identities)
+                    or summary["declaredTotal"] != summary["rowCount"]):
+                raise CollectionError("invalid source closure")
+            if summary["pageCount"] == 0 and (summary["rowCount"] != 0 or source_rules[source_id] not in {"total-count", "next-cursor", "empty-page"}):
+                raise CollectionError("invalid zero-row closure")
+            summary_by_id[source_id] = summary
+            expected_pages.update((source_id, identity) for identity in identities)
+        if set(summary_by_id) != known_sources:
+            raise CollectionError("incomplete source closure")
+
+        actual_pages: set[tuple[str, str]] = set()
+        source_rows = {source_id: 0 for source_id in known_sources}
         secret_bytes = tuple(value.encode("utf-8") for value in credentials.values())
-        for item in payloads:
-            relative, body, _ = _bytes_descriptor(item, candidate=False)
+        for index, item in enumerate(payloads, 1):
+            relative, body, rows = _bytes_descriptor(item, candidate=False, raw_index=index)
+            identity = (item["sourceId"], item["pageIdentity"])
+            if identity in actual_pages or identity not in expected_pages:
+                raise CollectionError("invalid page closure")
+            actual_pages.add(identity)
+            source_rows[item["sourceId"]] += rows
             if any(secret in body or secret in relative.encode("utf-8") for secret in secret_bytes):
                 raise CollectionError("credential echo rejected")
-            if item["sourceId"] not in known_sources or item["pageIdentity"] not in identities:
-                raise CollectionError("invalid raw provenance")
-        candidates = normalizer(raw_result, context)
+        if actual_pages != expected_pages or len(payloads) != raw_result["pageCount"]:
+            raise CollectionError("invalid page closure")
+        if any(source_rows[source_id] != summary_by_id[source_id]["rowCount"] for source_id in known_sources):
+            raise CollectionError("source row total mismatch")
+        if sum(source_rows.values()) != raw_result["rowCount"] or len(actual_pages) != raw_result["pageCount"]:
+            raise CollectionError("global collection total mismatch")
+
+        try:
+            candidates = normalizer(raw_result, context)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
+            raise CollectionError("adapter collection failed") from None
         if not isinstance(candidates, list) or not candidates:
             raise CollectionError("invalid candidate output")
         for item in candidates:
@@ -449,35 +602,58 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
             if any(secret in body or secret in relative.encode("utf-8") for secret in secret_bytes):
                 raise CollectionError("credential echo rejected")
 
-        raw_parent = raw_target.parent
         if raw_parent.exists():
             _canonical_private_directory(raw_parent, "raw service parent")
         else:
             if raw_parent.parent != raw_root:
                 raise CollectionError("invalid raw namespace")
             raw_parent.mkdir(mode=0o700)
+            info = raw_parent.stat()
+            owned_parent = (raw_parent, (info.st_dev, info.st_ino))
+        payloads = sorted(payloads, key=lambda item: (item["sourceId"], item["pageIdentity"]))
         raw_stage, raw_inventory, _ = _write_stage(raw_parent, payloads, candidate=False,
                                                     max_bytes=validated_limits["decoded_bytes"], max_rows=validated_limits["rows"])
+        if mutation_hook:
+            mutation_hook("after_raw_staging")
         candidate_stage, candidate_inventory, actual_rows = _write_stage(candidate.parent, candidates, candidate=True,
-                                                                          max_bytes=validated_limits["decoded_bytes"], max_rows=validated_limits["rows"])
+                                                                          max_bytes=validated_limits["decoded_bytes"], max_rows=validated_limits["rows"],
+                                                                          stage_hook=(lambda: mutation_hook("during_candidate_staging")) if mutation_hook else None)
+        if mutation_hook:
+            mutation_hook("after_candidate_staging")
         if actual_rows != raw_result["rowCount"]:
             raise CollectionError("candidate row count mismatch")
 
-        os.rename(raw_stage, raw_target)
+        if mutation_hook:
+            mutation_hook("before_raw_install")
+        rename_noreplace(raw_stage, raw_target)
         raw_stage = None
-        installed.append(raw_target)
-        os.rename(candidate_stage, candidate)
+        info = raw_target.stat()
+        installed.append((raw_target, (info.st_dev, info.st_ino)))
+        if mutation_hook:
+            mutation_hook("after_raw_install")
+            mutation_hook("before_candidate_install")
+        rename_noreplace(candidate_stage, candidate)
         candidate_stage = None
-        installed.append(candidate)
+        info = candidate.stat()
+        installed.append((candidate, (info.st_dev, info.st_ino)))
         _verify_inventory(raw_target, raw_inventory)
         _verify_inventory(candidate, candidate_inventory)
+        source_receipts = [dict(summary_by_id[source_id]) for source_id in sorted(known_sources)]
+        endpoint_origins = set()
+        for source in service_sources:
+            for endpoint in source["endpoints"]:
+                parsed = urllib.parse.urlsplit(endpoint["url"])
+                authority = parsed.hostname.lower()
+                if parsed.port not in {None, 443}:
+                    authority += f":{parsed.port}"
+                endpoint_origins.add(f"https://{authority}")
         receipt = {
             "schemaVersion": "collection-receipt-v1", "service": args.service, "mode": args.mode,
-            "datasetVersion": args.dataset_version, "sourceIds": sorted(known_sources),
-            "endpointOrigins": sorted({urllib.parse.urlunsplit(("https", urllib.parse.urlsplit(endpoint["url"]).netloc, "", "", "")) for source in service_sources for endpoint in source["endpoints"]}),
-            "startedAt": started, "finishedAt": _timestamp(), "pageCount": raw_result["pageCount"],
+            "datasetVersion": args.dataset_version, "sourceIds": sorted(known_sources), "sources": source_receipts,
+            "endpointOrigins": sorted(endpoint_origins),
+            "startedAt": started, "finishedAt": _timestamp(), "pageCount": len(actual_pages),
             "rowCount": actual_rows, "rawFiles": raw_inventory, "candidateFiles": candidate_inventory,
-            "paginationClosure": True, "failedPages": [], "generatorCommit": _generator_commit(repo),
+            "failedPages": [], "generatorCommit": _generator_commit(repo),
         }
         _write_receipt(receipt_path, receipt)
         return receipt
@@ -485,7 +661,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
         raise
     except CollectionError:
         raise
-    except BaseException as exc:
+    except BaseException:
         raise CollectionError("collection failed") from None
     finally:
         if raw_stage is not None:
@@ -493,8 +669,19 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
         if candidate_stage is not None:
             shutil.rmtree(candidate_stage, ignore_errors=True)
         if not receipt_path.exists():
-            for path in reversed(installed):
-                shutil.rmtree(path, ignore_errors=True)
+            for path, inode in reversed(installed):
+                if not _remove_owned_directory(path, inode):
+                    cleanup_indeterminate = True
+            if owned_parent is not None:
+                path, inode = owned_parent
+                try:
+                    current = path.lstat()
+                    if (current.st_dev, current.st_ino) == inode:
+                        path.rmdir()
+                except (FileNotFoundError, OSError):
+                    pass
+            if cleanup_indeterminate:
+                raise CollectionError("publication ownership indeterminate") from None
 
 
 def _parser() -> argparse.ArgumentParser:

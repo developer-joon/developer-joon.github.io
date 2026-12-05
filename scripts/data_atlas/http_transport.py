@@ -75,9 +75,7 @@ def _canonical_global_ip(text: str) -> str:
     except ValueError as exc:
         raise TransportError("unsafe DNS response") from None
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        mapped = address.ipv4_mapped
-        if not mapped.is_global:
-            raise TransportError("unsafe DNS response")
+        raise TransportError("unsafe DNS response")
     if not address.is_global:
         raise TransportError("unsafe DNS response")
     return address.compressed
@@ -102,7 +100,9 @@ def _origin_parts(url: str) -> tuple[str, int, str]:
         raise TransportError("invalid endpoint")
     if not _HOST.fullmatch(host):
         raise TransportError("invalid endpoint")
-    return host, port or 443, parsed.path or "/"
+    if port is not None and not 1 <= port <= 65535:
+        raise TransportError("invalid endpoint")
+    return host, 443 if port is None else port, parsed.path or "/"
 
 
 def _parse_content_type(value: str) -> tuple[str, str | None]:
@@ -380,7 +380,16 @@ def bounded_json_loads(data: bytes, *, charset: str = "utf-8", max_depth: int = 
     _scan_json_depth(data, max_depth, max_rows)
     try:
         text = data.decode(charset, errors="strict")
-        value = json.loads(text)
+        def reject_duplicates(pairs):
+            result = {}
+            for key, item in pairs:
+                if key in result:
+                    raise TransportError("duplicate JSON key")
+                result[key] = item
+            return result
+        value = json.loads(text, object_pairs_hook=reject_duplicates)
+    except TransportError:
+        raise
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise TransportError("malformed JSON") from None
     # Row collections are top-level arrays or arrays under conventional row keys.
