@@ -46,13 +46,15 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 128,
+        "pattern": "\\S"
       }
     },
     "scopeText": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 4000
+      "maxLength": 4000,
+      "pattern": "\\S"
     },
     "coverage": {
       "minItems": 0,
@@ -61,7 +63,8 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 256
+        "maxLength": 256,
+        "pattern": "\\S"
       }
     },
     "exclusions": {
@@ -71,7 +74,8 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 256
+        "maxLength": 256,
+        "pattern": "\\S"
       }
     },
     "freshnessPolicy": {
@@ -122,7 +126,8 @@
     "generatorVersion": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "pattern": "\\S"
     },
     "generatorCommit": {
       "type": "string",
@@ -149,7 +154,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 512,
-            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
+            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?![\\s\\S]*[\\u0000-\\u001F\\u007F])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
           },
           "sha256": {
             "type": "string",
@@ -168,7 +173,8 @@
           "schemaVersion": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "\\S"
           }
         },
         "required": [
@@ -191,7 +197,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 512,
-            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
+            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?![\\s\\S]*[\\u0000-\\u001F\\u007F])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
           },
           "datasetVersion": {
             "type": "string",
@@ -200,7 +206,8 @@
           "recordId": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "\\S"
           },
           "recordSha256": {
             "type": "string",

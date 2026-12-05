@@ -33,7 +33,8 @@
     "verifierVersion": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "pattern": "\\S"
     },
     "status": {
       "type": "string",

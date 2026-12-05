@@ -9,7 +9,8 @@
     "id": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "recordState": {
       "type": "string",
@@ -27,7 +28,8 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 128,
+        "pattern": "\\S"
       }
     },
     "sourceObservedAt": {
@@ -58,23 +60,27 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 128,
+        "pattern": "\\S"
       }
     },
     "companyId": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "reportId": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "reportType": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "pattern": "\\S"
     },
     "reportPeriodStart": {
       "type": "string",
@@ -91,7 +97,8 @@
         {
           "type": "string",
           "minLength": 1,
-          "maxLength": 128
+          "maxLength": 128,
+          "pattern": "\\S"
         },
         {
           "type": "null"
@@ -108,17 +115,20 @@
           "gender": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "\\S"
           },
           "businessSegment": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "\\S"
           },
           "employmentType": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "\\S"
           },
           "employeeCount": {
             "oneOf": [
@@ -130,12 +140,15 @@
                     "const": "reported_value"
                   },
                   "value": {
-                    "type": "number"
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -144,7 +157,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -170,7 +184,8 @@
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -179,7 +194,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -210,7 +226,8 @@
                       {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64
+                        "maxLength": 64,
+                        "pattern": "\\S"
                       },
                       {
                         "type": "null"
@@ -224,7 +241,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -248,12 +266,14 @@
                     "const": "reported_value"
                   },
                   "value": {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   },
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -262,7 +282,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -288,7 +309,8 @@
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -297,7 +319,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -328,7 +351,8 @@
                       {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64
+                        "maxLength": 64,
+                        "pattern": "\\S"
                       },
                       {
                         "type": "null"
@@ -342,7 +366,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -366,12 +391,14 @@
                     "const": "reported_value"
                   },
                   "value": {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   },
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -380,7 +407,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -406,7 +434,8 @@
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -415,7 +444,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -446,7 +476,8 @@
                       {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64
+                        "maxLength": 64,
+                        "pattern": "\\S"
                       },
                       {
                         "type": "null"
@@ -460,7 +491,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -484,12 +516,14 @@
                     "const": "reported_value"
                   },
                   "value": {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   },
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -498,7 +532,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -524,7 +559,8 @@
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -533,7 +569,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -564,7 +601,8 @@
                       {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64
+                        "maxLength": 64,
+                        "pattern": "\\S"
                       },
                       {
                         "type": "null"
@@ -578,7 +616,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -612,7 +651,8 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 256
+        "maxLength": 256,
+        "pattern": "\\S"
       }
     }
   },

@@ -23,7 +23,8 @@
     "shard": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "records": {
       "type": "array",

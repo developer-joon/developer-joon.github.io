@@ -29,18 +29,20 @@
           "id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "\\S"
           },
           "shard": {
             "type": "string",
             "minLength": 1,
             "maxLength": 512,
-            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
+            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?![\\s\\S]*[\\u0000-\\u001F\\u007F])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
           },
           "label": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 256
+            "maxLength": 256,
+            "pattern": "\\S"
           },
           "searchTokens": {
             "minItems": 0,
@@ -49,7 +51,8 @@
             "items": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128
+              "maxLength": 128,
+              "pattern": "\\S"
             }
           }
         },

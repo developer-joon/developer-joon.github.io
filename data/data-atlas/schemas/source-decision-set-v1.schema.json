@@ -32,13 +32,14 @@
           "sourceId": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "\\S"
           },
           "decisionPath": {
             "type": "string",
             "minLength": 1,
             "maxLength": 512,
-            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
+            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?![\\s\\S]*[\\u0000-\\u001F\\u007F])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
           },
           "decisionSha256": {
             "type": "string",

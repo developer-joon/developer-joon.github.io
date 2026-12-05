@@ -9,7 +9,8 @@
     "id": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "recordState": {
       "type": "string",
@@ -27,7 +28,8 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 128,
+        "pattern": "\\S"
       }
     },
     "sourceObservedAt": {
@@ -58,23 +60,27 @@
       "items": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 128,
+        "pattern": "\\S"
       }
     },
     "apartmentId": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "name": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 256
+      "maxLength": 256,
+      "pattern": "\\S"
     },
     "region": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "referenceMonth": {
       "type": "string",
@@ -93,7 +99,8 @@
     "heatingType": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "pattern": "\\S"
     },
     "useApprovalDate": {
       "type": "string",
@@ -110,7 +117,8 @@
           "kind": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "\\S"
           },
           "amountTotal": {
             "oneOf": [
@@ -122,12 +130,14 @@
                     "const": "reported_value"
                   },
                   "value": {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   },
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -136,7 +146,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -162,7 +173,8 @@
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -171,7 +183,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -202,7 +215,8 @@
                       {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64
+                        "maxLength": 64,
+                        "pattern": "\\S"
                       },
                       {
                         "type": "null"
@@ -216,7 +230,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -240,12 +255,14 @@
                     "const": "reported_value"
                   },
                   "value": {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   },
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -254,7 +271,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -280,7 +298,8 @@
                   "unit": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -289,7 +308,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -320,7 +340,8 @@
                       {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64
+                        "maxLength": 64,
+                        "pattern": "\\S"
                       },
                       {
                         "type": "null"
@@ -334,7 +355,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 128
+                      "maxLength": 128,
+                      "pattern": "\\S"
                     }
                   }
                 },
@@ -363,22 +385,26 @@
         "region": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 128
+          "maxLength": 128,
+          "pattern": "\\S"
         },
         "householdBand": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 64
+          "maxLength": 64,
+          "pattern": "\\S"
         },
         "areaBand": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 64
+          "maxLength": 64,
+          "pattern": "\\S"
         },
         "heatingType": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 64
+          "maxLength": 64,
+          "pattern": "\\S"
         },
         "month": {
           "type": "string",
@@ -387,7 +413,8 @@
         "algorithmVersion": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 64
+          "maxLength": 64,
+          "pattern": "\\S"
         },
         "sampleSize": {
           "type": "integer",

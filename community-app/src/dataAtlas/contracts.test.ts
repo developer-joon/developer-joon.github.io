@@ -351,11 +351,72 @@ describe('checked-in Draft 2020-12 schemas', () => {
     expect(checked.$id).toBe(`https://breadlab.dev/data-atlas/schemas/${name}.schema.json`)
   })
 
+  const compileChecked = (name: typeof schemaFiles[number]) => {
+    const checked = JSON.parse(readFileSync(resolve(root,`data/data-atlas/schemas/${name}.schema.json`),'utf8'))
+    return z.fromJSONSchema(checked)
+  }
+
+  it('checked source-review request requires a credential-free external dotted HTTPS URL', () => {
+    const checked = JSON.parse(readFileSync(resolve(root,'data/data-atlas/schemas/source-review-request-v1.schema.json'),'utf8'))
+    const locatorSchema = checked.properties.locator as {allOf?: {type?:string,format?:string,pattern?:string}[]}
+    expect(locatorSchema.allOf).toEqual(expect.arrayContaining([
+      expect.objectContaining({type:'string',format:'uri'}),
+      expect.objectContaining({type:'string',pattern:expect.any(String)}),
+    ]))
+    const schema = z.fromJSONSchema(checked)
+    const request = { schemaVersion:'source-review-request-v1',sourceId:'source-a',locator:'https://example.go.kr/path',snapshotSha256:sha,observedAt:generatedAt,implementerActor:'actor-a',reviewRuleVersion:'1.0.0',status:'draft' }
+    expect(schema.safeParse(request).success).toBe(true)
+    for (const locator of ['http://localhost/x','https://u:p@example.com/x','https://localhost/x','https://127.0.0.1/x','https://[::1]/x','https://intranet/x','https://example.com./x']) fails(schema,{...request,locator})
+  })
+
+  it('checked page receipt path excludes ASCII control characters', () => {
+    const schema = compileChecked('page-receipt-v1')
+    expect(schema.safeParse({...page,path:'페이지/official-file.json'}).success).toBe(true)
+    for (const path of [`a${String.fromCharCode(0)}b`,`a\nb`,`a\n`,`a${String.fromCharCode(127)}b`]) fails(schema,{...page,path})
+  })
+
+  it('checked medical nullable text is null or contains a non-whitespace character', () => {
+    const schema = compileChecked('medical-cost-v1')
+    const medical = fixture('medical-costs','valid')
+    expect(schema.safeParse({...medical,condition:null}).success).toBe(true)
+    expect(schema.safeParse({...medical,condition:' bounded text '}).success).toBe(true)
+    fails(schema,{...medical,condition:' \t\n '})
+  })
+
+  it('checked service sourced numbers enforce their field-specific numeric domains', () => {
+    const employmentSchema = compileChecked('company-employment-v1')
+    const employment = fixture('company-employment','valid')
+    for (const [field,value] of [['employeeCount',-1],['employeeCount',1.5],['averageTenureYears',-1],['annualPayroll',-1],['averageAnnualPay',-1]] as const) {
+      const mutated=clone(employment); mutated.employees[0][field].value=value; fails(employmentSchema,mutated)
+    }
+
+    const certificationSchema = compileChecked('certification-v1')
+    const certification = fixture('certifications','valid')
+    for (const [field,value] of [['fee',-1],['applicants',-1],['applicants',1.5],['passed',-1],['passed',1.5],['passRate',-0.01],['passRate',100.01]] as const) {
+      const mutated=clone(certification)
+      const target=field==='fee'?mutated.fee:mutated.annualStats[field]
+      target.value=value
+      fails(certificationSchema,mutated)
+    }
+
+    const apartmentSchema = compileChecked('apartment-cost-v1')
+    const apartment = fixture('apartments','valid')
+    for (const field of ['amountTotal','amountPerArea'] as const) { const mutated=clone(apartment); mutated.costs[0][field].value=-1; fails(apartmentSchema,mutated) }
+
+    const medicalSchema = compileChecked('medical-cost-v1')
+    const medical = fixture('medical-costs','valid')
+    for (const field of ['reportedPrice','reportedMin','reportedMax'] as const) { const mutated=clone(medical); mutated[field].value=-1; fails(medicalSchema,mutated) }
+
+    expect(employmentSchema.safeParse(employment).success).toBe(true)
+    expect(certificationSchema.safeParse(certification).success).toBe(true)
+    expect(apartmentSchema.safeParse(apartment).success).toBe(true)
+    expect(medicalSchema.safeParse(medical).success).toBe(true)
+    const zero=clone(certification); zero.fee={status:'reported_zero',value:0,unit:'KRW',sourceRefs}; expect(certificationSchema.safeParse(zero).success).toBe(true)
+    const missing=clone(certification); missing.fee={status:'missing',value:null,unit:null,sourceRefs:[]}; expect(certificationSchema.safeParse(missing).success).toBe(true)
+  })
+
   it('compiles every checked schema with Zod and independently enforces single-field safety', () => {
-    const compiled = Object.fromEntries(schemaFiles.map(name => {
-      const checked = JSON.parse(readFileSync(resolve(root,`data/data-atlas/schemas/${name}.schema.json`),'utf8'))
-      return [name,z.fromJSONSchema(checked)]
-    })) as Record<typeof schemaFiles[number], z.ZodType>
+    const compiled = Object.fromEntries(schemaFiles.map(name => [name,compileChecked(name)])) as Record<typeof schemaFiles[number], z.ZodType>
     const candidate = { schemaVersion:'candidate-v1', service:'company-employment', datasetVersion, generatedAt, sources:sourceRefs,
       sourceDecisionSetSha256:sha, manifestPath:'manifest.json', manifestSha256:sha,
       verifierReceiptPath:'verification/receipt.json', verifierReceiptSha256:sha2,

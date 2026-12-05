@@ -9,7 +9,8 @@
     "sourceId": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "requestSha256": {
       "type": "string",
@@ -22,7 +23,8 @@
     "reviewerActor": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "decidedAt": {
       "type": "string",
@@ -33,7 +35,8 @@
     "reviewRuleVersion": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 64,
+      "pattern": "\\S"
     },
     "status": {
       "type": "string",
@@ -79,9 +82,17 @@
       "type": "object",
       "properties": {
         "url": {
-          "type": "string",
-          "maxLength": 2048,
-          "format": "uri"
+          "allOf": [
+            {
+              "type": "string",
+              "maxLength": 2048,
+              "format": "uri"
+            },
+            {
+              "type": "string",
+              "pattern": "^https:\\/\\/(?![^/?#]*@)(?!(?:[^./?#]+\\.)*[lL][oO][cC][aA][lL][hH][oO][sS][tT](?::\\d+)?(?:[/?#]|$))(?!(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?(?:[/?#]|$))(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?::\\d+)?(?:[/?#]|$)"
+            }
+          ]
         },
         "observedAt": {
           "type": "string",
@@ -104,14 +115,16 @@
     "attribution": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 1000
+      "maxLength": 1000,
+      "pattern": "\\S"
     },
     "notes": {
       "anyOf": [
         {
           "type": "string",
           "minLength": 1,
-          "maxLength": 4000
+          "maxLength": 4000,
+          "pattern": "\\S"
         },
         {
           "type": "null"
