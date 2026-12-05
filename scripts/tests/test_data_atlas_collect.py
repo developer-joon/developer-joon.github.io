@@ -17,7 +17,9 @@ from scripts.data_atlas.collect import (
     TransientCollectionError,
     _rename_noreplace,
     _remove_owned_directory,
+    _staged_tree_inventory,
     collect,
+    main,
     retry_page,
 )
 
@@ -196,6 +198,31 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaises(CollectionError):
             collect(self.args(), adapters={})
 
+    def test_registry_collections_validate_elements_before_ordering(self):
+        hostile_values = [[500, "503"], [500, {}], [500, []], [500, True]]
+        for value in hostile_values:
+            with self.subTest(value=repr(value)):
+                item = source()
+                item["collection"]["retryableStatuses"] = value
+                self.write_registry([item])
+                with self.assertRaisesRegex(CollectionError, "^invalid retry statuses$"):
+                    collect(self.args(), adapters={SERVICE: Adapter()})
+                self.assertFalse(self.receipt.exists())
+
+        item = source()
+        item["collection"]["retryableStatuses"] = [500, "RAW-503"]
+        self.write_registry([item])
+        cli = ["--service", SERVICE, "--mode", "fixture", "--source-registry", str(self.registry),
+               "--dataset-version", VERSION, "--raw-root", str(self.raw),
+               "--candidate", str(self.candidate), "--receipt", str(self.receipt)]
+        stderr = io.StringIO()
+        with mock.patch.dict("scripts.data_atlas.collect.ADAPTERS", {SERVICE: Adapter()}, clear=True), \
+                contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(cli), 1)
+        self.assertEqual(stderr.getvalue(), "data-atlas-collector: collection-failed\n")
+        self.assertNotIn("RAW-503", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+
     def test_live_requires_credential_but_error_is_sanitized(self):
         stderr = io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stderr(stderr):
@@ -328,6 +355,40 @@ class CollectorTests(unittest.TestCase):
                 transport_factory=lambda endpoint, **kwargs: calls.append((endpoint, kwargs)))
         self.assertEqual(calls, [])
 
+    def test_adapter_sorted_collections_validate_elements_before_hashing_or_sorting(self):
+        for field, hostile in (
+            ("sourceId", {}), ("sourceId", []), ("pageIdentities", ["1", {}]),
+            ("pageIdentities", ["1", []]), ("pageIdentities", ["1", True]),
+        ):
+            with self.subTest(field=field, hostile=repr(hostile)):
+                adapter = Adapter()
+                original = adapter._raw
+
+                def malformed(original=original, field=field, hostile=hostile):
+                    value = original()
+                    value["sources"][0][field] = hostile
+                    return value
+
+                adapter._raw = malformed
+                with self.assertRaisesRegex(CollectionError, "^invalid source closure$"):
+                    collect(self.args(), adapters={SERVICE: adapter})
+                self.assertFalse(self.receipt.exists())
+
+        for hostile in ({}, [], True):
+            with self.subTest(payload_identity=repr(hostile)):
+                adapter = Adapter()
+                original = adapter._raw
+
+                def malformed_payload(original=original, hostile=hostile):
+                    value = original()
+                    value["rawPayloads"][0]["pageIdentity"] = hostile
+                    return value
+
+                adapter._raw = malformed_payload
+                with self.assertRaisesRegex(CollectionError, "^invalid page closure$"):
+                    collect(self.args(), adapters={SERVICE: adapter})
+                self.assertFalse(self.receipt.exists())
+
     def test_exact_page_and_source_closure_rejects_duplicate_missing_extra(self):
         mutations = []
         duplicate = Adapter(); duplicate._raw = lambda: {"rawPayloads": [
@@ -411,6 +472,65 @@ class CollectorTests(unittest.TestCase):
         self.assertFalse(self.candidate.exists())
         self.assertFalse(self.receipt.exists())
 
+    def test_unrelated_file_added_to_installed_raw_restores_whole_tree_indeterminate(self):
+        raw_target = self.raw / SERVICE / VERSION
+
+        def hook(name):
+            if name == "after_raw_install":
+                (raw_target / "unrelated.bin").write_bytes(b"unrelated")
+                raise RuntimeError("force later failure")
+
+        with self.assertRaisesRegex(CollectionError, "^collection failed$") as caught:
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertIn("publication rollback ownership indeterminate", caught.exception.__notes__)
+        self.assertEqual((raw_target / "unrelated.bin").read_bytes(), b"unrelated")
+        self.assertEqual((raw_target / "page-000001.payload").read_bytes(), b'{"rows":[1,2]}')
+        self.assertFalse(self.candidate.exists())
+        self.assertFalse(self.receipt.exists())
+
+    def test_unrelated_file_added_to_installed_candidate_restores_whole_tree_indeterminate(self):
+        def hook(name):
+            if name == "after_candidate_rename_before_verify":
+                (self.candidate / "unrelated.bin").write_bytes(b"unrelated")
+
+        with self.assertRaisesRegex(CollectionError, "published inventory mismatch") as caught:
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertIn("publication rollback ownership indeterminate", caught.exception.__notes__)
+        self.assertEqual((self.candidate / "unrelated.bin").read_bytes(), b"unrelated")
+        self.assertEqual((self.candidate / "records.json").read_bytes(), b'[{"id":1},{"id":2}]\n')
+        self.assertFalse((self.raw / SERVICE / VERSION).exists())
+        self.assertFalse(self.receipt.exists())
+
+    def test_inventory_mismatch_restores_nested_symlink_and_modified_owned_file(self):
+        target = self.base / "symlink-target"
+        target.write_bytes(b"foreign")
+        mutations = (
+            lambda root: (root / "added" / "nested").mkdir(parents=True),
+            lambda root: (root / "link").symlink_to(target),
+            lambda root: (root / "page-000001.payload").write_bytes(b"modified"),
+        )
+        for index, mutate in enumerate(mutations):
+            with self.subTest(index=index):
+                raw_target = self.raw / SERVICE / VERSION
+
+                def hook(name, mutate=mutate):
+                    if name == "after_raw_install":
+                        mutate(raw_target)
+                        raise RuntimeError("force rollback")
+
+                with self.assertRaisesRegex(CollectionError, "^collection failed$") as caught:
+                    collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+                self.assertIn("publication rollback ownership indeterminate", caught.exception.__notes__)
+                self.assertTrue(raw_target.exists())
+                if index == 0:
+                    self.assertTrue((raw_target / "added" / "nested").is_dir())
+                elif index == 1:
+                    self.assertTrue((raw_target / "link").is_symlink())
+                else:
+                    self.assertEqual((raw_target / "page-000001.payload").read_bytes(), b"modified")
+                self.assertEqual(target.read_bytes(), b"foreign")
+                shutil.rmtree(raw_target)
+
     def test_replacement_immediately_after_install_never_becomes_owned(self):
         raw_target = self.raw / SERVICE / VERSION
         moved = self.base / "owned-stage-after-install"
@@ -463,6 +583,7 @@ class CollectorTests(unittest.TestCase):
         owned.mkdir()
         (owned / "owned.bin").write_bytes(b"owned-exact-bytes")
         identity = (owned.stat().st_dev, owned.stat().st_ino)
+        inventory = _staged_tree_inventory(owned, max_entries=100, max_bytes=100)
         foreign = b"foreign-exact-bytes"
 
         def hook(name):
@@ -472,7 +593,7 @@ class CollectorTests(unittest.TestCase):
                 sentinel.mkdir()
                 (sentinel / "foreign.bin").write_bytes(foreign)
 
-        self.assertFalse(_remove_owned_directory(owned, identity, label="test", mutation_hook=hook))
+        self.assertFalse(_remove_owned_directory(owned, identity, inventory, label="test", mutation_hook=hook))
         sentinel = next(self.base.glob(".rollback-*"))
         self.assertEqual((sentinel / "foreign.bin").read_bytes(), foreign)
         self.assertEqual((residue / "owned.bin").read_bytes(), b"owned-exact-bytes")
@@ -485,6 +606,7 @@ class CollectorTests(unittest.TestCase):
         (owned / "nested").mkdir()
         (owned / "nested" / "owned.bin").write_bytes(b"owned")
         identity = (owned.stat().st_dev, owned.stat().st_ino)
+        inventory = _staged_tree_inventory(owned, max_entries=100, max_bytes=100)
         foreign = b"foreign-after-open"
 
         def hook(name):
@@ -494,10 +616,10 @@ class CollectorTests(unittest.TestCase):
                 sentinel.mkdir()
                 (sentinel / "foreign.bin").write_bytes(foreign)
 
-        self.assertFalse(_remove_owned_directory(owned, identity, label="test", mutation_hook=hook))
+        self.assertFalse(_remove_owned_directory(owned, identity, inventory, label="test", mutation_hook=hook))
         sentinel = next(self.base.glob(".rollback-*"))
         self.assertEqual((sentinel / "foreign.bin").read_bytes(), foreign)
-        self.assertEqual(list(residue.iterdir()), [])
+        self.assertEqual((residue / "nested" / "owned.bin").read_bytes(), b"owned")
         self.assertEqual((residue.stat().st_dev, residue.stat().st_ino), identity)
 
     def test_owned_rollback_deletes_nested_regular_tree_without_residue(self):
@@ -507,10 +629,11 @@ class CollectorTests(unittest.TestCase):
         (owned / "one" / "child.bin").write_bytes(b"child")
         (owned / "one" / "two" / "leaf.bin").write_bytes(b"leaf")
         identity = (owned.stat().st_dev, owned.stat().st_ino)
+        inventory = _staged_tree_inventory(owned, max_entries=100, max_bytes=100)
 
         with mock.patch("scripts.data_atlas.collect.shutil.rmtree",
                         side_effect=AssertionError("rollback used pathname rmtree")):
-            self.assertTrue(_remove_owned_directory(owned, identity, label="test"))
+            self.assertTrue(_remove_owned_directory(owned, identity, inventory, label="test"))
         self.assertFalse(owned.exists())
         self.assertEqual(list(self.base.glob(".rollback-*")), [])
 
@@ -521,12 +644,13 @@ class CollectorTests(unittest.TestCase):
             with self.subTest(special=special):
                 owned = self.base / f"owned-{special}"
                 owned.mkdir()
+                inventory = _staged_tree_inventory(owned, max_entries=100, max_bytes=100)
                 if special == "symlink":
                     (owned / "special").symlink_to(target)
                 else:
                     os.mkfifo(owned / "special")
                 identity = (owned.stat().st_dev, owned.stat().st_ino)
-                self.assertFalse(_remove_owned_directory(owned, identity, label="test"))
+                self.assertFalse(_remove_owned_directory(owned, identity, inventory, label="test"))
                 self.assertEqual((owned.stat().st_dev, owned.stat().st_ino), identity)
                 self.assertEqual(target.read_bytes(), b"foreign-target-bytes")
 

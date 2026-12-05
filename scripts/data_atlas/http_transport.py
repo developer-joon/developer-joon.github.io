@@ -249,12 +249,13 @@ class PinnedHTTPSConnection:
             if hasattr(response, "begin"):
                 response.begin()
             status = int(response.status)
-            if 300 <= status <= 399:
+            if 300 <= status <= 399 and status != 304:
                 raise TransportError("redirect rejected")
             raw_headers = list(response.getheaders())
             normalized, content_length, encoding, media_type, charset = self._validate_headers(
-                status, getattr(response, "reason", ""), raw_headers, content_types)
-            body = self._read_body(response, content_length, encoding)
+                method, status, getattr(response, "reason", ""), raw_headers, content_types)
+            bodyless = method == "HEAD" or 100 <= status <= 199 or status in {204, 304}
+            body = b"" if bodyless else self._read_body(response, content_length, encoding)
             return BoundedResponse(status, tuple(normalized), body, media_type, charset)
         except TransportError:
             raise
@@ -272,7 +273,7 @@ class PinnedHTTPSConnection:
                 try: tls.close()
                 except Exception: pass
 
-    def _validate_headers(self, status: int, reason: str, headers, content_types):
+    def _validate_headers(self, method: str, status: int, reason: str, headers, content_types):
         try:
             size = len(f"HTTP/1.1 {status} {reason}\r\n".encode("iso-8859-1")) + 2
         except UnicodeEncodeError as exc:
@@ -302,9 +303,12 @@ class PinnedHTTPSConnection:
                 content_length = int(lengths[0])
             except ValueError as exc:
                 raise TransportError("invalid content length") from None
-            if content_length > self.limits["wire_bytes"]:
+            if (method != "HEAD" and not (100 <= status <= 199 or status in {204, 304})
+                    and content_length > self.limits["wire_bytes"]):
                 raise TransportError("response body too large")
         transfers = grouped.get("transfer-encoding", [])
+        if ((100 <= status <= 199 or status == 204) and (lengths or transfers)):
+            raise TransportError("prohibited response framing")
         if len(transfers) > 1 or (transfers and transfers[0].lower() != "chunked") or (transfers and lengths):
             raise TransportError("ambiguous transfer framing")
         encodings = grouped.get("content-encoding", [])
@@ -315,12 +319,16 @@ class PinnedHTTPSConnection:
         if any(not _TOKEN.fullmatch(item) for item in encoding_tokens) or len(encoding_tokens) != 1 or encoding not in {"identity", "gzip"}:
             raise TransportError("unsupported content encoding")
         types = grouped.get("content-type", [])
-        if len(types) != 1:
+        status_bodyless = 100 <= status <= 199 or status in {204, 304}
+        if len(types) > 1 or (not types and not status_bodyless):
             raise TransportError("invalid content type")
-        media, charset = _parse_content_type(types[0])
-        allowed = {item.lower() for item in (content_types or {"application/json", "application/xml", "text/xml", "application/octet-stream", "text/csv"})}
-        if media not in allowed:
-            raise TransportError("content type rejected")
+        if types:
+            media, charset = _parse_content_type(types[0])
+            allowed = {item.lower() for item in (content_types or {"application/json", "application/xml", "text/xml", "application/octet-stream", "text/csv"})}
+            if media not in allowed:
+                raise TransportError("content type rejected")
+        else:
+            media, charset = "", None
         return normalized, content_length, encoding, media, charset
 
     def _read_body(self, response, advertised: int | None, encoding: str) -> bytes:

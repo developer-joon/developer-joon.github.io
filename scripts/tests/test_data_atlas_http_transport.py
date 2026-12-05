@@ -65,11 +65,13 @@ class FakeResponse:
         self._body = io.BytesIO(body)
         self._chunks = iter(chunks) if chunks is not None else None
         self.closed = False
+        self.read_calls = 0
 
     def getheaders(self):
         return self._headers
 
     def read(self, size=-1):
+        self.read_calls += 1
         if self._chunks is not None:
             try:
                 return next(self._chunks)
@@ -192,6 +194,36 @@ class TransportTests(unittest.TestCase):
             transport.request("https://api.example.go.kr/v1")
         self.assertTrue(response.closed)
         self.assertTrue(context.tls.closed)
+
+    def test_head_uses_representation_length_without_reading_a_body(self):
+        response = FakeResponse(headers=[("Content-Type", "application/json"), ("Content-Length", "123")], body=b"")
+        transport, _, _, _, response = self.make(response=response)
+        result = transport.request(method="HEAD")
+        self.assertEqual(result.body, b"")
+        self.assertEqual(response.read_calls, 0)
+        self.assertTrue(response.closed)
+
+        response = FakeResponse(headers=[("Content-Type", "application/json"), ("Content-Length", "123")], body=b"")
+        transport, _, _, _, response = self.make(response=response)
+        with self.assertRaisesRegex(TransportError, "content length mismatch"):
+            transport.request(method="GET")
+        self.assertTrue(response.closed)
+
+    def test_bodyless_statuses_do_not_read_and_validate_allowed_framing(self):
+        for status in (204, 304):
+            response = FakeResponse(status=status, headers=[("X-Test", "bodyless")], body=b"unexpected")
+            transport, _, _, _, response = self.make(response=response)
+            result = transport.request(method="HEAD" if status == 304 else "GET")
+            self.assertEqual(result.body, b"")
+            self.assertEqual(response.read_calls, 0)
+            self.assertTrue(response.closed)
+
+        response = FakeResponse(status=204, headers=[("Content-Type", "application/json"), ("Transfer-Encoding", "chunked")])
+        transport, _, _, _, response = self.make(response=response)
+        with self.assertRaisesRegex(TransportError, "prohibited response framing"):
+            transport.request()
+        self.assertEqual(response.read_calls, 0)
+        self.assertTrue(response.closed)
 
     def test_header_framing_and_content_type_fail_closed(self):
         cases = [

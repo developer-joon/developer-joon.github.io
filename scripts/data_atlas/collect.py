@@ -164,8 +164,10 @@ def _validate_source(value: Any) -> None:
     if collection["pagination"] not in {"page", "cursor", "none"} or collection["closure"] not in {"total-count", "next-cursor", "empty-page", "single-response"}:
         raise CollectionError("invalid collection")
     statuses = collection["retryableStatuses"]
-    if (not isinstance(statuses, list) or len(statuses) > 16 or statuses != sorted(set(statuses))
-            or any(isinstance(item, bool) or not isinstance(item, int) or not 400 <= item <= 599 for item in statuses)):
+    if (not isinstance(statuses, list) or len(statuses) > 16
+            or any(isinstance(item, bool) or not isinstance(item, int) or not 400 <= item <= 599
+                   for item in statuses)
+            or statuses != sorted(set(statuses))):
         raise CollectionError("invalid retry statuses")
     _exact(value["license"], {"type", "termsUrl", "attribution", "rawRetentionDays", "correctionUrl"}, "license")
     license_value = value["license"]
@@ -600,65 +602,118 @@ def _same_inode_type(left: os.stat_result, right: os.stat_result) -> bool:
             and stat.S_IFMT(left.st_mode) == stat.S_IFMT(right.st_mode))
 
 
-def _owned_entry(info: os.stat_result) -> bool:
-    if info.st_uid != os.geteuid():
-        return False
-    if stat.S_ISDIR(info.st_mode):
-        return True
-    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-
-
 def _open_directory_at(parent_fd: int, name: str) -> int:
     return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK,
                    dir_fd=parent_fd)
 
 
-def _validate_owned_tree(directory_fd: int) -> bool:
-    """Validate a collector tree without following any directory entry."""
-    try:
-        names = sorted(os.listdir(directory_fd))
-    except OSError:
-        return False
-    for name in names:
+def _inventory_from_fd(root_fd: int, *, max_entries: int, max_bytes: int) -> dict[str, tuple[Any, ...]]:
+    """Inventory one bounded tree entirely through non-following descriptors."""
+    inventory: dict[str, tuple[Any, ...]] = {}
+    total_bytes = 0
+
+    def add_directory(directory_fd: int, relative: str) -> None:
+        nonlocal total_bytes
+        opened = os.fstat(directory_fd)
+        if not stat.S_ISDIR(opened.st_mode):
+            raise CollectionError("invalid staged tree")
+        inventory[relative] = ("directory", opened.st_dev, opened.st_ino)
+        if len(inventory) > max_entries:
+            raise CollectionError("output entry limit exceeded")
         try:
-            before = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-            if not _owned_entry(before):
-                return False
-            if stat.S_ISDIR(before.st_mode):
-                child_fd = _open_directory_at(directory_fd, name)
-            else:
-                child_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                                   dir_fd=directory_fd)
-            try:
-                opened = os.fstat(child_fd)
-                if not _same_inode_type(before, opened) or not _owned_entry(opened):
-                    return False
-                if stat.S_ISDIR(opened.st_mode) and not _validate_owned_tree(child_fd):
-                    return False
-            finally:
-                os.close(child_fd)
+            names = sorted(os.listdir(directory_fd))
         except OSError:
-            return False
-    return True
+            raise CollectionError("invalid staged tree") from None
+        for name in names:
+            child_relative = name if relative == "." else f"{relative}/{name}"
+            try:
+                before = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                if stat.S_ISDIR(before.st_mode):
+                    child_fd = _open_directory_at(directory_fd, name)
+                    try:
+                        if not _same_inode_type(before, os.fstat(child_fd)):
+                            raise CollectionError("invalid staged tree")
+                        add_directory(child_fd, child_relative)
+                    finally:
+                        os.close(child_fd)
+                elif stat.S_ISREG(before.st_mode):
+                    child_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                       dir_fd=directory_fd)
+                    try:
+                        opened_child = os.fstat(child_fd)
+                        if not _same_inode_type(before, opened_child):
+                            raise CollectionError("invalid staged tree")
+                        digest = hashlib.sha256()
+                        size = 0
+                        while True:
+                            chunk = os.read(child_fd, min(64 * 1024, max_bytes - total_bytes - size + 1))
+                            if not chunk:
+                                break
+                            size += len(chunk)
+                            if total_bytes + size > max_bytes:
+                                raise CollectionError("output byte limit exceeded")
+                            digest.update(chunk)
+                        if size != opened_child.st_size:
+                            raise CollectionError("invalid staged tree")
+                        inventory[child_relative] = ("regular", opened_child.st_dev,
+                                                     opened_child.st_ino, size, digest.hexdigest())
+                        total_bytes += size
+                        if len(inventory) > max_entries:
+                            raise CollectionError("output entry limit exceeded")
+                    finally:
+                        os.close(child_fd)
+                else:
+                    raise CollectionError("invalid staged tree")
+            except OSError:
+                raise CollectionError("invalid staged tree") from None
+
+    add_directory(root_fd, ".")
+    return inventory
 
 
-def _delete_owned_tree_contents(directory_fd: int) -> bool:
-    """Delete only entries still bound to descriptor-verified owned inodes."""
+def _staged_tree_inventory(path: Path, *, max_entries: int,
+                           max_bytes: int) -> dict[str, tuple[Any, ...]]:
+    try:
+        root_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise CollectionError("invalid staged tree") from None
+    try:
+        return _inventory_from_fd(root_fd, max_entries=max_entries, max_bytes=max_bytes)
+    finally:
+        os.close(root_fd)
+
+
+def _tree_matches_inventory(root_fd: int, expected: dict[str, tuple[Any, ...]]) -> bool:
+    expected_bytes = sum(entry[3] for entry in expected.values() if entry[0] == "regular")
+    try:
+        return _inventory_from_fd(root_fd, max_entries=len(expected),
+                                  max_bytes=expected_bytes) == expected
+    except (CollectionError, OSError):
+        return False
+
+
+def _delete_inventory_tree_contents(directory_fd: int, relative: str,
+                                    inventory: dict[str, tuple[Any, ...]]) -> bool:
+    """Delete only names still bound to the exact pre-install inventory."""
     try:
         names = sorted(os.listdir(directory_fd))
     except OSError:
         return False
     for name in names:
+        child_relative = name if relative == "." else f"{relative}/{name}"
+        expected = inventory.get(child_relative)
+        if expected is None:
+            return False
         try:
             before = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-            if not _owned_entry(before):
+            if (before.st_dev, before.st_ino) != (expected[1], expected[2]):
                 return False
-            if stat.S_ISDIR(before.st_mode):
+            if expected[0] == "directory" and stat.S_ISDIR(before.st_mode):
                 child_fd = _open_directory_at(directory_fd, name)
                 try:
                     opened = os.fstat(child_fd)
-                    if (not _same_inode_type(before, opened) or not _owned_entry(opened)
-                            or not _delete_owned_tree_contents(child_fd)):
+                    if (not _same_inode_type(before, opened)
+                            or not _delete_inventory_tree_contents(child_fd, child_relative, inventory)):
                         return False
                     bound = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
                     if not _same_inode_type(bound, opened):
@@ -666,19 +721,13 @@ def _delete_owned_tree_contents(directory_fd: int) -> bool:
                     os.rmdir(name, dir_fd=directory_fd)
                 finally:
                     os.close(child_fd)
+            elif expected[0] == "regular" and stat.S_ISREG(before.st_mode):
+                bound = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                if (bound.st_dev, bound.st_ino) != (expected[1], expected[2]):
+                    return False
+                os.unlink(name, dir_fd=directory_fd)
             else:
-                child_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                                   dir_fd=directory_fd)
-                try:
-                    opened = os.fstat(child_fd)
-                    if not _same_inode_type(before, opened) or not _owned_entry(opened):
-                        return False
-                    bound = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-                    if not _same_inode_type(bound, opened):
-                        return False
-                    os.unlink(name, dir_fd=directory_fd)
-                finally:
-                    os.close(child_fd)
+                return False
         except OSError:
             return False
     return True
@@ -704,7 +753,8 @@ def _remove_empty_owned_name(parent_fd: int, name: str, identity: tuple[int, int
         return False
 
 
-def _remove_owned_directory(path: Path, inode: tuple[int, int], *, label: str,
+def _remove_owned_directory(path: Path, inode: tuple[int, int],
+                            inventory: dict[str, tuple[Any, ...]], *, label: str,
                             mutation_hook: Callable[[str], None] | None = None) -> bool:
     sentinel_name = f".rollback-{uuid.uuid4().hex}"
     parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -746,22 +796,30 @@ def _remove_owned_directory(path: Path, inode: tuple[int, int], *, label: str,
         except OSError:
             return False
         opened_root = os.fstat(root_fd)
-        if ((opened_root.st_dev, opened_root.st_ino) != inode
-                or not stat.S_ISDIR(opened_root.st_mode) or not _owned_entry(opened_root)):
+        expected_root = inventory.get(".")
+        if (expected_root is None or expected_root[0] != "directory"
+                or (opened_root.st_dev, opened_root.st_ino) != (expected_root[1], expected_root[2])
+                or (opened_root.st_dev, opened_root.st_ino) != inode
+                or not stat.S_ISDIR(opened_root.st_mode)):
             return False
         if mutation_hook:
             mutation_hook(f"after_{label}_rollback_root_open_before_delete")
-        if not _validate_owned_tree(root_fd):
-            try:
-                current_path = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
-                current_sentinel = os.stat(sentinel_name, dir_fd=parent_fd, follow_symlinks=False)
-                if (sentinel_identity == (current_path.st_dev, current_path.st_ino)
-                        and _same_inode_type(current_sentinel, opened_root)):
-                    _rename_exchange_at(parent_fd, path.name, parent_fd, sentinel_name)
-            except (CollectionError, OSError):
-                pass
+        try:
+            current_path = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+            current_sentinel = os.stat(sentinel_name, dir_fd=parent_fd, follow_symlinks=False)
+        except OSError:
             return False
-        if not _delete_owned_tree_contents(root_fd):
+        names_still_bound = (sentinel_identity == (current_path.st_dev, current_path.st_ino)
+                             and _same_inode_type(current_sentinel, opened_root))
+        if not names_still_bound or not _tree_matches_inventory(root_fd, inventory):
+            if names_still_bound:
+                try:
+                    _rename_exchange_at(parent_fd, path.name, parent_fd, sentinel_name)
+                    exchanged = False
+                except (CollectionError, OSError):
+                    pass
+            return False
+        if not _delete_inventory_tree_contents(root_fd, ".", inventory):
             return False
         try:
             bound_root = os.stat(sentinel_name, dir_fd=parent_fd, follow_symlinks=False)
@@ -847,7 +905,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
                              transport_factory, validated_limits["connect_timeout"], validated_limits["read_timeout"])
     raw_stage = candidate_stage = None
     raw_parent = raw_target.parent
-    installed: list[tuple[Path, tuple[int, int], str]] = []
+    installed: list[tuple[Path, tuple[int, int], dict[str, tuple[Any, ...]], str]] = []
     cleanup_indeterminate = False
     receipt_committed = False
     primary_error: BaseException | None = None
@@ -886,14 +944,18 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
         for summary in summaries:
             _exact(summary, {"sourceId", "declaredTotal", "rowCount", "pageCount", "paginationClosure", "pageIdentities"}, "source summary")
             source_id = summary["sourceId"]
-            if source_id not in known_sources or source_id in summary_by_id:
+            if (not isinstance(source_id, str) or source_id not in known_sources
+                    or source_id in summary_by_id):
                 raise CollectionError("invalid source closure")
             for key in ("declaredTotal", "rowCount", "pageCount"):
                 _integer(summary[key], 0, validated_limits["pages" if key == "pageCount" else "rows"], "source count")
             identities = summary["pageIdentities"]
-            if (summary["paginationClosure"] is not True or not isinstance(identities, list)
-                    or len(identities) != summary["pageCount"] or len(set(identities)) != len(identities)
-                    or any(not isinstance(identity, str) or not identity or len(identity) > 512 for identity in identities)
+            valid_identities = (isinstance(identities, list)
+                                and all(isinstance(identity, str) and identity and len(identity) <= 512
+                                        for identity in identities))
+            if (summary["paginationClosure"] is not True or not valid_identities
+                    or len(identities) != summary["pageCount"]
+                    or len(set(identities)) != len(identities)
                     or summary["declaredTotal"] != summary["rowCount"]):
                 raise CollectionError("invalid source closure")
             if summary["pageCount"] == 0 and (summary["rowCount"] != 0 or source_rules[source_id] not in {"total-count", "next-cursor", "empty-page"}):
@@ -907,11 +969,16 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
         source_rows = {source_id: 0 for source_id in known_sources}
         for index, item in enumerate(payloads, 1):
             relative, body, rows = _bytes_descriptor(item, candidate=False, raw_index=index)
-            identity = (item["sourceId"], item["pageIdentity"])
+            source_id = item["sourceId"]
+            page_identity = item["pageIdentity"]
+            if (not isinstance(source_id, str) or not isinstance(page_identity, str)
+                    or not page_identity or len(page_identity) > 512):
+                raise CollectionError("invalid page closure")
+            identity = (source_id, page_identity)
             if identity in actual_pages or identity not in expected_pages:
                 raise CollectionError("invalid page closure")
             actual_pages.add(identity)
-            source_rows[item["sourceId"]] += rows
+            source_rows[source_id] += rows
             if any(secret in body or secret in relative.encode("utf-8") for secret in secret_bytes):
                 raise CollectionError("credential echo rejected")
         if actual_pages != expected_pages or len(payloads) != raw_result["pageCount"]:
@@ -968,13 +1035,20 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
         }
         _reject_credentials(receipt, secret_bytes)
 
+        raw_tree_inventory = _staged_tree_inventory(
+            raw_stage, max_entries=validated_limits["archive_entries"],
+            max_bytes=validated_limits["decoded_bytes"])
+        candidate_tree_inventory = _staged_tree_inventory(
+            candidate_stage, max_entries=validated_limits["archive_entries"],
+            max_bytes=validated_limits["decoded_bytes"])
+
         if mutation_hook:
             mutation_hook("before_raw_install")
         raw_info = raw_stage.lstat()
         raw_identity = (raw_info.st_dev, raw_info.st_ino)
         rename_noreplace(raw_stage, raw_target)
         raw_stage = None
-        installed.append((raw_target, raw_identity, "raw"))
+        installed.append((raw_target, raw_identity, raw_tree_inventory, "raw"))
         if mutation_hook:
             mutation_hook("after_raw_rename_before_verify")
         info = raw_target.lstat()
@@ -987,7 +1061,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
         candidate_identity = (candidate_info.st_dev, candidate_info.st_ino)
         rename_noreplace(candidate_stage, candidate)
         candidate_stage = None
-        installed.append((candidate, candidate_identity, "candidate"))
+        installed.append((candidate, candidate_identity, candidate_tree_inventory, "candidate"))
         if mutation_hook:
             mutation_hook("after_candidate_rename_before_verify")
         info = candidate.lstat()
@@ -1013,9 +1087,10 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
         if candidate_stage is not None:
             shutil.rmtree(candidate_stage, ignore_errors=True)
         if not receipt_committed:
-            for path, inode, label in reversed(installed):
+            for path, inode, tree_inventory, label in reversed(installed):
                 try:
-                    removed = _remove_owned_directory(path, inode, label=label, mutation_hook=mutation_hook)
+                    removed = _remove_owned_directory(path, inode, tree_inventory, label=label,
+                                                      mutation_hook=mutation_hook)
                 except BaseException:
                     removed = False
                 if not removed:
