@@ -20,6 +20,7 @@
 				<ul class="menu__list">
 					{% for item in site.data.settings.menu_settings.menu_items %}
 					{% assign item_current = false %}
+					{% if item.url == page.url %}{% assign item_current = true %}{% endif %}
 					{% if item.current_paths contains page.url %}{% assign item_current = true %}{% endif %}
 					{% for prefix in item.current_prefixes %}
 						{% assign prefix_size = prefix | size %}
@@ -33,7 +34,7 @@
 						{% if page_prefix == prefix %}{% assign item_current = false %}{% endif %}
 					{% endfor %}
 					<li class="menu__list__item">
-						<a href="{{ item.url | relative_url }}" class="menu__list__item__link{% if item.no_ajax %} js-no-ajax{% endif %}{% if item_current %} active-link{% endif %}"{% if item_current %} aria-current="page"{% endif %}>{{ item.title }}</a>
+						<a href="{{ item.url | relative_url }}" class="menu__list__item__link{% if item.no_ajax %} js-no-ajax{% endif %}{% if item_current %} active-link{% endif %}" data-current-paths="{{ item.current_paths | jsonify | escape }}" data-current-prefixes="{{ item.current_prefixes | jsonify | escape }}" data-current-exclude-paths="{{ item.current_exclude_paths | jsonify | escape }}" data-current-exclude-prefixes="{{ item.current_exclude_prefixes | jsonify | escape }}"{% if item_current %} aria-current="page"{% endif %}>{{ item.title }}</a>
 					</li>
 					{% endfor %}
 				</ul>
