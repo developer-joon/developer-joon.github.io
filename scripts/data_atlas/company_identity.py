@@ -228,6 +228,8 @@ def _validate_prior(value):
         raise IdentityError("previous.generatedFrom: invalid status")
     for key in ("linked", "reviewCandidates", "quarantined", "unmatched"):
         _array(value[key], f"previous.{key}")
+    if len(value["reviewCandidates"]) > MAX_REVIEW_CANDIDATES:
+        raise IdentityError("review candidate limit exceeded")
     seen_cids, seen_codes = set(), set()
     for index, item in enumerate(value["linked"]):
         label = f"previous.linked[{index}]"
@@ -328,121 +330,132 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
     benefits = {item["canonicalCompanyId"]: item for item in benefit_value["companies"]}
     darts = {item["corpCode"]: item for item in opendart_value["companies"]}
     prior_by_cid = {item["canonicalCompanyId"]: item for item in previous_value["linked"]}
-    prior_by_code = {item["corpCode"]: item for item in previous_value["linked"]}
 
-    index = {kind: {} for kind in ID_PATTERNS}
+    adjacency = {}
+    def connect(left, right):
+        adjacency.setdefault(left, set()).add(right)
+        adjacency.setdefault(right, set()).add(left)
+    def add_identity(node, identifiers):
+        adjacency.setdefault(node, set())
+        for kind, identifier in identifiers.items():
+            connect(node, ("I", kind, identifier))
+
     for cid, item in benefits.items():
-        for kind, identifier in _strong(item, True).items():
-            index[kind].setdefault(identifier, set()).add(cid)
-
-    dart_index = {kind: {} for kind in ID_PATTERNS}
+        add_identity(("B", cid), _strong(item, True))
     for code, item in darts.items():
-        for kind, identifier in _strong(item).items():
-            dart_index[kind].setdefault(identifier, set()).add(code)
+        add_identity(("D", code), _strong(item))
+    for item in previous_value["linked"]:
+        identifiers = _strong(item, True)
+        add_identity(("B", item["canonicalCompanyId"]), identifiers)
+        add_identity(("D", item["corpCode"]), identifiers)
 
-    tombstone_cids = {cid for item in previous_value["quarantined"] for cid in item["canonicalCompanyIds"]}
-    tombstone_codes = {code for item in previous_value["quarantined"] for code in item["corpCodes"]}
-    tombstone_ids = set()
+    tombstones = set()
+    retained_quarantine_cids = set()
+    retained_quarantine_codes = set()
     for item in previous_value["quarantined"]:
+        retained_quarantine_cids.update(item["canonicalCompanyIds"])
+        retained_quarantine_codes.update(item["corpCodes"])
+        tombstones.update(("B", cid) for cid in item["canonicalCompanyIds"])
+        tombstones.update(("D", code) for code in item["corpCodes"])
         for evidence in item["evidence"]:
             for kind, pattern in ID_PATTERNS.items():
                 prefix = f"{kind}:"
                 if evidence.startswith(prefix):
                     for identifier in evidence[len(prefix):].split("!="):
                         if pattern.fullmatch(identifier):
-                            tombstone_ids.add((kind, identifier))
-    changed = True
-    while changed:
-        changed = False
-        for cid in tuple(tombstone_cids):
-            if cid in benefits:
-                tombstone_ids.update(_strong(benefits[cid], True).items())
-            if cid in prior_by_cid:
-                tombstone_ids.update(_strong(prior_by_cid[cid], True).items())
-        for code in tuple(tombstone_codes):
-            if code in darts:
-                tombstone_ids.update(_strong(darts[code]).items())
-            if code in prior_by_code:
-                tombstone_ids.update(_strong(prior_by_code[code], True).items())
-        for kind, identifier in tuple(tombstone_ids):
-            before = (len(tombstone_cids), len(tombstone_codes))
-            tombstone_cids.update(index[kind].get(identifier, ()))
-            tombstone_codes.update(dart_index[kind].get(identifier, ()))
-            changed = changed or before != (len(tombstone_cids), len(tombstone_codes))
+                            tombstones.add(("I", kind, identifier))
+    for node in tombstones:
+        adjacency.setdefault(node, set())
 
-    edges, conflict_groups = {}, []
-    for code, dart_item in darts.items():
-        hits, evidence = set(), []
-        dstrong = _strong(dart_item)
-        for kind, identifier in dstrong.items():
-            matched = index[kind].get(identifier, set())
-            hits.update(matched)
-            if matched:
-                evidence.append(f"{kind}:{identifier}")
-        if len(hits) > 1:
-            conflict_groups.append(_quarantine(hits, [code], "cross_pointing_strong_identifiers", evidence))
-        elif len(hits) == 1:
-            cid = next(iter(hits)); bstrong = _strong(benefits[cid], True)
-            disagreements = [kind for kind in set(bstrong) & set(dstrong) if bstrong[kind] != dstrong[kind]]
-            if disagreements:
-                conflict_groups.append(_quarantine([cid], [code], "conflicting_shared_strong_identifiers", [f"{kind}:{bstrong[kind]}!={dstrong[kind]}" for kind in disagreements]))
+    components, component_by_node = [], {}
+    unseen = set(adjacency)
+    while unseen:
+        component, stack = set(), [min(unseen)]
+        while stack:
+            node = stack.pop()
+            if node not in component:
+                component.add(node)
+                stack.extend(adjacency.get(node, ()))
+        unseen.difference_update(component)
+        components.append(component)
+        component_by_node.update((node, component) for node in component)
+
+    conflict_groups, bad_cids, bad_codes = [], set(), set()
+    prior_pairs = {(item["canonicalCompanyId"], item["corpCode"]) for item in previous_value["linked"]}
+    for component in components:
+        cids = {node[1] for node in component if node[0] == "B"}
+        codes = {node[1] for node in component if node[0] == "D"}
+        current_cids, current_codes = cids & set(benefits), codes & set(darts)
+        disagreements = []
+        for cid in current_cids:
+            bstrong = _strong(benefits[cid], True)
+            for code in current_codes:
+                dstrong = _strong(darts[code])
+                disagreements.extend(
+                    f"{kind}:{bstrong[kind]}!={dstrong[kind]}"
+                    for kind in set(bstrong) & set(dstrong) if bstrong[kind] != dstrong[kind]
+                )
+        ambiguous = len(cids) > 1 or len(codes) > 1 or bool(disagreements)
+        is_tombstoned = bool(component & tombstones)
+        if ambiguous or is_tombstoned:
+            bad_cids.update(cids); bad_codes.update(codes)
+        if ambiguous:
+            evidence = [f"{node[1]}:{node[2]}" for node in component if node[0] == "I"] + disagreements
+            if any(cid in cids and code in codes for cid, code in prior_pairs):
+                reason = "previous_binding_conflict"
+            elif len(cids) > 1 and len(codes) <= 1:
+                reason = "cross_pointing_strong_identifiers"
+            elif len(codes) > 1 and len(cids) <= 1:
+                reason = "multiple_corp_codes_for_company"
+            elif disagreements:
+                reason = "conflicting_shared_strong_identifiers"
             else:
-                edges.setdefault(cid, []).append(code)
+                reason = "ambiguous_identity_component"
+            conflict_groups.append(_quarantine(cids, codes, reason, evidence))
+        elif is_tombstoned and ((current_cids - retained_quarantine_cids) or (current_codes - retained_quarantine_codes)):
+            evidence = [f"{node[1]}:{node[2]}" for node in component if node[0] == "I"]
+            conflict_groups.append(_quarantine(cids, codes, "retained_quarantine_component", evidence))
 
-    for cid, codes in list(edges.items()):
-        if len(codes) > 1:
-            conflict_groups.append(_quarantine([cid], codes, "multiple_corp_codes_for_company", [f"corpCode:{code}" for code in codes]))
     for cid, prior in prior_by_cid.items():
-        if prior["corpCode"] not in edges.get(cid, []):
-            conflict_groups.append(_quarantine([cid], [prior["corpCode"]], "previous_binding_missing", ["prior_link_not_reproduced_by_current_strong_identifiers"]))
+        code = prior["corpCode"]
+        component = component_by_node.get(("B", cid), set())
+        reproduced = cid in benefits and code in darts and ("D", code) in component
+        if not reproduced and cid not in bad_cids and code not in bad_codes:
+            conflict_groups.append(_quarantine([cid], [code], "previous_binding_missing", ["prior_link_not_reproduced_by_current_strong_identifiers"]))
+            bad_cids.add(cid); bad_codes.add(code)
 
-    bad_cids = tombstone_cids | {cid for group in conflict_groups for cid in group["canonicalCompanyIds"]}
-    bad_codes = tombstone_codes | {code for group in conflict_groups for code in group["corpCodes"]}
-    for cid, codes in edges.items():
-        for code in codes:
-            prior_cid = prior_by_code.get(code)
-            prior_code = prior_by_cid.get(cid)
-            prior_id_conflict = False
-            if prior_code:
-                current_ids = _strong(benefits[cid], True)
-                prior_id_conflict = any(current_ids.get(kind) != value for kind, value in prior_code["identifiers"].items())
-            if (prior_cid and prior_cid["canonicalCompanyId"] != cid) or (prior_code and prior_code["corpCode"] != code) or prior_id_conflict:
-                implicated_cids = {cid}
-                implicated_codes = {code}
-                if prior_cid: implicated_cids.add(prior_cid["canonicalCompanyId"])
-                if prior_code: implicated_codes.add(prior_code["corpCode"])
-                conflict_groups.append(_quarantine(implicated_cids, implicated_codes, "previous_binding_conflict", ["immutable_prior_binding_or_identifier_changed"]))
-                bad_cids.update(implicated_cids); bad_codes.update(implicated_codes)
+    edges = {}
+    for cid in benefits:
+        component = component_by_node.get(("B", cid), set())
+        codes = sorted(node[1] for node in component if node[0] == "D" and node[1] in darts)
+        if len(codes) == 1 and cid not in bad_cids and codes[0] not in bad_codes:
+            edges[cid] = codes
 
-    edge_by_code = {}
-    for edge_cid, edge_codes in edges.items():
-        for edge_code in edge_codes:
-            edge_by_code.setdefault(edge_code, set()).add(edge_cid)
+    edge_by_code = {code: cid for cid, codes in edges.items() for code in codes}
     suppressed_reviews = set()
     for item in previous_value["reviewCandidates"]:
         cid, code = item["canonicalCompanyId"], item["corpCode"]
         pair = (cid, code)
         if code in edges.get(cid, ()):
             suppressed_reviews.add(pair)
-        elif edges.get(cid) or edge_by_code.get(code):
-            implicated_cids = {cid} | edge_by_code.get(code, set())
-            implicated_codes = {code} | set(edges.get(cid, ()))
+        elif edges.get(cid) or code in edge_by_code:
+            implicated_cids, implicated_codes = {cid}, {code}
+            implicated_codes.update(edges.get(cid, ()))
+            if code in edge_by_code:
+                implicated_cids.add(edge_by_code[code])
             conflict_groups.append(_quarantine(implicated_cids, implicated_codes, "previous_review_resolution_conflict", ["prior_candidate_resolved_to_different_strong_pair"]))
+            bad_cids.update(implicated_cids); bad_codes.update(implicated_codes)
             suppressed_reviews.add(pair)
         elif cid in bad_cids or code in bad_codes:
             suppressed_reviews.add(pair)
 
-    bad_cids.update(cid for group in conflict_groups for cid in group["canonicalCompanyIds"])
-    bad_codes.update(code for group in conflict_groups for code in group["corpCodes"])
-
     linked = []
     for cid in sorted(edges):
-        codes = edges[cid]
-        if len(codes) != 1 or cid in bad_cids or codes[0] in bad_codes:
+        code = edges[cid][0]
+        if cid in bad_cids or code in bad_codes:
             continue
-        code = codes[0]; bitem = benefits[cid]; ditem = darts[code]; prior = prior_by_cid.get(cid)
-        prior_aliases = prior["aliases"] if prior else []
-        aliases = _ordered_union(prior_aliases, [bitem["legalName"]], bitem["aliases"], [ditem["corpName"]])
+        bitem, ditem, prior = benefits[cid], darts[code], prior_by_cid.get(cid)
+        aliases = _ordered_union(prior["aliases"] if prior else [], [bitem["legalName"]], bitem["aliases"], [ditem["corpName"]])
         identifiers = {}
         for kind in ID_PATTERNS:
             values = []
@@ -454,62 +467,48 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
             if values: identifiers[kind] = values[0]
         linked.append({"canonicalCompanyId": cid, "legalName": bitem["legalName"], "aliases": aliases, "identifiers": identifiers, "corpCode": code, "corpName": ditem["corpName"], "modifyDate": ditem["modifyDate"], "sourceReceipt": ditem["sourceReceipt"]})
 
-    review = [item for item in previous_value["reviewCandidates"]
-              if (item["canonicalCompanyId"], item["corpCode"]) not in suppressed_reviews
-              and item["canonicalCompanyId"] not in bad_cids and item["corpCode"] not in bad_codes]
-    review_keys = {(x.get("canonicalCompanyId"), x.get("corpCode")) for x in review if isinstance(x, dict)}
-    linked_cids = {x["canonicalCompanyId"] for x in linked}; linked_codes = {x["corpCode"] for x in linked}
-    normalized_benefits = {}
+    review = [item for item in previous_value["reviewCandidates"] if (item["canonicalCompanyId"], item["corpCode"]) not in suppressed_reviews and item["canonicalCompanyId"] not in bad_cids and item["corpCode"] not in bad_codes]
+    review_keys = {(item["canonicalCompanyId"], item["corpCode"]) for item in review}
+    linked_cids = {item["canonicalCompanyId"] for item in linked}
+    linked_codes = {item["corpCode"] for item in linked}
+    normalized_benefits, normalized_darts = {}, {}
     for cid, item in benefits.items():
         if cid not in linked_cids and cid not in bad_cids:
             for name in [item["legalName"], *item["aliases"]]:
                 normalized = _normalize_name(name)
-                if normalized is None:
-                    continue
-                bucket = normalized_benefits.setdefault(normalized, [])
-                if cid not in bucket:
-                    bucket.append(cid)
-    normalized_darts = {}
-    for code, ditem in darts.items():
-        if code in linked_codes or code in bad_codes:
-            continue
-        normalized = _normalize_name(ditem["corpName"])
-        if normalized is not None:
-            normalized_darts.setdefault(normalized, []).append(code)
+                if normalized is not None:
+                    normalized_benefits.setdefault(normalized, set()).add(cid)
+    for code, item in darts.items():
+        if code not in linked_codes and code not in bad_codes:
+            normalized = _normalize_name(item["corpName"])
+            if normalized is not None:
+                normalized_darts.setdefault(normalized, set()).add(code)
 
-    candidate_upper_bound = len(review)
-    for normalized, cids in normalized_benefits.items():
-        candidate_upper_bound += len(cids) * len(normalized_darts.get(normalized, ()))
-        if candidate_upper_bound > MAX_REVIEW_CANDIDATES:
-            raise IdentityError("review candidate limit exceeded")
-
+    new_pairs = set()
     for normalized in sorted(set(normalized_benefits) & set(normalized_darts)):
-        for code in sorted(normalized_darts[normalized]):
-            ditem = darts[code]
-            for cid in sorted(normalized_benefits[normalized]):
-                key = (cid, code)
-                if key not in review_keys:
-                    bitem = benefits[cid]
-                    review.append({"canonicalCompanyId": cid, "corpCode": code, "legalName": bitem["legalName"], "corpName": ditem["corpName"], "normalizedName": normalized, "nameNormalizationMethod": NORMALIZATION, "status": "review_required"})
-                    review_keys.add(key)
+        for cid in sorted(normalized_benefits[normalized]):
+            for code in sorted(normalized_darts[normalized]):
+                pair = (cid, code)
+                if pair not in review_keys:
+                    new_pairs.add(pair)
+                    if len(review) + len(new_pairs) > MAX_REVIEW_CANDIDATES:
+                        raise IdentityError("review candidate limit exceeded")
+    for cid, code in sorted(new_pairs):
+        bitem, ditem = benefits[cid], darts[code]
+        review.append({"canonicalCompanyId": cid, "corpCode": code, "legalName": bitem["legalName"], "corpName": ditem["corpName"], "normalizedName": _normalize_name(ditem["corpName"]), "nameNormalizationMethod": NORMALIZATION, "status": "review_required"})
 
     quarantined = list(previous_value["quarantined"])
     seen_q = {json.dumps(item, ensure_ascii=False, sort_keys=True) for item in quarantined}
-    for item in sorted(conflict_groups, key=lambda x: (x["reason"], x["canonicalCompanyIds"], x["corpCodes"])):
+    for item in sorted(conflict_groups, key=lambda value: (value["reason"], value["canonicalCompanyIds"], value["corpCodes"])):
         marker = json.dumps(item, ensure_ascii=False, sort_keys=True)
         if marker not in seen_q:
             quarantined.append(item); seen_q.add(marker)
-
-    candidate_cids = {x.get("canonicalCompanyId") for x in review if isinstance(x, dict)}
-    candidate_codes = {x.get("corpCode") for x in review if isinstance(x, dict)}
-    unmatched = []
-    for cid in sorted(set(benefits) - linked_cids - bad_cids - candidate_cids):
-        unmatched.append({"kind": "benefit", "canonicalCompanyId": cid})
-    for code in sorted(set(darts) - linked_codes - bad_codes - candidate_codes):
-        unmatched.append({"kind": "opendart", "corpCode": code})
-
+    candidate_cids = {item["canonicalCompanyId"] for item in review}
+    candidate_codes = {item["corpCode"] for item in review}
+    unmatched = [{"kind": "benefit", "canonicalCompanyId": cid} for cid in sorted(set(benefits) - linked_cids - bad_cids - candidate_cids)]
+    unmatched.extend({"kind": "opendart", "corpCode": code} for code in sorted(set(darts) - linked_codes - bad_codes - candidate_codes))
     generated = {"status": "generated", "benefit": {"sourceId": benefit_value["sourceId"], "sha256": hashlib.sha256(benefit_bytes).hexdigest(), "count": len(benefits)}, "opendart": {"sourceId": opendart_value["sourceId"], "sha256": hashlib.sha256(opendart_bytes).hexdigest(), "count": len(darts)}}
-    return {"schemaVersion": "company-identity-ledger-v1", "generatedFrom": generated, "linked": linked, "reviewCandidates": sorted(review, key=lambda x: (x.get("canonicalCompanyId", ""), x.get("corpCode", ""))), "quarantined": quarantined, "unmatched": unmatched}
+    return {"schemaVersion": "company-identity-ledger-v1", "generatedFrom": generated, "linked": linked, "reviewCandidates": sorted(review, key=lambda item: (item["canonicalCompanyId"], item["corpCode"])), "quarantined": quarantined, "unmatched": unmatched}
 
 
 def _validate_output_ancestors(path):
@@ -525,82 +524,167 @@ def _validate_output_ancestors(path):
 def _write_atomic(path: Path, payload: bytes, inputs):
     if len(payload) > MAX_BYTES:
         raise IdentityError("output size limit exceeded")
-    temporary = None
-    backup = None
-    directory_fd = None
+    temporary = backup = rollback = None
+    temporary_identity = backup_identity = rollback_identity = None
+    directory_fd = backup_fd = None
     installed_identity = None
+    old_mode = None
     had_old = False
     committed = False
+
+    def identity(name):
+        info = os.lstat(name)
+        return info.st_dev, info.st_ino
+
+    def unlink_owned(name, expected):
+        if name is None or expected is None:
+            return
+        try:
+            if identity(name) != expected:
+                return
+        except FileNotFoundError:
+            return
+        last = None
+        for _ in range(2):
+            try:
+                os.unlink(name)
+                return
+            except FileNotFoundError:
+                return
+            except OSError as error:
+                last = error
+        raise last
+
+    def restore_installed_output():
+        nonlocal backup, backup_identity, rollback, rollback_identity
+        try:
+            current_identity = identity(path)
+        except FileNotFoundError:
+            current_identity = None
+        if current_identity != installed_identity:
+            return
+        if not had_old:
+            os.unlink(path)
+            os.fsync(directory_fd)
+            return
+        if backup is not None and identity(backup) == backup_identity:
+            os.fchmod(backup_fd, old_mode)
+            os.fsync(backup_fd)
+            os.replace(backup, path)
+            backup = backup_identity = None
+            os.fsync(directory_fd)
+            return
+        fd, rollback = tempfile.mkstemp(prefix=f".{path.name}.tmp.", dir=path.parent)
+        rollback_identity = identity(rollback)
+        try:
+            os.lseek(backup_fd, 0, os.SEEK_SET)
+            while True:
+                chunk = os.read(backup_fd, 1024 * 1024)
+                if not chunk:
+                    break
+                view = memoryview(chunk)
+                while view:
+                    written = os.write(fd, view)
+                    view = view[written:]
+            os.fchmod(fd, old_mode)
+            os.fsync(fd)
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        os.replace(rollback, path)
+        rollback = rollback_identity = None
+        os.fsync(directory_fd)
+
     try:
         _validate_output_ancestors(path)
-        if path.exists() or path.is_symlink():
+        try:
             info = os.lstat(path)
+        except FileNotFoundError:
+            info = None
+        if info is not None:
             if not stat.S_ISREG(info.st_mode):
                 raise IdentityError("output must be a regular file")
+            if info.st_nlink != 1:
+                raise IdentityError("output must not be hard-linked")
             if (info.st_dev, info.st_ino) in inputs:
                 raise IdentityError("output aliases an input")
             had_old = True
+            old_mode = stat.S_IMODE(info.st_mode)
+        else:
+            old_mode = 0o644
 
         directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.tmp.", dir=path.parent)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        temp_info = os.lstat(temporary)
-        installed_identity = (temp_info.st_dev, temp_info.st_ino)
+        temporary_identity = identity(temporary)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fchmod(handle.fileno(), old_mode)
+                os.fsync(handle.fileno())
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
         if had_old:
             backup_fd, backup = tempfile.mkstemp(prefix=f".{path.name}.bak.", dir=path.parent)
-            os.close(backup_fd)
-            os.unlink(backup)
-            os.link(path, backup, follow_symlinks=False)
+            backup_identity = identity(backup)
+            old_fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                old_info = os.fstat(old_fd)
+                if (old_info.st_dev, old_info.st_ino) != (info.st_dev, info.st_ino) or old_info.st_nlink != 1:
+                    raise OSError("output identity changed")
+                while True:
+                    chunk = os.read(old_fd, 1024 * 1024)
+                    if not chunk:
+                        break
+                    view = memoryview(chunk)
+                    while view:
+                        written = os.write(backup_fd, view)
+                        view = view[written:]
+                os.fsync(backup_fd)
+            finally:
+                try:
+                    os.close(old_fd)
+                except OSError:
+                    pass
             os.fsync(directory_fd)
 
         os.replace(temporary, path)
-        temporary = None
+        temporary = temporary_identity = None
+        installed_identity = identity(path)
         os.fsync(directory_fd)
-        committed = True
 
         if backup is not None:
-            try:
-                os.unlink(backup)
-                backup = None
-                os.fsync(directory_fd)
-            except OSError:
-                # The output is already durably committed. Cleanup failure must not
-                # make callers report that the operation failed.
-                pass
+            os.unlink(backup)
+            backup = backup_identity = None
+            os.fsync(directory_fd)
+        committed = True
     except IdentityError:
         raise
-    except OSError as error:
-        if not committed and installed_identity is not None:
+    except OSError as primary:
+        if installed_identity is not None and not committed:
             try:
-                current = os.lstat(path)
-                if (current.st_dev, current.st_ino) == installed_identity:
-                    if had_old and backup is not None:
-                        os.replace(backup, path)
-                        backup = None
-                    elif not had_old:
-                        os.unlink(path)
-                    if directory_fd is not None:
-                        os.fsync(directory_fd)
+                restore_installed_output()
             except OSError:
                 pass
-        raise IdentityError("atomic output failed") from error
+        raise IdentityError("atomic output failed") from primary
     finally:
-        if temporary is not None:
+        for name, expected in ((temporary, temporary_identity), (rollback, rollback_identity), (backup, backup_identity)):
             try:
-                os.unlink(temporary)
-            except FileNotFoundError:
+                unlink_owned(name, expected)
+            except OSError:
                 pass
-        if backup is not None and not committed:
-            try:
-                os.unlink(backup)
-            except FileNotFoundError:
-                pass
-        if directory_fd is not None:
-            os.close(directory_fd)
+        for fd in (backup_fd, directory_fd):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
 
 def main(argv=None):
@@ -623,8 +707,8 @@ def main(argv=None):
         payload = (json.dumps(ledger, ensure_ascii=False, indent=2, separators=(",", ": ")) + "\n").encode("utf-8")
         _write_atomic(args.output, payload, set(identities))
         return 0
-    except (IdentityError, OSError) as error:
-        print(f"company_identity: {error}", file=sys.stderr)
+    except (OSError, RecursionError, UnicodeError, IdentityError):
+        print("company-identity: compilation-failed", file=sys.stderr)
         return 1
 
 
