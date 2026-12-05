@@ -4,7 +4,8 @@ const MAX_TEXT = 512
 const MAX_ID = 128
 const MAX_SOURCES = 64
 const MAX_RECORDS = 1_000_000
-const text = (max = MAX_TEXT) => z.string().trim().min(1).max(max).regex(/\S/)
+const NONBLANK_PATTERN = '\\S'
+const text = (max = MAX_TEXT) => z.string().trim().min(1).max(max).regex(new RegExp(NONBLANK_PATTERN))
 const nullableText = (max = MAX_TEXT) => text(max).nullable()
 const id = text(MAX_ID)
 const datasetVersion = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/)
@@ -242,7 +243,7 @@ function publicShardDefinitions(): Record<string,unknown> {
   }
   definitions['public-object-12']={
     type:'object',maxProperties:256,propertyNames:{type:'string',pattern:PUBLIC_KEY_PATTERN},
-    properties:{id:{type:'string',minLength:1,maxLength:MAX_ID}},required:['id'],additionalProperties:{$ref:'#/$defs/public-value-12'},
+    properties:{id:{type:'string',minLength:1,maxLength:MAX_ID,pattern:NONBLANK_PATTERN}},required:['id'],additionalProperties:{$ref:'#/$defs/public-value-12'},
   }
   return definitions
 }

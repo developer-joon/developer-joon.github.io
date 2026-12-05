@@ -369,6 +369,13 @@ describe('checked-in Draft 2020-12 schemas', () => {
     for (const locator of ['http://localhost/x','https://u:p@example.com/x','https://localhost/x','https://127.0.0.1/x','https://[::1]/x','https://intranet/x','https://example.com./x']) fails(schema,{...request,locator})
   })
 
+  it('checked shard record IDs contain a non-whitespace character', () => {
+    const schema = compileChecked('shard-v1')
+    const shard = {schemaVersion:'shard-v1',service:'certifications',datasetVersion,shard:'a',records:[{id:'record-a'}]}
+    expect(schema.safeParse(shard).success).toBe(true)
+    fails(schema,{...shard,records:[{id:'   '}]})
+  })
+
   it('checked page receipt path excludes ASCII control characters', () => {
     const schema = compileChecked('page-receipt-v1')
     expect(schema.safeParse({...page,path:'페이지/official-file.json'}).success).toBe(true)
