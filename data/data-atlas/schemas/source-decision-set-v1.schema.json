@@ -37,7 +37,8 @@
           "decisionPath": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 512
+            "maxLength": 512,
+            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
           },
           "decisionSha256": {
             "type": "string",

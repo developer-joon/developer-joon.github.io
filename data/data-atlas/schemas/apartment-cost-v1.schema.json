@@ -201,6 +201,7 @@
                     "anyOf": [
                       {
                         "type": "string",
+                        "minLength": 1,
                         "maxLength": 64
                       },
                       {
@@ -318,6 +319,7 @@
                     "anyOf": [
                       {
                         "type": "string",
+                        "minLength": 1,
                         "maxLength": 64
                       },
                       {

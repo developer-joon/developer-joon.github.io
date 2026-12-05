@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
   activePointerSchema, apartmentCostSchema, candidateSchema, certificationSchema,
   companyEmploymentSchema, manifestSchema, medicalCostSchema, pageReceiptSchema,
@@ -22,6 +24,11 @@ const schemaFiles = ['manifest-v1','candidate-v1','search-index-v1','shard-v1','
 const fixture = (service: typeof services[number], kind: 'valid'|'invalid') => JSON.parse(readFileSync(resolve(root, `scripts/fixtures/data-atlas/contracts/${service}/${kind}.json`), 'utf8'))
 const clone = <T>(value: T): T => structuredClone(value)
 const fails = (schema: { safeParse(v: unknown): { success: boolean } }, value: unknown) => expect(schema.safeParse(value).success).toBe(false)
+const errors = (schema: { safeParse(v: unknown): { success: boolean, error?: { issues: { message: string }[] } } }, value: unknown) => {
+  const result = schema.safeParse(value)
+  expect(result.success).toBe(false)
+  return result.success ? [] : result.error?.issues.map(issue => issue.message) ?? []
+}
 const addKey = (value: unknown, path: (string | number)[], key = 'extra') => {
   const mutated: unknown = clone(value)
   let target = mutated
@@ -61,6 +68,8 @@ describe('boundary contracts', () => {
     fails(manifestSchema, { ...manifest, files: [{ ...file, path: '../a' }] })
     fails(manifestSchema, { ...manifest, files: [{ ...file, path: 'a\\b' }] })
     fails(manifestSchema, { ...manifest, schemaSha256: 'A'.repeat(64) })
+    for (const bad of ['.', '..', 'release/1', 'release%2F1']) fails(manifestSchema, { ...manifest, datasetVersion: bad })
+    expect(manifestSchema.safeParse({ ...manifest, datasetVersion: 'current_2026.12-rc1', pages: [{ ...page, datasetVersion: 'current_2026.12-rc1' }] }).success).toBe(true)
   })
 
   it('binds candidate inventory paths and hashes and keeps the candidate acyclic', () => {
@@ -72,6 +81,8 @@ describe('boundary contracts', () => {
     fails(candidateSchema, { ...candidate, manifestSha256: sha2 })
     fails(candidateSchema, { ...candidate, files:[...candidate.files,{path:'candidate.json',sha256:sha}] })
     fails(candidateSchema, { ...candidate, files:[candidate.files[1],candidate.files[0]] })
+    fails(candidateSchema, { ...candidate, manifestPath:'../manifest.json' })
+    fails(candidateSchema, { ...candidate, files:[{...candidate.files[0],path:'inventory/%2e%2e.json'},candidate.files[1]] })
   })
 
   it('requires exact sorted index rows and safe sorted shard records', () => {
@@ -83,6 +94,10 @@ describe('boundary contracts', () => {
     expect(shardSchema.parse(shard)).toEqual(shard)
     fails(shardSchema, { ...shard, records:[shard.records[1],shard.records[0]] })
     for (const bad of [{id:'a',_secret:1},{id:'a',password:'x'},{id:'a',constructor:'x'}]) fails(shardSchema,{...shard,records:[bad]})
+    for (const bad of [{id:'a',nested:{Password:'x'}},{id:'a',nested:{credential:'x'}},{id:'a',nested:{prototype:'x'}}]) fails(shardSchema,{...shard,records:[bad]})
+    let nested: unknown = 'leaf'
+    for (let depth=0;depth<13;depth++) nested={safe:nested}
+    fails(shardSchema,{...shard,records:[{id:'a',nested}]})
   })
 
   it('freezes exact page receipt and verifier receipt shapes', () => {
@@ -99,6 +114,8 @@ describe('boundary contracts', () => {
     fails(activePointerSchema, { ...pointer, current:{...pointer.current,manifestUrl:`/data-artifacts/certifications/${datasetVersion}/manifest.json`} })
     fails(activePointerSchema, { ...pointer, current:{...pointer.current,manifestUrl:'https://example.com/manifest.json'} })
     fails(activePointerSchema, { ...pointer, previous:{...pointer.current} })
+    fails(activePointerSchema, { ...pointer, current:{...pointer.current,datasetVersion:'..',manifestUrl:'/data-artifacts/apartments/../manifest.json'} })
+    for (const bad of ['.', 'release/1', 'release%2F1']) fails(activePointerSchema, { ...pointer, current:{...pointer.current,datasetVersion:bad} })
   })
 
   it('freezes source review wires and sorted pin-only decision sets', () => {
@@ -122,6 +139,7 @@ describe('SourcedNumber', () => {
     expect(sourcedNumberSchema.parse({...value,status:'reported_zero',value:0})).toBeTruthy()
     expect(sourcedNumberSchema.parse({status:'missing',value:null,unit:null,sourceRefs:[]})).toBeTruthy()
     for (const bad of [{...value,value:0},{...value,value:Infinity},{...value,status:'reported_zero',value:1},{...value,status:'missing',value:1},{...value,sourceRefs:['b','a']},{...value,sourceRefs:['a','a']}]) fails(sourcedNumberSchema,bad)
+    fails(sourcedNumberSchema,{status:'missing',value:null,unit:'   ',sourceRefs:[]})
   })
 })
 
@@ -233,6 +251,8 @@ describe('service collection determinism and exact state matrices', () => {
     fails(apartmentCostSchema,{...base,cohort:{...base.cohort,sampleSize:9,median:null},comparison:'above_median'})
     fails(apartmentCostSchema,{...base,cohort:{...base.cohort,sampleSize:10,median:null},comparison:'above_median'})
     fails(apartmentCostSchema,{...base,cohort:{...base.cohort,sampleSize:10,median:100000},comparison:'insufficient_sample'})
+    expect(errors(apartmentCostSchema,{...base,cohort:{...base.cohort,region:'different-region'}})).toContain('cohort region mismatch')
+    expect(errors(apartmentCostSchema,{...base,cohort:{...base.cohort,heatingType:'different-heating'}})).toContain('cohort heating type mismatch')
   })
 
   it('enforces the exact derived-support permission/status matrix', () => {
@@ -254,6 +274,11 @@ describe('service collection determinism and exact state matrices', () => {
       {derivationAllowed:true,status:'not_available',summary:null,tags:['forbidden']},
     ]
     for (const derived of invalid) fails(supportProgramSchema,{...base,derived})
+  })
+
+  it('rejects whitespace-only nullable service text', () => {
+    const medical=fixture('medical-costs','valid')
+    fails(medicalCostSchema,{...medical,condition:'   '})
   })
 })
 
@@ -324,5 +349,48 @@ describe('checked-in Draft 2020-12 schemas', () => {
     expect(checked).toEqual(schemaDocuments[name])
     expect(checked.$schema).toBe('https://json-schema.org/draft/2020-12/schema')
     expect(checked.$id).toBe(`https://breadlab.dev/data-atlas/schemas/${name}.schema.json`)
+  })
+
+  it('compiles every checked schema with Zod and independently enforces single-field safety', () => {
+    const compiled = Object.fromEntries(schemaFiles.map(name => {
+      const checked = JSON.parse(readFileSync(resolve(root,`data/data-atlas/schemas/${name}.schema.json`),'utf8'))
+      return [name,z.fromJSONSchema(checked)]
+    })) as Record<typeof schemaFiles[number], z.ZodType>
+    const candidate = { schemaVersion:'candidate-v1', service:'company-employment', datasetVersion, generatedAt, sources:sourceRefs,
+      sourceDecisionSetSha256:sha, manifestPath:'manifest.json', manifestSha256:sha,
+      verifierReceiptPath:'verification/receipt.json', verifierReceiptSha256:sha2,
+      files:[{path:'manifest.json',sha256:sha},{path:'verification/receipt.json',sha256:sha2}] }
+    fails(compiled['candidate-v1'],{...candidate,manifestPath:'../manifest.json'})
+    fails(compiled['candidate-v1'],{...candidate,files:[{...candidate.files[0],path:'inventory/%2e%2e.json'},candidate.files[1]]})
+    const shard = {schemaVersion:'shard-v1',service:'certifications',datasetVersion,shard:'a',records:[{id:'a',nested:{safe:true}}]}
+    for (const bad of [{id:'a',nested:{Password:'x'}},{id:'a',nested:{credential:'x'}},{id:'a',nested:{prototype:'x'}}]) fails(compiled['shard-v1'],{...shard,records:[bad]})
+    let nested: unknown = 'leaf'
+    for (let depth=0;depth<13;depth++) nested={safe:nested}
+    fails(compiled['shard-v1'],{...shard,records:[{id:'a',nested}]})
+    fails(compiled['active-pointer-v1'],{schemaVersion:'active-pointer-v1',service:'apartments',generatedAt,current:{datasetVersion:'..',manifestUrl:'/data-artifacts/apartments/../manifest.json',manifestSha256:sha},previous:null})
+  })
+
+  it('bounds every checked shard object, array, string, and depth level structurally', () => {
+    const checked = schemaDocuments['shard-v1'] as { $defs?: Record<string,{maxProperties?:number,maxItems?:number,propertyNames?:{pattern?:string},anyOf?:{type?:string,maxLength?:number}[]}>, properties?: {records?:{maxItems?:number}} }
+    expect(checked.properties?.records?.maxItems).toBe(1_000_000)
+    const definitions=Object.entries(checked.$defs ?? {})
+    const objects=definitions.filter(([name])=>name.startsWith('public-object-'))
+    const arrays=definitions.filter(([name])=>name.startsWith('public-array-'))
+    const values=definitions.filter(([name])=>name.startsWith('public-value-'))
+    expect(objects).toHaveLength(13)
+    expect(arrays).toHaveLength(12)
+    expect(values).toHaveLength(13)
+    for (const [,level] of objects) {
+      expect(level.maxProperties).toBe(256)
+      expect(level.propertyNames?.pattern).toBeTruthy()
+    }
+    for (const [,level] of arrays) expect(level.maxItems).toBe(1000)
+    for (const [,level] of values) expect(level.anyOf?.find(branch=>branch.type==='string')?.maxLength).toBe(10_000)
+  })
+
+  it('safeParse rejects a 5,000-level shard in a standalone process without throwing', () => {
+    const source = `import { shardSchema } from './src/dataAtlas/contracts.ts';let nested='leaf';for(let i=0;i<5000;i++)nested={safe:nested};const value={schemaVersion:'shard-v1',service:'certifications',datasetVersion:'${datasetVersion}',shard:'a',records:[{id:'a',nested}]};const result=shardSchema.safeParse(value);console.log(String(result.success));`
+    const probe=spawnSync(process.execPath,['--experimental-strip-types','--input-type=module','--eval',source],{cwd:resolve(root,'community-app'),encoding:'utf8',timeout:10_000})
+    expect({status:probe.status,signal:probe.signal,stderr:probe.stderr,stdout:probe.stdout.trim()}).toEqual({status:0,signal:null,stderr:'',stdout:'false'})
   })
 })

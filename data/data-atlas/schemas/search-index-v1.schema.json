@@ -18,8 +18,7 @@
     },
     "datasetVersion": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 128
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
     },
     "records": {
       "maxItems": 1000000,
@@ -35,7 +34,8 @@
           "shard": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 512
+            "maxLength": 512,
+            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
           },
           "label": {
             "type": "string",

@@ -5,8 +5,9 @@ const MAX_ID = 128
 const MAX_SOURCES = 64
 const MAX_RECORDS = 1_000_000
 const text = (max = MAX_TEXT) => z.string().trim().min(1).max(max)
-const nullableText = (max = MAX_TEXT) => z.string().trim().max(max).nullable()
+const nullableText = (max = MAX_TEXT) => text(max).nullable()
 const id = text(MAX_ID)
+const datasetVersion = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/)
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/)
 const timestamp = z.iso.datetime({ offset: true }).max(40)
 const date = z.iso.date()
@@ -25,15 +26,16 @@ export type Service = z.infer<typeof serviceSchema>
 export type ReleaseState = z.infer<typeof releaseStateSchema>
 export type FreshnessState = z.infer<typeof freshnessStateSchema>
 export type RecordState = z.infer<typeof recordStateSchema>
-const path = z.string().min(1).max(512).superRefine((value, ctx) => {
+const SAFE_PATH_PATTERN = '^(?!/)(?!.*[\\\\%?#])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$'
+const path = z.string().min(1).max(512).regex(new RegExp(SAFE_PATH_PATTERN)).superRefine((value, ctx) => {
   const hasControl = Array.from(value).some(character => {
     const code = character.charCodeAt(0)
     return code <= 31 || code === 127
   })
-  if (value.startsWith('/') || value.includes('\\') || /[%?#]/.test(value) || hasControl || value.split('/').some(part => part === '' || part === '.' || part === '..')) ctx.addIssue({ code: 'custom', message: 'unsafe relative POSIX path' })
+  if (hasControl) ctx.addIssue({ code: 'custom', message: 'unsafe relative POSIX path' })
 })
 
-const absoluteArtifactPath = z.string().min(1).max(768).regex(/^\/data-artifacts\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/manifest\.json$/)
+const absoluteArtifactPath = z.string().min(1).max(768).regex(/^\/data-artifacts\/(?:company-employment|certifications|apartments|support-programs|medical-costs)\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/manifest\.json$/)
 const httpsUrl = z.url().max(2048).superRefine((value, ctx) => {
   const parsed = new URL(value)
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) ctx.addIssue({ code: 'custom', message: 'credential-free HTTPS URL required' })
@@ -79,17 +81,17 @@ function compareTuple(left: readonly string[], right: readonly string[]): number
   return 0
 }
 
-const pageReceiptFields = { path, datasetVersion: id, recordId: id, recordSha256: sha256, htmlSha256: sha256 }
+const pageReceiptFields = { path, datasetVersion, recordId: id, recordSha256: sha256, htmlSha256: sha256 }
 export const pageReceiptSchema = z.strictObject(pageReceiptFields)
 export type PageReceipt = z.infer<typeof pageReceiptSchema>
 
 const fileDescriptor = z.strictObject({ path, sha256, byteCount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), recordCount: z.number().int().nonnegative().max(MAX_RECORDS), schemaVersion: id })
 const freshnessPolicy = z.strictObject({ staleAfterDays: z.number().int().nonnegative().max(3650), expireAfterDays: z.number().int().positive().max(3650) }).refine(v => v.expireAfterDays >= v.staleAfterDays, 'expiry precedes staleness')
 export const manifestSchema = z.strictObject({
-  schemaVersion: z.literal('manifest-v1'), service, datasetVersion: id, generatedAt: timestamp, sourceObservedAt: timestamp.nullable(), sources: sortedUnique(id, 1),
+  schemaVersion: z.literal('manifest-v1'), service, datasetVersion, generatedAt: timestamp, sourceObservedAt: timestamp.nullable(), sources: sortedUnique(id, 1),
   scopeText: text(4000), coverage: sortedUnique(text(256), 0, 256), exclusions: sortedUnique(text(256), 0, 256), freshnessPolicy,
   releaseState, freshnessState, recordCount: z.number().int().nonnegative().max(MAX_RECORDS), schemaSha256: sha256,
-  generatorVersion: text(64), generatorCommit: sha256, previousDatasetVersion: id.nullable(), files: z.array(fileDescriptor).max(10_000), pages: z.array(pageReceiptSchema).max(10_000),
+  generatorVersion: text(64), generatorCommit: sha256, previousDatasetVersion: datasetVersion.nullable(), files: z.array(fileDescriptor).max(10_000), pages: z.array(pageReceiptSchema).max(10_000),
 }).superRefine((value, ctx) => {
   const sorted = (values: string[], field: string) => { for (let i=1;i<values.length;i++) if (!(values[i-1] < values[i])) ctx.addIssue({code:'custom',message:`${field} must be sorted and unique`,path:[field,i]}) }
   sorted(value.files.map(v=>v.path),'files'); sorted(value.pages.map(v=>v.path),'pages')
@@ -100,7 +102,7 @@ export type Manifest = z.infer<typeof manifestSchema>
 
 const inventoryPin = z.strictObject({ path, sha256 })
 export const candidateSchema = z.strictObject({
-  schemaVersion:z.literal('candidate-v1'),service,datasetVersion:id,generatedAt:timestamp,sources:sortedUnique(id,1),sourceDecisionSetSha256:sha256,
+  schemaVersion:z.literal('candidate-v1'),service,datasetVersion,generatedAt:timestamp,sources:sortedUnique(id,1),sourceDecisionSetSha256:sha256,
   manifestPath:path,manifestSha256:sha256,verifierReceiptPath:path,verifierReceiptSha256:sha256,files:z.array(inventoryPin).min(2).max(10_000),
 }).superRefine((v,ctx)=>{
   for(let i=1;i<v.files.length;i++) if(!(v.files[i-1].path < v.files[i].path)) ctx.addIssue({code:'custom',message:'files sorted unique',path:['files',i]})
@@ -112,30 +114,31 @@ export const candidateSchema = z.strictObject({
 export type Candidate = z.infer<typeof candidateSchema>
 
 const indexRecord = z.strictObject({id,shard:path,label:text(256),searchTokens:sortedUnique(text(128),0,32)})
-export const searchIndexSchema = z.strictObject({schemaVersion:z.literal('search-index-v1'),service,datasetVersion:id,records:z.array(indexRecord).max(MAX_RECORDS)}).superRefine((v,ctx)=>{
+export const searchIndexSchema = z.strictObject({schemaVersion:z.literal('search-index-v1'),service,datasetVersion,records:z.array(indexRecord).max(MAX_RECORDS)}).superRefine((v,ctx)=>{
   for(let i=1;i<v.records.length;i++) if(!(v.records[i-1].id < v.records[i].id)) ctx.addIssue({code:'custom',message:'records sorted unique',path:['records',i,'id']})
 })
 export type SearchIndex = z.infer<typeof searchIndexSchema>
 
-const forbiddenKey = /^(?:__proto__|prototype|constructor|password|passwd|secret|token|api[-_]?key|authorization|credential|private[-_]?key)$/i
-// JSON Schema bounds each public value. Depth, key-count, key safety, ordering,
-// uniqueness, and cross-field bindings remain runtime refinements and are mutation-tested.
-const publicJsonValue: z.ZodType<unknown> = z.lazy(()=>z.union([z.string().max(10_000),z.number().finite(),z.boolean(),z.null(),z.array(publicJsonValue).max(1000),z.record(z.string().min(1).max(128),publicJsonValue)]))
-function inspectPublic(value: unknown, ctx: z.RefinementCtx, depth=0): void {
-  if(depth>12){ctx.addIssue({code:'custom',message:'public JSON depth exceeded'});return}
-  if(Array.isArray(value)){value.forEach(v=>inspectPublic(v,ctx,depth+1));return}
-  if(value&&typeof value==='object'){
-    const entries=Object.entries(value); if(entries.length>256)ctx.addIssue({code:'custom',message:'too many public JSON keys'})
-    for(const [key,v] of entries){if(key.startsWith('_')||forbiddenKey.test(key))ctx.addIssue({code:'custom',message:'unsafe public JSON key'});inspectPublic(v,ctx,depth+1)}
-  }
-}
-const publicRecord = z.record(z.string().min(1).max(128),publicJsonValue).and(z.object({id})).superRefine(inspectPublic)
-export const shardSchema = z.strictObject({schemaVersion:z.literal('shard-v1'),service,datasetVersion:id,shard:id,records:z.array(publicRecord).max(MAX_RECORDS)}).superRefine((v,ctx)=>{
+const caseInsensitivePattern = (value: string) => Array.from(value, character => /[a-z]/i.test(character) ? `[${character.toLowerCase()}${character.toUpperCase()}]` : character.replace(/[-\\]/g, '\\$&')).join('')
+const forbiddenPublicKeys = ['__proto__','prototype','constructor','password','passwd','secret','token','api-key','api_key','apikey','authorization','credential','private-key','private_key','privatekey']
+const PUBLIC_KEY_PATTERN = `^(?!_)(?!(?:${forbiddenPublicKeys.map(caseInsensitivePattern).join('|')})$)[\\s\\S]{1,128}$`
+const publicKey = z.string().regex(new RegExp(PUBLIC_KEY_PATTERN))
+const publicPrimitive = z.union([z.string().max(10_000),z.number().finite(),z.boolean(),z.null()])
+const boundPublicObject = (value: z.ZodType<unknown>) => z.record(publicKey,value).superRefine((record,ctx)=>{
+  if(Object.keys(record).length>256)ctx.addIssue({code:'custom',message:'too many public JSON keys'})
+})
+let publicJsonValue: z.ZodType<unknown> = publicPrimitive
+for(let depth=0;depth<12;depth++) publicJsonValue=z.union([publicPrimitive,z.array(publicJsonValue).max(1000),boundPublicObject(publicJsonValue)])
+const publicRecord = z.record(publicKey,publicJsonValue).superRefine((record,ctx)=>{
+  if(Object.keys(record).length>256)ctx.addIssue({code:'custom',message:'too many public JSON keys'})
+  if(!Object.hasOwn(record,'id')||!id.safeParse(record.id).success)ctx.addIssue({code:'custom',message:'public record id required',path:['id']})
+})
+export const shardSchema = z.strictObject({schemaVersion:z.literal('shard-v1'),service,datasetVersion,shard:id,records:z.array(publicRecord).max(MAX_RECORDS)}).superRefine((v,ctx)=>{
   for(let i=1;i<v.records.length;i++) if(!((v.records[i-1] as {id:string}).id < (v.records[i] as {id:string}).id))ctx.addIssue({code:'custom',message:'records sorted unique',path:['records',i,'id']})
 })
 export type Shard = z.infer<typeof shardSchema>
 
-const pointerBinding = z.strictObject({datasetVersion:id,manifestUrl:absoluteArtifactPath,manifestSha256:sha256})
+const pointerBinding = z.strictObject({datasetVersion,manifestUrl:absoluteArtifactPath,manifestSha256:sha256})
 export const activePointerSchema = z.strictObject({schemaVersion:z.literal('active-pointer-v1'),service,generatedAt:timestamp,current:pointerBinding,previous:pointerBinding.nullable()}).superRefine((v,ctx)=>{
   const expected=(b:z.infer<typeof pointerBinding>)=>`/data-artifacts/${v.service}/${b.datasetVersion}/manifest.json`
   if(v.current.manifestUrl!==expected(v.current))ctx.addIssue({code:'custom',message:'current URL binding mismatch'})
@@ -143,7 +146,7 @@ export const activePointerSchema = z.strictObject({schemaVersion:z.literal('acti
 })
 export type ActivePointer = z.infer<typeof activePointerSchema>
 
-export const verifierReceiptSchema = z.strictObject({schemaVersion:z.literal('verifier-receipt-v1'),service,datasetVersion:id,manifestSha256:sha256,verifiedAt:timestamp,verifierVersion:text(64),status:z.literal('verified'),totals:z.strictObject({files:z.number().int().nonnegative().max(10_000),pages:z.number().int().nonnegative().max(10_000),records:z.number().int().nonnegative().max(MAX_RECORDS),bytes:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)}),performance:z.strictObject({durationMs:z.number().nonnegative().finite().max(86_400_000),peakMemoryBytes:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)})})
+export const verifierReceiptSchema = z.strictObject({schemaVersion:z.literal('verifier-receipt-v1'),service,datasetVersion,manifestSha256:sha256,verifiedAt:timestamp,verifierVersion:text(64),status:z.literal('verified'),totals:z.strictObject({files:z.number().int().nonnegative().max(10_000),pages:z.number().int().nonnegative().max(10_000),records:z.number().int().nonnegative().max(MAX_RECORDS),bytes:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)}),performance:z.strictObject({durationMs:z.number().nonnegative().finite().max(86_400_000),peakMemoryBytes:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)})})
 export type VerifierReceipt = z.infer<typeof verifierReceiptSchema>
 
 export const sourceReviewRequestSchema = z.strictObject({schemaVersion:z.literal('source-review-request-v1'),sourceId:id,locator:httpsUrl,snapshotSha256:sha256,observedAt:timestamp,implementerActor:id,reviewRuleVersion:text(64),status:z.literal('draft')})
@@ -199,6 +202,8 @@ const cohort=z.strictObject({region:text(128),householdBand:text(64),areaBand:te
 })
 export const apartmentCostSchema=z.strictObject({schemaVersion:z.literal('apartment-cost-v1'),...common,apartmentId:id,name:text(256),region:text(128),referenceMonth:month,householdCount:z.number().int().nonnegative().max(MAX_RECORDS),floorArea:z.number().positive().finite().max(100_000),heatingType:text(64),useApprovalDate:date,costs:z.array(apartmentCost).min(1).max(256),cohort,comparison:z.enum(['below_median','at_median','above_median','insufficient_sample'])}).superRefine((v,ctx)=>{
   if(v.referenceMonth!==v.cohort.month)ctx.addIssue({code:'custom',message:'cohort month mismatch'})
+  if(v.region!==v.cohort.region)ctx.addIssue({code:'custom',message:'cohort region mismatch'})
+  if(v.heatingType!==v.cohort.heatingType)ctx.addIssue({code:'custom',message:'cohort heating type mismatch'})
   if(v.cohort.sampleSize<10&&v.comparison!=='insufficient_sample')ctx.addIssue({code:'custom',message:'small cohort comparison unavailable'})
   if(v.cohort.sampleSize>=10&&v.comparison==='insufficient_sample')ctx.addIssue({code:'custom',message:'qualified cohort comparison required'})
   for(let i=1;i<v.costs.length;i++)if(!(v.costs[i-1].kind<v.costs[i].kind))ctx.addIssue({code:'custom',message:'costs must be sorted and unique',path:['costs',i]})
@@ -228,8 +233,29 @@ const schemaMap = {
   'manifest-v1':manifestSchema,'candidate-v1':candidateSchema,'search-index-v1':searchIndexSchema,'shard-v1':shardSchema,'page-receipt-v1':pageReceiptSchema,'active-pointer-v1':activePointerSchema,'verifier-receipt-v1':verifierReceiptSchema,'source-review-request-v1':sourceReviewRequestSchema,'source-review-decision-v1':sourceReviewDecisionSchema,'source-decision-set-v1':sourceDecisionSetSchema,'company-employment-v1':companyEmploymentSchema,'certification-v1':certificationSchema,'apartment-cost-v1':apartmentCostSchema,'support-program-v1':supportProgramSchema,'medical-cost-v1':medicalCostSchema,
 } as const
 export type SchemaDocumentName=keyof typeof schemaMap
+const publicPrimitiveDocument = [{type:'string',maxLength:10_000},{type:'number'},{type:'boolean'},{type:'null'}]
+function publicShardDefinitions(): Record<string,unknown> {
+  const definitions: Record<string,unknown> = {'public-value-0':{anyOf:publicPrimitiveDocument}}
+  for(let level=0;level<12;level++){
+    definitions[`public-object-${level}`]={type:'object',maxProperties:256,propertyNames:{type:'string',pattern:PUBLIC_KEY_PATTERN},additionalProperties:{$ref:`#/$defs/public-value-${level}`}}
+    definitions[`public-array-${level}`]={type:'array',maxItems:1000,items:{$ref:`#/$defs/public-value-${level}`}}
+    definitions[`public-value-${level+1}`]={anyOf:[...publicPrimitiveDocument,{$ref:`#/$defs/public-array-${level}`},{$ref:`#/$defs/public-object-${level}`} ]}
+  }
+  definitions['public-object-12']={
+    type:'object',maxProperties:256,propertyNames:{type:'string',pattern:PUBLIC_KEY_PATTERN},
+    properties:{id:{type:'string',minLength:1,maxLength:MAX_ID}},required:['id'],additionalProperties:{$ref:'#/$defs/public-value-12'},
+  }
+  return definitions
+}
 export const schemaDocuments=Object.fromEntries(Object.entries(schemaMap).map(([name,schema])=>{
-  const document=z.toJSONSchema(schema,{io:'input',unrepresentable:'any'}) as Record<string,unknown>
+  const document=z.toJSONSchema(schema,{io:'input'}) as Record<string,unknown>
+  if(name==='shard-v1'){
+    const properties=document.properties as Record<string,unknown>
+    properties.records={type:'array',maxItems:MAX_RECORDS,items:{$ref:'#/$defs/public-object-12'}}
+    document.$defs=publicShardDefinitions()
+  }
+  // Cross-field sorting, uniqueness, hash/path equality, and bindings are runtime-only.
+  // Single-field path, dataset, key, depth, and size safety is represented in JSON Schema.
   document.$schema='https://json-schema.org/draft/2020-12/schema';document.$id=`https://breadlab.dev/data-atlas/schemas/${name}.schema.json`;document.title=name
   return [name,document]
 })) as Record<SchemaDocumentName,Record<string,unknown>>
