@@ -16,7 +16,7 @@ import * as installerModule from './install-data-atlas-pages.mjs'
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const installer = path.join(repoRoot, 'scripts/install-data-atlas-pages.mjs')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const sitemapBase = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>https://www.breadlab.ai/</loc></url>\n</urlset>\n'
+const sitemapBase = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd" xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>https://www.breadlab.ai/</loc><lastmod>2026-12-01T21:25:05+00:00</lastmod></url>\n</urlset>\n'
 
 async function rebuildCandidate(candidate, {
   pagePath = 'pages/certifications/alpha/index.html', releaseState = 'available', recordState = 'in_scope',
@@ -145,10 +145,11 @@ async function verifiedServiceInput(f) {
 function sitemapSizedForMergedOutput(targetBytes) {
   const url = 'https://www.breadlab.ai/data/certifications/alpha/'
   const node = `  <url><loc>${url}</loc></url>`
-  const fixed = Buffer.byteLength('<urlset><!----></urlset>')
+  const root = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+  const fixed = Buffer.byteLength(`${root}<!----></urlset>`)
   const initialSize = targetBytes - Buffer.byteLength(node) - 2
   assert.ok(initialSize >= fixed)
-  return Buffer.from(`<urlset><!--${'a'.repeat(initialSize - fixed)}--></urlset>`)
+  return Buffer.from(`${root}<!--${'a'.repeat(initialSize - fixed)}--></urlset>`)
 }
 
 test('installs the active current detail page and appends its eligible canonical URL', async t => {
@@ -207,13 +208,26 @@ for (const pagePath of [
   })
 }
 
-test('rejects malformed or duplicate sitemap locations and leaves pages uninstalled', async t => {
+test('rejects sitemap XML outside the exact supported grammar and leaves pages uninstalled', async t => {
   for (const xml of [
     '<!DOCTYPE urlset><urlset></urlset>',
     '<urlset bad=unquoted></urlset>',
     '<urlset xmlns="urn:a" xmlns="urn:b"></urlset>',
-    '<urlset><url><loc>https://www.breadlab.ai/&copy;</loc></url></urlset>',
-    '<urlset><url><loc>https://www.breadlab.ai/</loc></url><url><loc>https://www.breadlab.ai/</loc></url></urlset>',
+    '<urlset></urlset>',
+    '<urlset xmlns="urn:wrong"></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" extra="no"></urlset>',
+    '<s:urlset xmlns:s="http://www.sitemaps.org/schemas/sitemap/0.9"></s:urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url id="x"><loc>https://www.breadlab.ai/</loc></url></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc id="x">https://www.breadlab.ai/</loc></url></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><lastmod>2026-01-01</lastmod><loc>https://www.breadlab.ai/</loc></url></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://www.breadlab.ai/</loc><lastmod>2026-01-01</lastmod><lastmod>2026-01-02</lastmod></url></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://www.breadlab.ai/</loc><changefreq> </changefreq></url></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://www.breadlab.ai/</loc><priority>1</priority><changefreq>daily</changefreq></url></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc><b>https://www.breadlab.ai/</b></loc></url></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://www.breadlab.ai/&copy;</loc></url></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://www.breadlab.ai/</loc></url><url><loc>https://www.breadlab.ai/</loc></url></urlset>',
+    '<!--before--><?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><?xml version="1.0"?></urlset>',
   ]) {
     const f = await fixture(); t.after(() => f.cleanup()); await writeFile(path.join(f.site, 'sitemap.xml'), xml)
     const result = f.run()
@@ -221,6 +235,18 @@ test('rejects malformed or duplicate sitemap locations and leaves pages uninstal
     assert.equal(await readFile(path.join(f.site, 'sitemap.xml'), 'utf8'), xml)
     await assert.rejects(stat(path.join(f.site, 'data/certifications/alpha/index.html')))
   }
+})
+
+test('uses the parsed root closing token when a legal trailing node contains a closing-tag literal', async t => {
+  const f = await fixture(); t.after(() => f.cleanup())
+  const trailing = '<!-- preserve literal </urlset> --><?post-build preserve?>\n'
+  const xml = `${sitemapBase.trimEnd()}${trailing}`
+  await writeFile(path.join(f.site, 'sitemap.xml'), xml)
+  const result = f.run()
+  assert.equal(result.status, 0, result.stderr)
+  const merged = await readFile(path.join(f.site, 'sitemap.xml'), 'utf8')
+  assert.ok(merged.indexOf('/data/certifications/alpha/') < merged.indexOf('</urlset>'))
+  assert.equal(merged.slice(merged.indexOf('</urlset>') + '</urlset>'.length), trailing)
 })
 
 test('rejects destination symlink and preserves its target and sitemap', async t => {
@@ -242,6 +268,40 @@ test('rolls back service pages and leaves sitemap byte-identical when sitemap co
   assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before)
   await assert.rejects(stat(path.join(f.site, 'data/certifications/alpha/index.html')))
   await assert.rejects(stat(path.join(f.site, 'data')))
+})
+
+test('keeps an earlier committed service when a later service transaction fails', async t => {
+  const f = await fixture(); t.after(() => f.cleanup())
+  const first = await verifiedServiceInput(f)
+  await installerModule.installDataAtlasService(first)
+  const firstPagePath = path.join(f.site, 'data/certifications/alpha/index.html')
+  const committedPage = await readFile(firstPagePath)
+  const committedSitemap = await readFile(path.join(f.site, 'sitemap.xml'))
+
+  const context = structuredClone(first.context)
+  const oldPagePath = context.manifest.pages[0].path
+  const nextPagePath = 'pages/apartments/alpha/index.html'
+  context.manifest.service = 'apartments'
+  context.manifest.pages[0].path = nextPagePath
+  context.manifest.files.find(file => file.path === oldPagePath).path = nextPagePath
+  const nextSource = path.join(context.root, ...nextPagePath.split('/'))
+  await mkdir(path.dirname(nextSource), { recursive: true })
+  await cp(path.join(context.root, ...oldPagePath.split('/')), nextSource)
+  const registry = structuredClone(first.registry)
+  registry.sources[0].service = 'apartments'
+  const previousFault = process.env.DATA_ATLAS_INSTALL_FAULT
+  process.env.DATA_ATLAS_INSTALL_FAULT = 'sitemap-rename'
+  try {
+    await assert.rejects(installerModule.installDataAtlasService({
+      siteRoot: f.site, service: 'apartments', context, registry, sitemapBytes: committedSitemap,
+    }), /installation-failed/)
+  } finally {
+    if (previousFault === undefined) delete process.env.DATA_ATLAS_INSTALL_FAULT
+    else process.env.DATA_ATLAS_INSTALL_FAULT = previousFault
+  }
+  assert.deepEqual(await readFile(firstPagePath), committedPage)
+  assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), committedSitemap)
+  await assert.rejects(stat(path.join(f.site, 'data/apartments')))
 })
 
 test('rejects a merged sitemap above 20 MiB before any page or sitemap commit', async t => {
@@ -329,6 +389,40 @@ test('production service install rejects declared page HTML aggregate above 256 
   await assert.rejects(stat(path.join(f.site, 'data')))
 })
 
+test('production install planner reasserts verified page, record, and HTML bindings', async t => {
+  const cases = [
+    ['page-dataset', input => { input.context.manifest.pages[0].datasetVersion = 'other' }],
+    ['record-sha', input => { input.context.manifest.pages[0].recordSha256 = '0'.repeat(64) }],
+    ['html-sha', input => { input.context.manifest.pages[0].htmlSha256 = '0'.repeat(64) }],
+    ['duplicate-page', input => {
+      input.context.manifest.pages.push(structuredClone(input.context.manifest.pages[0]))
+      input.context.receipt.totals.pages = 2
+    }],
+    ['missing-page', input => {
+      input.context.manifest.pages = []
+      input.context.receipt.totals.pages = 0
+    }],
+    ['duplicate-record', input => {
+      const page = input.context.manifest.pages[0]
+      const descriptor = input.context.manifest.files.find(file => file.path === page.path)
+      const secondPath = 'pages/certifications/beta/index.html'
+      input.context.manifest.pages.push({ ...structuredClone(page), path: secondPath })
+      input.context.manifest.files.push({ ...structuredClone(descriptor), path: secondPath })
+      input.context.receipt.totals.pages = 2
+      input.context.receipt.totals.files += 1
+      input.context.receipt.totals.bytes += descriptor.byteCount
+    }],
+    ['missing-record', input => { input.context.manifest.pages[0].recordId = 'missing-record' }],
+  ]
+  for (const [label, mutate] of cases) {
+    const f = await fixture(); t.after(() => f.cleanup())
+    const input = await verifiedServiceInput(f)
+    mutate(input)
+    assert.throws(() => installerModule.buildInstallPlan(input), /installation-failed/, label)
+    await assert.rejects(stat(path.join(f.site, 'data')), undefined, label)
+  }
+})
+
 test('freezes installer page-count and aggregate HTML byte ceilings', () => {
   assert.doesNotThrow(() => installerModule.assertPageCountWithinLimit(10_000))
   assert.throws(() => installerModule.assertPageCountWithinLimit(10_001), /installation-failed/)
@@ -399,6 +493,26 @@ test('fails closed when required sitemap or registry artifacts are absent', asyn
     await rm(missing === 'sitemap' ? path.join(f.site, 'sitemap.xml') : f.registryPath)
     assert.notEqual(f.run().status, 0, missing)
     await assert.rejects(stat(path.join(f.site, 'data')))
+  }
+})
+
+test('rejects registry paths with an ancestor symlink or proc cwd alias', async t => {
+  const f = await fixture(); t.after(() => f.cleanup())
+  const realParent = path.join(f.root, 'registry-real/inner')
+  await mkdir(realParent, { recursive: true })
+  const realRegistry = path.join(realParent, 'registry.json')
+  await cp(f.registryPath, realRegistry)
+  const alias = path.join(f.root, 'registry-alias')
+  await (await import('node:fs/promises')).symlink(path.dirname(realParent), alias)
+  const paths = [
+    path.join(alias, 'inner/registry.json'),
+    '/proc/self/cwd/data/data-atlas/sources.json',
+  ]
+  for (const registryPath of paths) {
+    const result = spawnSync(process.execPath, [installer, '--site-root', f.site, '--source-registry', registryPath], { cwd: repoRoot, encoding: 'utf8' })
+    assert.notEqual(result.status, 0, registryPath)
+    await assert.rejects(stat(path.join(f.site, 'data')), undefined, registryPath)
+    assert.equal(await readFile(path.join(f.site, 'sitemap.xml'), 'utf8'), sitemapBase, registryPath)
   }
 })
 

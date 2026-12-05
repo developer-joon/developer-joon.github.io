@@ -329,7 +329,7 @@ npm --prefix community-app run test -- --run src/dataAtlas/contracts.test.ts
 - Modify: `scripts/build-site.sh`
 - Modify: `scripts/build-definition.test.mjs`
 
-**Test first:** active manifest의 `pages[]`만 immutable artifact에서 `_site/data/<route>/index.html`로 설치하고 datasetVersion·record SHA·HTML SHA를 검증한다. `available + in_scope + approved` 페이지만 sitemap에 추가한다. 경로 충돌·escape·누락 페이지는 전체 service 설치를 실패시킨다.
+**Test first:** active manifest의 `pages[]`만 immutable artifact에서 `_site/data/<route>/index.html`로 설치하고 datasetVersion·record SHA·HTML SHA를 검증한다. `available + in_scope + approved` 페이지만 sitemap에 추가한다. 경로 충돌·escape·누락 페이지는 해당 service 설치를 실패시킨다. Installer의 transaction 단위는 service 하나이며, 실패한 service가 만든 페이지와 sitemap 변경만 rollback한다. 앞서 commit된 service는 invocation 전체 rollback 대상이 아니므로 그대로 유지한다.
 
 **Run:**
 
