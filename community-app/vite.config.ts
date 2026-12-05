@@ -30,6 +30,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         home: page('./index.html'),
+        dataRoot: page('./data-root/index.html'),
         benefitsRoot: page('./benefits-root/index.html'),
         benefitsRootCompany: page('./benefits-root/company/index.html'),
         benefits: page('./benefits/index.html'),
