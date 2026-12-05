@@ -72,6 +72,20 @@ describe('boundary contracts', () => {
     expect(manifestSchema.safeParse({ ...manifest, datasetVersion: 'current_2026.12-rc1', pages: [{ ...page, datasetVersion: 'current_2026.12-rc1' }] }).success).toBe(true)
   })
 
+  it('preserves canonical wire text and rejects bounds or whitespace before parsing', () => {
+    const canonicalScopeText = '대한민국 public filings'
+    expect(manifestSchema.parse({ ...manifest, scopeText: canonicalScopeText }).scopeText).toBe(canonicalScopeText)
+    fails(manifestSchema, { ...manifest, scopeText: `x${' '.repeat(4000)}` })
+    for (const source of [' source-a', 'source-a ', '\tsource-a', 'source-a\n']) fails(manifestSchema, { ...manifest, sources: [source] })
+    for (const scopeText of [' Public filings', 'Public filings ', '\tPublic filings', 'Public filings\n']) fails(manifestSchema, { ...manifest, scopeText })
+
+    const medical = fixture('medical-costs', 'valid')
+    const canonicalCondition = '급여 대상 내부 조건'
+    expect(medicalCostSchema.parse({ ...medical, condition: canonicalCondition }).condition).toBe(canonicalCondition)
+    for (const condition of [' bounded text', 'bounded text ', '\tbounded text', 'bounded text\n']) fails(medicalCostSchema, { ...medical, condition })
+    expect(medicalCostSchema.parse({ ...medical, condition: null }).condition).toBeNull()
+  })
+
   it('binds candidate inventory paths and hashes and keeps the candidate acyclic', () => {
     const candidate = { schemaVersion:'candidate-v1', service:'company-employment', datasetVersion, generatedAt, sources:sourceRefs,
       sourceDecisionSetSha256:sha, manifestPath:'manifest.json', manifestSha256:sha,
@@ -369,6 +383,24 @@ describe('checked-in Draft 2020-12 schemas', () => {
     for (const locator of ['http://localhost/x','https://u:p@example.com/x','https://localhost/x','https://127.0.0.1/x','https://[::1]/x','https://intranet/x','https://example.com./x']) fails(schema,{...request,locator})
   })
 
+  it('checked wire text preserves canonical values and rejects pre-normalization bounds or whitespace', () => {
+    const manifestChecked = compileChecked('manifest-v1')
+    const canonicalScopeText = '대한민국 public filings'
+    const parsedManifest = manifestChecked.parse({ ...manifest, scopeText: canonicalScopeText }) as typeof manifest
+    expect(parsedManifest.scopeText).toBe(canonicalScopeText)
+    fails(manifestChecked, { ...manifest, scopeText: `x${' '.repeat(4000)}` })
+    for (const source of [' source-a', 'source-a ', '\tsource-a', 'source-a\n']) fails(manifestChecked, { ...manifest, sources: [source] })
+    for (const scopeText of [' Public filings', 'Public filings ', '\tPublic filings', 'Public filings\n']) fails(manifestChecked, { ...manifest, scopeText })
+
+    const medicalChecked = compileChecked('medical-cost-v1')
+    const medical = fixture('medical-costs', 'valid')
+    const canonicalCondition = '급여 대상 내부 조건'
+    const parsedMedical = medicalChecked.parse({ ...medical, condition: canonicalCondition }) as typeof medical
+    expect(parsedMedical.condition).toBe(canonicalCondition)
+    for (const condition of [' bounded text', 'bounded text ', '\tbounded text', 'bounded text\n']) fails(medicalChecked, { ...medical, condition })
+    expect((medicalChecked.parse({ ...medical, condition: null }) as typeof medical).condition).toBeNull()
+  })
+
   it('checked shard record IDs contain a non-whitespace character', () => {
     const schema = compileChecked('shard-v1')
     const shard = {schemaVersion:'shard-v1',service:'certifications',datasetVersion,shard:'a',records:[{id:'record-a'}]}
@@ -382,12 +414,12 @@ describe('checked-in Draft 2020-12 schemas', () => {
     for (const path of [`a${String.fromCharCode(0)}b`,`a\nb`,`a\n`,`a${String.fromCharCode(127)}b`]) fails(schema,{...page,path})
   })
 
-  it('checked medical nullable text is null or contains a non-whitespace character', () => {
+  it('checked medical nullable text is null or canonical nonblank text', () => {
     const schema = compileChecked('medical-cost-v1')
     const medical = fixture('medical-costs','valid')
     expect(schema.safeParse({...medical,condition:null}).success).toBe(true)
-    expect(schema.safeParse({...medical,condition:' bounded text '}).success).toBe(true)
-    fails(schema,{...medical,condition:' \t\n '})
+    expect(schema.safeParse({...medical,condition:'bounded internal text'}).success).toBe(true)
+    for (const condition of [' bounded text ', ' \t\n ']) fails(schema,{...medical,condition})
   })
 
   it('checked service sourced numbers enforce their field-specific numeric domains', () => {

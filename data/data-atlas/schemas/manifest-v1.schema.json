@@ -47,14 +47,14 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 128,
-        "pattern": "\\S"
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
       }
     },
     "scopeText": {
       "type": "string",
       "minLength": 1,
       "maxLength": 4000,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "coverage": {
       "minItems": 0,
@@ -64,7 +64,7 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 256,
-        "pattern": "\\S"
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
       }
     },
     "exclusions": {
@@ -75,7 +75,7 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 256,
-        "pattern": "\\S"
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
       }
     },
     "freshnessPolicy": {
@@ -127,7 +127,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "generatorCommit": {
       "type": "string",
@@ -174,7 +174,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "pattern": "\\S"
+            "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
           }
         },
         "required": [
@@ -207,7 +207,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "pattern": "\\S"
+            "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
           },
           "recordSha256": {
             "type": "string",

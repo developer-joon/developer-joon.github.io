@@ -10,7 +10,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "requestSha256": {
       "type": "string",
@@ -24,7 +24,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "decidedAt": {
       "type": "string",
@@ -36,7 +36,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "status": {
       "type": "string",
@@ -116,7 +116,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 1000,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "notes": {
       "anyOf": [
@@ -124,7 +124,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4000,
-          "pattern": "\\S"
+          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
         },
         {
           "type": "null"

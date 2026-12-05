@@ -34,7 +34,7 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 128,
-        "pattern": "\\S"
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
       }
     },
     "sourceDecisionSetSha256": {

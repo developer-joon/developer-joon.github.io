@@ -10,7 +10,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "recordState": {
       "type": "string",
@@ -29,7 +29,7 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 128,
-        "pattern": "\\S"
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
       }
     },
     "sourceObservedAt": {
@@ -61,32 +61,32 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 128,
-        "pattern": "\\S"
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
       }
     },
     "certificationCode": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "name": {
       "type": "string",
       "minLength": 1,
       "maxLength": 256,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "grade": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "field": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "year": {
       "type": "integer",
@@ -189,7 +189,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 64,
-              "pattern": "\\S"
+              "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
             },
             "sourceRefs": {
               "minItems": 1,
@@ -199,7 +199,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128,
-                "pattern": "\\S"
+                "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
               }
             }
           },
@@ -226,7 +226,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 64,
-              "pattern": "\\S"
+              "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
             },
             "sourceRefs": {
               "minItems": 1,
@@ -236,7 +236,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128,
-                "pattern": "\\S"
+                "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
               }
             }
           },
@@ -268,7 +268,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 64,
-                  "pattern": "\\S"
+                  "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                 },
                 {
                   "type": "null"
@@ -283,7 +283,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128,
-                "pattern": "\\S"
+                "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
               }
             }
           },
@@ -318,7 +318,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 64,
-                  "pattern": "\\S"
+                  "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                 },
                 "sourceRefs": {
                   "minItems": 1,
@@ -328,7 +328,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "pattern": "\\S"
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                   }
                 }
               },
@@ -355,7 +355,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 64,
-                  "pattern": "\\S"
+                  "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                 },
                 "sourceRefs": {
                   "minItems": 1,
@@ -365,7 +365,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "pattern": "\\S"
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                   }
                 }
               },
@@ -397,7 +397,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 64,
-                      "pattern": "\\S"
+                      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                     },
                     {
                       "type": "null"
@@ -412,7 +412,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "pattern": "\\S"
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                   }
                 }
               },
@@ -444,7 +444,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 64,
-                  "pattern": "\\S"
+                  "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                 },
                 "sourceRefs": {
                   "minItems": 1,
@@ -454,7 +454,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "pattern": "\\S"
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                   }
                 }
               },
@@ -481,7 +481,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 64,
-                  "pattern": "\\S"
+                  "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                 },
                 "sourceRefs": {
                   "minItems": 1,
@@ -491,7 +491,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "pattern": "\\S"
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                   }
                 }
               },
@@ -523,7 +523,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 64,
-                      "pattern": "\\S"
+                      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                     },
                     {
                       "type": "null"
@@ -538,7 +538,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "pattern": "\\S"
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                   }
                 }
               },
@@ -570,7 +570,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 64,
-                  "pattern": "\\S"
+                  "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                 },
                 "sourceRefs": {
                   "minItems": 1,
@@ -580,7 +580,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "pattern": "\\S"
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                   }
                 }
               },
@@ -607,7 +607,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 64,
-                  "pattern": "\\S"
+                  "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                 },
                 "sourceRefs": {
                   "minItems": 1,
@@ -617,7 +617,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "pattern": "\\S"
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                   }
                 }
               },
@@ -649,7 +649,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 64,
-                      "pattern": "\\S"
+                      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                     },
                     {
                       "type": "null"
@@ -664,7 +664,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "pattern": "\\S"
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
                   }
                 }
               },

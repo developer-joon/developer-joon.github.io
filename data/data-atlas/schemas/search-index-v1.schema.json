@@ -30,7 +30,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "pattern": "\\S"
+            "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
           },
           "shard": {
             "type": "string",
@@ -42,7 +42,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 256,
-            "pattern": "\\S"
+            "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
           },
           "searchTokens": {
             "minItems": 0,
@@ -52,7 +52,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128,
-              "pattern": "\\S"
+              "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
             }
           }
         },

@@ -24,7 +24,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "\\S"
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "records": {
       "type": "array",
@@ -564,7 +564,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "\\S"
+          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
         }
       },
       "required": [
