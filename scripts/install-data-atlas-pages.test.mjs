@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -10,7 +10,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { buildCandidate, createPublisherFixture, json, sha } from './fixtures/data-atlas-publisher/fixture.mjs'
 import { publish } from './publish-data-atlas-artifact.mjs'
-import { canonicalJsonBytes } from './verify-data-atlas-artifacts.mjs'
+import { canonicalJsonBytes, verifyDataAtlasActivePointer } from './verify-data-atlas-artifacts.mjs'
 import * as installerModule from './install-data-atlas-pages.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -128,6 +128,29 @@ async function repinPublished(f, mutate) {
   await writeFile(activePath, json(active))
 }
 
+async function verifiedServiceInput(f) {
+  const serviceRoot = path.join(f.site, 'data-artifacts/certifications')
+  const verified = await verifyDataAtlasActivePointer(serviceRoot)
+  const context = verified.current
+  context.root = path.join(serviceRoot, verified.pointer.current.datasetVersion)
+  return {
+    siteRoot: f.site,
+    service: 'certifications',
+    context,
+    registry: JSON.parse(await readFile(f.registryPath, 'utf8')),
+    sitemapBytes: await readFile(path.join(f.site, 'sitemap.xml')),
+  }
+}
+
+function sitemapSizedForMergedOutput(targetBytes) {
+  const url = 'https://www.breadlab.ai/data/certifications/alpha/'
+  const node = `  <url><loc>${url}</loc></url>`
+  const fixed = Buffer.byteLength('<urlset><!----></urlset>')
+  const initialSize = targetBytes - Buffer.byteLength(node) - 2
+  assert.ok(initialSize >= fixed)
+  return Buffer.from(`<urlset><!--${'a'.repeat(initialSize - fixed)}--></urlset>`)
+}
+
 test('installs the active current detail page and appends its eligible canonical URL', async t => {
   const f = await fixture(); t.after(() => f.cleanup())
   const result = f.run()
@@ -218,6 +241,91 @@ test('rolls back service pages and leaves sitemap byte-identical when sitemap co
   assert.notEqual(result.status, 0)
   assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before)
   await assert.rejects(stat(path.join(f.site, 'data/certifications/alpha/index.html')))
+  await assert.rejects(stat(path.join(f.site, 'data')))
+})
+
+test('rejects a merged sitemap above 20 MiB before any page or sitemap commit', async t => {
+  const f = await fixture(); t.after(() => f.cleanup())
+  const sitemapPath = path.join(f.site, 'sitemap.xml')
+  const before = sitemapSizedForMergedOutput(20 * 1024 * 1024 + 1)
+  await writeFile(sitemapPath, before)
+  const result = f.run()
+  assert.notEqual(result.status, 0)
+  assert.deepEqual(await readFile(sitemapPath), before)
+  await assert.rejects(stat(path.join(f.site, 'data')))
+  assert.deepEqual((await readdir(f.site)).filter(name => name.includes('.tmp')), [])
+})
+
+test('allows a merged sitemap exactly at 20 MiB', async t => {
+  const f = await fixture(); t.after(() => f.cleanup())
+  const sitemapPath = path.join(f.site, 'sitemap.xml')
+  await writeFile(sitemapPath, sitemapSizedForMergedOutput(20 * 1024 * 1024))
+  const result = f.run()
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal((await readFile(sitemapPath)).length, 20 * 1024 * 1024)
+  await stat(path.join(f.site, 'data/certifications/alpha/index.html'))
+})
+
+test('production service install rejects ancestor-overlapping page destinations before materialization', async t => {
+  const f = await fixture(); t.after(() => f.cleanup())
+  const input = await verifiedServiceInput(f)
+  const originalPage = input.context.manifest.pages[0]
+  const originalDescriptor = input.context.manifest.files.find(file => file.path === originalPage.path)
+  const secondRecord = structuredClone(JSON.parse(await readFile(path.join(input.context.root, 'shards/a.json'), 'utf8')).records[0])
+  secondRecord.id = 'synthetic-record-b'
+  secondRecord.certificationCode = 'SYNTHETIC-B'
+  secondRecord.name = 'Synthetic second fixture'
+  const secondPath = 'pages/certifications/alpha/index.html/index.html'
+  input.context.manifest.pages.push({
+    ...structuredClone(originalPage), path: secondPath, recordId: secondRecord.id,
+    recordSha256: digest(canonicalJsonBytes(secondRecord)),
+  })
+  input.context.manifest.files.push({ ...structuredClone(originalDescriptor), path: secondPath })
+  input.context.receipt.totals.pages = input.context.manifest.pages.length
+  input.context.receipt.totals.files = input.context.manifest.files.length
+  input.context.receipt.totals.bytes += originalDescriptor.byteCount
+  const before = Buffer.from(input.sitemapBytes)
+  await assert.rejects(installerModule.installDataAtlasService(input), /installation-failed/)
+  assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before)
+  await assert.rejects(stat(path.join(f.site, 'data')))
+})
+
+test('production service install rejects 10,001 pages before materialization', async t => {
+  const f = await fixture(); t.after(() => f.cleanup())
+  const input = await verifiedServiceInput(f)
+  const page = input.context.manifest.pages[0]
+  const descriptor = input.context.manifest.files.find(file => file.path === page.path)
+  input.context.manifest.pages = Array.from({ length: 10_001 }, (_, index) => ({
+    ...page, path: `pages/certifications/page-${index}/index.html`, recordId: `record-${index}`,
+  }))
+  input.context.manifest.files = input.context.manifest.files.filter(file => file.schemaVersion !== 'page-html-v1')
+  input.context.manifest.files.push(...input.context.manifest.pages.map(item => ({ ...descriptor, path: item.path })))
+  input.context.receipt.totals.pages = input.context.manifest.pages.length
+  input.context.receipt.totals.files = input.context.manifest.files.length
+  const before = Buffer.from(input.sitemapBytes)
+  await assert.rejects(installerModule.installDataAtlasService(input), /installation-failed/)
+  assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before)
+  await assert.rejects(stat(path.join(f.site, 'data')))
+})
+
+test('production service install rejects declared page HTML aggregate above 256 MiB before reads or materialization', async t => {
+  const f = await fixture(); t.after(() => f.cleanup())
+  const input = await verifiedServiceInput(f)
+  const page = input.context.manifest.pages[0]
+  const descriptor = input.context.manifest.files.find(file => file.path === page.path)
+  input.context.manifest.pages = Array.from({ length: 65 }, (_, index) => ({
+    ...page, path: `pages/certifications/page-${index}/index.html`, recordId: `record-${index}`,
+  }))
+  input.context.manifest.files = input.context.manifest.files.filter(file => file.schemaVersion !== 'page-html-v1')
+  input.context.manifest.files.push(...input.context.manifest.pages.map(item => ({
+    ...descriptor, path: item.path, byteCount: 4 * 1024 * 1024,
+  })))
+  input.context.receipt.totals.pages = input.context.manifest.pages.length
+  input.context.receipt.totals.files = input.context.manifest.files.length
+  input.context.receipt.totals.bytes = input.context.manifest.files.reduce((total, file) => total + file.byteCount, 0)
+  const before = Buffer.from(input.sitemapBytes)
+  await assert.rejects(installerModule.installDataAtlasService(input), /installation-failed/)
+  assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before)
   await assert.rejects(stat(path.join(f.site, 'data')))
 })
 

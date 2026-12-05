@@ -276,12 +276,66 @@ function mergeSitemap(bytes, urls) {
   const close = xml.lastIndexOf('</urlset>')
   if (close < 0) fail()
   const nodes = additions.map(url => `  <url><loc>${url.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</loc></url>`).join('\n')
-  return Buffer.from(`${xml.slice(0, close).replace(/\s*$/, '')}\n${nodes}\n${xml.slice(close)}`)
+  const merged = Buffer.from(`${xml.slice(0, close).replace(/\s*$/, '')}\n${nodes}\n${xml.slice(close)}`)
+  if (merged.length > MAX_SITEMAP) fail()
+  return merged
 }
 
 function rollback(files, dirs) {
   for (const file of [...files].reverse()) try { unlinkSync(file) } catch {}
   for (const dir of [...dirs].reverse()) try { rmdirSync(dir) } catch {}
+}
+
+function buildServicePlan(siteRoot, service, context) {
+  const manifest = context.manifest
+  assertPageCountWithinLimit(manifest.pages.length)
+  const pageDescriptors = new Map()
+  for (const descriptor of manifest.files) {
+    if (descriptor.schemaVersion !== 'page-html-v1') continue
+    if (pageDescriptors.has(descriptor.path)) fail()
+    pageDescriptors.set(descriptor.path, descriptor)
+  }
+  const plans = [], destinations = new Set(), routes = new Set()
+  let aggregate = 0
+  for (const page of manifest.pages) {
+    const descriptor = pageDescriptors.get(page.path)
+    if (!descriptor || !Number.isInteger(descriptor.byteCount) || descriptor.byteCount < 0 || descriptor.byteCount > MAX_HTML) fail()
+    aggregate = addAggregateHtmlBytes(aggregate, descriptor.byteCount)
+    const route = routeFor(page.path, service)
+    const routeText = route.join('/')
+    const destination = path.join(siteRoot, 'data', ...route, 'index.html')
+    const relative = path.relative(siteRoot, destination)
+    if (relative.startsWith('..') || path.isAbsolute(relative) || destination === path.join(siteRoot, 'data/index.html') || destinations.has(destination) || routes.has(routeText)) fail()
+    destinations.add(destination); routes.add(routeText)
+    plans.push({ page, descriptor, routeText, destination, source: path.join(context.root, ...page.path.split('/')) })
+  }
+  assertNoPlannedDestinationOverlap(destinations)
+  for (const plan of plans) {
+    preflightParents(siteRoot, plan.destination)
+    if (missingOrStat(plan.destination)) fail()
+  }
+  return plans
+}
+
+export async function installDataAtlasService({ siteRoot, service, context, registry, sitemapBytes }) {
+  const manifest = context.manifest
+  const plans = buildServicePlan(siteRoot, service, context)
+  const records = recordsFor(context)
+  for (const plan of plans) {
+    const html = readRegular(plan.source, MAX_HTML)
+    const record = records.get(plan.page.recordId)
+    if (html.length !== plan.descriptor.byteCount || !record || plan.page.datasetVersion !== manifest.datasetVersion || digest(html) !== plan.page.htmlSha256 || digest(canonicalJsonBytes(record)) !== plan.page.recordSha256) fail()
+    plan.html = html; plan.record = record; plan.url = `${ORIGIN}/data/${plan.routeText}/`
+  }
+  const canList = manifest.releaseState === 'available' && approved(manifest, registry)
+  const urls = canList ? plans.filter(plan => plan.record.recordState === 'in_scope').map(plan => plan.url) : []
+  const nextSitemap = mergeSitemap(sitemapBytes, urls)
+  const ownedFiles = [], ownedDirs = []
+  try {
+    for (const plan of plans) { ensureParents(siteRoot, plan.destination, ownedDirs); writeFileDurable(plan.destination, plan.html, ownedFiles) }
+    if (!nextSitemap.equals(sitemapBytes)) atomicSitemap(path.join(siteRoot, 'sitemap.xml'), nextSitemap)
+    return nextSitemap
+  } catch (error) { rollback(ownedFiles, ownedDirs); throw error }
 }
 
 export async function install(argv = process.argv.slice(2)) {
@@ -302,41 +356,7 @@ export async function install(argv = process.argv.slice(2)) {
     const verified = await verifyDataAtlasActivePointer(serviceRoot)
     const context = verified.current
     context.root = path.join(serviceRoot, verified.pointer.current.datasetVersion)
-    const manifest = context.manifest
-    assertPageCountWithinLimit(manifest.pages.length)
-    const records = recordsFor(context)
-    const plans = [], destinations = new Set(), routes = new Set()
-    for (const page of manifest.pages) {
-      const route = routeFor(page.path, entry.name)
-      const routeText = route.join('/')
-      const destination = path.join(options.siteRoot, 'data', ...route, 'index.html')
-      const relative = path.relative(options.siteRoot, destination)
-      if (relative.startsWith('..') || path.isAbsolute(relative) || destination === path.join(options.siteRoot, 'data/index.html') || destinations.has(destination) || routes.has(routeText)) fail()
-      destinations.add(destination); routes.add(routeText)
-      plans.push({ page, routeText, destination, source: path.join(context.root, ...page.path.split('/')) })
-    }
-    assertNoPlannedDestinationOverlap(destinations)
-    for (const plan of plans) {
-      preflightParents(options.siteRoot, plan.destination)
-      if (missingOrStat(plan.destination)) fail()
-    }
-    let aggregate = 0
-    for (const plan of plans) {
-      const html = readRegular(plan.source, MAX_HTML)
-      aggregate = addAggregateHtmlBytes(aggregate, html.length)
-      const record = records.get(plan.page.recordId)
-      if (!record || plan.page.datasetVersion !== manifest.datasetVersion || digest(html) !== plan.page.htmlSha256 || digest(canonicalJsonBytes(record)) !== plan.page.recordSha256) fail()
-      plan.html = html; plan.record = record; plan.url = `${ORIGIN}/data/${plan.routeText}/`
-    }
-    const canList = manifest.releaseState === 'available' && approved(manifest, registry)
-    const urls = canList ? plans.filter(plan => plan.record.recordState === 'in_scope').map(plan => plan.url) : []
-    const nextSitemap = mergeSitemap(sitemapBytes, urls)
-    const ownedFiles = [], ownedDirs = []
-    try {
-      for (const plan of plans) { ensureParents(options.siteRoot, plan.destination, ownedDirs); writeFileDurable(plan.destination, plan.html, ownedFiles) }
-      if (!nextSitemap.equals(sitemapBytes)) atomicSitemap(sitemapPath, nextSitemap)
-      sitemapBytes = nextSitemap
-    } catch (error) { rollback(ownedFiles, ownedDirs); throw error }
+    sitemapBytes = await installDataAtlasService({ siteRoot: options.siteRoot, service: entry.name, context, registry, sitemapBytes })
   }
 }
 
