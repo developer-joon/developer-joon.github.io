@@ -20,8 +20,9 @@ FIXTURES = ROOT / "scripts" / "fixtures" / "data-atlas" / "opendart"
 PRODUCTION = ROOT / "data" / "data-atlas" / "company-identity-ledger.json"
 
 
-def benefit(*companies):
-    return {"schemaVersion": "benefit-company-identities-v1", "fixtureKind": "synthetic", "sourceId": "synthetic-benefits-golden-v1", "companies": list(companies)}
+def benefit(*companies, mode="synthetic"):
+    source_id = "synthetic-benefit-identities-golden-v1" if mode == "synthetic" else "domestic-search-index-v1"
+    return {"schemaVersion": "benefit-company-identities-v1", "fixtureKind": mode, "mode": mode, "sourceId": source_id, "companies": list(companies)}
 
 
 def company(cid="KR-BIZ-9000000001", name="가상새벽 주식회사", aliases=None, identifiers=None):
@@ -30,14 +31,14 @@ def company(cid="KR-BIZ-9000000001", name="가상새벽 주식회사", aliases=N
     return {"canonicalCompanyId": cid, "legalName": name, "aliases": aliases or [], "identifiers": identifiers}
 
 
-def dart(code="90000001", name="(주)가상새벽", **ids):
-    value = {"corpCode": code, "corpName": name, "modifyDate": "20260101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}
+def dart(code="90000001", name="(주)가상새벽", mode="synthetic", **ids):
+    value = {"corpCode": code, "corpName": name, "modifyDate": "20260101", "sourceReceipt": {"fixtureKind": mode, "sourceId": "opendart-employees", "mode": mode}}
     value.update(ids)
     return value
 
 
-def opendart(*companies):
-    return {"schemaVersion": "opendart-company-identities-v1", "fixtureKind": "synthetic", "sourceId": "opendart-employees", "companies": list(companies)}
+def opendart(*companies, mode="synthetic"):
+    return {"schemaVersion": "opendart-company-identities-v1", "fixtureKind": mode, "mode": mode, "sourceId": "opendart-employees", "companies": list(companies)}
 
 
 def empty_previous():
@@ -181,6 +182,24 @@ class CompanyIdentityTests(unittest.TestCase):
             with self.subTest(prior=prior):
                 with self.assertRaises(IdentityError):
                     build_ledger(benefit(), opendart(), prior, b"b", b"d")
+
+    def test_previous_generated_provenance_rejects_schema_and_mode_mismatches(self):
+        prior = build_ledger(benefit(company()), opendart(dart(businessRegistrationNumber="9000000001")), empty_previous(), b"prior-benefit", b"prior-dart")
+        mutations = []
+        value = copy.deepcopy(prior); value["generatedFrom"]["compilationMode"] = "production"; mutations.append(value)
+        value = copy.deepcopy(prior); value["generatedFrom"]["benefit"]["mode"] = "production"; mutations.append(value)
+        value = copy.deepcopy(prior); value["generatedFrom"]["benefit"]["sourceId"] = "domestic-search-index-v1"; mutations.append(value)
+        value = copy.deepcopy(prior); del value["generatedFrom"]["opendart"]["fixtureKind"]; mutations.append(value)
+        value = copy.deepcopy(prior); value["generatedFrom"]["opendart"]["extra"] = True; mutations.append(value)
+        value = copy.deepcopy(prior); value["linked"][0]["sourceReceipt"]["fixtureKind"] = "production"; value["linked"][0]["sourceReceipt"]["mode"] = "production"; mutations.append(value)
+        value = copy.deepcopy(prior); value["fixtureKind"] = "synthetic"; value["generatedFrom"]["compilationMode"] = "production"
+        for source in ("benefit", "opendart"):
+            value["generatedFrom"][source]["fixtureKind"] = "production"; value["generatedFrom"][source]["mode"] = "production"
+        value["generatedFrom"]["benefit"]["sourceId"] = "domestic-search-index-v1"
+        value["linked"][0]["sourceReceipt"]["fixtureKind"] = "production"; value["linked"][0]["sourceReceipt"]["mode"] = "production"; mutations.append(value)
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), self.assertRaises(IdentityError):
+                build_ledger(benefit(), opendart(), mutation, b"b", b"d")
 
     def test_input_order_does_not_change_output(self):
         companies = [company(), company("KR-BIZ-9000000002", "가상둘")]
@@ -326,7 +345,7 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual([], result["linked"])
         self.assertEqual([], result["quarantined"])
 
-    def test_receipts_are_exact_and_bound_to_synthetic_opendart_source(self):
+    def test_receipts_are_exact_and_bound_to_opendart_source_mode(self):
         mutations = []
         for key, value in (("sourceId", "unrelated"), ("fixtureKind", "production"), ("mode", "production")):
             item = dart()
@@ -336,9 +355,65 @@ class CompanyIdentityTests(unittest.TestCase):
         for item in mutations:
             with self.subTest(item=item), self.assertRaises(IdentityError):
                 build_ledger(benefit(), opendart(item), empty_previous(), b"b", b"d")
-        production = opendart(); production["fixtureKind"] = "production"
+
+    def test_mixed_input_modes_always_reject_with_or_without_acceptance(self):
+        cases = (
+            (benefit(mode="production"), opendart()),
+            (benefit(), opendart(mode="production")),
+        )
+        for accepted in (False, True):
+            for benefits, darts in cases:
+                with self.subTest(accepted=accepted, benefit=benefits["mode"], opendart=darts["mode"]):
+                    with self.assertRaisesRegex(IdentityError, "input mode mismatch"):
+                        build_ledger(benefits, darts, empty_previous(), b"b", b"d", accepted)
+
+    def test_both_production_inputs_require_acceptance_and_record_exact_provenance(self):
+        benefits = benefit(mode="production")
+        darts = opendart(dart(mode="production"), mode="production")
         with self.assertRaisesRegex(IdentityError, "production input requires explicit acceptance"):
-            build_ledger(benefit(), production, empty_previous(), b"b", b"d")
+            build_ledger(benefits, darts, empty_previous(), b"benefit-production", b"dart-production")
+        result = build_ledger(benefits, darts, empty_previous(), b"benefit-production", b"dart-production", True)
+        self.assertEqual("production", result["generatedFrom"]["compilationMode"])
+        self.assertEqual(
+            {
+                "sourceId": "domestic-search-index-v1", "fixtureKind": "production", "mode": "production",
+                "sha256": hashlib.sha256(b"benefit-production").hexdigest(), "count": 0,
+            },
+            result["generatedFrom"]["benefit"],
+        )
+        self.assertEqual(
+            {
+                "sourceId": "opendart-employees", "fixtureKind": "production", "mode": "production",
+                "sha256": hashlib.sha256(b"dart-production").hexdigest(), "count": 1,
+            },
+            result["generatedFrom"]["opendart"],
+        )
+
+    def test_both_synthetic_inputs_record_exact_provenance(self):
+        result = build_ledger(benefit(), opendart(), empty_previous(), b"benefit-synthetic", b"dart-synthetic")
+        self.assertEqual("synthetic", result["generatedFrom"]["compilationMode"])
+        self.assertEqual(
+            {"sourceId": "synthetic-benefit-identities-golden-v1", "fixtureKind": "synthetic", "mode": "synthetic", "sha256": hashlib.sha256(b"benefit-synthetic").hexdigest(), "count": 0},
+            result["generatedFrom"]["benefit"],
+        )
+        self.assertEqual(
+            {"sourceId": "opendart-employees", "fixtureKind": "synthetic", "mode": "synthetic", "sha256": hashlib.sha256(b"dart-synthetic").hexdigest(), "count": 0},
+            result["generatedFrom"]["opendart"],
+        )
+
+    def test_envelope_modes_and_source_ids_are_exact(self):
+        mutations = []
+        for make, key, value in (
+            (benefit, "mode", "production"),
+            (opendart, "mode", "production"),
+            (benefit, "sourceId", "unexpected-benefit-source"),
+            (opendart, "sourceId", "unexpected-opendart-source"),
+        ):
+            envelope = make(); envelope[key] = value; mutations.append(envelope)
+        for envelope in mutations:
+            benefits, darts = (envelope, opendart()) if envelope["schemaVersion"].startswith("benefit") else (benefit(), envelope)
+            with self.subTest(envelope=envelope), self.assertRaises(IdentityError):
+                build_ledger(benefits, darts, empty_previous(), b"b", b"d", True)
 
     def test_rejects_unsafe_unicode_json_depth_and_sanitizes_decode_errors(self):
         for unsafe in ("\u202e", "\ue000", "\ud800", "\u2028", "\u2029"):

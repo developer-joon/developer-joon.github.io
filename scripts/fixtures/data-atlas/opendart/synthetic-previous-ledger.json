@@ -3,13 +3,18 @@
   "fixtureKind": "synthetic",
   "generatedFrom": {
     "status": "generated",
+    "compilationMode": "synthetic",
     "benefit": {
-      "sourceId": "synthetic-prior-benefits-v1",
+      "sourceId": "synthetic-benefit-identities-golden-v1",
+      "fixtureKind": "synthetic",
+      "mode": "synthetic",
       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "count": 1
     },
     "opendart": {
       "sourceId": "opendart-employees",
+      "fixtureKind": "synthetic",
+      "mode": "synthetic",
       "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "count": 1
     }

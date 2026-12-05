@@ -1,6 +1,7 @@
 {
   "schemaVersion": "opendart-company-identities-v1",
   "fixtureKind": "synthetic",
+  "mode": "synthetic",
   "sourceId": "opendart-employees",
   "companies": [
     {

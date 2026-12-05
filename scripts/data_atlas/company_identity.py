@@ -35,6 +35,11 @@ MAX_STRING = 4096
 MAX_QUARANTINES = 10_000
 MAX_QUARANTINE_EVIDENCE = 64
 NORMALIZATION = "unicode_nfkc_remove_fixed_corporate_designators_and_ascii_space_v1"
+BENEFIT_SOURCE_IDS = {
+    "synthetic": "synthetic-benefit-identities-golden-v1",
+    "production": "domestic-search-index-v1",
+}
+OPENDART_SOURCE_ID = "opendart-employees"
 ID_PATTERNS = {
     "businessRegistrationNumber": re.compile(r"[0-9]{10}\Z"),
     "corporateRegistrationNumber": re.compile(r"[0-9]{13}\Z"),
@@ -153,13 +158,24 @@ def _validate_canonical_typed_identifier(cid, identifiers):
         raise IdentityError("canonical typed identifier contradiction")
 
 
+def _validate_envelope_provenance(value, label, source_ids):
+    fixture_kind = _string(value["fixtureKind"], f"{label}.fixtureKind")
+    mode = _string(value["mode"], f"{label}.mode")
+    if fixture_kind not in {"synthetic", "production"} or mode != fixture_kind:
+        raise IdentityError(f"{label}: envelope mode mismatch")
+    source_id = _string(value["sourceId"], f"{label}.sourceId")
+    expected = source_ids[mode] if isinstance(source_ids, dict) else source_ids
+    if source_id != expected:
+        raise IdentityError(f"{label}: unexpected sourceId")
+    return mode
+
+
 def _validate_benefit(value):
-    _object(value, ("schemaVersion", "fixtureKind", "sourceId", "companies"), "benefit")
+    _object(value, ("schemaVersion", "fixtureKind", "mode", "sourceId", "companies"), "benefit")
     _string(value["schemaVersion"], "benefit.schemaVersion")
-    _string(value["fixtureKind"], "benefit.fixtureKind")
     if value["schemaVersion"] != "benefit-company-identities-v1" or value["fixtureKind"] not in {"synthetic", "production"}:
         raise IdentityError("benefit: invalid schema marker")
-    _string(value["sourceId"], "benefit.sourceId")
+    _validate_envelope_provenance(value, "benefit", BENEFIT_SOURCE_IDS)
     seen = set()
     for index, company in enumerate(_array(value["companies"], "benefit.companies")):
         label = f"benefit.companies[{index}]"
@@ -189,17 +205,13 @@ def _valid_calendar_date(text):
     return 1 <= day <= days[month - 1]
 
 
-def _validate_opendart(value, accept_production=False):
-    _object(value, ("schemaVersion", "fixtureKind", "sourceId", "companies"), "opendart")
+def _validate_opendart(value):
+    _object(value, ("schemaVersion", "fixtureKind", "mode", "sourceId", "companies"), "opendart")
     _string(value["schemaVersion"], "opendart.schemaVersion")
-    _string(value["fixtureKind"], "opendart.fixtureKind")
     if value["schemaVersion"] != "opendart-company-identities-v1" or value["fixtureKind"] not in {"synthetic", "production"}:
         raise IdentityError("opendart: invalid schema marker")
-    if value["fixtureKind"] == "production" and not accept_production:
-        raise IdentityError("opendart: production input requires explicit acceptance")
-    source_id = _string(value["sourceId"], "opendart.sourceId")
-    if source_id != "opendart-employees":
-        raise IdentityError("opendart: unexpected sourceId")
+    _validate_envelope_provenance(value, "opendart", OPENDART_SOURCE_ID)
+    source_id = value["sourceId"]
     seen = set()
     required = {"corpCode", "corpName", "modifyDate", "sourceReceipt"}
     optional = set(ID_PATTERNS)
@@ -229,15 +241,28 @@ def _validate_prior(value):
     if value["schemaVersion"] != "company-identity-ledger-v1":
         raise IdentityError("previous: invalid schemaVersion")
     generated = value["generatedFrom"]
-    _object(generated, ("status", "benefit", "opendart"), "previous.generatedFrom")
+    if not isinstance(generated, dict) or "status" not in generated:
+        raise IdentityError("previous.generatedFrom: invalid object")
+    compilation_mode = None
     if generated["status"] == "not_acquired":
+        _object(generated, ("status", "benefit", "opendart"), "previous.generatedFrom")
         if generated["benefit"] is not None or generated["opendart"] is not None:
             raise IdentityError("previous.generatedFrom: not_acquired requires null sources")
     elif generated["status"] == "generated":
+        _object(generated, ("status", "compilationMode", "benefit", "opendart"), "previous.generatedFrom")
+        compilation_mode = _string(generated["compilationMode"], "previous.generatedFrom.compilationMode")
+        if compilation_mode not in {"synthetic", "production"}:
+            raise IdentityError("previous.generatedFrom: invalid compilationMode")
+        if "fixtureKind" in value and value["fixtureKind"] != compilation_mode:
+            raise IdentityError("previous: fixture mode mismatch")
         for source in ("benefit", "opendart"):
             item = generated[source]
-            _object(item, ("sourceId", "sha256", "count"), f"previous.generatedFrom.{source}")
-            _string(item["sourceId"], f"previous.generatedFrom.{source}.sourceId")
+            label = f"previous.generatedFrom.{source}"
+            _object(item, ("sourceId", "fixtureKind", "mode", "sha256", "count"), label)
+            expected_sources = BENEFIT_SOURCE_IDS if source == "benefit" else OPENDART_SOURCE_ID
+            item_mode = _validate_envelope_provenance(item, label, expected_sources)
+            if item_mode != compilation_mode:
+                raise IdentityError("previous.generatedFrom: source mode mismatch")
             _string(item["sha256"], f"previous.generatedFrom.{source}.sha256", SHA256)
             if type(item["count"]) is not int or not 0 <= item["count"] <= MAX_RECORDS:
                 raise IdentityError(f"previous.generatedFrom.{source}.count: invalid count")
@@ -267,7 +292,7 @@ def _validate_prior(value):
         _string(item["corpName"], f"{label}.corpName")
         if not _valid_calendar_date(_string(item["modifyDate"], f"{label}.modifyDate", DATE)):
             raise IdentityError(f"{label}: invalid modifyDate")
-        _validate_source_receipt(item["sourceReceipt"], f"{label}.sourceReceipt", source_id="opendart-employees")
+        _validate_source_receipt(item["sourceReceipt"], f"{label}.sourceReceipt", fixture_kind=compilation_mode, source_id=OPENDART_SOURCE_ID)
     seen_reviews = set()
     for index, item in enumerate(value["reviewCandidates"]):
         label = f"previous.reviewCandidates[{index}]"
@@ -352,7 +377,12 @@ def _quarantine(cids, codes, reason, evidence):
 
 def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, opendart_bytes, accept_production=False):
     benefit_value = _validate_benefit(benefit_value)
-    opendart_value = _validate_opendart(opendart_value, accept_production)
+    opendart_value = _validate_opendart(opendart_value)
+    compilation_mode = benefit_value["mode"]
+    if opendart_value["mode"] != compilation_mode:
+        raise IdentityError("input mode mismatch")
+    if compilation_mode == "production" and not accept_production:
+        raise IdentityError("production input requires explicit acceptance")
     previous_value = _validate_prior(previous_value)
     benefits = {item["canonicalCompanyId"]: item for item in benefit_value["companies"]}
     darts = {item["corpCode"]: item for item in opendart_value["companies"]}
@@ -574,7 +604,24 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
     candidate_codes = {item["corpCode"] for item in review}
     unmatched = [{"kind": "benefit", "canonicalCompanyId": cid} for cid in sorted(set(benefits) - linked_cids - bad_cids - candidate_cids)]
     unmatched.extend({"kind": "opendart", "corpCode": code} for code in sorted(set(darts) - linked_codes - bad_codes - candidate_codes))
-    generated = {"status": "generated", "benefit": {"sourceId": benefit_value["sourceId"], "sha256": hashlib.sha256(benefit_bytes).hexdigest(), "count": len(benefits)}, "opendart": {"sourceId": opendart_value["sourceId"], "sha256": hashlib.sha256(opendart_bytes).hexdigest(), "count": len(darts)}}
+    generated = {
+        "status": "generated",
+        "compilationMode": compilation_mode,
+        "benefit": {
+            "sourceId": benefit_value["sourceId"],
+            "fixtureKind": benefit_value["fixtureKind"],
+            "mode": benefit_value["mode"],
+            "sha256": hashlib.sha256(benefit_bytes).hexdigest(),
+            "count": len(benefits),
+        },
+        "opendart": {
+            "sourceId": opendart_value["sourceId"],
+            "fixtureKind": opendart_value["fixtureKind"],
+            "mode": opendart_value["mode"],
+            "sha256": hashlib.sha256(opendart_bytes).hexdigest(),
+            "count": len(darts),
+        },
+    }
     return {"schemaVersion": "company-identity-ledger-v1", "generatedFrom": generated, "linked": linked, "reviewCandidates": sorted(review, key=lambda item: (item["canonicalCompanyId"], item["corpCode"])), "quarantined": quarantined, "unmatched": unmatched}
 
 
@@ -681,7 +728,7 @@ def main(argv=None):
     parser.add_argument("--opendart-companies", type=Path, required=True)
     parser.add_argument("--previous-ledger", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--accept-production-input", action="store_true", help="explicitly accept a validated production OpenDART envelope")
+    parser.add_argument("--accept-production-input", action="store_true", help="explicitly accept matching validated production benefit and OpenDART envelopes")
     args = parser.parse_args(argv)
     try:
         paths = [args.benefit_companies, args.opendart_companies, args.previous_ledger]
