@@ -45,6 +45,10 @@ def empty_previous():
     return {"schemaVersion": "company-identity-ledger-v1", "generatedFrom": {"status": "not_acquired", "benefit": None, "opendart": None}, "linked": [], "reviewCandidates": [], "quarantined": [], "unmatched": []}
 
 
+def generated_previous():
+    return build_ledger(benefit(), opendart(), empty_previous(), b"prior-benefit", b"prior-opendart")
+
+
 class CompanyIdentityTests(unittest.TestCase):
     def assert_no_atomic_residue(self, base):
         self.assertEqual([], [p for p in Path(base).rglob("*") if ".tmp." in p.name or ".bak." in p.name])
@@ -102,7 +106,7 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual(["90000001", "90000002"], result["quarantined"][0]["corpCodes"])
 
     def test_prior_binding_and_strong_ids_are_immutable_and_aliases_additive(self):
-        prior = empty_previous()
+        prior = generated_previous()
         prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "가상새벽 주식회사", "aliases": ["옛가상명"], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000001", "corpName": "가상새벽", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         result = build_ledger(benefit(company(aliases=["새가상명"])), opendart(dart(businessRegistrationNumber="9000000001")), prior, b"b", b"d")
         self.assertEqual("KR-BIZ-9000000001", result["linked"][0]["canonicalCompanyId"])
@@ -113,7 +117,7 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual("previous_binding_conflict", moved["quarantined"][0]["reason"])
 
     def test_prior_link_is_not_current_evidence_when_prior_id_is_missing_or_replaced(self):
-        prior = empty_previous()
+        prior = generated_previous()
         prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거회사", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001", "stockCode": "900001"}, "corpCode": "90000001", "corpName": "과거회사", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         cases = (
             (company(identifiers={"businessRegistrationNumber": "9000000001"}), dart(businessRegistrationNumber="9000000001")),
@@ -127,7 +131,7 @@ class CompanyIdentityTests(unittest.TestCase):
                 self.assertTrue(any(item["reason"] == "previous_binding_conflict" for item in result["quarantined"]))
 
     def test_failed_prior_binding_carries_typed_ids_as_future_tombstones(self):
-        prior = empty_previous()
+        prior = generated_previous()
         prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001", "stockCode": "900001"}, "corpCode": "90000001", "corpName": "과거", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         failed = build_ledger(benefit(), opendart(), prior, b"first-b", b"first-d")
         self.assertIn("stockCode:900001", failed["quarantined"][0]["evidence"])
@@ -135,7 +139,7 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual([], later["linked"])
 
     def test_prior_identifier_reuse_and_partial_bad_component_quarantine_all_implicated(self):
-        prior = empty_previous()
+        prior = generated_previous()
         prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001", "stockCode": "900001"}, "corpCode": "90000001", "corpName": "과거", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         reused = build_ledger(benefit(company("KR-BIZ-9000000002", identifiers={"stockCode": "900001"})), opendart(dart("90000002", stockCode="900001")), prior, b"b", b"d")
         self.assertEqual([], reused["linked"])
@@ -157,7 +161,7 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual({"90000001", "90000002"}, quarantined_codes)
 
     def test_previous_review_and_quarantine_are_retained(self):
-        prior = empty_previous()
+        prior = generated_previous()
         prior["reviewCandidates"] = [{"canonicalCompanyId": "KR-BIZ-9000000098", "corpCode": "90000098", "legalName": "가상전", "corpName": "가상전", "normalizedName": "가상전", "nameNormalizationMethod": "unicode_nfkc_remove_fixed_corporate_designators_and_ascii_space_v1", "status": "review_required"}]
         prior["quarantined"] = [{"canonicalCompanyIds": ["KR-BIZ-9000000099"], "corpCodes": ["90000099"], "reason": "cross_pointing_strong_identifiers", "evidence": []}]
         result = build_ledger(benefit(), opendart(), prior, b"b", b"d")
@@ -165,7 +169,7 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual(prior["quarantined"], result["quarantined"])
 
     def test_prior_link_cannot_silently_disappear(self):
-        prior = empty_previous()
+        prior = generated_previous()
         prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "가상새벽 주식회사", "aliases": ["옛가상명"], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000001", "corpName": "가상새벽", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         result = build_ledger(benefit(), opendart(), prior, b"b", b"d")
         self.assertEqual([], result["linked"])
@@ -182,6 +186,39 @@ class CompanyIdentityTests(unittest.TestCase):
             with self.subTest(prior=prior):
                 with self.assertRaises(IdentityError):
                     build_ledger(benefit(), opendart(), prior, b"b", b"d")
+
+    def test_not_acquired_previous_rejects_linked_before_receipt_can_enter_graph(self):
+        prior = empty_previous()
+        prior["linked"] = [{
+            "canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거", "aliases": [],
+            "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000001",
+            "corpName": "과거", "modifyDate": "20250101",
+            "sourceReceipt": {"fixtureKind": "production", "sourceId": "opendart-employees", "mode": "production"},
+        }]
+        with self.assertRaisesRegex(IdentityError, "not_acquired requires empty ledger state"):
+            build_ledger(benefit(), opendart(), prior, b"b", b"d")
+
+    def test_not_acquired_previous_rejects_review_candidates(self):
+        prior = empty_previous()
+        prior["reviewCandidates"] = [{
+            "canonicalCompanyId": "KR-BIZ-9000000001", "corpCode": "90000001", "legalName": "과거",
+            "corpName": "과거", "normalizedName": "과거", "nameNormalizationMethod": company_identity.NORMALIZATION,
+            "status": "review_required",
+        }]
+        with self.assertRaisesRegex(IdentityError, "not_acquired requires empty ledger state"):
+            build_ledger(benefit(), opendart(), prior, b"b", b"d")
+
+    def test_not_acquired_previous_rejects_quarantined(self):
+        prior = empty_previous()
+        prior["quarantined"] = [{"canonicalCompanyIds": ["KR-BIZ-9000000001"], "corpCodes": [], "reason": "history", "evidence": []}]
+        with self.assertRaisesRegex(IdentityError, "not_acquired requires empty ledger state"):
+            build_ledger(benefit(), opendart(), prior, b"b", b"d")
+
+    def test_not_acquired_previous_rejects_unmatched(self):
+        prior = empty_previous()
+        prior["unmatched"] = [{"kind": "benefit", "canonicalCompanyId": "KR-BIZ-9000000001"}]
+        with self.assertRaisesRegex(IdentityError, "not_acquired requires empty ledger state"):
+            build_ledger(benefit(), opendart(), prior, b"b", b"d")
 
     def test_previous_generated_provenance_rejects_schema_and_mode_mismatches(self):
         prior = build_ledger(benefit(company()), opendart(dart(businessRegistrationNumber="9000000001")), empty_previous(), b"prior-benefit", b"prior-dart")
@@ -201,12 +238,63 @@ class CompanyIdentityTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(IdentityError):
                 build_ledger(benefit(), opendart(), mutation, b"b", b"d")
 
+    def test_previous_compilation_mode_must_exactly_match_current_mode(self):
+        synthetic_prior = build_ledger(benefit(), opendart(), empty_previous(), b"prior-b", b"prior-d")
+        production_prior = build_ledger(
+            benefit(mode="production"), opendart(mode="production"), empty_previous(),
+            b"prior-production-b", b"prior-production-d", True,
+        )
+        for accepted in (False, True):
+            with self.subTest(current="synthetic", previous="production", accepted=accepted):
+                with self.assertRaisesRegex(IdentityError, "previous compilation mode mismatch"):
+                    build_ledger(benefit(), opendart(), production_prior, b"b", b"d", accepted)
+        with self.assertRaises(IdentityError):
+            build_ledger(benefit(mode="production"), opendart(mode="production"), synthetic_prior, b"b", b"d")
+        with self.assertRaisesRegex(IdentityError, "previous compilation mode mismatch"):
+            build_ledger(benefit(mode="production"), opendart(mode="production"), synthetic_prior, b"b", b"d", True)
+
+        self.assertEqual("synthetic", build_ledger(benefit(), opendart(), synthetic_prior, b"b", b"d")["generatedFrom"]["compilationMode"])
+        with self.assertRaisesRegex(IdentityError, "production input requires explicit acceptance"):
+            build_ledger(benefit(mode="production"), opendart(mode="production"), production_prior, b"b", b"d")
+        self.assertEqual(
+            "production",
+            build_ledger(benefit(mode="production"), opendart(mode="production"), production_prior, b"b", b"d", True)["generatedFrom"]["compilationMode"],
+        )
+
+    def test_previous_linked_receipt_must_match_previous_and_current_mode_and_source(self):
+        prior = build_ledger(
+            benefit(company()), opendart(dart(businessRegistrationNumber="9000000001")),
+            empty_previous(), b"prior-b", b"prior-d",
+        )
+        for key, value in (("fixtureKind", "production"), ("mode", "production"), ("sourceId", "other-source")):
+            malformed = copy.deepcopy(prior)
+            malformed["linked"][0]["sourceReceipt"][key] = value
+            with self.subTest(key=key), self.assertRaises(IdentityError):
+                build_ledger(benefit(), opendart(), malformed, b"b", b"d", True)
+
     def test_input_order_does_not_change_output(self):
         companies = [company(), company("KR-BIZ-9000000002", "가상둘")]
         darts = [dart(businessRegistrationNumber="9000000001"), dart("90000002", "가상둘", businessRegistrationNumber="9000000002")]
         one = build_ledger(benefit(*companies), opendart(*darts), empty_previous(), b"same-b", b"same-d")
         two = build_ledger(benefit(*reversed(companies)), opendart(*reversed(darts)), empty_previous(), b"same-b", b"same-d")
         self.assertEqual(one, two)
+
+    def test_reordered_prior_quarantines_have_byte_identical_canonical_output(self):
+        first = {"canonicalCompanyIds": ["KR-BIZ-9000000002", "KR-BIZ-9000000001"], "corpCodes": ["90000002", "90000001"], "reason": "z-history", "evidence": ["stockCode:900002", "stockCode:900001"]}
+        second = {"canonicalCompanyIds": ["KR-BIZ-9000000003"], "corpCodes": ["90000003"], "reason": "a-history", "evidence": ["businessRegistrationNumber:9000000003"]}
+        prior_one = build_ledger(benefit(), opendart(), empty_previous(), b"prior-b", b"prior-d")
+        prior_one["quarantined"] = [first, second]
+        prior_two = copy.deepcopy(prior_one)
+        prior_two["quarantined"] = [
+            {key: list(reversed(value)) if isinstance(value, list) else value for key, value in item.items()}
+            for item in reversed(prior_one["quarantined"])
+        ]
+        one = build_ledger(benefit(), opendart(), prior_one, b"same-b", b"same-d")
+        two = build_ledger(benefit(), opendart(), prior_two, b"same-b", b"same-d")
+        one_bytes = (json.dumps(one, ensure_ascii=False, indent=2, separators=(",", ": ")) + "\n").encode()
+        two_bytes = (json.dumps(two, ensure_ascii=False, indent=2, separators=(",", ": ")) + "\n").encode()
+        self.assertEqual(hashlib.sha256(one_bytes).hexdigest(), hashlib.sha256(two_bytes).hexdigest())
+        self.assertEqual(one_bytes, two_bytes)
 
     def test_rejects_duplicate_json_keys_and_oversize(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
@@ -254,7 +342,7 @@ class CompanyIdentityTests(unittest.TestCase):
                 build_ledger(benefit(item), opendart(), empty_previous(), b"b", b"d")
 
     def test_prior_quarantine_is_an_authoritative_strong_id_tombstone(self):
-        prior = empty_previous()
+        prior = generated_previous()
         tombstone = {"canonicalCompanyIds": ["KR-BIZ-9000000099"], "corpCodes": ["90000099"], "reason": "conflicting_shared_strong_identifiers", "evidence": ["businessRegistrationNumber:9000000001!=9000000002"]}
         prior["quarantined"] = [tombstone]
         result = build_ledger(
@@ -267,7 +355,7 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual([[], [], []], [result[k] for k in ("linked", "reviewCandidates", "unmatched")])
 
     def test_prior_quarantine_inherits_strong_ids_from_prior_link(self):
-        prior = empty_previous()
+        prior = generated_previous()
         prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거회사", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000099", "corpName": "과거회사", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         tombstone = {"canonicalCompanyIds": ["KR-BIZ-9000000001"], "corpCodes": ["90000099"], "reason": "previous_binding_conflict", "evidence": []}
         prior["quarantined"] = [tombstone]
@@ -277,7 +365,7 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual(1, sum(item == tombstone for item in result["quarantined"]))
 
     def test_prior_review_candidate_is_resolved_or_quarantined_not_retained(self):
-        prior = empty_previous()
+        prior = generated_previous()
         prior["reviewCandidates"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "corpCode": "90000001", "legalName": "가상새벽 주식회사", "corpName": "(주)가상새벽", "normalizedName": "가상새벽", "nameNormalizationMethod": "unicode_nfkc_remove_fixed_corporate_designators_and_ascii_space_v1", "status": "review_required"}]
         resolved = build_ledger(benefit(company()), opendart(dart(businessRegistrationNumber="9000000001")), prior, b"b", b"d")
         self.assertEqual(1, len(resolved["linked"]))
@@ -310,7 +398,7 @@ class CompanyIdentityTests(unittest.TestCase):
 
     def test_prior_review_candidate_cap_is_validated_and_exact_pair_is_not_recounted(self):
         candidate = {"canonicalCompanyId": "KR-BIZ-9000000001", "corpCode": "90000001", "legalName": "공통", "corpName": "공통", "normalizedName": "공통", "nameNormalizationMethod": company_identity.NORMALIZATION, "status": "review_required"}
-        prior = empty_previous()
+        prior = generated_previous()
         prior["reviewCandidates"] = [dict(candidate, canonicalCompanyId=f"KR-BIZ-{9000000000 + index:010d}", corpCode=f"{90000000 + index:08d}") for index in range(1, 10_002)]
         with self.assertRaisesRegex(IdentityError, "review candidate limit exceeded"):
             build_ledger(benefit(), opendart(), prior, b"b", b"d")
@@ -630,6 +718,49 @@ class CompanyIdentityTests(unittest.TestCase):
             self.assertEqual("company-identity: compilation-failed\n", sanitized.stderr)
             self.assertEqual("", sanitized.stdout)
             self.assertFalse((base / "candidate.json").exists())
+
+    def test_cli_rejects_non_string_provenance_discriminators_without_traceback_or_leak(self):
+        cases = (
+            ("benefit-fixtureKind", "benefit", "fixtureKind"),
+            ("benefit-mode", "benefit", "mode"),
+            ("benefit-sourceId", "benefit", "sourceId"),
+            ("opendart-fixtureKind", "opendart", "fixtureKind"),
+            ("opendart-mode", "opendart", "mode"),
+            ("opendart-sourceId", "opendart", "sourceId"),
+            ("receipt-fixtureKind", "receipt", "fixtureKind"),
+            ("receipt-mode", "receipt", "mode"),
+            ("receipt-sourceId", "receipt", "sourceId"),
+        )
+        bad_values = ([], {}, None, 7)
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
+            base = Path(td)
+            for case, target, key in cases:
+                for index, bad in enumerate(bad_values):
+                    benefits = benefit(company())
+                    darts = opendart(dart(businessRegistrationNumber="9000000001"))
+                    if target == "benefit":
+                        benefits[key] = bad
+                    elif target == "opendart":
+                        darts[key] = bad
+                    else:
+                        darts["companies"][0]["sourceReceipt"][key] = bad
+                    paths = {name: base / f"{case}-{index}-{name}.json" for name in ("benefit", "opendart", "previous")}
+                    for name, value in (("benefit", benefits), ("opendart", darts), ("previous", empty_previous())):
+                        paths[name].write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+                    output = base / f"{case}-{index}-candidate.json"
+                    completed = subprocess.run([
+                        "python3", str(SCRIPT), "--benefit-companies", str(paths["benefit"]),
+                        "--opendart-companies", str(paths["opendart"]), "--previous-ledger", str(paths["previous"]),
+                        "--output", str(output),
+                    ], cwd=ROOT, text=True, capture_output=True)
+                    with self.subTest(case=case, bad=bad):
+                        self.assertEqual(1, completed.returncode)
+                        self.assertEqual("company-identity: compilation-failed\n", completed.stderr)
+                        self.assertEqual("", completed.stdout)
+                        self.assertNotIn(str(base), completed.stderr)
+                        self.assertNotIn(repr(bad), completed.stderr)
+                        self.assertNotIn("Traceback", completed.stderr)
+                        self.assertFalse(output.exists())
 
     def test_generated_hashes_and_counts_are_exact(self):
         result = build_ledger(benefit(), opendart(), empty_previous(), b"benefit-bytes", b"dart-bytes")

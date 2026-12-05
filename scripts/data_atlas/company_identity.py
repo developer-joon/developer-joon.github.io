@@ -173,7 +173,7 @@ def _validate_envelope_provenance(value, label, source_ids):
 def _validate_benefit(value):
     _object(value, ("schemaVersion", "fixtureKind", "mode", "sourceId", "companies"), "benefit")
     _string(value["schemaVersion"], "benefit.schemaVersion")
-    if value["schemaVersion"] != "benefit-company-identities-v1" or value["fixtureKind"] not in {"synthetic", "production"}:
+    if value["schemaVersion"] != "benefit-company-identities-v1":
         raise IdentityError("benefit: invalid schema marker")
     _validate_envelope_provenance(value, "benefit", BENEFIT_SOURCE_IDS)
     seen = set()
@@ -208,7 +208,7 @@ def _valid_calendar_date(text):
 def _validate_opendart(value):
     _object(value, ("schemaVersion", "fixtureKind", "mode", "sourceId", "companies"), "opendart")
     _string(value["schemaVersion"], "opendart.schemaVersion")
-    if value["schemaVersion"] != "opendart-company-identities-v1" or value["fixtureKind"] not in {"synthetic", "production"}:
+    if value["schemaVersion"] != "opendart-company-identities-v1":
         raise IdentityError("opendart: invalid schema marker")
     _validate_envelope_provenance(value, "opendart", OPENDART_SOURCE_ID)
     source_id = value["sourceId"]
@@ -236,19 +236,24 @@ def _validate_prior(value):
     base_keys = {"schemaVersion", "generatedFrom", "linked", "reviewCandidates", "quarantined", "unmatched"}
     if not isinstance(value, dict) or set(value) not in {frozenset(base_keys), frozenset(base_keys | {"fixtureKind"})}:
         raise IdentityError("previous: expected exact ledger object keys")
-    if "fixtureKind" in value and value["fixtureKind"] != "synthetic":
-        raise IdentityError("previous: fixtureKind must be synthetic")
-    if value["schemaVersion"] != "company-identity-ledger-v1":
+    if "fixtureKind" in value:
+        fixture_kind = _string(value["fixtureKind"], "previous.fixtureKind")
+        if fixture_kind != "synthetic":
+            raise IdentityError("previous: fixtureKind must be synthetic")
+    if _string(value["schemaVersion"], "previous.schemaVersion") != "company-identity-ledger-v1":
         raise IdentityError("previous: invalid schemaVersion")
     generated = value["generatedFrom"]
     if not isinstance(generated, dict) or "status" not in generated:
         raise IdentityError("previous.generatedFrom: invalid object")
+    status = _string(generated["status"], "previous.generatedFrom.status")
     compilation_mode = None
-    if generated["status"] == "not_acquired":
+    if status == "not_acquired":
         _object(generated, ("status", "benefit", "opendart"), "previous.generatedFrom")
         if generated["benefit"] is not None or generated["opendart"] is not None:
             raise IdentityError("previous.generatedFrom: not_acquired requires null sources")
-    elif generated["status"] == "generated":
+        if any(value[key] != [] for key in ("linked", "reviewCandidates", "quarantined", "unmatched")):
+            raise IdentityError("previous.generatedFrom: not_acquired requires empty ledger state")
+    elif status == "generated":
         _object(generated, ("status", "compilationMode", "benefit", "opendart"), "previous.generatedFrom")
         compilation_mode = _string(generated["compilationMode"], "previous.generatedFrom.compilationMode")
         if compilation_mode not in {"synthetic", "production"}:
@@ -304,7 +309,9 @@ def _validate_prior(value):
         seen_reviews.add((cid, code))
         for key in ("legalName", "corpName", "normalizedName"):
             _string(item[key], f"{label}.{key}")
-        if item["nameNormalizationMethod"] != NORMALIZATION or item["status"] != "review_required":
+        method = _string(item["nameNormalizationMethod"], f"{label}.nameNormalizationMethod")
+        review_status = _string(item["status"], f"{label}.status")
+        if method != NORMALIZATION or review_status != "review_required":
             raise IdentityError(f"{label}: invalid review state")
     for index, item in enumerate(value["quarantined"]):
         label = f"previous.quarantined[{index}]"
@@ -375,6 +382,11 @@ def _quarantine(cids, codes, reason, evidence):
     return {"canonicalCompanyIds": sorted(cids), "corpCodes": sorted(codes), "reason": reason, "evidence": bounded}
 
 
+def _canonical_record_key(value):
+    """Provide a total deterministic ordering over a validated record."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, opendart_bytes, accept_production=False):
     benefit_value = _validate_benefit(benefit_value)
     opendart_value = _validate_opendart(opendart_value)
@@ -384,6 +396,9 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
     if compilation_mode == "production" and not accept_production:
         raise IdentityError("production input requires explicit acceptance")
     previous_value = _validate_prior(previous_value)
+    previous_generated = previous_value["generatedFrom"]
+    if previous_generated["status"] == "generated" and previous_generated["compilationMode"] != compilation_mode:
+        raise IdentityError("previous compilation mode mismatch")
     benefits = {item["canonicalCompanyId"]: item for item in benefit_value["companies"]}
     darts = {item["corpCode"]: item for item in opendart_value["companies"]}
     prior_by_cid = {item["canonicalCompanyId"]: item for item in previous_value["linked"]}
@@ -592,14 +607,18 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
                     bitem, ditem = benefits[cid], darts[code]
                     review.append({"canonicalCompanyId": cid, "corpCode": code, "legalName": bitem["legalName"], "corpName": ditem["corpName"], "normalizedName": normalized, "nameNormalizationMethod": NORMALIZATION, "status": "review_required"})
 
-    quarantined = list(previous_value["quarantined"])
-    seen_q = {json.dumps(item, ensure_ascii=False, sort_keys=True) for item in quarantined}
-    for item in sorted(conflict_groups, key=lambda value: (value["reason"], value["canonicalCompanyIds"], value["corpCodes"])):
-        marker = json.dumps(item, ensure_ascii=False, sort_keys=True)
+    quarantined = [
+        _quarantine(item["canonicalCompanyIds"], item["corpCodes"], item["reason"], item["evidence"])
+        for item in previous_value["quarantined"]
+    ]
+    seen_q = {_canonical_record_key(item) for item in quarantined}
+    for item in conflict_groups:
+        marker = _canonical_record_key(item)
         if marker not in seen_q:
             quarantined.append(item); seen_q.add(marker)
             if len(quarantined) > MAX_QUARANTINES:
                 raise IdentityError("quarantine limit exceeded")
+    quarantined.sort(key=_canonical_record_key)
     candidate_cids = {item["canonicalCompanyId"] for item in review}
     candidate_codes = {item["corpCode"] for item in review}
     unmatched = [{"kind": "benefit", "canonicalCompanyId": cid} for cid in sorted(set(benefits) - linked_cids - bad_cids - candidate_cids)]
@@ -622,7 +641,14 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
             "count": len(darts),
         },
     }
-    return {"schemaVersion": "company-identity-ledger-v1", "generatedFrom": generated, "linked": linked, "reviewCandidates": sorted(review, key=lambda item: (item["canonicalCompanyId"], item["corpCode"])), "quarantined": quarantined, "unmatched": unmatched}
+    return {
+        "schemaVersion": "company-identity-ledger-v1",
+        "generatedFrom": generated,
+        "linked": sorted(linked, key=_canonical_record_key),
+        "reviewCandidates": sorted(review, key=_canonical_record_key),
+        "quarantined": quarantined,
+        "unmatched": sorted(unmatched, key=_canonical_record_key),
+    }
 
 
 def _open_output_parent(path):
