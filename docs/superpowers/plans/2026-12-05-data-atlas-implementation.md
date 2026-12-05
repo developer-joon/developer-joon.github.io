@@ -356,10 +356,12 @@ node scripts/publish-data-atlas-artifact.mjs \
   --receipt-out "$TMPDIR/data-atlas-receipts/$SERVICE-$DATASET_VERSION.json"
 
 node scripts/verify-data-atlas-artifacts.mjs \
-  "community-app/public/data-artifacts/$SERVICE"
+  --service-root "$(pwd)/community-app/public/data-artifacts/$SERVICE" \
+  --decision-set "$TMPDIR/data-atlas-decision-sets/$SERVICE.json" \
+  --source-registry data/data-atlas/sources.json
 ```
 
-마지막 verifier는 active current/previous datasetVersion, manifest SHA-256, candidate가 선언한 source 집합과 decision-set의 exact equality를 다시 계산한다. 세 명령 중 하나라도 실패하면 UI 활성화 작업으로 진행하지 않는다.
+마지막 verifier는 active current/previous datasetVersion, URL, manifest SHA-256과 각 retained candidate의 완전한 immutable inventory를 다시 계산한다. current는 명시적으로 전달한 외부 decision-set과 source registry를 사용해 raw decision pin·source exact equality·seal·permission까지 현재 authority를 재검증하고, prior decision-set을 입력받지 않는 previous는 구조적 무결성만 검증한다. 세 명령 중 하나라도 실패하면 UI 활성화 작업으로 진행하지 않는다.
 
 ## Phase B. 기업·복지
 

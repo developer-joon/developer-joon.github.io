@@ -7,10 +7,11 @@ import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import {
-  apartmentCostSchema, candidateSchema, certificationSchema, companyEmploymentSchema,
+  activePointerSchema, apartmentCostSchema, candidateSchema, certificationSchema, companyEmploymentSchema,
   compareCodeUnits, manifestSchema, medicalCostSchema, searchIndexSchema, shardSchema,
   sourceDecisionSetSchema, supportProgramSchema, verifierReceiptSchema,
 } from '../community-app/src/dataAtlas/contracts.ts'
+import { validatePublicationAuthority } from './data-atlas-publication-authority.mjs'
 
 const MAX_FILES = 10_000
 const MAX_ENTRIES = 10_000
@@ -197,27 +198,29 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   assertCanonicalAbsolute(root)
   await assertRealPath(root, 'artifact root', true)
   const parent = path.dirname(root)
-  const candidatePath = options.candidatePath ?? path.join(parent, 'candidate-v1.json')
+  const retained = options.retainedCandidate === true
+  const candidatePath = options.candidatePath ?? (retained ? path.join(root, 'verification/candidate-v1.json') : path.join(parent, 'candidate-v1.json'))
   const decisionPath = options.sourceDecisionSetPath ?? path.join(parent, 'source-decision-set.json')
-  for (const [target, label] of [[candidatePath, 'candidate descriptor'], [decisionPath, 'source decision set']]) {
+  const externalPaths = retained ? [[candidatePath, 'candidate descriptor']] : [[candidatePath, 'candidate descriptor'], [decisionPath, 'source decision set']]
+  for (const [target, label] of externalPaths) {
     assertCanonicalAbsolute(target)
     await assertRealPath(path.dirname(target), `${label} parent`, true)
   }
 
   const [candidateBytes, decisionBytes, rootInventory] = await Promise.all([
     readRegular(candidatePath, 'candidate descriptor', 2 * 1024 * 1024),
-    readRegular(decisionPath, 'source decision set', 2 * 1024 * 1024), inventory(root, options.inventoryLimits),
+    retained ? Promise.resolve(null) : readRegular(decisionPath, 'source decision set', 2 * 1024 * 1024), inventory(root, options.inventoryLimits),
   ])
   const candidate = parseWith(candidateSchema, parseJson(candidateBytes, 'candidate descriptor'), 'candidate descriptor')
-  const decisionSet = parseWith(sourceDecisionSetSchema, parseJson(decisionBytes, 'source decision set'), 'source decision set')
-  if (digest(decisionBytes) !== candidate.sourceDecisionSetSha256) fail('source decision set digest mismatch')
-  if (decisionSet.service !== candidate.service) fail('source decision set service mismatch')
-  const decisionSources = decisionSet.entries.map(entry => entry.sourceId)
+  const decisionSet = retained ? null : parseWith(sourceDecisionSetSchema, parseJson(decisionBytes, 'source decision set'), 'source decision set')
+  if (!retained && digest(decisionBytes) !== candidate.sourceDecisionSetSha256) fail('source decision set digest mismatch')
+  if (!retained && decisionSet.service !== candidate.service) fail('source decision set service mismatch')
+  const decisionSources = retained ? candidate.sources : decisionSet.entries.map(entry => entry.sourceId)
   if (!equalPaths(decisionSources, candidate.sources)) fail('source decision sources mismatch')
   if (candidate.datasetVersion !== path.basename(root)) fail('candidate dataset binding mismatch')
 
   const actualPaths = rootInventory.map(entry => entry.path)
-  const candidatePaths = candidate.files.map(entry => entry.path)
+  const candidatePaths = candidate.files.map(entry => entry.path).concat(retained ? ['verification/candidate-v1.json'] : []).sort(compareCodeUnits)
   if (!equalPaths(actualPaths, candidatePaths)) fail('candidate inventory does not exactly match artifact files')
   const bytesByPath = new Map()
   for (const pin of candidate.files) {
@@ -234,7 +237,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   if (manifest.service !== candidate.service || manifest.datasetVersion !== candidate.datasetVersion) fail('manifest service or dataset binding mismatch')
   if (!equalPaths(manifest.sources, candidate.sources) || !equalPaths(manifest.sources, decisionSources)) fail('manifest source authority binding mismatch')
 
-  const operational = new Set(['manifest.json', candidate.verifierReceiptPath])
+  const operational = new Set(['manifest.json', candidate.verifierReceiptPath, ...(retained ? ['verification/candidate-v1.json'] : [])])
   const publicPaths = actualPaths.filter(value => !operational.has(value))
   if (!equalPaths(publicPaths, manifest.files.map(file => file.path))) fail('manifest exact public file inventory mismatch')
 
@@ -317,13 +320,57 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     totals: { files: manifest.files.length, pages: manifest.pages.length, records: countedRecords, bytes: totalBytes },
   }
   if (JSON.stringify(receipt) !== JSON.stringify(expected)) fail('verifier receipt totals or binding mismatch')
-  return expected
+  return options.returnContext ? { receipt: expected, candidate, candidateBytes, manifest, manifestBytes } : expected
+}
+
+export async function verifyDataAtlasService(serviceRoot, { decisionSetPath, sourceRegistryPath }) {
+  assertCanonicalAbsolute(serviceRoot)
+  await assertRealPath(serviceRoot, 'service root', true)
+  const pointerBytes = await readRegular(path.join(serviceRoot, 'active.json'), 'active pointer', 2 * 1024 * 1024)
+  const pointer = parseWith(activePointerSchema, parseJson(pointerBytes, 'active pointer'), 'active pointer')
+  if (path.basename(serviceRoot) !== pointer.service) fail('active pointer service binding mismatch')
+  const verifyBinding = async binding => {
+    const versionRoot = path.join(serviceRoot, binding.datasetVersion)
+    const context = await verifyDataAtlasArtifact(versionRoot, { retainedCandidate: true, returnContext: true })
+    if (context.candidate.service !== pointer.service || context.candidate.datasetVersion !== binding.datasetVersion) fail('active version candidate binding mismatch')
+    if (digest(context.manifestBytes) !== binding.manifestSha256) fail('active version manifest digest mismatch')
+    return context
+  }
+  const current = await verifyBinding(pointer.current)
+  const previous = pointer.previous ? await verifyBinding(pointer.previous) : null
+  try {
+    validatePublicationAuthority({ candidate: current.candidate, decisionSetPath, sourceRegistryPath })
+  } catch { fail('current publication authority mismatch') }
+  return {
+    schemaVersion: 'data-atlas-service-verification-v1', service: pointer.service,
+    current: { datasetVersion: pointer.current.datasetVersion, manifestSha256: pointer.current.manifestSha256, authority: 'current-external-verified' },
+    previous: previous ? { datasetVersion: pointer.previous.datasetVersion, manifestSha256: pointer.previous.manifestSha256, authority: 'structural-only' } : null,
+  }
 }
 
 async function main() {
-  if (process.argv.length !== 3) fail('usage: verify-data-atlas-artifacts.mjs <artifact-root>')
-  const receipt = await verifyDataAtlasArtifact(path.resolve(process.argv[2]))
-  process.stdout.write(`${JSON.stringify(receipt)}\n`)
+  const argv = process.argv.slice(2)
+  if (argv.length === 1 && !argv[0].startsWith('--')) {
+    const receipt = await verifyDataAtlasArtifact(path.resolve(argv[0]))
+    process.stdout.write(`${JSON.stringify(receipt)}\n`)
+    return
+  }
+  if (argv.length !== 6) fail('invalid service verification arguments')
+  const values = {}
+  for (let index = 0; index < argv.length; index += 2) {
+    const flag = argv[index], value = argv[index + 1]
+    if (!['--service-root', '--decision-set', '--source-registry'].includes(flag) || Object.hasOwn(values, flag)) fail('invalid service verification arguments')
+    values[flag] = value
+  }
+  if (!path.isAbsolute(values['--service-root']) || !path.isAbsolute(values['--decision-set'])) fail('service root and decision set must be absolute')
+  const registryArgument = values['--source-registry']
+  if (typeof registryArgument !== 'string' || registryArgument.includes('\\') || registryArgument.includes('\0')) fail('invalid source registry path')
+  if (path.isAbsolute(registryArgument)) {
+    if (path.normalize(registryArgument) !== registryArgument) fail('invalid source registry path')
+  } else if (path.normalize(registryArgument) !== registryArgument || registryArgument.split(path.sep).some(part => !part || part === '.' || part === '..')) fail('invalid source registry path')
+  const registry = path.resolve(registryArgument)
+  const result = await verifyDataAtlasService(values['--service-root'], { decisionSetPath: values['--decision-set'], sourceRegistryPath: registry })
+  process.stdout.write(`${JSON.stringify(result)}\n`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

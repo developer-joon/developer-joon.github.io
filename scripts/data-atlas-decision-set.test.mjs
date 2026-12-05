@@ -33,10 +33,10 @@ async function fixture() {
   }
   return { root, decisions, out, entries }
 }
-function run(f, args = []) {
+function run(f, args = [], env = {}) {
   const entries = f.entries.flatMap(entry => ['--entry', `${entry.id}=${entry.file}:${entry.pin}`])
   return spawnSync(process.execPath, [cli, '--service', 'certifications', ...entries, '--output', path.join(f.out, 'set.json'), ...args], {
-    encoding: 'utf8', env: { ...process.env, DATA_ATLAS_NOW: now },
+    encoding: 'utf8', env: { ...process.env, DATA_ATLAS_NOW: now, ...env },
   })
 }
 async function withFixture(fn) { const f = await fixture(); try { await fn(f) } finally { await rm(f.root, { recursive: true, force: true }) } }
@@ -54,6 +54,21 @@ await test('writes a sorted pin-only canonical decision set without replacing ou
   const second = run(f)
   assert.notEqual(second.status, 0)
   assert.equal(await readFile(path.join(f.out, 'set.json'), 'utf8'), raw)
+}))
+
+await test('validates generatedAt with the production RFC3339 contract before writing', async () => withFixture(async f => {
+  for (const value of ['0', '2026-02-30T00:00:00Z', '2026-12-05T01:02:03+24:00']) {
+    const result = run(f, [], { DATA_ATLAS_NOW: value })
+    assert.notEqual(result.status, 0, value)
+    await assert.rejects(readFile(path.join(f.out, 'set.json')), { code: 'ENOENT' })
+  }
+  for (const value of ['0000-01-01T00:00:00Z', '9999-12-31T23:59:59.999Z', '2026-12-05T01:02:03+09:00']) {
+    const output = path.join(f.out, 'set.json')
+    const result = run(f, [], { DATA_ATLAS_NOW: value })
+    assert.equal(result.status, 0, `${value}: ${result.stderr}`)
+    assert.equal(JSON.parse(await readFile(output, 'utf8')).generatedAt, value)
+    await rm(output)
+  }
 }))
 
 for (const [name, mutate] of [

@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
-import { readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { buildCandidate, canonical, createPublisherFixture, json, sha } from './fixtures/data-atlas-publisher/fixture.mjs'
 
 const cli=path.join(import.meta.dirname,'publish-data-atlas-artifact.mjs')
+const verifierCli=path.join(import.meta.dirname,'verify-data-atlas-artifacts.mjs')
 const envBase={...process.env,DATA_ATLAS_NOW:'2026-12-05T02:03:04.000Z'}
 function args(f,c,receipt=path.join(f.receipts,`${c.descriptor.datasetVersion}.json`)){return [cli,'--candidate',c.candidate,'--public-root',f.publicRoot,'--source-registry',f.registryPath,'--decision-set',c.decisionSetPath,'--receipt-out',receipt]}
 function run(f,c,{env={},receipt}={}){return spawnSync(process.execPath,args(f,c,receipt),{encoding:'utf8',env:{...envBase,...env},timeout:15000})}
 async function fixtureTest(fn){const f=await createPublisherFixture();try{await fn(f)}finally{await f.cleanup()}}
 async function pointer(f){return JSON.parse(await readFile(path.join(f.serviceRoot,'active.json'),'utf8'))}
 async function assertNoResidue(f){const names=await readdir(f.serviceRoot);assert.equal(names.some(name=>name.startsWith('.publish-')||name.endsWith('.lock')||name.startsWith('.stage-')),false,names.join(','))}
+async function repinDecision(f,c,mutate){const value=JSON.parse(await readFile(f.decisionPath));mutate(value);const bytes=json(value);await writeFile(f.decisionPath,bytes,{mode:0o600});const pin=sha(bytes);const set=JSON.parse(await readFile(c.decisionSetPath));set.entries[0].decisionSha256=pin;const setBytes=canonical(set);await writeFile(c.decisionSetPath,setBytes);const candidate=JSON.parse(await readFile(c.candidatePath));candidate.sourceDecisionSetSha256=sha(setBytes);await writeFile(c.candidatePath,json(candidate));const registry=JSON.parse(await readFile(f.registryPath));registry.sources[0].reviewSeal.decisionSha256=pin;registry.sources[0].reviewSeal.permissions=value.permissions;await writeFile(f.registryPath,json(registry))}
 
 await test('installs a verified immutable version and commits active pointer last',async()=>fixtureTest(async f=>{
   const c=await buildCandidate(f,'synthetic-2026.1',null);const result=run(f,c);assert.equal(result.status,0,result.stderr)
@@ -54,6 +56,89 @@ await test('pointer commit fault preserves old pointer bytes, leaves an orphan i
   const second=await buildCandidate(f,'synthetic-2026.2','synthetic-2026.1');const result=run(f,second,{env:{DATA_ATLAS_FAULT:'pointer-rename'}});assert.notEqual(result.status,0);assert.deepEqual(await readFile(path.join(f.serviceRoot,'active.json')),before)
   assert.equal((await readFile(path.join(f.serviceRoot,'synthetic-2026.2/manifest.json'))).length>0,true)
   const receipt=JSON.parse(await readFile(path.join(f.receipts,'synthetic-2026.2.json'),'utf8'));assert.equal(receipt.status,'prepared');await assertNoResidue(f)
+}))
+
+await test('exact retry reuses a prepared receipt and commits without depending on the wall clock',async()=>fixtureTest(async f=>{
+  const first=await buildCandidate(f,'synthetic-2026.1');assert.equal(run(f,first).status,0)
+  const second=await buildCandidate(f,'synthetic-2026.2','synthetic-2026.1');const receipt=path.join(f.receipts,'retry-prepared.json')
+  const before=await readFile(path.join(f.serviceRoot,'active.json'))
+  const failed=run(f,second,{receipt,env:{DATA_ATLAS_FAULT:'pointer-rename',DATA_ATLAS_NOW:'2026-12-05T02:03:04Z'}})
+  assert.notEqual(failed.status,0);assert.deepEqual(await readFile(path.join(f.serviceRoot,'active.json')),before)
+  const receiptBefore=await readFile(receipt)
+  const retried=run(f,second,{receipt,env:{DATA_ATLAS_NOW:'2027-01-01T00:00:00Z'}})
+  assert.equal(retried.status,0,retried.stderr);assert.deepEqual(await readFile(receipt),receiptBefore)
+  assert.equal((await pointer(f)).current.datasetVersion,'synthetic-2026.2')
+}))
+
+await test('retains the exact safe candidate projection and service verifier checks current authority plus previous structure',async()=>fixtureTest(async f=>{
+  const first=await buildCandidate(f,'synthetic-2026.1');assert.equal(run(f,first).status,0)
+  assert.deepEqual(await readFile(path.join(f.serviceRoot,'synthetic-2026.1/verification/candidate-v1.json')),await readFile(first.candidatePath))
+  const firstVerify=spawnSync(process.execPath,[verifierCli,'--service-root',f.serviceRoot,'--decision-set',first.decisionSetPath,'--source-registry',f.registryPath],{encoding:'utf8'})
+  assert.equal(firstVerify.status,0,firstVerify.stderr);assert.equal(JSON.parse(firstVerify.stdout).previous,null)
+  const second=await buildCandidate(f,'synthetic-2026.2','synthetic-2026.1');assert.equal(run(f,second).status,0)
+  const verify=spawnSync(process.execPath,[verifierCli,'--service-root',f.serviceRoot,'--decision-set',second.decisionSetPath,'--source-registry',f.registryPath],{encoding:'utf8'})
+  assert.equal(verify.status,0,verify.stderr)
+  const result=JSON.parse(verify.stdout);assert.equal(result.current.datasetVersion,'synthetic-2026.2');assert.equal(result.previous.datasetVersion,'synthetic-2026.1')
+  const installedFiles=(await readdir(f.serviceRoot,{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>path.join(entry.parentPath,entry.name))
+  const publicText=(await Promise.all(installedFiles.map(file=>readFile(file,'utf8')))).join('\n')
+  assert.equal(publicText.includes(f.custody),false);assert.equal(publicText.includes('source-review-decision-v1'),false)
+}))
+
+await test('service verification fails closed on retained authority, pointer, prior payload, raw decision, and registry mutations',async()=>{
+  for(const kind of ['candidate-digest','pointer-url','previous-payload','raw-decision','registry-status'])await fixtureTest(async f=>{
+    const first=await buildCandidate(f,'synthetic-2026.1');assert.equal(run(f,first).status,0)
+    const second=await buildCandidate(f,'synthetic-2026.2','synthetic-2026.1');assert.equal(run(f,second).status,0)
+    if(kind==='candidate-digest'){
+      const file=path.join(f.serviceRoot,'synthetic-2026.2/verification/candidate-v1.json'),value=JSON.parse(await readFile(file));value.sourceDecisionSetSha256='e'.repeat(64);await writeFile(file,json(value))
+    }else if(kind==='pointer-url'){
+      const file=path.join(f.serviceRoot,'active.json'),value=JSON.parse(await readFile(file));value.current.manifestUrl='/wrong';await writeFile(file,json(value))
+    }else if(kind==='previous-payload')await writeFile(path.join(f.serviceRoot,'synthetic-2026.1/pages/a.html'),'changed')
+    else if(kind==='raw-decision')await writeFile(f.decisionPath,Buffer.from('{}\n'),{mode:0o600})
+    else{const registry=JSON.parse(await readFile(f.registryPath));registry.sources[0].status='blocked';await writeFile(f.registryPath,json(registry))}
+    const verify=spawnSync(process.execPath,[verifierCli,'--service-root',f.serviceRoot,'--decision-set',second.decisionSetPath,'--source-registry',f.registryPath],{encoding:'utf8'})
+    assert.notEqual(verify.status,0,kind);assert.equal(verify.stdout,'');assert.match(verify.stderr,/^Data Atlas artifact verification failed: /)
+  })
+})
+
+await test('fixed publication authority mutation matrix rejects candidate, decision-set, raw decision, and registry drift before pointer commit',async()=>{
+  const cases=['candidate-source','decision-missing','decision-extra','decision-duplicate','decision-blocked','decision-retired','registry-missing','registry-status','registry-seal','registry-permission']
+  for(const kind of cases)await fixtureTest(async f=>{
+    const first=await buildCandidate(f,'synthetic-2026.1');assert.equal(run(f,first).status,0)
+    const candidate=await buildCandidate(f,`synthetic-${kind}`,'synthetic-2026.1'),activePath=path.join(f.serviceRoot,'active.json'),before=await readFile(activePath)
+    if(kind==='candidate-source'){const value=JSON.parse(await readFile(candidate.candidatePath));value.sources=['other-source'];await writeFile(candidate.candidatePath,json(value))}
+    else if(kind.startsWith('decision-')&&['missing','extra','duplicate'].includes(kind.slice(9))){const value=JSON.parse(await readFile(candidate.decisionSetPath));if(kind==='decision-missing')value.entries=[];else if(kind==='decision-extra')value.entries.push({...value.entries[0],sourceId:'z-source'});else value.entries.push({...value.entries[0]});await writeFile(candidate.decisionSetPath,canonical(value))}
+    else if(kind==='decision-blocked'||kind==='decision-retired')await repinDecision(f,candidate,value=>{value.status=kind.slice(9)})
+    else if(kind==='registry-missing'){const value=JSON.parse(await readFile(f.registryPath));value.sources=[];await writeFile(f.registryPath,json(value))}
+    else if(kind==='registry-status'){const value=JSON.parse(await readFile(f.registryPath));value.sources[0].status='blocked';await writeFile(f.registryPath,json(value))}
+    else if(kind==='registry-seal'){const value=JSON.parse(await readFile(f.registryPath));value.sources[0].reviewSeal.decisionSha256='e'.repeat(64);await writeFile(f.registryPath,json(value))}
+    else await repinDecision(f,candidate,value=>{value.permissions.normalize=false})
+    const receipt=path.join(f.receipts,`${kind}.json`),result=run(f,candidate,{receipt});assert.notEqual(result.status,0,kind);assert.deepEqual(await readFile(activePath),before,kind);await assert.rejects(readFile(receipt));await assertNoResidue(f)
+  })
+})
+
+await test('fixed transaction fault matrix preserves the pointer before commit and makes prepared/orphan states retryable',async()=>{
+  const preCommit=['copy','short-write','zero-write','file-fsync','directory-fsync','install','receipt-write','receipt-fsync','receipt-link','receipt-directory-fsync','pointer-write','pointer-fsync','pointer-rename']
+  for(const fault of preCommit)await fixtureTest(async f=>{
+    const first=await buildCandidate(f,'synthetic-2026.1');assert.equal(run(f,first).status,0,fault)
+    const second=await buildCandidate(f,'synthetic-2026.2','synthetic-2026.1');const receipt=path.join(f.receipts,`${fault}.json`);const before=await readFile(path.join(f.serviceRoot,'active.json'))
+    const failed=run(f,second,{receipt,env:{DATA_ATLAS_FAULT:fault}});assert.notEqual(failed.status,0,fault);assert.deepEqual(await readFile(path.join(f.serviceRoot,'active.json')),before,fault)
+    try{assert.equal(JSON.parse(await readFile(receipt,'utf8')).status,'prepared',fault)}catch(error){if(error.code!=='ENOENT')throw error}
+    const retry=run(f,second,{receipt});assert.equal(retry.status,0,`${fault}: ${retry.stderr}`);assert.equal((await pointer(f)).current.datasetVersion,'synthetic-2026.2');await assertNoResidue(f)
+  })
+  await fixtureTest(async f=>{
+    const candidate=await buildCandidate(f,'synthetic-postcommit');const result=run(f,candidate,{env:{DATA_ATLAS_FAULT:'pointer-parent-fsync'}})
+    assert.equal(result.status,0,result.stderr);assert.equal((await pointer(f)).current.datasetVersion,'synthetic-postcommit')
+  })
+})
+
+await test('foreign or authority-mismatched prepared receipts remain byte-identical and cannot commit',async()=>fixtureTest(async f=>{
+  const first=await buildCandidate(f,'synthetic-2026.1');assert.equal(run(f,first).status,0)
+  const second=await buildCandidate(f,'synthetic-2026.2','synthetic-2026.1');const activePath=path.join(f.serviceRoot,'active.json');const before=await readFile(activePath)
+  const foreignPath=path.join(f.receipts,'foreign.json'),foreign=Buffer.from('{"status":"prepared","foreign":true}\n');await writeFile(foreignPath,foreign);await chmod(foreignPath,0o600)
+  assert.notEqual(run(f,second,{receipt:foreignPath}).status,0);assert.deepEqual(await readFile(foreignPath),foreign);assert.deepEqual(await readFile(activePath),before)
+  const preparedPath=path.join(f.receipts,'authority-retry.json');assert.notEqual(run(f,second,{receipt:preparedPath,env:{DATA_ATLAS_FAULT:'pointer-rename'}}).status,0);const prepared=await readFile(preparedPath)
+  const registry=JSON.parse(await readFile(f.registryPath));registry.sources[0].provider='Changed Provider';await writeFile(f.registryPath,json(registry))
+  assert.notEqual(run(f,second,{receipt:preparedPath}).status,0);assert.deepEqual(await readFile(preparedPath),prepared);assert.deepEqual(await readFile(activePath),before)
 }))
 
 await test('foreign lock is preserved and two cooperating publishers serialize without stale residue',async()=>fixtureTest(async f=>{

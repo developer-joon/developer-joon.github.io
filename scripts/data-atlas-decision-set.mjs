@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
+import { sourceDecisionSetSchema } from '../community-app/src/dataAtlas/contracts.ts'
 import { validateDecision } from './data-atlas-source-review.mjs'
 
 const SERVICES = new Set(['company-employment', 'certifications', 'apartments', 'support-programs', 'medical-costs'])
@@ -90,11 +91,7 @@ function parseArgs(argv) {
   canonicalAbsolute(parsed.output)
   return parsed
 }
-function timestamp() {
-  const value = process.env.DATA_ATLAS_NOW ?? new Date().toISOString()
-  if (typeof value !== 'string' || value.length > 40 || !Number.isFinite(Date.parse(value))) fail()
-  return value
-}
+function timestamp() { return process.env.DATA_ATLAS_NOW ?? new Date().toISOString() }
 export function buildDecisionSet(argv) {
   const args = parseArgs(argv); const entries = []
   for (const raw of args.entries) {
@@ -111,6 +108,7 @@ export function buildDecisionSet(argv) {
   entries.sort((a, b) => a.sourceId < b.sourceId ? -1 : a.sourceId > b.sourceId ? 1 : 0)
   for (let i = 1; i < entries.length; i++) if (entries[i - 1].sourceId === entries[i].sourceId) fail()
   const output = { schemaVersion: 'source-decision-set-v1', service: args.service, generatedAt: timestamp(), entries }
+  if (!sourceDecisionSetSchema.safeParse(output).success) fail()
   noClobber(args.output, canonical(output))
   return output
 }
