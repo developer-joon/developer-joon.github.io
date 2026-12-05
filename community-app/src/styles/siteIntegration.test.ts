@@ -111,7 +111,7 @@ function installMenuCurrentRuntime() {
   delete (window as Window & { applyMenuCurrentState?: unknown }).applyMenuCurrentState
   Function('window', 'document', menuCurrentSource)(window, document)
   const runtime = (window as Window & {
-    applyMenuCurrentState?: (root: ParentNode, pathname: string) => void
+    applyMenuCurrentState?: (root: ParentNode) => void
   }).applyMenuCurrentState
   expect(runtime, 'menu-current.js must expose window.applyMenuCurrentState').toBeTypeOf('function')
   return runtime!
@@ -762,39 +762,57 @@ describe('shared shell contract', () => {
     },
   )
 
-  it.each(dataAtlasRouteMatrix)(
-    'applies the settings-derived browser policy to $pathname',
-    ({ pathname, dataAtlasCurrent, communityCurrent }) => {
-      const root = renderJekyllMenuFixture()
-      const runtime = installMenuCurrentRuntime()
-      runtime(root, pathname)
+  it('executes the settings-derived browser policy across the shared route matrix', () => {
+    const root = renderJekyllMenuFixture()
+    const runtime = installMenuCurrentRuntime()
+    const dataAtlas = [...root.querySelectorAll('a')].find((link) => link.textContent === 'Data Atlas')!
+    const community = [...root.querySelectorAll('a')].find((link) => link.textContent === 'Community')!
 
-      const dataAtlas = [...root.querySelectorAll('a')].find((link) => link.textContent === 'Data Atlas')!
-      const community = [...root.querySelectorAll('a')].find((link) => link.textContent === 'Community')!
-      expect(dataAtlas.classList.contains('active-link')).toBe(dataAtlasCurrent)
-      expect(dataAtlas.getAttribute('aria-current')).toBe(dataAtlasCurrent ? 'page' : null)
-      expect(community.classList.contains('active-link')).toBe(communityCurrent)
-      expect(community.getAttribute('aria-current')).toBe(communityCurrent ? 'page' : null)
-    },
-  )
+    for (const { pathname, dataAtlasCurrent, communityCurrent } of dataAtlasRouteMatrix) {
+      document.body.dataset.pageUrl = pathname
+      runtime(root)
+
+      expect(dataAtlas.classList.contains('active-link'), pathname).toBe(dataAtlasCurrent)
+      expect(dataAtlas.getAttribute('aria-current'), pathname).toBe(dataAtlasCurrent ? 'page' : null)
+      expect(community.classList.contains('active-link'), pathname).toBe(communityCurrent)
+      expect(community.getAttribute('aria-current'), pathname).toBe(communityCurrent ? 'page' : null)
+    }
+  })
 
   it('recomputes current state without stale links and preserves exact-link fallback', () => {
     const root = renderJekyllMenuFixture()
     const runtime = installMenuCurrentRuntime()
     const link = (title: string) => [...root.querySelectorAll('a')].find((candidate) => candidate.textContent === title)!
 
-    runtime(root, '/data/company')
+    document.body.dataset.pageUrl = '/data/company'
+    runtime(root)
     expect(link('Data Atlas')).toHaveAttribute('aria-current', 'page')
     expect(link('Community')).not.toHaveAttribute('aria-current')
 
-    runtime(root, '/community/posts/example')
+    document.body.dataset.pageUrl = '/community/posts/example'
+    runtime(root)
     expect(link('Data Atlas')).not.toHaveAttribute('aria-current')
     expect(link('Community')).toHaveAttribute('aria-current', 'page')
 
-    runtime(root, '/about')
+    document.body.dataset.pageUrl = '/about'
+    runtime(root)
     expect(link('Community')).not.toHaveAttribute('aria-current')
     expect(link('About')).toHaveClass('active-link')
     expect(link('About')).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('falls back to window.location only when body data-page-url is missing', () => {
+    const root = renderJekyllMenuFixture()
+    const runtime = installMenuCurrentRuntime()
+    const about = [...root.querySelectorAll('a')].find((candidate) => candidate.textContent === 'About')!
+
+    document.body.removeAttribute('data-page-url')
+    window.history.replaceState(null, '', '/about')
+    runtime(root)
+
+    expect(about).toHaveClass('active-link')
+    expect(about).toHaveAttribute('aria-current', 'page')
+    window.history.replaceState(null, '', '/')
   })
 
   it('emits the settings policy for the runtime and loads it before the production navigation asset', () => {
@@ -816,8 +834,9 @@ describe('shared shell contract', () => {
     for (const asset of [personalSource, personalProduction]) {
       expect(asset).toContain('applyMenuCurrentState')
       expect(asset).not.toMatch(/active-link[^\n]{0,160}removeClass|removeClass\(["']active-link["']\)/)
+      expect(asset.match(/applyMenuCurrentState\(document\)/g)).toHaveLength(1)
+      expect(asset).not.toMatch(/applyMenuCurrentState\(document\s*,/)
     }
-    expect(personalSource).toContain('window.applyMenuCurrentState(document, navTarget)')
   })
 
   it('generically consumes configured current paths and dynamically sized prefixes', () => {

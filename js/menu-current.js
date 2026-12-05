@@ -25,8 +25,9 @@
 		return link.pathname || link.getAttribute('href');
 	}
 
-	window.applyMenuCurrentState = function (root, pathname) {
-		var currentPath = String(pathname || '').split(/[?#]/)[0];
+	window.applyMenuCurrentState = function (root) {
+		var bodyPath = window.document.body && window.document.body.getAttribute('data-page-url');
+		var currentPath = String(bodyPath || window.location.pathname || '').split(/[?#]/)[0];
 		var links = root.querySelectorAll('.menu__list__item__link');
 
 		Array.prototype.forEach.call(links, function (link) {

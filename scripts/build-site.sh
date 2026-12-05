@@ -11,6 +11,7 @@ cleanup() {
 trap cleanup EXIT
 printf 'time: "%s"\n' "$site_build_time" > "$build_time_config"
 
+bundle exec ruby scripts/verify-jekyll-menu-render.rb
 node --test scripts/community-snapshots.test.mjs
 
 npm --prefix community-app ci

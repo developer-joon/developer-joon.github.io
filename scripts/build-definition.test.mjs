@@ -118,6 +118,15 @@ test('runs SEO artifact self-tests and verifies the assembled artifact after the
   assert.ok(build.indexOf(seoVerifier) > build.indexOf(siteVerifier), 'SEO artifact verification must run after the existing site verifier')
 })
 
+test('fails the authoritative build before artifact generation when the real Jekyll menu render policy is wrong', async () => {
+  const build = await readFile(path.join(repoRoot, 'scripts/build-site.sh'), 'utf8')
+  const verifier = 'bundle exec ruby scripts/verify-jekyll-menu-render.rb'
+  const jekyllBuild = 'JEKYLL_ENV=production bundle exec jekyll build'
+
+  assert.equal((build.match(new RegExp(verifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) ?? []).length, 1)
+  assert.ok(build.indexOf(verifier) < build.indexOf(jekyllBuild), 'render verifier must fail before artifact generation')
+})
+
 test('builds community snapshots from fixtures by default and requires live credentials explicitly', async () => {
   const build = await readFile(path.join(repoRoot, 'scripts/build-site.sh'), 'utf8')
   const snapshotTest = 'node --test scripts/community-snapshots.test.mjs'

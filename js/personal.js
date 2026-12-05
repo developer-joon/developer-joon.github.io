@@ -154,7 +154,7 @@
 
 		// Apply settings-derived current link states
 		if (window.applyMenuCurrentState) {
-			window.applyMenuCurrentState(document, navTarget);
+			window.applyMenuCurrentState(document);
 		}
 
 

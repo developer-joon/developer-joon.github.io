@@ -539,8 +539,8 @@ function hasCommunityAjaxOptOut(html) {
   return hasNavigationAjaxOptOut(html, '/community/', 'Community')
 }
 
-function hasBenefitsAjaxOptOut(html) {
-  return hasNavigationAjaxOptOut(html, '/benefits/', 'Benefits', true)
+function hasDataAtlasAjaxOptOut(html) {
+  return hasNavigationAjaxOptOut(html, '/data/', 'Data Atlas', true)
 }
 
 function hasKkorinoteAjaxOptOut(html) {
@@ -1299,8 +1299,8 @@ async function main() {
   if (!hasCommunityAjaxOptOut(home)) {
     fail('index.html Community navigation link must include the js-no-ajax class')
   }
-  if (!hasBenefitsAjaxOptOut(home)) {
-    fail('index.html Benefits navigation link must include the js-no-ajax class in the actual menu')
+  if (!hasDataAtlasAjaxOptOut(home)) {
+    fail('index.html Data Atlas navigation link must include the js-no-ajax class in the actual menu')
   }
   if (!hasKkorinoteAjaxOptOut(home)) {
     fail('index.html Kkorinote navigation link must include the js-no-ajax class in the actual menu')
