@@ -186,6 +186,22 @@ test('assembles canonical Data Atlas trees after community copy and before snaps
   assert.ok(build.indexOf(assemble) < build.indexOf(finalVerifier), 'Data Atlas assembly must precede final verification')
 })
 
+test('installs active Data Atlas detail pages once after snapshots and before final verification', async () => {
+  const build = await readFile(path.join(repoRoot, 'scripts/build-site.sh'), 'utf8')
+  const snapshots = 'node scripts/community-snapshots.mjs --output _site/community/content --sitemap _site/sitemap.xml'
+  const assemble = 'node scripts/assemble-data-atlas.mjs'
+  const install = 'node scripts/install-data-atlas-pages.mjs --site-root "$repo_root/_site" --source-registry data/data-atlas/sources.json'
+  const installerTests = 'node --test scripts/install-data-atlas-pages.test.mjs'
+  const finalVerifier = 'node scripts/verify-site.mjs _site'
+
+  assert.equal((build.match(/node scripts\/install-data-atlas-pages\.mjs/g) ?? []).length, 1)
+  assert.ok(build.indexOf(install) > build.indexOf(snapshots), 'detail installation must follow sitemap generation')
+  assert.ok(build.indexOf(install) > build.indexOf(assemble), 'detail installation must consume assembled artifacts')
+  assert.ok(build.indexOf(installerTests) > build.indexOf(install), 'installer self-tests must follow installation')
+  assert.ok(build.indexOf(installerTests) < build.indexOf(finalVerifier), 'installer self-tests must precede final verification')
+  assert.doesNotMatch(build, /install-data-atlas-pages[^\n]*(?:public|staging|candidate|raw)/)
+})
+
 test('keeps community and canonical benefits entry titles aligned with the release verifier contract', async () => {
   const verifier = await readFile(path.join(repoRoot, 'scripts/verify-site.mjs'), 'utf8')
   const titles = new Map([

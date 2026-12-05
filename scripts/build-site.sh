@@ -65,6 +65,8 @@ case "${COMMUNITY_SNAPSHOT_MODE:-fixture}" in
     ;;
 esac
 
+node scripts/install-data-atlas-pages.mjs --site-root "$repo_root/_site" --source-registry data/data-atlas/sources.json
+node --test scripts/install-data-atlas-pages.test.mjs
 node --test scripts/assemble-data-atlas.test.mjs
 node --test scripts/verify-site.test.mjs
 node --test scripts/verify-seo-artifact.test.mjs
