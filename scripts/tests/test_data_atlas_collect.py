@@ -16,6 +16,7 @@ from scripts.data_atlas.collect import (
     HTTPStatusError,
     TransientCollectionError,
     _rename_noreplace,
+    _remove_owned_directory,
     collect,
     retry_page,
 )
@@ -364,8 +365,9 @@ class CollectorTests(unittest.TestCase):
                 raw_target.mkdir()
                 (raw_target / "foreign").write_bytes(b"foreign")
                 raise RuntimeError("untrusted failure")
-        with self.assertRaisesRegex(CollectionError, "publication ownership indeterminate"):
+        with self.assertRaisesRegex(CollectionError, "^collection failed$") as caught:
             collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertIn("publication rollback ownership indeterminate", caught.exception.__notes__)
         self.assertEqual((raw_target / "foreign").read_bytes(), b"foreign")
         self.assertFalse(self.candidate.exists())
         self.assertFalse(self.receipt.exists())
@@ -395,8 +397,9 @@ class CollectorTests(unittest.TestCase):
                 (raw_target / "foreign").write_bytes(foreign)
             if name == "after_raw_install":
                 raise RuntimeError("force rollback")
-        with self.assertRaisesRegex(CollectionError, "publication ownership indeterminate"):
+        with self.assertRaisesRegex(CollectionError, "^collection failed$") as caught:
             collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertIn("publication rollback ownership indeterminate", caught.exception.__notes__)
         self.assertEqual((raw_target / "foreign").read_bytes(), foreign)
 
     def test_foreign_replacement_after_rollback_exchange_survives(self):
@@ -410,9 +413,83 @@ class CollectorTests(unittest.TestCase):
                 (raw_target / "foreign").write_bytes(foreign)
             if name == "after_raw_install":
                 raise RuntimeError("force rollback")
-        with self.assertRaisesRegex(CollectionError, "publication ownership indeterminate"):
+        with self.assertRaisesRegex(CollectionError, "^collection failed$") as caught:
             collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertIn("publication rollback ownership indeterminate", caught.exception.__notes__)
         self.assertEqual((raw_target / "foreign").read_bytes(), foreign)
+
+    def test_rollback_replacement_after_identity_check_survives_with_owned_residue(self):
+        owned = self.base / "owned-tree"
+        residue = self.base / "owned-residue"
+        owned.mkdir()
+        (owned / "owned.bin").write_bytes(b"owned-exact-bytes")
+        identity = (owned.stat().st_dev, owned.stat().st_ino)
+        foreign = b"foreign-exact-bytes"
+
+        def hook(name):
+            if name == "after_test_rollback_identity_check_before_open":
+                sentinel = next(self.base.glob(".rollback-*"))
+                os.rename(sentinel, residue)
+                sentinel.mkdir()
+                (sentinel / "foreign.bin").write_bytes(foreign)
+
+        self.assertFalse(_remove_owned_directory(owned, identity, label="test", mutation_hook=hook))
+        sentinel = next(self.base.glob(".rollback-*"))
+        self.assertEqual((sentinel / "foreign.bin").read_bytes(), foreign)
+        self.assertEqual((residue / "owned.bin").read_bytes(), b"owned-exact-bytes")
+        self.assertEqual((residue.stat().st_dev, residue.stat().st_ino), identity)
+
+    def test_rollback_replacement_after_root_open_deletes_only_held_owned_contents(self):
+        owned = self.base / "owned-tree"
+        residue = self.base / "owned-residue"
+        owned.mkdir()
+        (owned / "nested").mkdir()
+        (owned / "nested" / "owned.bin").write_bytes(b"owned")
+        identity = (owned.stat().st_dev, owned.stat().st_ino)
+        foreign = b"foreign-after-open"
+
+        def hook(name):
+            if name == "after_test_rollback_root_open_before_delete":
+                sentinel = next(self.base.glob(".rollback-*"))
+                os.rename(sentinel, residue)
+                sentinel.mkdir()
+                (sentinel / "foreign.bin").write_bytes(foreign)
+
+        self.assertFalse(_remove_owned_directory(owned, identity, label="test", mutation_hook=hook))
+        sentinel = next(self.base.glob(".rollback-*"))
+        self.assertEqual((sentinel / "foreign.bin").read_bytes(), foreign)
+        self.assertEqual(list(residue.iterdir()), [])
+        self.assertEqual((residue.stat().st_dev, residue.stat().st_ino), identity)
+
+    def test_owned_rollback_deletes_nested_regular_tree_without_residue(self):
+        owned = self.base / "owned-tree"
+        (owned / "one" / "two").mkdir(parents=True)
+        (owned / "root.bin").write_bytes(b"root")
+        (owned / "one" / "child.bin").write_bytes(b"child")
+        (owned / "one" / "two" / "leaf.bin").write_bytes(b"leaf")
+        identity = (owned.stat().st_dev, owned.stat().st_ino)
+
+        with mock.patch("scripts.data_atlas.collect.shutil.rmtree",
+                        side_effect=AssertionError("rollback used pathname rmtree")):
+            self.assertTrue(_remove_owned_directory(owned, identity, label="test"))
+        self.assertFalse(owned.exists())
+        self.assertEqual(list(self.base.glob(".rollback-*")), [])
+
+    def test_owned_rollback_rejects_symlink_and_fifo_without_following(self):
+        target = self.base / "foreign-target"
+        target.write_bytes(b"foreign-target-bytes")
+        for special in ("symlink", "fifo"):
+            with self.subTest(special=special):
+                owned = self.base / f"owned-{special}"
+                owned.mkdir()
+                if special == "symlink":
+                    (owned / "special").symlink_to(target)
+                else:
+                    os.mkfifo(owned / "special")
+                identity = (owned.stat().st_dev, owned.stat().st_ino)
+                self.assertFalse(_remove_owned_directory(owned, identity, label="test"))
+                self.assertEqual((owned.stat().st_dev, owned.stat().st_ino), identity)
+                self.assertEqual(target.read_bytes(), b"foreign-target-bytes")
 
     def test_receipt_replacement_after_link_is_not_unlinked(self):
         moved = self.base / "owned-receipt"

@@ -450,7 +450,7 @@ def _rename_noreplace(source: Path, target: Path) -> None:
         raise CollectionError("atomic install failed")
 
 
-def _rename_exchange(left: Path, right: Path) -> None:
+def _rename_exchange_at(left_fd: int, left: str | Path, right_fd: int, right: str | Path) -> None:
     """Atomically exchange two names without an identity race."""
     libc = ctypes.CDLL(None, use_errno=True)
     function = getattr(libc, "renameat2", None)
@@ -458,8 +458,12 @@ def _rename_exchange(left: Path, right: Path) -> None:
         raise CollectionError("atomic exchange unavailable")
     function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
     function.restype = ctypes.c_int
-    if function(-100, os.fsencode(left), -100, os.fsencode(right), 2):
+    if function(left_fd, os.fsencode(left), right_fd, os.fsencode(right), 2):
         raise CollectionError("atomic exchange failed")
+
+
+def _rename_exchange(left: Path, right: Path) -> None:
+    _rename_exchange_at(-100, left, -100, right)
 
 
 def _preflight_noreplace(parent: Path, install: Callable[[Path, Path], None]) -> None:
@@ -488,57 +492,195 @@ def _preflight_noreplace(parent: Path, install: Callable[[Path, Path], None]) ->
         shutil.rmtree(target, ignore_errors=True)
 
 
+def _same_inode_type(left: os.stat_result, right: os.stat_result) -> bool:
+    return ((left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
+            and stat.S_IFMT(left.st_mode) == stat.S_IFMT(right.st_mode))
+
+
+def _owned_entry(info: os.stat_result) -> bool:
+    if info.st_uid != os.geteuid():
+        return False
+    if stat.S_ISDIR(info.st_mode):
+        return True
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+
+
+def _open_directory_at(parent_fd: int, name: str) -> int:
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                   dir_fd=parent_fd)
+
+
+def _validate_owned_tree(directory_fd: int) -> bool:
+    """Validate a collector tree without following any directory entry."""
+    try:
+        names = sorted(os.listdir(directory_fd))
+    except OSError:
+        return False
+    for name in names:
+        try:
+            before = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if not _owned_entry(before):
+                return False
+            if stat.S_ISDIR(before.st_mode):
+                child_fd = _open_directory_at(directory_fd, name)
+            else:
+                child_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                   dir_fd=directory_fd)
+            try:
+                opened = os.fstat(child_fd)
+                if not _same_inode_type(before, opened) or not _owned_entry(opened):
+                    return False
+                if stat.S_ISDIR(opened.st_mode) and not _validate_owned_tree(child_fd):
+                    return False
+            finally:
+                os.close(child_fd)
+        except OSError:
+            return False
+    return True
+
+
+def _delete_owned_tree_contents(directory_fd: int) -> bool:
+    """Delete only entries still bound to descriptor-verified owned inodes."""
+    try:
+        names = sorted(os.listdir(directory_fd))
+    except OSError:
+        return False
+    for name in names:
+        try:
+            before = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if not _owned_entry(before):
+                return False
+            if stat.S_ISDIR(before.st_mode):
+                child_fd = _open_directory_at(directory_fd, name)
+                try:
+                    opened = os.fstat(child_fd)
+                    if (not _same_inode_type(before, opened) or not _owned_entry(opened)
+                            or not _delete_owned_tree_contents(child_fd)):
+                        return False
+                    bound = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                    if not _same_inode_type(bound, opened):
+                        return False
+                    os.rmdir(name, dir_fd=directory_fd)
+                finally:
+                    os.close(child_fd)
+            else:
+                child_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                   dir_fd=directory_fd)
+                try:
+                    opened = os.fstat(child_fd)
+                    if not _same_inode_type(before, opened) or not _owned_entry(opened):
+                        return False
+                    bound = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                    if not _same_inode_type(bound, opened):
+                        return False
+                    os.unlink(name, dir_fd=directory_fd)
+                finally:
+                    os.close(child_fd)
+        except OSError:
+            return False
+    return True
+
+
+def _remove_empty_owned_name(parent_fd: int, name: str, identity: tuple[int, int]) -> bool:
+    """Remove an empty directory name only while it binds the opened inode."""
+    try:
+        directory_fd = _open_directory_at(parent_fd, name)
+        try:
+            opened = os.fstat(directory_fd)
+            if ((opened.st_dev, opened.st_ino) != identity or not stat.S_ISDIR(opened.st_mode)
+                    or os.listdir(directory_fd)):
+                return False
+            bound = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            if not _same_inode_type(bound, opened):
+                return False
+            os.rmdir(name, dir_fd=parent_fd)
+            return True
+        finally:
+            os.close(directory_fd)
+    except OSError:
+        return False
+
+
 def _remove_owned_directory(path: Path, inode: tuple[int, int], *, label: str,
                             mutation_hook: Callable[[str], None] | None = None) -> bool:
-    sentinel = path.parent / f".rollback-{uuid.uuid4().hex}"
-    sentinel.mkdir(mode=0o700)
-    sentinel_info = sentinel.lstat()
-    sentinel_identity = (sentinel_info.st_dev, sentinel_info.st_ino)
+    sentinel_name = f".rollback-{uuid.uuid4().hex}"
+    parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    root_fd: int | None = None
+    sentinel_identity: tuple[int, int] | None = None
+    exchanged = False
     try:
+        os.mkdir(sentinel_name, mode=0o700, dir_fd=parent_fd)
+        sentinel_info = os.stat(sentinel_name, dir_fd=parent_fd, follow_symlinks=False)
+        sentinel_identity = (sentinel_info.st_dev, sentinel_info.st_ino)
         if mutation_hook:
             mutation_hook(f"before_{label}_rollback_exchange")
         try:
-            _rename_exchange(path, sentinel)
+            _rename_exchange_at(parent_fd, path.name, parent_fd, sentinel_name)
         except CollectionError:
             return False
+        exchanged = True
         if mutation_hook:
             mutation_hook(f"after_{label}_rollback_exchange_before_verify")
-        exchanged = sentinel.lstat()
-        if (exchanged.st_dev, exchanged.st_ino) == inode and stat.S_ISDIR(exchanged.st_mode):
-            shutil.rmtree(sentinel)
-            cleanup = path.parent / f".rollback-cleanup-{uuid.uuid4().hex}"
-            try:
-                _rename_noreplace(path, cleanup)
-            except CollectionError:
-                return False
-            cleanup_info = cleanup.lstat()
-            if ((cleanup_info.st_dev, cleanup_info.st_ino) != sentinel_identity
-                    or not stat.S_ISDIR(cleanup_info.st_mode)):
-                try:
-                    _rename_noreplace(cleanup, path)
-                except CollectionError:
-                    pass
-                return False
-            cleanup.rmdir()
-            parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try: os.fsync(parent_fd)
-            finally: os.close(parent_fd)
-            return True
         try:
-            _rename_exchange(path, sentinel)
-        except CollectionError:
-            return False
-        restored = path.lstat()
-        if (restored.st_dev, restored.st_ino) != (exchanged.st_dev, exchanged.st_ino):
-            return False
-        return False
-    finally:
-        try:
-            current = sentinel.lstat()
-            if (current.st_dev, current.st_ino) == sentinel_identity and stat.S_ISDIR(current.st_mode):
-                sentinel.rmdir()
+            exchanged_info = os.stat(sentinel_name, dir_fd=parent_fd, follow_symlinks=False)
         except OSError:
-            pass
+            return False
+        if ((exchanged_info.st_dev, exchanged_info.st_ino) != inode
+                or not stat.S_ISDIR(exchanged_info.st_mode)):
+            try:
+                current_path = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+                current_sentinel = os.stat(sentinel_name, dir_fd=parent_fd, follow_symlinks=False)
+                if (sentinel_identity == (current_path.st_dev, current_path.st_ino)
+                        and _same_inode_type(current_sentinel, exchanged_info)):
+                    _rename_exchange_at(parent_fd, path.name, parent_fd, sentinel_name)
+            except (CollectionError, OSError):
+                pass
+            return False
+        if mutation_hook:
+            mutation_hook(f"after_{label}_rollback_identity_check_before_open")
+        try:
+            root_fd = _open_directory_at(parent_fd, sentinel_name)
+        except OSError:
+            return False
+        opened_root = os.fstat(root_fd)
+        if ((opened_root.st_dev, opened_root.st_ino) != inode
+                or not stat.S_ISDIR(opened_root.st_mode) or not _owned_entry(opened_root)):
+            return False
+        if mutation_hook:
+            mutation_hook(f"after_{label}_rollback_root_open_before_delete")
+        if not _validate_owned_tree(root_fd):
+            try:
+                current_path = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+                current_sentinel = os.stat(sentinel_name, dir_fd=parent_fd, follow_symlinks=False)
+                if (sentinel_identity == (current_path.st_dev, current_path.st_ino)
+                        and _same_inode_type(current_sentinel, opened_root)):
+                    _rename_exchange_at(parent_fd, path.name, parent_fd, sentinel_name)
+            except (CollectionError, OSError):
+                pass
+            return False
+        if not _delete_owned_tree_contents(root_fd):
+            return False
+        try:
+            bound_root = os.stat(sentinel_name, dir_fd=parent_fd, follow_symlinks=False)
+        except OSError:
+            return False
+        if not _same_inode_type(bound_root, opened_root):
+            return False
+        os.rmdir(sentinel_name, dir_fd=parent_fd)
+        exchanged = False
+        if not _remove_empty_owned_name(parent_fd, path.name, sentinel_identity):
+            return False
+        os.fsync(parent_fd)
+        return True
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
+        if sentinel_identity is not None:
+            # The original empty sentinel may be at either name after an exchange.
+            _remove_empty_owned_name(parent_fd, sentinel_name, sentinel_identity)
+            if exchanged:
+                _remove_empty_owned_name(parent_fd, path.name, sentinel_identity)
+        os.close(parent_fd)
 
 
 def _reject_credentials(value: Any, secrets: tuple[bytes, ...]) -> None:
@@ -602,6 +744,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
     installed: list[tuple[Path, tuple[int, int], str]] = []
     cleanup_indeterminate = False
     receipt_committed = False
+    primary_error: BaseException | None = None
     try:
         try:
             producer = getattr(adapter, args.mode, None)
@@ -749,12 +892,15 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
         _write_receipt(receipt_path, receipt, mutation_hook)
         receipt_committed = True
         return receipt
-    except (KeyboardInterrupt, SystemExit):
+    except (KeyboardInterrupt, SystemExit) as exc:
+        primary_error = exc
         raise
-    except CollectionError:
+    except CollectionError as exc:
+        primary_error = exc
         raise
     except BaseException:
-        raise CollectionError("collection failed") from None
+        primary_error = CollectionError("collection failed")
+        raise primary_error from None
     finally:
         if raw_stage is not None:
             shutil.rmtree(raw_stage, ignore_errors=True)
@@ -762,10 +908,17 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
             shutil.rmtree(candidate_stage, ignore_errors=True)
         if not receipt_committed:
             for path, inode, label in reversed(installed):
-                if not _remove_owned_directory(path, inode, label=label, mutation_hook=mutation_hook):
+                try:
+                    removed = _remove_owned_directory(path, inode, label=label, mutation_hook=mutation_hook)
+                except BaseException:
+                    removed = False
+                if not removed:
                     cleanup_indeterminate = True
             if cleanup_indeterminate:
-                raise CollectionError("publication ownership indeterminate") from None
+                if primary_error is not None:
+                    primary_error.add_note("publication rollback ownership indeterminate")
+                else:
+                    raise CollectionError("publication ownership indeterminate") from None
 
 
 def _parser() -> argparse.ArgumentParser:
