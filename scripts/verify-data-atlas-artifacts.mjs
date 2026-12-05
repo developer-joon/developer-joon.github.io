@@ -1,0 +1,288 @@
+#!/usr/bin/env node
+
+import { constants } from 'node:fs'
+import { lstat, open, readdir } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import path from 'node:path'
+import process from 'node:process'
+import { pathToFileURL } from 'node:url'
+import {
+  apartmentCostSchema, candidateSchema, certificationSchema, companyEmploymentSchema,
+  manifestSchema, medicalCostSchema, searchIndexSchema, shardSchema,
+  sourceDecisionSetSchema, supportProgramSchema, verifierReceiptSchema,
+} from '../community-app/src/dataAtlas/contracts.ts'
+
+const MAX_FILES = 10_000
+const MAX_FILE_BYTES = 32 * 1024 * 1024
+const MAX_TOTAL_BYTES = 256 * 1024 * 1024
+const CHECKED_SCHEMA_ROOT = path.resolve(import.meta.dirname, '../data/data-atlas/schemas')
+const SERVICE_SCHEMA = {
+  'company-employment': 'company-employment-v1', certifications: 'certification-v1', apartments: 'apartment-cost-v1',
+  'support-programs': 'support-program-v1', 'medical-costs': 'medical-cost-v1',
+}
+const RECORD_SCHEMA = {
+  'company-employment-v1': companyEmploymentSchema,
+  'certification-v1': certificationSchema,
+  'apartment-cost-v1': apartmentCostSchema,
+  'support-program-v1': supportProgramSchema,
+  'medical-cost-v1': medicalCostSchema,
+}
+
+class VerificationError extends Error {
+  constructor(message) { super(message); this.name = 'VerificationError' }
+}
+const fail = message => { throw new VerificationError(message) }
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+
+function assertCanonicalAbsolute(target) {
+  if (!path.isAbsolute(target) || path.normalize(target) !== target || target.includes('\\') || target.includes('\0')) fail('artifact root must be a canonical absolute path')
+}
+
+async function statOrFail(target, label) {
+  try { return await lstat(target) } catch { fail(`${label} is missing`) }
+}
+
+async function assertRealPath(target, label, finalDirectory = false) {
+  const parsed = path.parse(target)
+  let current = parsed.root
+  for (const part of target.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part)
+    const stat = await statOrFail(current, label)
+    if (stat.isSymbolicLink()) fail(`${label} contains a symbolic link`)
+    if (current !== target && !stat.isDirectory()) fail(`${label} has a non-directory parent`)
+    if (current === target && finalDirectory && !stat.isDirectory()) fail(`${label} must be a real directory`)
+  }
+}
+
+function safeRelative(relative) {
+  return typeof relative === 'string' && relative.length > 0 && relative.length <= 512 && !path.isAbsolute(relative)
+    && !relative.includes('\\') && !relative.includes('\0') && !relative.includes('//')
+    && relative.split('/').every(part => part && part !== '.' && part !== '..') && path.posix.normalize(relative) === relative
+}
+
+async function readRegular(target, label, max = MAX_FILE_BYTES) {
+  const stat = await statOrFail(target, label)
+  if (stat.isSymbolicLink()) fail(`${label} is a symbolic link`)
+  if (!stat.isFile()) fail(`${label} is not a regular file or is a special entry`)
+  if (stat.size > max) fail(`${label} exceeds byte limit`)
+  let handle
+  try {
+    handle = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    const bytes = await handle.readFile()
+    if (bytes.length !== stat.size || bytes.length > max) fail(`${label} changed or exceeds byte limit`)
+    return bytes
+  } catch (error) {
+    if (error instanceof VerificationError) throw error
+    fail(`${label} could not be read safely`)
+  } finally { await handle?.close() }
+}
+
+function duplicateKeyPreflight(text) {
+  const stack = []
+  let i = 0
+  while (i < text.length) {
+    const character = text[i]
+    if (character === '"') {
+      const start = i++
+      let escaped = false
+      while (i < text.length) {
+        const value = text[i++]
+        if (escaped) escaped = false
+        else if (value === '\\') escaped = true
+        else if (value === '"') break
+      }
+      let next = i
+      while (/\s/.test(text[next] ?? '')) next++
+      const frame = stack.at(-1)
+      if (text[next] === ':' && frame?.type === 'object') {
+        let key
+        try { key = JSON.parse(text.slice(start, i)) } catch { fail('malformed JSON') }
+        if (frame.keys.has(key)) fail('duplicate JSON key')
+        frame.keys.add(key)
+      }
+      continue
+    }
+    if (character === '{') stack.push({ type: 'object', keys: new Set() })
+    else if (character === '[') stack.push({ type: 'array' })
+    else if (character === '}' || character === ']') stack.pop()
+    i++
+  }
+}
+
+function parseJson(bytes, label) {
+  let text
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { fail(`${label} is not UTF-8 JSON`) }
+  duplicateKeyPreflight(text)
+  try { return JSON.parse(text) } catch { fail(`${label} is malformed JSON`) }
+}
+
+async function inventory(root) {
+  const result = []
+  const pending = ['']
+  let total = 0
+  let fileCount = 0
+  while (pending.length) {
+    const relativeDirectory = pending.pop()
+    const absoluteDirectory = relativeDirectory ? path.join(root, ...relativeDirectory.split('/')) : root
+    const entries = await readdir(absoluteDirectory, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.name || entry.name === '.' || entry.name === '..' || entry.name.includes('/') || entry.name.includes('\\')) fail('unsafe artifact entry name')
+      const relative = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name
+      const absolute = path.join(root, ...relative.split('/'))
+      const stat = await lstat(absolute)
+      if (stat.isSymbolicLink()) fail('artifact inventory contains a symbolic link')
+      if (stat.isDirectory()) pending.push(relative)
+      else if (stat.isFile()) {
+        if (++fileCount > MAX_FILES) fail('artifact inventory exceeds file limit')
+        if (stat.size > MAX_FILE_BYTES || (total += stat.size) > MAX_TOTAL_BYTES) fail('artifact inventory exceeds byte limit')
+        result.push({ path: relative, size: stat.size })
+      } else fail('artifact inventory contains a special entry')
+    }
+  }
+  result.sort((a, b) => a.path.localeCompare(b.path, 'en'))
+  return result
+}
+
+function parseWith(schema, value, label) {
+  const parsed = schema.safeParse(value)
+  if (!parsed.success) fail(`${label} violates schema v1`)
+  return parsed.data
+}
+
+function equalPaths(left, right) { return left.length === right.length && left.every((value, index) => value === right[index]) }
+
+export async function verifyDataAtlasArtifact(root, options = {}) {
+  assertCanonicalAbsolute(root)
+  await assertRealPath(root, 'artifact root', true)
+  const parent = path.dirname(root)
+  const candidatePath = options.candidatePath ?? path.join(parent, 'candidate-v1.json')
+  const decisionPath = options.sourceDecisionSetPath ?? path.join(parent, 'source-decision-set.json')
+  for (const [target, label] of [[candidatePath, 'candidate descriptor'], [decisionPath, 'source decision set']]) {
+    assertCanonicalAbsolute(target)
+    await assertRealPath(path.dirname(target), `${label} parent`, true)
+  }
+
+  const [candidateBytes, decisionBytes, rootInventory] = await Promise.all([
+    readRegular(candidatePath, 'candidate descriptor', 2 * 1024 * 1024),
+    readRegular(decisionPath, 'source decision set', 2 * 1024 * 1024), inventory(root),
+  ])
+  const candidate = parseWith(candidateSchema, parseJson(candidateBytes, 'candidate descriptor'), 'candidate descriptor')
+  const decisionSet = parseWith(sourceDecisionSetSchema, parseJson(decisionBytes, 'source decision set'), 'source decision set')
+  if (digest(decisionBytes) !== candidate.sourceDecisionSetSha256) fail('source decision set digest mismatch')
+  if (decisionSet.service !== candidate.service) fail('source decision set service mismatch')
+  if (!equalPaths(decisionSet.entries.map(entry => entry.sourceId), candidate.sources)) fail('source decision sources mismatch')
+  if (candidate.datasetVersion !== path.basename(root)) fail('candidate dataset binding mismatch')
+
+  const actualPaths = rootInventory.map(entry => entry.path)
+  const candidatePaths = candidate.files.map(entry => entry.path)
+  if (!equalPaths(actualPaths, candidatePaths)) fail('candidate inventory does not exactly match artifact files')
+  const bytesByPath = new Map()
+  for (const pin of candidate.files) {
+    if (!safeRelative(pin.path)) fail('candidate inventory has unsafe path')
+    const bytes = await readRegular(path.join(root, ...pin.path.split('/')), 'candidate inventory file')
+    if (digest(bytes) !== pin.sha256) fail('candidate inventory hash mismatch')
+    bytesByPath.set(pin.path, bytes)
+  }
+
+  if (candidate.manifestPath !== 'manifest.json') fail('candidate manifest path must be manifest.json')
+  const manifestBytes = bytesByPath.get('manifest.json')
+  if (!manifestBytes || digest(manifestBytes) !== candidate.manifestSha256) fail('candidate manifest digest mismatch')
+  const manifest = parseWith(manifestSchema, parseJson(manifestBytes, 'manifest'), 'manifest')
+  if (manifest.service !== candidate.service || manifest.datasetVersion !== candidate.datasetVersion) fail('manifest service or dataset binding mismatch')
+
+  const operational = new Set(['manifest.json', candidate.verifierReceiptPath])
+  const publicPaths = actualPaths.filter(value => !operational.has(value))
+  if (!equalPaths(publicPaths, manifest.files.map(file => file.path))) fail('manifest exact public file inventory mismatch')
+
+  const records = new Map()
+  const recordOrigins = new Map()
+  const indexRecords = new Map()
+  let countedRecords = 0
+  let totalBytes = 0
+  for (const descriptor of manifest.files) {
+    if (!safeRelative(descriptor.path)) fail('manifest file path is unsafe')
+    const bytes = bytesByPath.get(descriptor.path)
+    if (!bytes) fail('manifest file is missing')
+    totalBytes += bytes.length
+    if (bytes.length !== descriptor.byteCount || digest(bytes) !== descriptor.sha256) fail('manifest file byte count or hash mismatch')
+    let actualCount = 0
+    if (descriptor.schemaVersion === 'shard-v1') {
+      const shard = parseWith(shardSchema, parseJson(bytes, 'shard'), 'shard')
+      if (shard.service !== manifest.service || shard.datasetVersion !== manifest.datasetVersion) fail('shard binding mismatch')
+      actualCount = shard.records.length
+      countedRecords += actualCount
+      for (const record of shard.records) {
+        const id = record.id
+        if (records.has(id)) fail('duplicate record across shards')
+        records.set(id, record)
+        recordOrigins.set(id, descriptor.path)
+      }
+    } else if (descriptor.schemaVersion === 'search-index-v1') {
+      const index = parseWith(searchIndexSchema, parseJson(bytes, 'search index'), 'search index')
+      if (index.service !== manifest.service || index.datasetVersion !== manifest.datasetVersion) fail('search index binding mismatch')
+      actualCount = index.records.length
+      for (const row of index.records) {
+        if (indexRecords.has(row.id)) fail('duplicate record across search indexes')
+        indexRecords.set(row.id, row.shard)
+      }
+    } else if (SERVICE_SCHEMA[manifest.service] === descriptor.schemaVersion) {
+      const record = parseWith(RECORD_SCHEMA[descriptor.schemaVersion], parseJson(bytes, 'record'), 'record')
+      actualCount = 1
+      if (records.has(record.id)) fail('record identity mismatch')
+      records.set(record.id, record); recordOrigins.set(record.id, descriptor.path); countedRecords++
+    } else if (descriptor.schemaVersion !== 'page-html-v1' && descriptor.schemaVersion !== 'json-schema-v1') fail('unsupported manifest file schema version')
+    if (descriptor.recordCount !== actualCount) fail('declared record count mismatch')
+  }
+  if (countedRecords !== manifest.recordCount) fail('manifest record count mismatch')
+  if (indexRecords.size > 0) {
+    if (indexRecords.size !== records.size) fail('search index record inventory mismatch')
+    for (const [id, shardPath] of indexRecords) {
+      if (!records.has(id) || recordOrigins.get(id) !== shardPath) fail('search index record shard binding mismatch')
+    }
+  }
+
+  const schemaPath = `schemas/${SERVICE_SCHEMA[manifest.service]}.schema.json`
+  const schemaBytes = bytesByPath.get(schemaPath)
+  if (!schemaBytes || digest(schemaBytes) !== manifest.schemaSha256) fail('checked service schema digest mismatch')
+  const checkedSchemaBytes = await readRegular(path.join(CHECKED_SCHEMA_ROOT, `${SERVICE_SCHEMA[manifest.service]}.schema.json`), 'checked service schema')
+  if (!schemaBytes.equals(checkedSchemaBytes)) fail('checked service schema bytes mismatch')
+
+  const pagePaths = new Set()
+  const pageRecordIds = new Set()
+  for (const page of manifest.pages) {
+    if (pagePaths.has(page.path) || pageRecordIds.has(page.recordId)) fail('duplicate page receipt')
+    pagePaths.add(page.path)
+    pageRecordIds.add(page.recordId)
+    const descriptor = manifest.files.find(file => file.path === page.path && file.schemaVersion === 'page-html-v1')
+    const html = bytesByPath.get(page.path)
+    const record = records.get(page.recordId)
+    if (!descriptor || !html || !record) fail('missing page, descriptor, or record')
+    if (page.datasetVersion !== manifest.datasetVersion || digest(html) !== page.htmlSha256 || digest(Buffer.from(JSON.stringify(record))) !== page.recordSha256) fail('page record or HTML hash mismatch')
+  }
+  const htmlPaths = manifest.files.filter(file => file.schemaVersion === 'page-html-v1').map(file => file.path)
+  if (!equalPaths([...pagePaths].sort((a, b) => a.localeCompare(b, 'en')), htmlPaths)) fail('orphan or missing page receipt')
+
+  const receiptBytes = bytesByPath.get(candidate.verifierReceiptPath)
+  if (!receiptBytes || digest(receiptBytes) !== candidate.verifierReceiptSha256) fail('verifier receipt digest mismatch')
+  const receipt = parseWith(verifierReceiptSchema, parseJson(receiptBytes, 'verifier receipt'), 'verifier receipt')
+  const expected = {
+    ...receipt, service: manifest.service, datasetVersion: manifest.datasetVersion, manifestSha256: digest(manifestBytes), status: 'verified',
+    totals: { files: manifest.files.length, pages: manifest.pages.length, records: countedRecords, bytes: totalBytes },
+  }
+  if (JSON.stringify(receipt) !== JSON.stringify(expected)) fail('verifier receipt totals or binding mismatch')
+  return expected
+}
+
+async function main() {
+  if (process.argv.length !== 3) fail('usage: verify-data-atlas-artifacts.mjs <artifact-root>')
+  const receipt = await verifyDataAtlasArtifact(path.resolve(process.argv[2]))
+  process.stdout.write(`${JSON.stringify(receipt)}\n`)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try { await main() } catch (error) {
+    const message = error instanceof VerificationError ? error.message : 'unexpected verification error'
+    process.stderr.write(`Data Atlas artifact verification failed: ${message}\n`)
+    process.exitCode = 1
+  }
+}
