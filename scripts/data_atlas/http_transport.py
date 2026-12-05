@@ -34,6 +34,7 @@ ROWS = 1_000_000
 JSON_XML_DEPTH = 32
 ARCHIVE_ENTRIES = 10_000
 _HOST = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_TOKEN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 
 
 class TransportError(RuntimeError):
@@ -106,23 +107,52 @@ def _origin_parts(url: str) -> tuple[str, int, str]:
 
 
 def _parse_content_type(value: str) -> tuple[str, str | None]:
-    parts = [part.strip() for part in value.split(";")]
-    media = parts[0].lower()
-    if not media or "/" not in media:
-        raise TransportError("invalid content type")
+    index, length = 0, len(value)
+    def whitespace() -> None:
+        nonlocal index
+        while index < length and value[index] in " \t": index += 1
+    def token() -> str:
+        nonlocal index
+        start = index
+        while index < length and _TOKEN.fullmatch(value[index]): index += 1
+        if start == index: raise TransportError("invalid content type")
+        return value[start:index]
+    whitespace(); major = token()
+    if index >= length or value[index] != "/": raise TransportError("invalid content type")
+    index += 1; minor = token(); media = f"{major}/{minor}".lower(); whitespace()
     charset = None
-    for parameter in parts[1:]:
-        if not parameter:
-            continue
-        if "=" not in parameter:
-            raise TransportError("invalid content type")
-        name, raw = (piece.strip() for piece in parameter.split("=", 1))
-        if name.lower() != "charset" or charset is not None:
-            raise TransportError("invalid content type")
-        charset = raw.strip('"').lower()
-        if charset not in {"utf-8", "us-ascii"}:
-            raise TransportError("unsupported charset")
+    seen: set[str] = set()
+    while index < length:
+        if value[index] != ";": raise TransportError("invalid content type")
+        index += 1; whitespace(); name = token().lower(); whitespace()
+        if index >= length or value[index] != "=": raise TransportError("invalid content type")
+        index += 1; whitespace()
+        if index < length and value[index] == '"':
+            index += 1; chars = []
+            while index < length and value[index] != '"':
+                char = value[index]
+                if char == "\\":
+                    index += 1
+                    if index >= length: raise TransportError("invalid content type")
+                    char = value[index]
+                if ord(char) < 0x20 and char != "\t" or ord(char) == 0x7f:
+                    raise TransportError("invalid content type")
+                chars.append(char); index += 1
+            if index >= length: raise TransportError("invalid content type")
+            index += 1; raw = "".join(chars)
+        else:
+            raw = token()
+        whitespace()
+        if name in seen: raise TransportError("invalid content type")
+        seen.add(name)
+        if name == "charset":
+            charset = raw.lower()
+            if charset not in {"utf-8", "us-ascii"}: raise TransportError("unsupported charset")
     return media, charset
+
+
+def _valid_header_value(value: str) -> bool:
+    return all(char == "\t" or 0x20 <= ord(char) <= 0x7e for char in value)
 
 
 class PinnedHTTPSConnection:
@@ -199,13 +229,14 @@ class PinnedHTTPSConnection:
         if method not in {"GET", "HEAD"}:
             raise TransportError("method rejected")
         supplied = headers or {}
-        if any(name.lower() in {"host", "connection", "content-length", "transfer-encoding"} for name in supplied):
+        if any(not isinstance(name, str) or not _TOKEN.fullmatch(name) or name.lower() in {"host", "connection", "content-length", "transfer-encoding"}
+               for name in supplied):
             raise TransportError("unsafe request header")
         request_target = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
         host_value = self.host if self.port == 443 else f"{self.host}:{self.port}"
         lines = [f"{method} {request_target} HTTP/1.1", f"Host: {host_value}", "Connection: close", "Accept-Encoding: gzip"]
         for name, value in supplied.items():
-            if not name or any(ch in name + value for ch in "\r\n"):
+            if not isinstance(value, str) or not _valid_header_value(value):
                 raise TransportError("unsafe request header")
             lines.append(f"{name}: {value}")
         wire_request = ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
@@ -249,7 +280,8 @@ class PinnedHTTPSConnection:
         normalized = []
         grouped: dict[str, list[str]] = {}
         for name, value in headers:
-            if not isinstance(name, str) or not isinstance(value, str) or not name or any(ch in name + value for ch in "\r\n\0"):
+            if (not isinstance(name, str) or not isinstance(value, str) or not _TOKEN.fullmatch(name)
+                    or not _valid_header_value(value)):
                 raise TransportError("invalid response headers")
             try:
                 size += len(name.encode("iso-8859-1")) + 2 + len(value.encode("iso-8859-1")) + 2
@@ -279,7 +311,8 @@ class PinnedHTTPSConnection:
         if len(encodings) > 1:
             raise TransportError("unsupported content encoding")
         encoding = encodings[0].strip().lower() if encodings else "identity"
-        if "," in encoding or encoding not in {"identity", "gzip"}:
+        encoding_tokens = [item.strip() for item in encoding.split(",")]
+        if any(not _TOKEN.fullmatch(item) for item in encoding_tokens) or len(encoding_tokens) != 1 or encoding not in {"identity", "gzip"}:
             raise TransportError("unsupported content encoding")
         types = grouped.get("content-type", [])
         if len(types) != 1:
@@ -407,9 +440,17 @@ def iter_bounded_xml(data: bytes | io.BufferedIOBase, *, row_tag: str, max_depth
     body = data if isinstance(data, bytes) else data.read(max_bytes + 1)
     if len(body) > max_bytes:
         raise TransportError("decoded body too large")
-    if b"<!DOCTYPE" in body.upper() or b"<!ENTITY" in body.upper():
+    if body.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00")) or b"\x00" in body:
+        raise TransportError("unsupported XML encoding")
+    if body.startswith(b"\xef\xbb\xbf"):
+        body = body[3:]
+    try:
+        text = body.decode("utf-8", "strict")
+    except UnicodeError:
+        raise TransportError("unsupported XML encoding") from None
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
         raise TransportError("unsafe XML declaration")
-    source = io.BytesIO(body)
+    source = io.BytesIO(text.encode("utf-8"))
     depth = rows = 0
     try:
         for event, element in ET.iterparse(source, events=("start", "end")):

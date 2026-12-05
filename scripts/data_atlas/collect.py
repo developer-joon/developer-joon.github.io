@@ -286,6 +286,7 @@ def _prepare_paths(args) -> tuple[Path, Path, Path, Path, Path]:
     if raw_root.name != "raw" or receipt.parent != raw_root.parent or receipt.name != "collection-receipt.json":
         raise CollectionError("invalid external run layout")
     raw_target = raw_root / args.service / args.dataset_version
+    _canonical_private_directory(raw_target.parent, "raw service parent")
     paths = (raw_root, raw_target, candidate, receipt, repo)
     if any(_within(path, repo) for path in (raw_root, raw_target, candidate, receipt)):
         raise CollectionError("repository output rejected")
@@ -391,7 +392,7 @@ def _generator_commit(repo: Path) -> str | None:
         return None
 
 
-def _write_receipt(path: Path, receipt: dict[str, Any]) -> None:
+def _write_receipt(path: Path, receipt: dict[str, Any], mutation_hook: Callable[[str], None] | None = None) -> None:
     body = (json.dumps(receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
     temporary = path.parent / f".stage-{uuid.uuid4().hex}"
     try:
@@ -400,10 +401,16 @@ def _write_receipt(path: Path, receipt: dict[str, Any]) -> None:
             handle.write(body)
             handle.flush()
             os.fsync(handle.fileno())
+            staged_identity = (os.fstat(handle.fileno()).st_dev, os.fstat(handle.fileno()).st_ino)
         os.link(temporary, path)  # atomic and no-replace
-        if path.read_bytes() != body:
-            path.unlink(missing_ok=True)
-            raise CollectionError("receipt verification failed")
+        if mutation_hook:
+            mutation_hook("after_receipt_link_before_verify")
+        try:
+            installed = path.lstat()
+        except OSError:
+            raise CollectionError("receipt ownership indeterminate") from None
+        if (installed.st_dev, installed.st_ino) != staged_identity or not stat.S_ISREG(installed.st_mode):
+            raise CollectionError("receipt ownership indeterminate")
     except FileExistsError as exc:
         raise CollectionError("output collision") from None
     finally:
@@ -443,6 +450,18 @@ def _rename_noreplace(source: Path, target: Path) -> None:
         raise CollectionError("atomic install failed")
 
 
+def _rename_exchange(left: Path, right: Path) -> None:
+    """Atomically exchange two names without an identity race."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    function = getattr(libc, "renameat2", None)
+    if function is None:
+        raise CollectionError("atomic exchange unavailable")
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    if function(-100, os.fsencode(left), -100, os.fsencode(right), 2):
+        raise CollectionError("atomic exchange failed")
+
+
 def _preflight_noreplace(parent: Path, install: Callable[[Path, Path], None]) -> None:
     token = uuid.uuid4().hex
     source = parent / f".noreplace-source-{token}"
@@ -469,15 +488,77 @@ def _preflight_noreplace(parent: Path, install: Callable[[Path, Path], None]) ->
         shutil.rmtree(target, ignore_errors=True)
 
 
-def _remove_owned_directory(path: Path, inode: tuple[int, int]) -> bool:
+def _remove_owned_directory(path: Path, inode: tuple[int, int], *, label: str,
+                            mutation_hook: Callable[[str], None] | None = None) -> bool:
+    sentinel = path.parent / f".rollback-{uuid.uuid4().hex}"
+    sentinel.mkdir(mode=0o700)
+    sentinel_info = sentinel.lstat()
+    sentinel_identity = (sentinel_info.st_dev, sentinel_info.st_ino)
     try:
-        current = path.lstat()
-    except FileNotFoundError:
-        return True
-    if (current.st_dev, current.st_ino) != inode or not stat.S_ISDIR(current.st_mode):
+        if mutation_hook:
+            mutation_hook(f"before_{label}_rollback_exchange")
+        try:
+            _rename_exchange(path, sentinel)
+        except CollectionError:
+            return False
+        if mutation_hook:
+            mutation_hook(f"after_{label}_rollback_exchange_before_verify")
+        exchanged = sentinel.lstat()
+        if (exchanged.st_dev, exchanged.st_ino) == inode and stat.S_ISDIR(exchanged.st_mode):
+            shutil.rmtree(sentinel)
+            cleanup = path.parent / f".rollback-cleanup-{uuid.uuid4().hex}"
+            try:
+                _rename_noreplace(path, cleanup)
+            except CollectionError:
+                return False
+            cleanup_info = cleanup.lstat()
+            if ((cleanup_info.st_dev, cleanup_info.st_ino) != sentinel_identity
+                    or not stat.S_ISDIR(cleanup_info.st_mode)):
+                try:
+                    _rename_noreplace(cleanup, path)
+                except CollectionError:
+                    pass
+                return False
+            cleanup.rmdir()
+            parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try: os.fsync(parent_fd)
+            finally: os.close(parent_fd)
+            return True
+        try:
+            _rename_exchange(path, sentinel)
+        except CollectionError:
+            return False
+        restored = path.lstat()
+        if (restored.st_dev, restored.st_ino) != (exchanged.st_dev, exchanged.st_ino):
+            return False
         return False
-    shutil.rmtree(path)
-    return True
+    finally:
+        try:
+            current = sentinel.lstat()
+            if (current.st_dev, current.st_ino) == sentinel_identity and stat.S_ISDIR(current.st_mode):
+                sentinel.rmdir()
+        except OSError:
+            pass
+
+
+def _reject_credentials(value: Any, secrets: tuple[bytes, ...]) -> None:
+    """Reject a credential in any adapter-controlled value without echoing it."""
+    if not secrets:
+        return
+    if isinstance(value, bytes):
+        if any(secret in value for secret in secrets):
+            raise CollectionError("credential echo rejected")
+    elif isinstance(value, str):
+        encoded = value.encode("utf-8")
+        if any(secret in encoded for secret in secrets):
+            raise CollectionError("credential echo rejected")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _reject_credentials(key, secrets)
+            _reject_credentials(item, secrets)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_credentials(item, secrets)
 
 
 def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection, limits: Mapping[str, int] | None = None,
@@ -502,7 +583,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
 
     # Prove the actual target filesystems support atomic no-replace before the
     # adapter can collect data or any canonical/staging output can be written.
-    _preflight_noreplace(raw_root, rename_noreplace)
+    _preflight_noreplace(raw_target.parent, rename_noreplace)
     _preflight_noreplace(candidate.parent, rename_noreplace)
 
     credentials: dict[tuple[str, str], str] = {}
@@ -518,9 +599,9 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
     context = AdapterContext(args.service, args.mode, args.dataset_version, tuple(service_sources), credentials, transport_factory)
     raw_stage = candidate_stage = None
     raw_parent = raw_target.parent
-    owned_parent: tuple[Path, tuple[int, int]] | None = None
-    installed: list[tuple[Path, tuple[int, int]]] = []
+    installed: list[tuple[Path, tuple[int, int], str]] = []
     cleanup_indeterminate = False
+    receipt_committed = False
     try:
         try:
             producer = getattr(adapter, args.mode, None)
@@ -537,6 +618,9 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
             raise
         except BaseException:
             raise CollectionError("adapter collection failed") from None
+
+        secret_bytes = tuple(value.encode("utf-8") for value in credentials.values())
+        _reject_credentials(raw_result, secret_bytes)
 
         _exact(raw_result, {"rawPayloads", "pageCount", "rowCount", "sources"}, "adapter result")
         for key in ("pageCount", "rowCount"):
@@ -572,7 +656,6 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
 
         actual_pages: set[tuple[str, str]] = set()
         source_rows = {source_id: 0 for source_id in known_sources}
-        secret_bytes = tuple(value.encode("utf-8") for value in credentials.values())
         for index, item in enumerate(payloads, 1):
             relative, body, rows = _bytes_descriptor(item, candidate=False, raw_index=index)
             identity = (item["sourceId"], item["pageIdentity"])
@@ -597,19 +680,13 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
             raise CollectionError("adapter collection failed") from None
         if not isinstance(candidates, list) or not candidates:
             raise CollectionError("invalid candidate output")
+        _reject_credentials(candidates, secret_bytes)
         for item in candidates:
             relative, body, _ = _bytes_descriptor(item, candidate=True)
             if any(secret in body or secret in relative.encode("utf-8") for secret in secret_bytes):
                 raise CollectionError("credential echo rejected")
 
-        if raw_parent.exists():
-            _canonical_private_directory(raw_parent, "raw service parent")
-        else:
-            if raw_parent.parent != raw_root:
-                raise CollectionError("invalid raw namespace")
-            raw_parent.mkdir(mode=0o700)
-            info = raw_parent.stat()
-            owned_parent = (raw_parent, (info.st_dev, info.st_ino))
+        _canonical_private_directory(raw_parent, "raw service parent")
         payloads = sorted(payloads, key=lambda item: (item["sourceId"], item["pageIdentity"]))
         raw_stage, raw_inventory, _ = _write_stage(raw_parent, payloads, candidate=False,
                                                     max_bytes=validated_limits["decoded_bytes"], max_rows=validated_limits["rows"])
@@ -623,21 +700,6 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
         if actual_rows != raw_result["rowCount"]:
             raise CollectionError("candidate row count mismatch")
 
-        if mutation_hook:
-            mutation_hook("before_raw_install")
-        rename_noreplace(raw_stage, raw_target)
-        raw_stage = None
-        info = raw_target.stat()
-        installed.append((raw_target, (info.st_dev, info.st_ino)))
-        if mutation_hook:
-            mutation_hook("after_raw_install")
-            mutation_hook("before_candidate_install")
-        rename_noreplace(candidate_stage, candidate)
-        candidate_stage = None
-        info = candidate.stat()
-        installed.append((candidate, (info.st_dev, info.st_ino)))
-        _verify_inventory(raw_target, raw_inventory)
-        _verify_inventory(candidate, candidate_inventory)
         source_receipts = [dict(summary_by_id[source_id]) for source_id in sorted(known_sources)]
         endpoint_origins = set()
         for source in service_sources:
@@ -655,7 +717,37 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
             "rowCount": actual_rows, "rawFiles": raw_inventory, "candidateFiles": candidate_inventory,
             "failedPages": [], "generatorCommit": _generator_commit(repo),
         }
-        _write_receipt(receipt_path, receipt)
+        _reject_credentials(receipt, secret_bytes)
+
+        if mutation_hook:
+            mutation_hook("before_raw_install")
+        raw_info = raw_stage.lstat()
+        raw_identity = (raw_info.st_dev, raw_info.st_ino)
+        rename_noreplace(raw_stage, raw_target)
+        raw_stage = None
+        installed.append((raw_target, raw_identity, "raw"))
+        if mutation_hook:
+            mutation_hook("after_raw_rename_before_verify")
+        info = raw_target.lstat()
+        if (info.st_dev, info.st_ino) != raw_identity or not stat.S_ISDIR(info.st_mode):
+            raise CollectionError("publication ownership indeterminate")
+        if mutation_hook:
+            mutation_hook("after_raw_install")
+            mutation_hook("before_candidate_install")
+        candidate_info = candidate_stage.lstat()
+        candidate_identity = (candidate_info.st_dev, candidate_info.st_ino)
+        rename_noreplace(candidate_stage, candidate)
+        candidate_stage = None
+        installed.append((candidate, candidate_identity, "candidate"))
+        if mutation_hook:
+            mutation_hook("after_candidate_rename_before_verify")
+        info = candidate.lstat()
+        if (info.st_dev, info.st_ino) != candidate_identity or not stat.S_ISDIR(info.st_mode):
+            raise CollectionError("publication ownership indeterminate")
+        _verify_inventory(raw_target, raw_inventory)
+        _verify_inventory(candidate, candidate_inventory)
+        _write_receipt(receipt_path, receipt, mutation_hook)
+        receipt_committed = True
         return receipt
     except (KeyboardInterrupt, SystemExit):
         raise
@@ -668,18 +760,10 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
             shutil.rmtree(raw_stage, ignore_errors=True)
         if candidate_stage is not None:
             shutil.rmtree(candidate_stage, ignore_errors=True)
-        if not receipt_path.exists():
-            for path, inode in reversed(installed):
-                if not _remove_owned_directory(path, inode):
+        if not receipt_committed:
+            for path, inode, label in reversed(installed):
+                if not _remove_owned_directory(path, inode, label=label, mutation_hook=mutation_hook):
                     cleanup_indeterminate = True
-            if owned_parent is not None:
-                path, inode = owned_parent
-                try:
-                    current = path.lstat()
-                    if (current.st_dev, current.st_ino) == inode:
-                        path.rmdir()
-                except (FileNotFoundError, OSError):
-                    pass
             if cleanup_indeterminate:
                 raise CollectionError("publication ownership indeterminate") from None
 

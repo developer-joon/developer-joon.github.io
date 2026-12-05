@@ -112,6 +112,7 @@ class CollectorTests(unittest.TestCase):
         self.receipt = self.run / "collection-receipt.json"
         self.run.mkdir(mode=0o700)
         self.raw.mkdir(mode=0o700)
+        (self.raw / SERVICE).mkdir(mode=0o700)
         self.candidate_parent.mkdir(parents=True, exist_ok=True)
         os.chmod(scratch / "data-atlas-candidates", 0o700)
         os.chmod(self.candidate_parent, 0o700)
@@ -369,6 +370,61 @@ class CollectorTests(unittest.TestCase):
         self.assertFalse(self.candidate.exists())
         self.assertFalse(self.receipt.exists())
 
+    def test_replacement_immediately_after_install_never_becomes_owned(self):
+        raw_target = self.raw / SERVICE / VERSION
+        moved = self.base / "owned-stage-after-install"
+        foreign = b"foreign-after-rename"
+        def hook(name):
+            if name == "after_raw_rename_before_verify":
+                os.rename(raw_target, moved)
+                raw_target.mkdir()
+                (raw_target / "foreign").write_bytes(foreign)
+        with self.assertRaisesRegex(CollectionError, "publication ownership indeterminate"):
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertEqual((raw_target / "foreign").read_bytes(), foreign)
+        self.assertFalse(self.receipt.exists())
+
+    def test_foreign_replacement_during_exchange_rollback_survives(self):
+        raw_target = self.raw / SERVICE / VERSION
+        moved = self.base / "owned-before-rollback"
+        foreign = b"foreign-during-rollback"
+        def hook(name):
+            if name == "before_raw_rollback_exchange":
+                os.rename(raw_target, moved)
+                raw_target.mkdir()
+                (raw_target / "foreign").write_bytes(foreign)
+            if name == "after_raw_install":
+                raise RuntimeError("force rollback")
+        with self.assertRaisesRegex(CollectionError, "publication ownership indeterminate"):
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertEqual((raw_target / "foreign").read_bytes(), foreign)
+
+    def test_foreign_replacement_after_rollback_exchange_survives(self):
+        raw_target = self.raw / SERVICE / VERSION
+        displaced_sentinel = self.base / "displaced-rollback-sentinel"
+        foreign = b"foreign-after-exchange"
+        def hook(name):
+            if name == "after_raw_rollback_exchange_before_verify":
+                os.rename(raw_target, displaced_sentinel)
+                raw_target.mkdir()
+                (raw_target / "foreign").write_bytes(foreign)
+            if name == "after_raw_install":
+                raise RuntimeError("force rollback")
+        with self.assertRaisesRegex(CollectionError, "publication ownership indeterminate"):
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertEqual((raw_target / "foreign").read_bytes(), foreign)
+
+    def test_receipt_replacement_after_link_is_not_unlinked(self):
+        moved = self.base / "owned-receipt"
+        foreign = b"foreign-receipt"
+        def hook(name):
+            if name == "after_receipt_link_before_verify":
+                os.rename(self.receipt, moved)
+                self.receipt.write_bytes(foreign)
+        with self.assertRaisesRegex(CollectionError, "receipt ownership indeterminate"):
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertEqual(self.receipt.read_bytes(), foreign)
+
     def test_interruptions_clean_owned_stages_parents_and_partial_installs(self):
         for event in ("after_raw_staging", "during_candidate_staging", "after_raw_install"):
             with self.subTest(event=event):
@@ -379,7 +435,7 @@ class CollectorTests(unittest.TestCase):
                     collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
                 self.assertFalse(self.receipt.exists())
                 self.assertFalse(self.candidate.exists())
-                self.assertFalse((self.raw / SERVICE).exists())
+                self.assertTrue((self.raw / SERVICE).is_dir())
                 self.assertFalse(any(path.name.startswith(".stage-") for path in self.candidate_parent.iterdir()))
 
     def test_primitive_unavailable_fails_before_adapter_collection(self):
@@ -417,6 +473,42 @@ class CollectorTests(unittest.TestCase):
         self.assertNotIn(sentinel, str(caught.exception))
         self.assertFalse(self.receipt.exists())
         self.assertFalse(self.candidate.exists())
+
+    def test_credential_in_any_adapter_metadata_is_rejected_before_publication(self):
+        mutations = []
+        for mutate in (
+            lambda raw: raw["rawPayloads"][0].update(pageIdentity=SECRET),
+            lambda raw: raw["sources"][0].update(paginationClosure=SECRET),
+            lambda raw: raw["sources"][0].update(pageIdentities=[SECRET]),
+            lambda raw: raw["sources"][0].update(sourceId=SECRET),
+        ):
+            adapter = Adapter()
+            original = adapter._raw
+            def raw(original=original, mutate=mutate):
+                value = original(); mutate(value); return value
+            adapter._raw = raw
+            mutations.append(adapter)
+        adapter = Adapter()
+        adapter.normalize = lambda raw, context: [{"path": SECRET + ".json", "bytes": b"[]", "rows": 0}]
+        mutations.append(adapter)
+        for adapter in mutations:
+            with self.subTest(adapter=adapter), mock.patch.dict(os.environ, {"DATA_ATLAS_KEY": SECRET}):
+                with self.assertRaises(CollectionError) as caught:
+                    collect(self.args("live"), adapters={SERVICE: adapter})
+                self.assertNotIn(SECRET, str(caught.exception))
+                self.assertFalse(self.receipt.exists())
+                self.assertFalse(self.candidate.exists())
+                self.assertFalse((self.raw / SERVICE / VERSION).exists())
+                for root in (self.base / "run", self.candidate_parent):
+                    for path in root.rglob("*"):
+                        if path.is_file():
+                            self.assertNotIn(SECRET.encode(), path.read_bytes())
+
+    def test_service_parents_must_be_preprovisioned(self):
+        shutil.rmtree(self.raw / SERVICE)
+        with self.assertRaisesRegex(CollectionError, "invalid raw service parent"):
+            collect(self.args(), adapters={SERVICE: Adapter()})
+        self.assertFalse((self.raw / SERVICE).exists())
 
     def test_registry_symlink_alias_is_rejected(self):
         target = self.registry

@@ -208,6 +208,60 @@ class TransportTests(unittest.TestCase):
                 transport.request("https://api.example.go.kr/v1", content_types={"application/json"})
             self.assertTrue(response.closed)
 
+    def test_strict_header_and_content_type_grammar(self):
+        bad_headers = [
+            [("Bad Name", "x"), ("Content-Type", "application/json")],
+            [("X-Test", "x\r\ny"), ("Content-Type", "application/json")],
+            [("Content-Type", 'application/json; charset="utf-8')],
+            [("Content-Type", "application/json; charset=utf-8; charset=us-ascii")],
+            [("Content-Type", "application/json; =utf-8")],
+            [("Content-Encoding", "gzip, identity"), ("Content-Type", "application/json")],
+        ]
+        for headers in bad_headers:
+            response = FakeResponse(headers=headers, body=b"{}")
+            transport, _, _, _, _ = self.make(response=response)
+            with self.subTest(headers=headers), self.assertRaises(TransportError):
+                transport.request(content_types={"application/json"})
+        response = FakeResponse(headers=[("Content-Type", 'application/json; charset="utf-8"')], body=b"{}")
+        transport, _, _, _, _ = self.make(response=response)
+        self.assertEqual(transport.request().charset, "utf-8")
+        transport, calls, _, _, _ = self.make()
+        with self.assertRaises(TransportError):
+            transport.request(headers={"Bad Name": "x"})
+        with self.assertRaises(TransportError):
+            transport.request(headers={"X-Test": "x\r\ny"})
+        self.assertEqual(calls["resolve"], 0)
+
+    def test_connect_and_read_timeouts_are_real_sanitized_and_closed(self):
+        resolves = []
+        attempts = []
+        def resolver(host, port, **kwargs):
+            resolves.append((host, port))
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in ("93.184.216.34", "1.1.1.1")]
+        def timeout_connector(address, timeout):
+            attempts.append((address, timeout))
+            raise socket.timeout("SECRET-PATH-/tmp/credential")
+        transport = PinnedHTTPSConnection("https://api.example.go.kr/v1", resolver=resolver,
+                                          socket_factory=timeout_connector, ssl_context_factory=FakeContext)
+        with self.assertRaisesRegex(TransportError, "connection failed") as caught:
+            transport.request()
+        self.assertNotIn("SECRET", str(caught.exception))
+        self.assertEqual(len(resolves), 1)
+        self.assertEqual(attempts, [(('93.184.216.34', 443), 10), (('1.1.1.1', 443), 10)])
+
+        class TimeoutResponse(FakeResponse):
+            def read(self, size=-1):
+                raise socket.timeout("SECRET-READ")
+        response = TimeoutResponse()
+        transport, calls, sockets, context, response = self.make(response=response)
+        with self.assertRaisesRegex(TransportError, "request timed out") as caught:
+            transport.request()
+        self.assertNotIn("SECRET", str(caught.exception))
+        self.assertEqual(calls["resolve"], 1)
+        self.assertEqual(len(calls["connect"]), 1)
+        self.assertTrue(response.closed)
+        self.assertTrue(context.tls.closed)
+
     def test_wire_decode_encoding_boundaries_and_stream_close(self):
         response = FakeResponse(headers=[("Content-Type", "application/octet-stream")], body=b"x" * WIRE_BYTES)
         transport, _, _, _, _ = self.make(response=response)
@@ -276,6 +330,13 @@ class ParserTests(unittest.TestCase):
             list(iter_bounded_xml(b"<r><row/><row/></r>", row_tag="row", max_rows=1))
         with self.assertRaises(TransportError):
             list(iter_bounded_xml(b'<!DOCTYPE r [<!ENTITY x "boom">]><r><row>&x;</row></r>', row_tag="row"))
+        for body in (
+            '<!DoCtYpE r [<!EnTiTy x "boom">]><r><row>&x;</row></r>'.encode(),
+            b"\xff<r><row/></r>",
+            '<!DOCTYPE r [<!ENTITY x "boom">]><r><row>&x;</row></r>'.encode("utf-16"),
+        ):
+            with self.subTest(body=body), self.assertRaises(TransportError):
+                list(iter_bounded_xml(body, row_tag="row"))
 
     def zip_bytes(self, entries):
         out = io.BytesIO()
