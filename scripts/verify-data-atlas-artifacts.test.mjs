@@ -64,7 +64,7 @@ async function buildFixture() {
   }
   const receiptBytes = json(receipt)
   await put(root, 'verification/receipt.json', receiptBytes)
-  const decisionSet = json({ schemaVersion: 'source-decision-set-v1', service: 'certifications', generatedAt, entries: [{ sourceId: 'synthetic-source', decisionPath: 'decisions/synthetic.json', decisionSha256: 'b'.repeat(64) }] })
+  const decisionSet = json({ schemaVersion: 'source-decision-set-v1', service: 'certifications', generatedAt, entries: [{ sourceId: 'synthetic-source', decisionPath: path.join(parent, 'decisions/synthetic.json'), decisionSha256: 'b'.repeat(64) }] })
   await put(parent, 'source-decision-set.json', decisionSet)
   const inventory = []
   async function walk(relative = '') {

@@ -28,7 +28,9 @@ export type ReleaseState = z.infer<typeof releaseStateSchema>
 export type FreshnessState = z.infer<typeof freshnessStateSchema>
 export type RecordState = z.infer<typeof recordStateSchema>
 const SAFE_PATH_PATTERN = '^(?!/)(?!.*[\\\\%?#])(?![\\s\\S]*[\\u0000-\\u001F\\u007F])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$'
+const ABSOLUTE_POSIX_PATH_PATTERN = '^/(?!.*[\\\\\\u0000-\\u001F\\u007F])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/)[^/].*$'
 const path = z.string().min(1).max(512).regex(new RegExp(SAFE_PATH_PATTERN))
+const absolutePosixPath = z.string().min(2).max(4096).regex(new RegExp(ABSOLUTE_POSIX_PATH_PATTERN))
 export const compareCodeUnits = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 
 const absoluteArtifactPath = z.string().min(1).max(768).regex(/^\/data-artifacts\/(?:company-employment|certifications|apartments|support-programs|medical-costs)\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/manifest\.json$/)
@@ -156,7 +158,7 @@ const permissions = z.strictObject({storeRaw:z.boolean(),quote:z.boolean(),summa
 const terms = z.strictObject({url:httpsUrl,observedAt:timestamp,bodySha256:sha256})
 export const sourceReviewDecisionSchema = z.strictObject({schemaVersion:z.literal('source-review-decision-v1'),sourceId:id,requestSha256:sha256,snapshotSha256:sha256,reviewerActor:id,decidedAt:timestamp,reviewRuleVersion:text(64),status:z.enum(['approved','blocked','retired']),permissions,terms,attribution:text(1000),notes:nullableText(4000)})
 export type SourceReviewDecision = z.infer<typeof sourceReviewDecisionSchema>
-const decisionEntry=z.strictObject({sourceId:id,decisionPath:path,decisionSha256:sha256})
+const decisionEntry=z.strictObject({sourceId:id,decisionPath:absolutePosixPath,decisionSha256:sha256})
 export const sourceDecisionSetSchema=z.strictObject({schemaVersion:z.literal('source-decision-set-v1'),service,generatedAt:timestamp,entries:z.array(decisionEntry).min(1).max(64)}).superRefine((v,ctx)=>{for(let i=1;i<v.entries.length;i++)if(compareCodeUnits(v.entries[i-1].sourceId,v.entries[i].sourceId)>=0)ctx.addIssue({code:'custom',message:'entries sorted unique',path:['entries',i]})})
 export type SourceDecisionSet=z.infer<typeof sourceDecisionSetSchema>
 

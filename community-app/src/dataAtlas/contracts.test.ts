@@ -144,10 +144,11 @@ describe('boundary contracts', () => {
     const decision = { schemaVersion:'source-review-decision-v1',sourceId:'source-a',requestSha256:sha,snapshotSha256:sha2,reviewerActor:'actor-b',decidedAt:generatedAt,reviewRuleVersion:'1.0.0',status:'approved',permissions:{storeRaw:true,quote:true,summarize:true,normalize:true,derive:false,redistribute:false},terms:{url:'https://example.go.kr/terms',observedAt:generatedAt,bodySha256:sha},attribution:'Example Agency',notes:null }
     expect(sourceReviewDecisionSchema.parse(decision)).toEqual(decision)
     fails(sourceReviewDecisionSchema,{...decision,implementerActor:'actor-a'})
-    const set = { schemaVersion:'source-decision-set-v1',service:'company-employment',generatedAt,entries:[{sourceId:'source-a',decisionPath:'decisions/source-a.json',decisionSha256:sha}] }
+    const set = { schemaVersion:'source-decision-set-v1',service:'company-employment',generatedAt,entries:[{sourceId:'source-a',decisionPath:'/external/reviews/decisions/source-a.json',decisionSha256:sha}] }
     expect(sourceDecisionSetSchema.parse(set)).toEqual(set)
     fails(sourceDecisionSetSchema,{...set,entries:[{...set.entries[0],decision:{}}]})
-    fails(sourceDecisionSetSchema,{...set,entries:Array.from({length:65},(_,i)=>({sourceId:`s${String(i).padStart(2,'0')}`,decisionPath:`d/${i}.json`,decisionSha256:sha}))})
+    for (const decisionPath of ['decisions/source-a.json','/external/../secret.json','/external//source-a.json','/external/./source-a.json','/external/source-a\\.json',`/external/${String.fromCharCode(0)}source-a.json`]) fails(sourceDecisionSetSchema,{...set,entries:[{...set.entries[0],decisionPath}]})
+    fails(sourceDecisionSetSchema,{...set,entries:Array.from({length:65},(_,i)=>({sourceId:`s${String(i).padStart(2,'0')}`,decisionPath:`/external/d/${i}.json`,decisionSha256:sha}))})
   })
 })
 
@@ -310,7 +311,7 @@ describe('recursive boundary strictness mutations', () => {
   const pointer = { schemaVersion:'active-pointer-v1',service:'apartments',generatedAt,current:{datasetVersion,manifestUrl:`/data-artifacts/apartments/${datasetVersion}/manifest.json`,manifestSha256:sha},previous:null }
   const receipt = { schemaVersion:'verifier-receipt-v1',service:'company-employment',datasetVersion,manifestSha256:sha,verifiedAt:generatedAt,verifierVersion:'1.0.0',status:'verified',totals:{files:1,pages:1,records:1,bytes:10},performance:{durationMs:10,peakMemoryBytes:1000} }
   const decision = { schemaVersion:'source-review-decision-v1',sourceId:'source-a',requestSha256:sha,snapshotSha256:sha2,reviewerActor:'actor-b',decidedAt:generatedAt,reviewRuleVersion:'1.0.0',status:'approved',permissions:{storeRaw:true,quote:true,summarize:true,normalize:true,derive:false,redistribute:false},terms:{url:'https://example.go.kr/terms',observedAt:generatedAt,bodySha256:sha},attribution:'Example Agency',notes:null }
-  const decisionSet = { schemaVersion:'source-decision-set-v1',service:'company-employment',generatedAt,entries:[{sourceId:'source-a',decisionPath:'decisions/source-a.json',decisionSha256:sha}] }
+  const decisionSet = { schemaVersion:'source-decision-set-v1',service:'company-employment',generatedAt,entries:[{sourceId:'source-a',decisionPath:'/external/reviews/decisions/source-a.json',decisionSha256:sha}] }
   const employment = fixture('company-employment','valid')
   const certification = fixture('certifications','valid')
   const apartment = fixture('apartments','valid')
