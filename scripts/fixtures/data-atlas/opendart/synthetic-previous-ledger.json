@@ -30,7 +30,8 @@
       "modifyDate": "20250101",
       "sourceReceipt": {
         "fixtureKind": "synthetic",
-        "sourceId": "synthetic-prior-opendart-v1"
+        "sourceId": "synthetic-prior-opendart-v1",
+        "mode": "synthetic"
       }
     }
   ],

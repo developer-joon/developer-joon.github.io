@@ -1,7 +1,7 @@
 {
   "schemaVersion": "opendart-company-identities-v1",
   "fixtureKind": "synthetic",
-  "sourceId": "synthetic-opendart-identities-golden-v1",
+  "sourceId": "opendart-employees",
   "companies": [
     {
       "corpCode": "90000001",
@@ -11,7 +11,8 @@
       "modifyDate": "20260101",
       "sourceReceipt": {
         "fixtureKind": "synthetic",
-        "sourceId": "synthetic-opendart-identities-golden-v1"
+        "sourceId": "opendart-employees",
+        "mode": "synthetic"
       }
     },
     {
@@ -21,7 +22,8 @@
       "modifyDate": "20260102",
       "sourceReceipt": {
         "fixtureKind": "synthetic",
-        "sourceId": "synthetic-opendart-identities-golden-v1"
+        "sourceId": "opendart-employees",
+        "mode": "synthetic"
       }
     },
     {
@@ -30,7 +32,8 @@
       "modifyDate": "20260103",
       "sourceReceipt": {
         "fixtureKind": "synthetic",
-        "sourceId": "synthetic-opendart-identities-golden-v1"
+        "sourceId": "opendart-employees",
+        "mode": "synthetic"
       }
     },
     {
@@ -41,7 +44,8 @@
       "modifyDate": "20260104",
       "sourceReceipt": {
         "fixtureKind": "synthetic",
-        "sourceId": "synthetic-opendart-identities-golden-v1"
+        "sourceId": "opendart-employees",
+        "mode": "synthetic"
       }
     }
   ]

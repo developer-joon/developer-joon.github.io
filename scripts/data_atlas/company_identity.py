@@ -22,6 +22,8 @@ import unicodedata
 
 MAX_BYTES = 16 * 1024 * 1024
 MAX_RECORDS = 1_000_000
+MAX_REVIEW_CANDIDATES = 10_000
+MAX_JSON_DEPTH = 32
 MAX_STRING = 4096
 NORMALIZATION = "unicode_nfkc_remove_fixed_corporate_designators_and_ascii_space_v1"
 ID_PATTERNS = {
@@ -44,9 +46,20 @@ def _pairs(pairs):
     value = {}
     for key, item in pairs:
         if key in value:
-            raise IdentityError(f"duplicate JSON key: {key}")
+            raise IdentityError("duplicate JSON key")
         value[key] = item
     return value
+
+
+def _check_json_depth(value):
+    stack = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (dict, list)):
+            if depth > MAX_JSON_DEPTH:
+                raise IdentityError("JSON nesting limit exceeded")
+            children = item.values() if isinstance(item, dict) else item
+            stack.extend((child, depth + 1) for child in children)
 
 
 def load_json(path: Path, label: str):
@@ -59,11 +72,21 @@ def load_json(path: Path, label: str):
         data = path.read_bytes()
         if len(data) > MAX_BYTES or data.startswith(b"\xef\xbb\xbf"):
             raise IdentityError(f"{label}: size limit or BOM violation")
-        return json.loads(data.decode("utf-8", "strict"), object_pairs_hook=_pairs), data
+        try:
+            value = json.loads(data.decode("utf-8", "strict"), object_pairs_hook=_pairs)
+        except IdentityError as error:
+            raise IdentityError(f"{label}: {error}") from None
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            raise IdentityError(f"{label}: invalid JSON") from None
+        try:
+            _check_json_depth(value)
+        except IdentityError as error:
+            raise IdentityError(f"{label}: {error}") from None
+        return value, data
     except IdentityError:
         raise
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise IdentityError(f"{label}: invalid JSON: {error}") from error
+    except OSError:
+        raise IdentityError(f"{label}: invalid JSON") from None
 
 
 def _object(value, keys, label):
@@ -74,7 +97,7 @@ def _object(value, keys, label):
 def _string(value, label, pattern=None):
     if not isinstance(value, str) or not value or len(value) > MAX_STRING:
         raise IdentityError(f"{label}: invalid string")
-    if value != value.strip() or any(unicodedata.category(char) == "Cc" for char in value):
+    if value != value.strip() or any(unicodedata.category(char) in {"Cc", "Cf", "Cs", "Co", "Cn"} for char in value):
         raise IdentityError(f"{label}: whitespace/control characters forbidden")
     if pattern is not None and pattern.fullmatch(value) is None:
         raise IdentityError(f"{label}: malformed value")
@@ -87,11 +110,17 @@ def _array(value, label):
     return value
 
 
-def _validate_source_receipt(value, label):
-    _object(value, ("fixtureKind", "sourceId"), label)
+def _validate_source_receipt(value, label, fixture_kind=None, source_id=None):
+    _object(value, ("fixtureKind", "sourceId", "mode"), label)
     if value["fixtureKind"] not in {"synthetic", "production"}:
         raise IdentityError(f"{label}: invalid fixtureKind")
     _string(value["sourceId"], f"{label}.sourceId")
+    if value["mode"] not in {"synthetic", "production"}:
+        raise IdentityError(f"{label}: invalid mode")
+    if fixture_kind is not None and (value["fixtureKind"] != fixture_kind or value["mode"] != fixture_kind):
+        raise IdentityError(f"{label}: receipt mode mismatch")
+    if source_id is not None and value["sourceId"] != source_id:
+        raise IdentityError(f"{label}: receipt source mismatch")
 
 
 def _validate_identifiers(value, label):
@@ -100,6 +129,15 @@ def _validate_identifiers(value, label):
     for key, item in value.items():
         _string(item, f"{label}.{key}", ID_PATTERNS[key])
     return value
+
+
+def _validate_canonical_typed_identifier(cid, identifiers):
+    if cid.startswith("KR-BIZ-"):
+        key, expected = "businessRegistrationNumber", cid[7:]
+    else:
+        key, expected = "corporateRegistrationNumber", cid[7:]
+    if key in identifiers and identifiers[key] != expected:
+        raise IdentityError("canonical typed identifier contradiction")
 
 
 def _validate_benefit(value):
@@ -121,7 +159,8 @@ def _validate_benefit(value):
             raise IdentityError(f"{label}: duplicate alias")
         for alias in aliases:
             _string(alias, f"{label}.aliases")
-        _validate_identifiers(company["identifiers"], f"{label}.identifiers")
+        identifiers = _validate_identifiers(company["identifiers"], f"{label}.identifiers")
+        _validate_canonical_typed_identifier(cid, identifiers)
     return value
 
 
@@ -135,11 +174,15 @@ def _valid_calendar_date(text):
     return 1 <= day <= days[month - 1]
 
 
-def _validate_opendart(value):
+def _validate_opendart(value, accept_production=False):
     _object(value, ("schemaVersion", "fixtureKind", "sourceId", "companies"), "opendart")
     if value["schemaVersion"] != "opendart-company-identities-v1" or value["fixtureKind"] not in {"synthetic", "production"}:
         raise IdentityError("opendart: invalid schema marker")
-    _string(value["sourceId"], "opendart.sourceId")
+    if value["fixtureKind"] == "production" and not accept_production:
+        raise IdentityError("opendart: production input requires explicit acceptance")
+    source_id = _string(value["sourceId"], "opendart.sourceId")
+    if source_id != "opendart-employees":
+        raise IdentityError("opendart: unexpected sourceId")
     seen = set()
     required = {"corpCode", "corpName", "modifyDate", "sourceReceipt"}
     optional = set(ID_PATTERNS)
@@ -155,7 +198,7 @@ def _validate_opendart(value):
         date = _string(company["modifyDate"], f"{label}.modifyDate", DATE)
         if not _valid_calendar_date(date):
             raise IdentityError(f"{label}.modifyDate: invalid date")
-        _validate_source_receipt(company["sourceReceipt"], f"{label}.sourceReceipt")
+        _validate_source_receipt(company["sourceReceipt"], f"{label}.sourceReceipt", value["fixtureKind"], source_id)
         _validate_identifiers({key: company[key] for key in optional if key in company}, label)
     return value
 
@@ -200,7 +243,8 @@ def _validate_prior(value):
             raise IdentityError(f"{label}: duplicate alias")
         for alias in aliases:
             _string(alias, f"{label}.aliases")
-        _validate_identifiers(item["identifiers"], f"{label}.identifiers")
+        identifiers = _validate_identifiers(item["identifiers"], f"{label}.identifiers")
+        _validate_canonical_typed_identifier(cid, identifiers)
         _string(item["corpName"], f"{label}.corpName")
         if not _valid_calendar_date(_string(item["modifyDate"], f"{label}.modifyDate", DATE)):
             raise IdentityError(f"{label}: invalid modifyDate")
@@ -260,7 +304,8 @@ def _normalize_name(name):
     value = unicodedata.normalize("NFKC", name)
     for designator in DESIGNATORS:
         value = value.replace(designator, "")
-    return value.replace(" ", "")
+    value = value.replace(" ", "")
+    return value or None
 
 
 def _ordered_union(*sequences):
@@ -276,9 +321,9 @@ def _quarantine(cids, codes, reason, evidence):
     return {"canonicalCompanyIds": sorted(cids), "corpCodes": sorted(codes), "reason": reason, "evidence": sorted(set(evidence))}
 
 
-def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, opendart_bytes):
+def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, opendart_bytes, accept_production=False):
     benefit_value = _validate_benefit(benefit_value)
-    opendart_value = _validate_opendart(opendart_value)
+    opendart_value = _validate_opendart(opendart_value, accept_production)
     previous_value = _validate_prior(previous_value)
     benefits = {item["canonicalCompanyId"]: item for item in benefit_value["companies"]}
     darts = {item["corpCode"]: item for item in opendart_value["companies"]}
@@ -289,6 +334,41 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
     for cid, item in benefits.items():
         for kind, identifier in _strong(item, True).items():
             index[kind].setdefault(identifier, set()).add(cid)
+
+    dart_index = {kind: {} for kind in ID_PATTERNS}
+    for code, item in darts.items():
+        for kind, identifier in _strong(item).items():
+            dart_index[kind].setdefault(identifier, set()).add(code)
+
+    tombstone_cids = {cid for item in previous_value["quarantined"] for cid in item["canonicalCompanyIds"]}
+    tombstone_codes = {code for item in previous_value["quarantined"] for code in item["corpCodes"]}
+    tombstone_ids = set()
+    for item in previous_value["quarantined"]:
+        for evidence in item["evidence"]:
+            for kind, pattern in ID_PATTERNS.items():
+                prefix = f"{kind}:"
+                if evidence.startswith(prefix):
+                    for identifier in evidence[len(prefix):].split("!="):
+                        if pattern.fullmatch(identifier):
+                            tombstone_ids.add((kind, identifier))
+    changed = True
+    while changed:
+        changed = False
+        for cid in tuple(tombstone_cids):
+            if cid in benefits:
+                tombstone_ids.update(_strong(benefits[cid], True).items())
+            if cid in prior_by_cid:
+                tombstone_ids.update(_strong(prior_by_cid[cid], True).items())
+        for code in tuple(tombstone_codes):
+            if code in darts:
+                tombstone_ids.update(_strong(darts[code]).items())
+            if code in prior_by_code:
+                tombstone_ids.update(_strong(prior_by_code[code], True).items())
+        for kind, identifier in tuple(tombstone_ids):
+            before = (len(tombstone_cids), len(tombstone_codes))
+            tombstone_cids.update(index[kind].get(identifier, ()))
+            tombstone_codes.update(dart_index[kind].get(identifier, ()))
+            changed = changed or before != (len(tombstone_cids), len(tombstone_codes))
 
     edges, conflict_groups = {}, []
     for code, dart_item in darts.items():
@@ -316,8 +396,8 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
         if prior["corpCode"] not in edges.get(cid, []):
             conflict_groups.append(_quarantine([cid], [prior["corpCode"]], "previous_binding_missing", ["prior_link_not_reproduced_by_current_strong_identifiers"]))
 
-    bad_cids = {cid for group in conflict_groups for cid in group["canonicalCompanyIds"]}
-    bad_codes = {code for group in conflict_groups for code in group["corpCodes"]}
+    bad_cids = tombstone_cids | {cid for group in conflict_groups for cid in group["canonicalCompanyIds"]}
+    bad_codes = tombstone_codes | {code for group in conflict_groups for code in group["corpCodes"]}
     for cid, codes in edges.items():
         for code in codes:
             prior_cid = prior_by_code.get(code)
@@ -333,6 +413,27 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
                 if prior_code: implicated_codes.add(prior_code["corpCode"])
                 conflict_groups.append(_quarantine(implicated_cids, implicated_codes, "previous_binding_conflict", ["immutable_prior_binding_or_identifier_changed"]))
                 bad_cids.update(implicated_cids); bad_codes.update(implicated_codes)
+
+    edge_by_code = {}
+    for edge_cid, edge_codes in edges.items():
+        for edge_code in edge_codes:
+            edge_by_code.setdefault(edge_code, set()).add(edge_cid)
+    suppressed_reviews = set()
+    for item in previous_value["reviewCandidates"]:
+        cid, code = item["canonicalCompanyId"], item["corpCode"]
+        pair = (cid, code)
+        if code in edges.get(cid, ()):
+            suppressed_reviews.add(pair)
+        elif edges.get(cid) or edge_by_code.get(code):
+            implicated_cids = {cid} | edge_by_code.get(code, set())
+            implicated_codes = {code} | set(edges.get(cid, ()))
+            conflict_groups.append(_quarantine(implicated_cids, implicated_codes, "previous_review_resolution_conflict", ["prior_candidate_resolved_to_different_strong_pair"]))
+            suppressed_reviews.add(pair)
+        elif cid in bad_cids or code in bad_codes:
+            suppressed_reviews.add(pair)
+
+    bad_cids.update(cid for group in conflict_groups for cid in group["canonicalCompanyIds"])
+    bad_codes.update(code for group in conflict_groups for code in group["corpCodes"])
 
     linked = []
     for cid in sorted(edges):
@@ -353,7 +454,9 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
             if values: identifiers[kind] = values[0]
         linked.append({"canonicalCompanyId": cid, "legalName": bitem["legalName"], "aliases": aliases, "identifiers": identifiers, "corpCode": code, "corpName": ditem["corpName"], "modifyDate": ditem["modifyDate"], "sourceReceipt": ditem["sourceReceipt"]})
 
-    review = list(previous_value["reviewCandidates"])
+    review = [item for item in previous_value["reviewCandidates"]
+              if (item["canonicalCompanyId"], item["corpCode"]) not in suppressed_reviews
+              and item["canonicalCompanyId"] not in bad_cids and item["corpCode"] not in bad_codes]
     review_keys = {(x.get("canonicalCompanyId"), x.get("corpCode")) for x in review if isinstance(x, dict)}
     linked_cids = {x["canonicalCompanyId"] for x in linked}; linked_codes = {x["corpCode"] for x in linked}
     normalized_benefits = {}
@@ -361,19 +464,34 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
         if cid not in linked_cids and cid not in bad_cids:
             for name in [item["legalName"], *item["aliases"]]:
                 normalized = _normalize_name(name)
+                if normalized is None:
+                    continue
                 bucket = normalized_benefits.setdefault(normalized, [])
                 if cid not in bucket:
                     bucket.append(cid)
-    for code, ditem in sorted(darts.items()):
+    normalized_darts = {}
+    for code, ditem in darts.items():
         if code in linked_codes or code in bad_codes:
             continue
         normalized = _normalize_name(ditem["corpName"])
-        for cid in sorted(normalized_benefits.get(normalized, [])):
-            key = (cid, code)
-            if key not in review_keys:
-                bitem = benefits[cid]
-                review.append({"canonicalCompanyId": cid, "corpCode": code, "legalName": bitem["legalName"], "corpName": ditem["corpName"], "normalizedName": normalized, "nameNormalizationMethod": NORMALIZATION, "status": "review_required"})
-                review_keys.add(key)
+        if normalized is not None:
+            normalized_darts.setdefault(normalized, []).append(code)
+
+    candidate_upper_bound = len(review)
+    for normalized, cids in normalized_benefits.items():
+        candidate_upper_bound += len(cids) * len(normalized_darts.get(normalized, ()))
+        if candidate_upper_bound > MAX_REVIEW_CANDIDATES:
+            raise IdentityError("review candidate limit exceeded")
+
+    for normalized in sorted(set(normalized_benefits) & set(normalized_darts)):
+        for code in sorted(normalized_darts[normalized]):
+            ditem = darts[code]
+            for cid in sorted(normalized_benefits[normalized]):
+                key = (cid, code)
+                if key not in review_keys:
+                    bitem = benefits[cid]
+                    review.append({"canonicalCompanyId": cid, "corpCode": code, "legalName": bitem["legalName"], "corpName": ditem["corpName"], "normalizedName": normalized, "nameNormalizationMethod": NORMALIZATION, "status": "review_required"})
+                    review_keys.add(key)
 
     quarantined = list(previous_value["quarantined"])
     seen_q = {json.dumps(item, ensure_ascii=False, sort_keys=True) for item in quarantined}
@@ -394,32 +512,95 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
     return {"schemaVersion": "company-identity-ledger-v1", "generatedFrom": generated, "linked": linked, "reviewCandidates": sorted(review, key=lambda x: (x.get("canonicalCompanyId", ""), x.get("corpCode", ""))), "quarantined": quarantined, "unmatched": unmatched}
 
 
+def _validate_output_ancestors(path):
+    absolute = path.absolute()
+    current = Path(absolute.anchor)
+    for part in absolute.parent.parts[1:]:
+        current = current / part
+        info = os.lstat(current)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise IdentityError("output ancestor must be a real directory")
+
+
 def _write_atomic(path: Path, payload: bytes, inputs):
+    if len(payload) > MAX_BYTES:
+        raise IdentityError("output size limit exceeded")
+    temporary = None
+    backup = None
+    directory_fd = None
+    installed_identity = None
+    had_old = False
+    committed = False
     try:
-        parent_info = os.lstat(path.parent)
-        if not stat.S_ISDIR(parent_info.st_mode) or stat.S_ISLNK(parent_info.st_mode):
-            raise IdentityError("output parent must be a real directory")
+        _validate_output_ancestors(path)
         if path.exists() or path.is_symlink():
             info = os.lstat(path)
             if not stat.S_ISREG(info.st_mode):
                 raise IdentityError("output must be a regular file")
-            output_identity = (info.st_dev, info.st_ino)
-            if output_identity in inputs:
+            if (info.st_dev, info.st_ino) in inputs:
                 raise IdentityError("output aliases an input")
-        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(payload); handle.flush(); os.fsync(handle.fileno())
-            os.replace(temporary, path)
-            directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try: os.fsync(directory_fd)
-            finally: os.close(directory_fd)
-        finally:
-            if os.path.exists(temporary): os.unlink(temporary)
+            had_old = True
+
+        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.tmp.", dir=path.parent)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temp_info = os.lstat(temporary)
+        installed_identity = (temp_info.st_dev, temp_info.st_ino)
+
+        if had_old:
+            backup_fd, backup = tempfile.mkstemp(prefix=f".{path.name}.bak.", dir=path.parent)
+            os.close(backup_fd)
+            os.unlink(backup)
+            os.link(path, backup, follow_symlinks=False)
+            os.fsync(directory_fd)
+
+        os.replace(temporary, path)
+        temporary = None
+        os.fsync(directory_fd)
+        committed = True
+
+        if backup is not None:
+            try:
+                os.unlink(backup)
+                backup = None
+                os.fsync(directory_fd)
+            except OSError:
+                # The output is already durably committed. Cleanup failure must not
+                # make callers report that the operation failed.
+                pass
     except IdentityError:
         raise
     except OSError as error:
-        raise IdentityError(f"atomic output failed: {error}") from error
+        if not committed and installed_identity is not None:
+            try:
+                current = os.lstat(path)
+                if (current.st_dev, current.st_ino) == installed_identity:
+                    if had_old and backup is not None:
+                        os.replace(backup, path)
+                        backup = None
+                    elif not had_old:
+                        os.unlink(path)
+                    if directory_fd is not None:
+                        os.fsync(directory_fd)
+            except OSError:
+                pass
+        raise IdentityError("atomic output failed") from error
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+        if backup is not None and not committed:
+            try:
+                os.unlink(backup)
+            except FileNotFoundError:
+                pass
+        if directory_fd is not None:
+            os.close(directory_fd)
 
 
 def main(argv=None):
@@ -428,6 +609,7 @@ def main(argv=None):
     parser.add_argument("--opendart-companies", type=Path, required=True)
     parser.add_argument("--previous-ledger", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--accept-production-input", action="store_true", help="explicitly accept a validated production OpenDART envelope")
     args = parser.parse_args(argv)
     try:
         paths = [args.benefit_companies, args.opendart_companies, args.previous_ledger]
@@ -437,7 +619,7 @@ def main(argv=None):
         benefit_value, benefit_bytes = load_json(args.benefit_companies, "benefit")
         dart_value, dart_bytes = load_json(args.opendart_companies, "opendart")
         prior_value, _ = load_json(args.previous_ledger, "previous")
-        ledger = build_ledger(benefit_value, dart_value, prior_value, benefit_bytes, dart_bytes)
+        ledger = build_ledger(benefit_value, dart_value, prior_value, benefit_bytes, dart_bytes, args.accept_production_input)
         payload = (json.dumps(ledger, ensure_ascii=False, indent=2, separators=(",", ": ")) + "\n").encode("utf-8")
         _write_atomic(args.output, payload, set(identities))
         return 0
