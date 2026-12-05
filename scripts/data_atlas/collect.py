@@ -1,4 +1,11 @@
-"""Fail-closed dispatcher for approved Data Atlas source adapters."""
+"""Fail-closed dispatcher for approved Data Atlas source adapters.
+
+Publication relies on Linux ``renameat2`` with ``RENAME_NOREPLACE`` and
+``RENAME_EXCHANGE``, stable device/inode identities, and Python's Linux
+``dir_fd``/``O_NOFOLLOW`` filesystem APIs.  Rollback mutation tests assume a
+frozen cooperating same-UID actor; continuous adversarial same-UID mutation is
+outside this module's supported boundary.
+"""
 
 from __future__ import annotations
 
@@ -20,7 +27,14 @@ import urllib.parse
 import uuid
 from typing import Any, Callable, Mapping
 
-from .http_transport import PinnedHTTPSConnection, TransportError, bounded_json_loads, validate_limits
+from .http_transport import (
+    CONNECT_TIMEOUT,
+    READ_TIMEOUT,
+    PinnedHTTPSConnection,
+    TransportError,
+    bounded_json_loads,
+    validate_limits,
+)
 
 SERVICES = frozenset({"company-employment", "certifications", "apartments", "support-programs", "medical-costs"})
 ADAPTERS: dict[str, Any] = {}
@@ -222,14 +236,27 @@ class AdapterContext:
     sources: tuple[dict[str, Any], ...]
     _credentials: dict[tuple[str, str], str] = field(default_factory=dict, repr=False)
     _transport_factory: Callable[..., Any] = field(default=PinnedHTTPSConnection, repr=False)
+    _connect_timeout: int = field(default=CONNECT_TIMEOUT, repr=False)
+    _read_timeout: int = field(default=READ_TIMEOUT, repr=False)
 
     def credential_for(self, source_id: str, endpoint: str) -> str | None:
         return self._credentials.get((source_id, endpoint))
 
-    def transport(self, source_id: str, endpoint: str, **limits: int):
+    def transport(self, source_id: str, endpoint: str, **overrides: int):
         if self.mode != "live" or not any(source["sourceId"] == source_id and any(item["url"] == endpoint for item in source["endpoints"]) for source in self.sources):
             raise CollectionError("transport endpoint rejected")
-        return self._transport_factory(endpoint, **limits)
+        if set(overrides) - {"connect_timeout", "read_timeout"}:
+            raise CollectionError("invalid transport limits")
+        effective = {
+            "connect_timeout": overrides.get("connect_timeout", self._connect_timeout),
+            "read_timeout": overrides.get("read_timeout", self._read_timeout),
+        }
+        for name, ceiling in (("connect_timeout", self._connect_timeout),
+                              ("read_timeout", self._read_timeout)):
+            value = effective[name]
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > ceiling:
+                raise CollectionError("invalid transport limits")
+        return self._transport_factory(endpoint, **effective)
 
     def fetch_page(self, operation: Callable[[], Any], source_id: str, *, max_attempts: int = 3) -> Any:
         source = next((item for item in self.sources if item["sourceId"] == source_id), None)
@@ -392,9 +419,73 @@ def _generator_commit(repo: Path) -> str | None:
         return None
 
 
-def _write_receipt(path: Path, receipt: dict[str, Any], mutation_hook: Callable[[str], None] | None = None) -> None:
+def _remove_owned_regular_name(path: Path, identity: tuple[int, int]) -> bool:
+    """Unlink a collector-unique regular-file name only if identity still binds."""
+    try:
+        parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        try:
+            info = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return True
+        if ((info.st_dev, info.st_ino) != identity or not stat.S_ISREG(info.st_mode)):
+            return False
+        os.unlink(path.name, dir_fd=parent_fd)
+        os.fsync(parent_fd)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(parent_fd)
+
+
+def _rollback_owned_receipt(path: Path, identity: tuple[int, int],
+                            restore_noreplace: Callable[[Path, Path], None]) -> bool:
+    """Quarantine the canonical name, deleting owned or restoring foreign."""
+    quarantine = path.parent / f".receipt-rollback-{uuid.uuid4().hex}"
+    try:
+        parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        try:
+            _rename_noreplace(path, quarantine)
+            os.fsync(parent_fd)
+        except (CollectionError, OSError):
+            return False
+        try:
+            quarantined = quarantine.lstat()
+        except OSError:
+            return False
+        quarantined_identity = (quarantined.st_dev, quarantined.st_ino)
+        if quarantined_identity == identity and stat.S_ISREG(quarantined.st_mode):
+            return _remove_owned_regular_name(quarantine, identity)
+
+        # The canonical name held foreign bytes.  Put that exact inode back
+        # without replacing anything that appeared at the canonical name.
+        try:
+            restore_noreplace(quarantine, path)
+            os.fsync(parent_fd)
+            restored = path.lstat()
+        except (CollectionError, OSError):
+            return False
+        if ((restored.st_dev, restored.st_ino) != quarantined_identity
+                or stat.S_IFMT(restored.st_mode) != stat.S_IFMT(quarantined.st_mode)
+                or quarantine.exists()):
+            return False
+        return True
+    finally:
+        os.close(parent_fd)
+
+
+def _write_receipt(path: Path, receipt: dict[str, Any], mutation_hook: Callable[[str], None] | None = None,
+                   *, restore_noreplace: Callable[[Path, Path], None] | None = None) -> None:
     body = (json.dumps(receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
     temporary = path.parent / f".stage-{uuid.uuid4().hex}"
+    staged_identity: tuple[int, int] | None = None
+    linked = False
     try:
         with temporary.open("xb") as handle:
             os.chmod(handle.fileno(), 0o600)
@@ -403,6 +494,12 @@ def _write_receipt(path: Path, receipt: dict[str, Any], mutation_hook: Callable[
             os.fsync(handle.fileno())
             staged_identity = (os.fstat(handle.fileno()).st_dev, os.fstat(handle.fileno()).st_ino)
         os.link(temporary, path)  # atomic and no-replace
+        linked = True
+        parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(parent_fd)
+        finally:
+            os.close(parent_fd)
         if mutation_hook:
             mutation_hook("after_receipt_link_before_verify")
         try:
@@ -411,10 +508,16 @@ def _write_receipt(path: Path, receipt: dict[str, Any], mutation_hook: Callable[
             raise CollectionError("receipt ownership indeterminate") from None
         if (installed.st_dev, installed.st_ino) != staged_identity or not stat.S_ISREG(installed.st_mode):
             raise CollectionError("receipt ownership indeterminate")
-    except FileExistsError as exc:
-        raise CollectionError("output collision") from None
+    except BaseException as exc:
+        restore = _rename_noreplace if restore_noreplace is None else restore_noreplace
+        if linked and staged_identity is not None and not _rollback_owned_receipt(path, staged_identity, restore):
+            raise CollectionError("receipt rollback ownership indeterminate") from None
+        if isinstance(exc, FileExistsError):
+            raise CollectionError("output collision") from None
+        raise
     finally:
-        temporary.unlink(missing_ok=True)
+        if staged_identity is not None:
+            _remove_owned_regular_name(temporary, staged_identity)
 
 
 def _verify_inventory(root: Path, expected: list[dict[str, Any]]) -> None:
@@ -703,8 +806,10 @@ def _reject_credentials(value: Any, secrets: tuple[bytes, ...]) -> None:
             _reject_credentials(item, secrets)
 
 
-def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection, limits: Mapping[str, int] | None = None,
+def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = PinnedHTTPSConnection,
+            limits: Mapping[str, int] | None = None,
             rename_noreplace: Callable[[Path, Path], None] = _rename_noreplace,
+            receipt_rename_noreplace: Callable[[Path, Path], None] = _rename_noreplace,
             mutation_hook: Callable[[str], None] | None = None):
     """Collect one service using an explicitly injected, registered adapter."""
     started = _timestamp()
@@ -738,7 +843,8 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
                     if not secret:
                         raise CollectionError("required credential is unavailable")
                     credentials[(source["sourceId"], endpoint["url"])] = secret
-    context = AdapterContext(args.service, args.mode, args.dataset_version, tuple(service_sources), credentials, transport_factory)
+    context = AdapterContext(args.service, args.mode, args.dataset_version, tuple(service_sources), credentials,
+                             transport_factory, validated_limits["connect_timeout"], validated_limits["read_timeout"])
     raw_stage = candidate_stage = None
     raw_parent = raw_target.parent
     installed: list[tuple[Path, tuple[int, int], str]] = []
@@ -889,7 +995,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory=PinnedHTTPSConnection,
             raise CollectionError("publication ownership indeterminate")
         _verify_inventory(raw_target, raw_inventory)
         _verify_inventory(candidate, candidate_inventory)
-        _write_receipt(receipt_path, receipt, mutation_hook)
+        _write_receipt(receipt_path, receipt, mutation_hook, restore_noreplace=receipt_rename_noreplace)
         receipt_committed = True
         return receipt
     except (KeyboardInterrupt, SystemExit) as exc:

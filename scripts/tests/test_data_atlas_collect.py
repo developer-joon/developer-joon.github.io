@@ -289,6 +289,45 @@ class CollectorTests(unittest.TestCase):
             context.transport("source-a", "https://other.example.go.kr/v1")
         self.assertEqual(calls, [])
 
+    def test_collection_timeouts_are_automatic_and_adapter_overrides_are_lower_only(self):
+        calls = []
+
+        class TransportAdapter(Adapter):
+            def live(self, context):
+                context.transport("source-a", "https://api.example.go.kr/v1")
+                context.transport("source-a", "https://api.example.go.kr/v1",
+                                  connect_timeout=1, read_timeout=1)
+                for overrides in ({"connect_timeout": 0}, {"connect_timeout": 4},
+                                  {"read_timeout": 0}, {"read_timeout": 4}, {"resolver": 1}):
+                    with self_test.assertRaises(CollectionError):
+                        context.transport("source-a", "https://api.example.go.kr/v1", **overrides)
+                return super().live(context)
+
+        self_test = self
+        with mock.patch.dict(os.environ, {"DATA_ATLAS_KEY": SECRET}):
+            collect(self.args("live"), adapters={SERVICE: TransportAdapter()},
+                    limits={"connect_timeout": 2, "read_timeout": 3},
+                    transport_factory=lambda endpoint, **kwargs: calls.append((endpoint, kwargs)))
+        self.assertEqual(calls, [
+            ("https://api.example.go.kr/v1", {"connect_timeout": 2, "read_timeout": 3}),
+            ("https://api.example.go.kr/v1", {"connect_timeout": 1, "read_timeout": 1}),
+        ])
+
+    def test_fixture_mode_does_not_construct_transport(self):
+        calls = []
+
+        class FixtureAdapter(Adapter):
+            def fixture(self, context):
+                with self_test.assertRaisesRegex(CollectionError, "transport endpoint rejected"):
+                    context.transport("source-a", "https://api.example.go.kr/v1")
+                return super().fixture(context)
+
+        self_test = self
+        collect(self.args("fixture"), adapters={SERVICE: FixtureAdapter()},
+                limits={"connect_timeout": 2, "read_timeout": 3},
+                transport_factory=lambda endpoint, **kwargs: calls.append((endpoint, kwargs)))
+        self.assertEqual(calls, [])
+
     def test_exact_page_and_source_closure_rejects_duplicate_missing_extra(self):
         mutations = []
         duplicate = Adapter(); duplicate._raw = lambda: {"rawPayloads": [
@@ -501,6 +540,46 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaisesRegex(CollectionError, "receipt ownership indeterminate"):
             collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
         self.assertEqual(self.receipt.read_bytes(), foreign)
+        self.assertFalse((self.raw / SERVICE / VERSION).exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertFalse(any(path.name.startswith(".receipt-rollback-") for path in self.run.iterdir()))
+
+    def test_exception_after_receipt_link_removes_exact_owned_receipt_and_all_outputs(self):
+        for failure in (RuntimeError("forced post-link failure"), FileExistsError("hook collision")):
+            with self.subTest(failure=type(failure).__name__):
+                def hook(name, failure=failure):
+                    if name == "after_receipt_link_before_verify":
+                        raise failure
+
+                with self.assertRaises(CollectionError):
+                    collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+                self.assertFalse(self.receipt.exists())
+                self.assertFalse((self.raw / SERVICE / VERSION).exists())
+                self.assertFalse(self.candidate.exists())
+                self.assertFalse(any(path.name.startswith((".stage-", ".receipt-rollback-"))
+                                     for path in self.run.iterdir()))
+
+    def test_receipt_restore_failure_is_indeterminate_and_preserves_foreign_quarantine(self):
+        moved = self.base / "owned-receipt"
+        foreign = b"foreign-receipt-preserved"
+
+        def hook(name):
+            if name == "after_receipt_link_before_verify":
+                os.rename(self.receipt, moved)
+                self.receipt.write_bytes(foreign)
+
+        def fail_restore(source_path, target_path):
+            raise CollectionError("injected restore failure")
+
+        with self.assertRaisesRegex(CollectionError, "receipt rollback ownership indeterminate"):
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook,
+                    receipt_rename_noreplace=fail_restore)
+        quarantines = list(self.run.glob(".receipt-rollback-*"))
+        self.assertEqual(len(quarantines), 1)
+        self.assertEqual(quarantines[0].read_bytes(), foreign)
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse((self.raw / SERVICE / VERSION).exists())
+        self.assertFalse(self.candidate.exists())
 
     def test_interruptions_clean_owned_stages_parents_and_partial_installs(self):
         for event in ("after_raw_staging", "during_candidate_staging", "after_raw_install"):
