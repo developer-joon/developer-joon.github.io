@@ -223,6 +223,88 @@ class CollectorTests(unittest.TestCase):
         self.assertNotIn("RAW-503", stderr.getvalue())
         self.assertNotIn("Traceback", stderr.getvalue())
 
+    def test_untrusted_enum_types_are_rejected_before_membership_or_hashing(self):
+        hostile_values = ([], {}, 7, True, None)
+        cli = ["--service", SERVICE, "--mode", "fixture", "--source-registry", str(self.registry),
+               "--dataset-version", VERSION, "--raw-root", str(self.raw),
+               "--candidate", str(self.candidate), "--receipt", str(self.receipt)]
+        registry_cases = (
+            ("service", lambda item, value: item.update(service=value), "invalid source service"),
+            ("status", lambda item, value: item.update(status=value), "invalid source status"),
+            ("pagination", lambda item, value: item["collection"].update(pagination=value), "invalid collection"),
+            ("closure", lambda item, value: item["collection"].update(closure=value), "invalid collection"),
+        )
+        for field, mutate, message in registry_cases:
+            for hostile in hostile_values:
+                with self.subTest(field=field, hostile=type(hostile).__name__):
+                    item = source()
+                    mutate(item, hostile)
+                    self.write_registry([item])
+                    with self.assertRaisesRegex(CollectionError, f"^{message}$"):
+                        collect(self.args(), adapters={SERVICE: Adapter()})
+                    stderr = io.StringIO()
+                    with mock.patch.dict("scripts.data_atlas.collect.ADAPTERS", {SERVICE: Adapter()}, clear=True), \
+                            contextlib.redirect_stderr(stderr):
+                        self.assertEqual(main(cli), 1)
+                    self.assertEqual(stderr.getvalue(), "data-atlas-collector: collection-failed\n")
+                    self.assertNotIn(repr(hostile), stderr.getvalue())
+                    self.assertNotIn("Traceback", stderr.getvalue())
+
+        self.write_registry([source()])
+        for field in ("service", "mode"):
+            for hostile in hostile_values:
+                with self.subTest(field=field, hostile=type(hostile).__name__):
+                    with self.assertRaisesRegex(CollectionError, "^invalid collection selection$"):
+                        collect(self.args(**{field: hostile}), adapters={SERVICE: Adapter()})
+
+    def test_untrusted_adapter_identity_types_have_stable_sanitized_errors(self):
+        hostile_values = ([], {}, 7, True, None)
+        cases = (
+            ("summary source", lambda raw, value: raw["sources"][0].update(sourceId=value), "invalid source closure"),
+            ("summary page identity", lambda raw, value: raw["sources"][0].update(pageIdentities=[value]), "invalid source closure"),
+            ("payload source", lambda raw, value: raw["rawPayloads"][0].update(sourceId=value), "invalid page closure"),
+            ("payload page identity", lambda raw, value: raw["rawPayloads"][0].update(pageIdentity=value), "invalid page closure"),
+        )
+        for label, mutate, message in cases:
+            for hostile in hostile_values:
+                with self.subTest(label=label, hostile=type(hostile).__name__):
+                    adapter = Adapter()
+                    original = adapter._raw
+
+                    def malformed(original=original, mutate=mutate, hostile=hostile):
+                        raw = original()
+                        mutate(raw, hostile)
+                        return raw
+
+                    adapter._raw = malformed
+                    with self.assertRaisesRegex(CollectionError, f"^{message}$"):
+                        collect(self.args(), adapters={SERVICE: adapter})
+                    cli = ["--service", SERVICE, "--mode", "fixture", "--source-registry", str(self.registry),
+                           "--dataset-version", VERSION, "--raw-root", str(self.raw),
+                           "--candidate", str(self.candidate), "--receipt", str(self.receipt)]
+                    stderr = io.StringIO()
+                    with mock.patch.dict("scripts.data_atlas.collect.ADAPTERS", {SERVICE: adapter}, clear=True), \
+                            contextlib.redirect_stderr(stderr):
+                        self.assertEqual(main(cli), 1)
+                    self.assertEqual(stderr.getvalue(), "data-atlas-collector: collection-failed\n")
+                    self.assertNotIn(repr(hostile), stderr.getvalue())
+                    self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_untrusted_registry_enum_cli_failure_is_fixed_and_sanitized(self):
+        item = source()
+        item["service"] = ["RAW-ENUM-SENTINEL"]
+        self.write_registry([item])
+        cli = ["--service", SERVICE, "--mode", "fixture", "--source-registry", str(self.registry),
+               "--dataset-version", VERSION, "--raw-root", str(self.raw),
+               "--candidate", str(self.candidate), "--receipt", str(self.receipt)]
+        stderr = io.StringIO()
+        with mock.patch.dict("scripts.data_atlas.collect.ADAPTERS", {SERVICE: Adapter()}, clear=True), \
+                contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(cli), 1)
+        self.assertEqual(stderr.getvalue(), "data-atlas-collector: collection-failed\n")
+        self.assertNotIn("RAW-ENUM-SENTINEL", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+
     def test_live_requires_credential_but_error_is_sanitized(self):
         stderr = io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stderr(stderr):
@@ -375,6 +457,17 @@ class CollectorTests(unittest.TestCase):
         for attempts in (0, 4, True):
             with self.subTest(attempts=attempts), self.assertRaises(CollectionError):
                 context.fetch_page(lambda: None, "source-a", max_attempts=attempts)
+
+    def test_context_and_retry_validate_identifiers_before_dict_or_set_lookup(self):
+        context = AdapterContext(SERVICE, "fixture", VERSION, (source(credential=None),))
+        for hostile in ([], {}, 7, True, None):
+            with self.subTest(operation="credential", hostile=type(hostile).__name__), \
+                    self.assertRaisesRegex(CollectionError, "^invalid source identifier$"):
+                context.credential_for(hostile, "https://api.example.go.kr/v1")
+
+            with self.subTest(operation="retry status", hostile=type(hostile).__name__), \
+                    self.assertRaisesRegex(CollectionError, "^invalid HTTP status$"):
+                HTTPStatusError(hostile)
 
     def test_context_transport_rejects_unapproved_endpoint_before_factory_call(self):
         calls = []

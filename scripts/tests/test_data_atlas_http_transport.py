@@ -127,6 +127,31 @@ class TransportTests(unittest.TestCase):
                 transport.request(url)
         self.assertEqual(calls["resolve"], 0)
 
+    def test_untrusted_request_enum_types_are_rejected_before_membership(self):
+        hostile_values = ([], {}, 7, True, None)
+        for hostile in hostile_values[:-1]:
+            transport, calls, _, _, _ = self.make()
+            with self.subTest(field="url", hostile=type(hostile).__name__), \
+                    self.assertRaisesRegex(TransportError, "^invalid endpoint$"):
+                transport.request(hostile)
+            self.assertEqual(calls["resolve"], 0)
+
+        for hostile in hostile_values:
+            transport, calls, _, _, _ = self.make()
+            with self.subTest(field="method", hostile=type(hostile).__name__), \
+                    self.assertRaises(TransportError):
+                transport.request(method=hostile)
+            self.assertEqual(calls["resolve"], 0)
+
+        for hostile in hostile_values:
+            response = FakeResponse(headers=[("Content-Type", "application/json")], body=b"{}")
+            transport, calls, _, _, _ = self.make(response=response)
+            allowlist = ["application/json", hostile]
+            with self.subTest(field="content type", hostile=type(hostile).__name__), \
+                    self.assertRaisesRegex(TransportError, "^invalid content type allowlist$"):
+                transport.request(content_types=allowlist)
+            self.assertEqual(calls["resolve"], 0)
+
     def test_rejects_entire_dns_set_when_large_or_non_global(self):
         for answers in [("93.184.216.34",) * 9, ("93.184.216.34", "10.0.0.1"),
                         ("::ffff:10.0.0.1",), ("::ffff:93.184.216.34",)]:
@@ -134,6 +159,24 @@ class TransportTests(unittest.TestCase):
             with self.subTest(answers=answers), self.assertRaises(TransportError):
                 transport.request("https://api.example.go.kr/v1")
             self.assertEqual(calls["connect"], [])
+
+    def test_untrusted_dns_and_response_status_types_are_rejected_first(self):
+        for hostile in ([], {}, True, None):
+            def resolver(host, port, **kwargs):
+                return [(hostile, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+            transport = PinnedHTTPSConnection("https://api.example.go.kr/v1", resolver=resolver)
+            with self.subTest(field="address family", hostile=type(hostile).__name__), \
+                    self.assertRaisesRegex(TransportError, "^unsafe DNS response$"):
+                transport.request()
+
+        for hostile in ([], {}, "200", True, None):
+            response = FakeResponse()
+            response.status = hostile
+            transport, _, _, _, _ = self.make(response=response)
+            with self.subTest(field="status", hostile=type(hostile).__name__), \
+                    self.assertRaisesRegex(TransportError, "^invalid response status$"):
+                transport.request()
 
     def test_pins_once_uses_sni_host_header_and_timeouts(self):
         transport, calls, _, context, _ = self.make()
@@ -353,6 +396,10 @@ class ParserTests(unittest.TestCase):
             bounded_json_loads(b"\xef\xbb\xbf{}")
         with self.assertRaisesRegex(TransportError, "duplicate JSON key"):
             bounded_json_loads(b'{"a":1,"a":2}')
+        for hostile in ([], {}, 7, True, None):
+            with self.subTest(charset=type(hostile).__name__), \
+                    self.assertRaisesRegex(TransportError, "^unsupported JSON encoding$"):
+                bounded_json_loads(b"{}", charset=hostile)
 
     def test_xml_depth_rows_and_clearing_iterator(self):
         self.assertEqual(len(list(iter_bounded_xml(b"<r><row/><row/></r>", row_tag="row", max_rows=2))), 2)

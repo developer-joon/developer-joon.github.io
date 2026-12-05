@@ -83,6 +83,8 @@ def _canonical_global_ip(text: str) -> str:
 
 
 def _origin_parts(url: str) -> tuple[str, int, str]:
+    if not isinstance(url, str):
+        raise TransportError("invalid endpoint")
     try:
         parsed = urllib.parse.urlsplit(url)
         port = parsed.port
@@ -183,7 +185,9 @@ class PinnedHTTPSConnection:
         addresses: list[str] = []
         for record in records:
             if (not isinstance(record, tuple) or len(record) < 5
-                    or record[0] not in {socket.AF_INET, socket.AF_INET6} or record[1] != socket.SOCK_STREAM):
+                    or isinstance(record[0], bool) or not isinstance(record[0], int)
+                    or record[0] not in {socket.AF_INET, socket.AF_INET6}
+                    or record[1] != socket.SOCK_STREAM):
                 raise TransportError("unsafe DNS response")
             sockaddr = record[4]
             if not isinstance(sockaddr, tuple) or not sockaddr:
@@ -221,13 +225,22 @@ class PinnedHTTPSConnection:
 
     def request(self, url: str | None = None, *, method: str = "GET", headers: dict[str, str] | None = None,
                 content_types: set[str] | frozenset[str] | None = None) -> BoundedResponse:
-        target = url or self.endpoint
+        target = self.endpoint if url is None else url
         host, port, _ = _origin_parts(target)
         parsed = urllib.parse.urlsplit(target)
         if host != self.host or port != self.port:
             raise TransportError("endpoint not allowlisted")
-        if method not in {"GET", "HEAD"}:
+        if not isinstance(method, str) or method not in {"GET", "HEAD"}:
             raise TransportError("method rejected")
+        if headers is not None and not isinstance(headers, dict):
+            raise TransportError("unsafe request header")
+        if content_types is None:
+            allowed_types = frozenset({"application/json", "application/xml", "text/xml", "application/octet-stream", "text/csv"})
+        elif (not isinstance(content_types, (set, frozenset))
+              or any(not isinstance(item, str) for item in content_types)):
+            raise TransportError("invalid content type allowlist")
+        else:
+            allowed_types = frozenset(item.lower() for item in content_types)
         supplied = headers or {}
         if any(not isinstance(name, str) or not _TOKEN.fullmatch(name) or name.lower() in {"host", "connection", "content-length", "transfer-encoding"}
                for name in supplied):
@@ -248,12 +261,14 @@ class PinnedHTTPSConnection:
             response = self._response_factory(tls)
             if hasattr(response, "begin"):
                 response.begin()
-            status = int(response.status)
+            status = response.status
+            if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+                raise TransportError("invalid response status")
             if 300 <= status <= 399 and status != 304:
                 raise TransportError("redirect rejected")
             raw_headers = list(response.getheaders())
             normalized, content_length, encoding, media_type, charset = self._validate_headers(
-                method, status, getattr(response, "reason", ""), raw_headers, content_types)
+                method, status, getattr(response, "reason", ""), raw_headers, allowed_types)
             bodyless = method == "HEAD" or 100 <= status <= 199 or status in {204, 304}
             body = b"" if bodyless else self._read_body(response, content_length, encoding)
             return BoundedResponse(status, tuple(normalized), body, media_type, charset)
@@ -324,8 +339,7 @@ class PinnedHTTPSConnection:
             raise TransportError("invalid content type")
         if types:
             media, charset = _parse_content_type(types[0])
-            allowed = {item.lower() for item in (content_types or {"application/json", "application/xml", "text/xml", "application/octet-stream", "text/csv"})}
-            if media not in allowed:
+            if media not in content_types:
                 raise TransportError("content type rejected")
         else:
             media, charset = "", None
@@ -416,7 +430,8 @@ def bounded_json_loads(data: bytes, *, charset: str = "utf-8", max_depth: int = 
     max_bytes = _positive_limit(max_bytes, DECODED_BYTES, "decoded bytes")
     if len(data) > max_bytes:
         raise TransportError("decoded body too large")
-    if charset.lower() not in {"utf-8", "us-ascii"} or data.startswith((b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff")):
+    if (not isinstance(charset, str) or charset.lower() not in {"utf-8", "us-ascii"}
+            or data.startswith((b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff"))):
         raise TransportError("unsupported JSON encoding")
     _scan_json_depth(data, max_depth, max_rows)
     try:

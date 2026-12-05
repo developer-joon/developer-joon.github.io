@@ -57,6 +57,8 @@ class TransientCollectionError(CollectionError):
 
 class HTTPStatusError(CollectionError):
     def __init__(self, status: int):
+        if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+            raise CollectionError("invalid HTTP status")
         self.status = status
         super().__init__(f"HTTP status {status}")
 
@@ -140,7 +142,7 @@ def _validate_source(value: Any) -> None:
     for key in ("sourceId", "officialDatasetId"):
         if not isinstance(value[key], str) or not _ID.fullmatch(value[key]):
             raise CollectionError("invalid source identifier")
-    if value["service"] not in SERVICES:
+    if not isinstance(value["service"], str) or value["service"] not in SERVICES:
         raise CollectionError("invalid source service")
     _text(value["provider"], 512, "provider")
     _https_url(value["canonicalDocumentUrl"], "canonical document URL")
@@ -161,7 +163,10 @@ def _validate_source(value: Any) -> None:
         _integer(endpoint["maxPageSize"], 1, 100000, "page size")
     _exact(value["collection"], {"pagination", "closure", "retryableStatuses"}, "collection")
     collection = value["collection"]
-    if collection["pagination"] not in {"page", "cursor", "none"} or collection["closure"] not in {"total-count", "next-cursor", "empty-page", "single-response"}:
+    if (not isinstance(collection["pagination"], str)
+            or collection["pagination"] not in {"page", "cursor", "none"}
+            or not isinstance(collection["closure"], str)
+            or collection["closure"] not in {"total-count", "next-cursor", "empty-page", "single-response"}):
         raise CollectionError("invalid collection")
     statuses = collection["retryableStatuses"]
     if (not isinstance(statuses, list) or len(statuses) > 16
@@ -177,7 +182,7 @@ def _validate_source(value: Any) -> None:
     _integer(license_value["rawRetentionDays"], 0, 3650, "retention")
     if license_value["correctionUrl"] is not None:
         _https_url(license_value["correctionUrl"], "correction URL")
-    if value["status"] != "approved":
+    if not isinstance(value["status"], str) or value["status"] != "approved":
         raise CollectionError("invalid source status")
     _validate_seal(value["reviewSeal"])
 
@@ -242,6 +247,10 @@ class AdapterContext:
     _read_timeout: int = field(default=READ_TIMEOUT, repr=False)
 
     def credential_for(self, source_id: str, endpoint: str) -> str | None:
+        if not isinstance(source_id, str):
+            raise CollectionError("invalid source identifier")
+        if not isinstance(endpoint, str):
+            raise CollectionError("invalid endpoint")
         return self._credentials.get((source_id, endpoint))
 
     def transport(self, source_id: str, endpoint: str, **overrides: int):
@@ -891,7 +900,8 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
             mutation_hook: Callable[[str], None] | None = None):
     """Collect one service using an explicitly injected, registered adapter."""
     started = _timestamp()
-    if args.service not in SERVICES or args.mode not in {"fixture", "live"}:
+    if (not isinstance(args.service, str) or args.service not in SERVICES
+            or not isinstance(args.mode, str) or args.mode not in {"fixture", "live"}):
         raise CollectionError("invalid collection selection")
     adapter = adapters.get(args.service)
     if adapter is None:
