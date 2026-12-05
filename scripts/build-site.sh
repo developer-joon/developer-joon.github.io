@@ -25,6 +25,8 @@ rm -rf _site/community
 mkdir -p _site/community
 cp -a community-app/dist/. _site/community/
 
+node scripts/assemble-data-atlas.mjs
+
 install_benefits_shell() {
   local source="$1"
   local destination="$2"
@@ -63,6 +65,7 @@ case "${COMMUNITY_SNAPSHOT_MODE:-fixture}" in
     ;;
 esac
 
+node --test scripts/assemble-data-atlas.test.mjs
 node --test scripts/verify-site.test.mjs
 node --test scripts/verify-seo-artifact.test.mjs
 node scripts/verify-site.mjs _site

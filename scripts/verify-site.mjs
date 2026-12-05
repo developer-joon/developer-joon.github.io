@@ -61,6 +61,7 @@ const requiredFiles = [
   'community/admin/benefit-claims/index.html',
   'benefits/index.html',
   'benefits/company/index.html',
+  'data/index.html',
 ]
 
 const forbiddenSegments = new Set([
@@ -682,6 +683,12 @@ async function walk(relativeDirectory = '', traversal = { entries: 0 }, depth = 
   const files = []
   for (const entry of entries) {
     const relativePath = path.posix.join(relativeDirectory, entry.name)
+    if (relativePath === 'data/data-atlas' || relativePath.startsWith('data/data-atlas/')) {
+      fail(`Data Atlas source registry leaked into artifact: ${relativePath}`)
+    }
+    if (relativePath.split('/').some((segment) => segment.startsWith('.data-atlas-stage-'))) {
+      fail(`Data Atlas staging residue leaked into artifact: ${relativePath}`)
+    }
     traversal.entries += 1
     if (traversal.entries > MAX_ARTIFACT_ENTRIES) {
       artifactInventorySafe = false
@@ -733,22 +740,22 @@ async function walk(relativeDirectory = '', traversal = { entries: 0 }, depth = 
   return files
 }
 
-async function assertDuplicateBenefitsRootAbsent() {
+async function assertCommunityDuplicateAbsent(name) {
   const communityPath = path.join(siteRoot, 'community')
   let communityStat
   try {
     communityStat = await lstat(communityPath)
   } catch (error) {
-    if (error.code !== 'ENOENT') fail(`cannot inspect community for duplicate benefits-root path: ${error.message}`)
+    if (error.code !== 'ENOENT') fail(`cannot inspect community for duplicate ${name} path: ${error.message}`)
     return
   }
   if (!communityStat.isDirectory() || communityStat.isSymbolicLink()) return
 
   try {
-    await lstat(path.join(communityPath, 'benefits-root'))
-    fail('community/benefits-root duplicate path must be absent')
+    await lstat(path.join(communityPath, name))
+    fail(`community/${name} duplicate path must be absent`)
   } catch (error) {
-    if (error.code !== 'ENOENT') fail(`cannot inspect community/benefits-root duplicate path: ${error.message}`)
+    if (error.code !== 'ENOENT') fail(`cannot inspect community/${name} duplicate path: ${error.message}`)
   }
 }
 
@@ -938,8 +945,8 @@ const EAGER_BENEFITS_ROLES = new Map([
     imports: new Set(),
   }],
   ['react', {
-    key: /^_react-([A-Za-z0-9_-]{8,})\.js$/,
-    file: /^assets\/react-([A-Za-z0-9_-]{8,})\.js$/,
+    key: /^_(?:react|community)-([A-Za-z0-9_-]{8,})\.js$/,
+    file: /^assets\/(?:react|community)-([A-Za-z0-9_-]{8,})\.js$/,
     imports: new Set(['jsx-runtime']),
   }],
   ['jsx-runtime', {
@@ -949,8 +956,12 @@ const EAGER_BENEFITS_ROLES = new Map([
   }],
 ])
 
+function canonicalEagerRole(name) {
+  return name === 'community' ? 'react' : name
+}
+
 function assertEagerRoleRecord(key, record) {
-  const descriptor = EAGER_BENEFITS_ROLES.get(record.name)
+  const descriptor = EAGER_BENEFITS_ROLES.get(canonicalEagerRole(record.name))
   if (!descriptor) {
     throw new Error(`eager import record ${JSON.stringify(key)} does not match an allowed eager role descriptor`)
   }
@@ -1027,12 +1038,13 @@ async function verifyEagerBenefitsGraph(manifest, entryKey, relativePath) {
       throw new Error(`eager import record ${JSON.stringify(key)} has unsafe eager import file ${JSON.stringify(record.file)}`)
     }
     const descriptor = assertEagerRoleRecord(key, record)
-    const priorRoleOwner = roleOwners.get(record.name)
+    const role = canonicalEagerRole(record.name)
+    const priorRoleOwner = roleOwners.get(role)
     if (priorRoleOwner !== undefined && priorRoleOwner !== key) {
-      throw new Error(`duplicate eager role ${JSON.stringify(record.name)} is claimed by ${JSON.stringify(priorRoleOwner)} and ${JSON.stringify(key)}`)
+      throw new Error(`duplicate eager role ${JSON.stringify(role)} is claimed by ${JSON.stringify(priorRoleOwner)} and ${JSON.stringify(key)}`)
     }
-    roleOwners.set(record.name, key)
-    roleDescriptors.set(record.name, descriptor)
+    roleOwners.set(role, key)
+    roleDescriptors.set(role, descriptor)
 
     const priorOwner = fileOwners.get(record.file)
     if (priorOwner !== undefined && priorOwner !== key) {
@@ -1072,7 +1084,7 @@ async function verifyEagerBenefitsGraph(manifest, entryKey, relativePath) {
     }
     for (const [role, key] of roleOwners) {
       const imports = manifest[key].imports ?? []
-      const importedRoles = new Set(imports.map(importKey => manifest[importKey].name))
+      const importedRoles = new Set(imports.map(importKey => canonicalEagerRole(manifest[importKey].name)))
       const expectedImports = roleDescriptors.get(role).imports
       if (!sameSet(importedRoles, expectedImports)) {
         throw new Error(`canonical eager role graph has invalid direct imports for ${JSON.stringify(role)}`)
@@ -1146,7 +1158,11 @@ async function main() {
     fail(`site artifact is not a directory: ${siteRoot}`)
   }
 
-  if (rootStat?.isDirectory()) await assertDuplicateBenefitsRootAbsent()
+  if (rootStat?.isDirectory()) {
+    for (const name of ['benefits-root', 'data-root', 'data-artifacts']) {
+      await assertCommunityDuplicateAbsent(name)
+    }
+  }
 
   for (const relativePath of requiredFiles) {
     const fileStat = await stat(relativePath)

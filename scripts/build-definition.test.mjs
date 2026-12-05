@@ -47,6 +47,12 @@ test('excludes repository build definitions from the Jekyll artifact', async () 
   }
 })
 
+test('excludes the repository Data Atlas registry from Jekyll output', async () => {
+  const config = await readFile(path.join(repoRoot, '_config.yml'), 'utf8')
+  const excludedEntries = config.split('\n').map((line) => line.trim())
+  assert.ok(excludedEntries.includes('- data'), 'repository root data/ is not excluded')
+})
+
 test('excludes local credentials and Supabase CLI state from the Docker build context', async () => {
   const dockerignore = (await readFile(path.join(repoRoot, '.dockerignore'), 'utf8'))
     .split('\n')
@@ -156,6 +162,28 @@ test('assembles only the two canonical benefits shells after Vite and removes th
   assert.ok(build.indexOf(removeDuplicate) > build.indexOf(companyCopy), 'duplicate removal must follow both copies')
   assert.match(build, /\[ -f "\$source" \] && \[ ! -L "\$source" \]/)
   assert.match(build, /\[ ! -L "\$destination" \]/)
+})
+
+test('assembles canonical Data Atlas trees after community copy and before snapshots and verification', async () => {
+  const build = await readFile(path.join(repoRoot, 'scripts/build-site.sh'), 'utf8')
+  const vite = 'npm --prefix community-app run build'
+  const jekyll = 'JEKYLL_ENV=production bundle exec jekyll build'
+  const communityCopy = 'cp -a community-app/dist/. _site/community/'
+  const assemble = 'node scripts/assemble-data-atlas.mjs'
+  const snapshots = 'node scripts/community-snapshots.mjs --output _site/community/content --sitemap _site/sitemap.xml'
+  const assemblerTests = 'node --test scripts/assemble-data-atlas.test.mjs'
+  const verifierTests = 'node --test scripts/verify-site.test.mjs'
+  const finalVerifier = 'node scripts/verify-site.mjs _site'
+
+  assert.equal((build.match(/node scripts\/assemble-data-atlas\.mjs/g) ?? []).length, 1)
+  assert.ok(build.indexOf(assemble) > build.indexOf(vite), 'Data Atlas assembly must follow Vite')
+  assert.ok(build.indexOf(assemble) > build.indexOf(jekyll), 'Data Atlas assembly must follow Jekyll')
+  assert.ok(build.indexOf(assemble) > build.indexOf(communityCopy), 'Data Atlas assembly must follow community copy')
+  assert.ok(build.indexOf(assemble) < build.indexOf(snapshots), 'Data Atlas assembly must precede snapshots')
+  assert.ok(build.indexOf(assemblerTests) > build.indexOf(snapshots), 'assembler self-tests must follow snapshots')
+  assert.ok(build.indexOf(assemblerTests) < build.indexOf(verifierTests), 'assembler self-tests must precede verifier self-tests')
+  assert.ok(build.indexOf(assemble) < build.indexOf(verifierTests), 'Data Atlas assembly must precede verifier self-tests')
+  assert.ok(build.indexOf(assemble) < build.indexOf(finalVerifier), 'Data Atlas assembly must precede final verification')
 })
 
 test('keeps community and canonical benefits entry titles aligned with the release verifier contract', async () => {

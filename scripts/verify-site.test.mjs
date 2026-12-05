@@ -122,6 +122,7 @@ async function makeValidArtifact() {
   await put(root, 'community/benefits/directory/index.html', '<!doctype html><html lang="ko"><head><title>국내 기업 검색 · Benefit Atlas</title><meta name="description" content="공개 근거"><link rel="canonical" href="https://www.breadlab.ai/community/benefits/directory/"><script type="module" src="/community/assets/benefits-main-Ab12Cd34.js"></script></head><body><div id="app"></div></body></html>')
   await put(root, 'benefits/index.html', '<!doctype html><html lang="ko"><head><title>기업 복지 검색 · Breadlab</title><link rel="canonical" href="https://breadlab.ai/benefits/"><script type="module" crossorigin src="/community/assets/benefits-main-Ab12Cd34.js"></script></head><body><div id="app"></div></body></html>')
   await put(root, 'benefits/company/index.html', '<!doctype html><html lang="ko"><head><title>기업 복지 상세 · Breadlab</title><link rel="canonical" href="https://breadlab.ai/benefits/company/"><script type="module" crossorigin src="/community/assets/benefits-main-Ab12Cd34.js"></script></head><body><div id="app"></div></body></html>')
+  await put(root, 'data/index.html', '<!doctype html><html lang="ko"><head><title>Data Atlas</title></head><body><div id="app"></div></body></html>')
   await put(root, snapshotPath, `<title>Published snapshot example | Breadlab 커뮤니티</title><link rel="canonical" href="${snapshotUrl}"><meta property="og:type" content="article"><meta property="og:url" content="${snapshotUrl}"><script type="application/ld+json">{"@type":"BlogPosting"}</script>`)
   await put(root, 'privacy.html', '<title>개인정보처리방침 – Ria & Seoa PaPa</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 Google OAuth 로그인은 Supabase Auth를 사용합니다. 안정적인 provider subject는 인증 계층에서만 사용하고 공개 프로필에는 개인정보가 아닌 결정적 로그인 이름, 최대 120자의 Google 표시 이름, 최대 2,048자의 HTTPS 프로필 이미지 URL, 사용자 ID와 로그인 세션 정보를 처리합니다. 이메일과 provider access token 또는 refresh token은 공개 프로필에 저장하지 않습니다. 처리 완료 후 최대 3년')
   await put(root, 'CNAME', 'www.breadlab.ai\n')
@@ -282,6 +283,98 @@ test('accepts a minimal valid generated artifact', async () => {
     assert.equal(result.status, 0, result.stderr)
   })
 })
+
+test('rejects a missing canonical Data Atlas entry', async () => {
+  await withArtifact(async (root) => {
+    await rm(path.join(root, 'data/index.html'))
+    const result = verify(root)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /missing required artifact: data\/index\.html/)
+  })
+})
+
+test('rejects a canonical Data Atlas entry symlink', async () => {
+  await withArtifact(async (root) => {
+    await rm(path.join(root, 'data/index.html'))
+    await symlink('../index.html', path.join(root, 'data/index.html'))
+    const result = verify(root)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /required artifact is not a regular file: data\/index\.html|symbolic link.*data\/index\.html/)
+  })
+})
+
+test('rejects a canonical Data Atlas parent symlink escaping the artifact', async () => {
+  const outside = await mkdtemp(path.join(tmpdir(), 'verify-site-data-outside-'))
+  try {
+    await put(outside, 'index.html', 'outside')
+    await withArtifact(async (root) => {
+      await rm(path.join(root, 'data'), { recursive: true })
+      await symlink(outside, path.join(root, 'data'))
+      const result = verify(root)
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /symbolic link.*data/)
+    })
+  } finally {
+    await rm(outside, { recursive: true, force: true })
+  }
+})
+
+test('rejects a canonical Data Atlas entry FIFO without opening it', { skip: process.platform === 'win32' }, async () => {
+  await withArtifact(async (root) => {
+    const index = path.join(root, 'data/index.html')
+    await rm(index)
+    const created = spawnSync('mkfifo', [index], { encoding: 'utf8' })
+    assert.equal(created.status, 0, created.stderr)
+    const result = spawnSync(process.execPath, [verifier, root], { encoding: 'utf8', timeout: 5_000 })
+    assert.notEqual(result.error?.code, 'ETIMEDOUT')
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /required artifact is not a regular file: data\/index\.html|special artifact entry.*data\/index\.html.*FIFO/)
+  })
+})
+
+for (const duplicate of ['community/data-root', 'community/data-artifacts']) {
+  for (const kind of ['directory', 'file', 'symlink']) {
+    test(`rejects ${duplicate} duplicate as a ${kind}`, async () => {
+      await withArtifact(async (root) => {
+        const duplicatePath = path.join(root, duplicate)
+        if (kind === 'directory') await mkdir(duplicatePath, { recursive: true })
+        if (kind === 'file') await put(root, duplicate, 'duplicate')
+        if (kind === 'symlink') {
+          await mkdir(path.dirname(duplicatePath), { recursive: true })
+          await symlink('../data/index.html', duplicatePath)
+        }
+        const result = verify(root)
+        assert.notEqual(result.status, 0)
+        assert.match(result.stderr, new RegExp(`${duplicate.replace('/', '\\/')} duplicate path must be absent`))
+      })
+    })
+  }
+}
+
+test('rejects Data Atlas source registry and staging residue', async () => {
+  await withArtifact(async (root) => {
+    await put(root, 'data/data-atlas/reviews/private.json', '{}')
+    await put(root, '.data-atlas-stage-leftover/data/index.html', 'staged')
+    const result = verify(root)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Data Atlas source registry leaked into artifact: data\/data-atlas/)
+    assert.match(result.stderr, /Data Atlas staging residue leaked into artifact: \.data-atlas-stage-leftover/)
+  })
+})
+
+for (const duplicate of ['community/data-root', 'community/data-artifacts']) {
+  test(`rejects ${duplicate} duplicate as a special entry`, { skip: process.platform === 'win32' }, async () => {
+    await withArtifact(async (root) => {
+      const duplicatePath = path.join(root, duplicate)
+      const created = spawnSync('mkfifo', [duplicatePath], { encoding: 'utf8' })
+      assert.equal(created.status, 0, created.stderr)
+      const result = spawnSync(process.execPath, [verifier, root], { encoding: 'utf8', timeout: 5_000 })
+      assert.notEqual(result.error?.code, 'ETIMEDOUT')
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, new RegExp(`${duplicate.replace('/', '\\/')} duplicate path must be absent`))
+    })
+  })
+}
 
 for (const [relativePath] of kkorinoteRoutes) {
   test(`Kkorinote rejects missing route ${relativePath}`, async () => {
@@ -753,6 +846,28 @@ test('accepts the production-shaped Vite manifest benefits-main binding', async 
 
 test('accepts the current production eager benefitCompanyId utility role', async () => {
   await withArtifact(async (root) => {
+    const result = verify(root)
+    assert.equal(result.status, 0, result.stderr)
+  })
+})
+
+test('accepts the current production shared community runtime role', async () => {
+  await withArtifact(async (root) => {
+    await put(root, 'community/assets/community-Ab12Cd34.js')
+    await mutateManifest(root, (manifest) => {
+      const runtime = manifest['_react-Zy98Xw76.js']
+      delete manifest['_react-Zy98Xw76.js']
+      manifest['_community-Ab12Cd34.js'] = {
+        ...runtime,
+        file: 'assets/community-Ab12Cd34.js',
+        name: 'community',
+      }
+      for (const record of Object.values(manifest)) {
+        if (Array.isArray(record.imports)) {
+          record.imports = record.imports.map((key) => key === '_react-Zy98Xw76.js' ? '_community-Ab12Cd34.js' : key)
+        }
+      }
+    })
     const result = verify(root)
     assert.equal(result.status, 0, result.stderr)
   })
