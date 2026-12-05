@@ -20,6 +20,14 @@ async function assertNoResidue(f){const names=await readdir(f.serviceRoot);asser
 async function repinDecision(f,c,mutate){const value=JSON.parse(await readFile(f.decisionPath));mutate(value);const bytes=json(value);await writeFile(f.decisionPath,bytes,{mode:0o600});const pin=sha(bytes);const set=JSON.parse(await readFile(c.decisionSetPath));set.entries[0].decisionSha256=pin;const setBytes=canonical(set);await writeFile(c.decisionSetPath,setBytes);const candidate=JSON.parse(await readFile(c.candidatePath));candidate.sourceDecisionSetSha256=sha(setBytes);await writeFile(c.candidatePath,json(candidate));const registry=JSON.parse(await readFile(f.registryPath));registry.sources[0].reviewSeal.decisionSha256=pin;registry.sources[0].reviewSeal.permissions=value.permissions;await writeFile(f.registryPath,json(registry))}
 async function repinDecisionSet(c,mutate){const before=await readFile(c.decisionSetPath),value=JSON.parse(before);mutate(value);assert.equal(sourceDecisionSetSchema.safeParse(value).success,true);const bytes=canonical(value);assert.notEqual(sha(bytes),sha(before));await writeFile(c.decisionSetPath,bytes);const candidate=JSON.parse(await readFile(c.candidatePath));candidate.sourceDecisionSetSha256=sha(bytes);await writeFile(c.candidatePath,json(candidate));assert.equal(candidate.sourceDecisionSetSha256,sha(await readFile(c.decisionSetPath)));return candidate}
 async function authorityError(f,c,candidate=null){candidate??=JSON.parse(await readFile(c.candidatePath));try{validatePublicationAuthority({candidate,decisionSetPath:c.decisionSetPath,sourceRegistryPath:f.registryPath});assert.fail('authority mutation was accepted')}catch(error){return error}}
+async function repinInstalledManifest(f,version,previousDatasetVersion){
+  const root=path.join(f.serviceRoot,version),manifestPath=path.join(root,'manifest.json'),receiptPath=path.join(root,'verification/receipt.json'),candidatePath=path.join(root,'verification/candidate-v1.json')
+  const manifest=JSON.parse(await readFile(manifestPath));manifest.previousDatasetVersion=previousDatasetVersion;const manifestBytes=json(manifest);await writeFile(manifestPath,manifestBytes)
+  const receipt=JSON.parse(await readFile(receiptPath));receipt.manifestSha256=sha(manifestBytes);const receiptBytes=json(receipt);await writeFile(receiptPath,receiptBytes)
+  const candidate=JSON.parse(await readFile(candidatePath));candidate.manifestSha256=sha(manifestBytes);candidate.verifierReceiptSha256=sha(receiptBytes);candidate.files.find(file=>file.path==='manifest.json').sha256=sha(manifestBytes);candidate.files.find(file=>file.path==='verification/receipt.json').sha256=sha(receiptBytes);await writeFile(candidatePath,json(candidate))
+  return sha(manifestBytes)
+}
+function verifyService(f,c){return spawnSync(process.execPath,[verifierCli,'--service-root',f.serviceRoot,'--decision-set',c.decisionSetPath,'--source-registry',f.registryPath],{encoding:'utf8'})}
 
 await test('installs a verified immutable version and commits active pointer last',async()=>fixtureTest(async f=>{
   const c=await buildCandidate(f,'synthetic-2026.1',null);const result=run(f,c);assert.equal(result.status,0,result.stderr)
@@ -110,6 +118,38 @@ await test('retains the exact safe candidate projection and service verifier che
   const installedFiles=(await readdir(f.serviceRoot,{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>path.join(entry.parentPath,entry.name))
   const publicText=(await Promise.all(installedFiles.map(file=>readFile(file,'utf8')))).join('\n')
   assert.equal(publicText.includes(f.custody),false);assert.equal(publicText.includes('source-review-decision-v1'),false)
+}))
+
+await test('service verifier binds active previous exactly to the current manifest lineage',async()=>fixtureTest(async f=>{
+  const versions=[];let previous=null
+  for(let index=1;index<=3;index++){const candidate=await buildCandidate(f,`synthetic-2026.${index}`,previous);assert.equal(run(f,candidate).status,0);versions.push(candidate);previous=candidate.descriptor.datasetVersion}
+  const activePath=path.join(f.serviceRoot,'active.json'),active=await pointer(f)
+  const firstManifest=await readFile(path.join(f.serviceRoot,'synthetic-2026.1/manifest.json'))
+  active.previous={datasetVersion:'synthetic-2026.1',manifestUrl:'/data-artifacts/certifications/synthetic-2026.1/manifest.json',manifestSha256:sha(firstManifest)}
+  await writeFile(activePath,json(active))
+  const forgedPrevious=verifyService(f,versions[2]);assert.notEqual(forgedPrevious.status,0);assert.match(forgedPrevious.stderr,/active previous lineage mismatch/)
+
+  active.previous={datasetVersion:'synthetic-2026.2',manifestUrl:'/data-artifacts/certifications/synthetic-2026.2/manifest.json',manifestSha256:sha(await readFile(path.join(f.serviceRoot,'synthetic-2026.2/manifest.json')))}
+  active.current.manifestSha256=await repinInstalledManifest(f,'synthetic-2026.3','synthetic-2026.1');await writeFile(activePath,json(active))
+  const forgedManifest=verifyService(f,versions[2]);assert.notEqual(forgedManifest.status,0);assert.match(forgedManifest.stderr,/active previous lineage mismatch/)
+}))
+
+await test('service verifier rejects both null/non-null lineage directions and accepts exact bindings',async()=>fixtureTest(async f=>{
+  const first=await buildCandidate(f,'synthetic-2026.1',null);assert.equal(run(f,first).status,0);assert.equal(verifyService(f,first).status,0,'null/null must pass')
+  const second=await buildCandidate(f,'synthetic-2026.2','synthetic-2026.1');assert.equal(run(f,second).status,0);assert.equal(verifyService(f,second).status,0,'exact match must pass')
+  const activePath=path.join(f.serviceRoot,'active.json'),active=await pointer(f)
+  active.previous=null;await writeFile(activePath,json(active));const missingPrevious=verifyService(f,second);assert.notEqual(missingPrevious.status,0);assert.match(missingPrevious.stderr,/active previous lineage mismatch/)
+  active.previous={datasetVersion:'synthetic-2026.1',manifestUrl:'/data-artifacts/certifications/synthetic-2026.1/manifest.json',manifestSha256:sha(await readFile(path.join(f.serviceRoot,'synthetic-2026.1/manifest.json')))}
+  active.current.manifestSha256=await repinInstalledManifest(f,'synthetic-2026.2',null);await writeFile(activePath,json(active));const unexpectedPrevious=verifyService(f,second);assert.notEqual(unexpectedPrevious.status,0);assert.match(unexpectedPrevious.stderr,/active previous lineage mismatch/)
+}))
+
+await test('publisher rejects forged prior lineage before version or receipt writes and preserves pointer bytes',async()=>fixtureTest(async f=>{
+  let previous=null,last
+  for(let index=1;index<=3;index++){last=await buildCandidate(f,`synthetic-2026.${index}`,previous);assert.equal(run(f,last).status,0);previous=last.descriptor.datasetVersion}
+  const activePath=path.join(f.serviceRoot,'active.json'),active=await pointer(f),firstManifest=await readFile(path.join(f.serviceRoot,'synthetic-2026.1/manifest.json'))
+  active.previous={datasetVersion:'synthetic-2026.1',manifestUrl:'/data-artifacts/certifications/synthetic-2026.1/manifest.json',manifestSha256:sha(firstManifest)};await writeFile(activePath,json(active));const before=await readFile(activePath)
+  const fourth=await buildCandidate(f,'synthetic-2026.4','synthetic-2026.3'),receipt=path.join(f.receipts,'forged-prior.json'),result=run(f,fourth,{receipt})
+  assert.notEqual(result.status,0);assert.deepEqual(await readFile(activePath),before);await assert.rejects(stat(path.join(f.serviceRoot,'synthetic-2026.4')));await assert.rejects(readFile(receipt));await assertNoResidue(f)
 }))
 
 await test('service verification fails closed on retained authority, pointer, prior payload, exact directories, raw decision, and registry mutations',async()=>{

@@ -339,7 +339,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   return options.returnContext ? { receipt: expected, candidate, candidateBytes, manifest, manifestBytes } : expected
 }
 
-export async function verifyDataAtlasService(serviceRoot, { decisionSetPath, sourceRegistryPath }) {
+export async function verifyDataAtlasActivePointer(serviceRoot) {
   assertCanonicalAbsolute(serviceRoot)
   await assertRealPath(serviceRoot, 'service root', true)
   const pointerBytes = await readRegular(path.join(serviceRoot, 'active.json'), 'active pointer', 2 * 1024 * 1024)
@@ -356,6 +356,14 @@ export async function verifyDataAtlasService(serviceRoot, { decisionSetPath, sou
   }
   const current = await verifyBinding(pointer.current)
   const previous = pointer.previous ? await verifyBinding(pointer.previous) : null
+  const manifestPrevious = current.manifest.previousDatasetVersion
+  const pointerPrevious = pointer.previous?.datasetVersion ?? null
+  if (manifestPrevious !== pointerPrevious) fail('active previous lineage mismatch')
+  return { pointer, pointerBytes, current, previous }
+}
+
+export async function verifyDataAtlasService(serviceRoot, { decisionSetPath, sourceRegistryPath }) {
+  const { pointer, current, previous } = await verifyDataAtlasActivePointer(serviceRoot)
   try {
     validatePublicationAuthority({ candidate: current.candidate, decisionSetPath, sourceRegistryPath })
   } catch { fail('current publication authority mismatch') }
