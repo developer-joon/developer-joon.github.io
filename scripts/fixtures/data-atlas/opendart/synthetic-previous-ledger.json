@@ -9,7 +9,7 @@
       "count": 1
     },
     "opendart": {
-      "sourceId": "synthetic-prior-opendart-v1",
+      "sourceId": "opendart-employees",
       "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "count": 1
     }
@@ -30,7 +30,7 @@
       "modifyDate": "20250101",
       "sourceReceipt": {
         "fixtureKind": "synthetic",
-        "sourceId": "synthetic-prior-opendart-v1",
+        "sourceId": "opendart-employees",
         "mode": "synthetic"
       }
     }

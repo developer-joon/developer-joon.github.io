@@ -389,9 +389,19 @@ node scripts/verify-data-atlas-artifacts.mjs \
 
 **Test first:** 강한 공식 식별자만 자동 연결, 이름 매칭은 review candidate, alias 보존, 충돌 quarantine, canonical `KR-BIZ-*` 영속성을 검사한다.
 
-**Run:** `python3 -m unittest scripts.tests.test_data_atlas_company_identity -v`
+**Run:** Generate only to a new candidate pathname; the compiler never updates the tracked ledger or any existing path. The successful `linkat` is a non-authoritative review-candidate commit, and Task 9 owns later reviewed immutable publication.
 
-**Commit:** `feat: link opendart company identities`
+```bash
+python3 -m unittest scripts.tests.test_data_atlas_company_identity -v
+candidate_dir=$(mktemp -d "$TMPDIR/data-atlas-identity.XXXXXX")
+python3 scripts/data_atlas/company_identity.py \
+  --benefit-companies scripts/fixtures/data-atlas/opendart/synthetic-benefit-companies.json \
+  --opendart-companies scripts/fixtures/data-atlas/opendart/synthetic-opendart-companies.json \
+  --previous-ledger data/data-atlas/company-identity-ledger.json \
+  --output "$candidate_dir/company-identity-ledger.candidate.json"
+```
+
+**Commit:** `refactor: publish identity ledgers as candidates`.
 
 ### Task 13a: 직원 collector와 normalizer
 

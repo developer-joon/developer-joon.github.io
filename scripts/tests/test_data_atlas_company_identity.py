@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import stat
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -101,7 +102,7 @@ class CompanyIdentityTests(unittest.TestCase):
 
     def test_prior_binding_and_strong_ids_are_immutable_and_aliases_additive(self):
         prior = empty_previous()
-        prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "가상새벽 주식회사", "aliases": ["옛가상명"], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000001", "corpName": "가상새벽", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "old", "mode": "synthetic"}}]
+        prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "가상새벽 주식회사", "aliases": ["옛가상명"], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000001", "corpName": "가상새벽", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         result = build_ledger(benefit(company(aliases=["새가상명"])), opendart(dart(businessRegistrationNumber="9000000001")), prior, b"b", b"d")
         self.assertEqual("KR-BIZ-9000000001", result["linked"][0]["canonicalCompanyId"])
         self.assertEqual(["옛가상명", "가상새벽 주식회사", "새가상명", "(주)가상새벽"], result["linked"][0]["aliases"])
@@ -109,6 +110,50 @@ class CompanyIdentityTests(unittest.TestCase):
         moved = build_ledger(benefit(company()), changed, prior, b"b", b"d")
         self.assertEqual([], moved["linked"])
         self.assertEqual("previous_binding_conflict", moved["quarantined"][0]["reason"])
+
+    def test_prior_link_is_not_current_evidence_when_prior_id_is_missing_or_replaced(self):
+        prior = empty_previous()
+        prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거회사", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001", "stockCode": "900001"}, "corpCode": "90000001", "corpName": "과거회사", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
+        cases = (
+            (company(identifiers={"businessRegistrationNumber": "9000000001"}), dart(businessRegistrationNumber="9000000001")),
+            (company(identifiers={"businessRegistrationNumber": "9000000001", "stockCode": "900002"}), dart(businessRegistrationNumber="9000000001", stockCode="900002")),
+            (company(identifiers={"businessRegistrationNumber": "9000000001", "stockCode": "900001"}), dart(businessRegistrationNumber="9000000001", stockCode="900002")),
+        )
+        for bitem, ditem in cases:
+            with self.subTest(bitem=bitem, ditem=ditem):
+                result = build_ledger(benefit(bitem), opendart(ditem), prior, b"b", b"d")
+                self.assertEqual([], result["linked"])
+                self.assertTrue(any(item["reason"] == "previous_binding_conflict" for item in result["quarantined"]))
+
+    def test_failed_prior_binding_carries_typed_ids_as_future_tombstones(self):
+        prior = empty_previous()
+        prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001", "stockCode": "900001"}, "corpCode": "90000001", "corpName": "과거", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
+        failed = build_ledger(benefit(), opendart(), prior, b"first-b", b"first-d")
+        self.assertIn("stockCode:900001", failed["quarantined"][0]["evidence"])
+        later = build_ledger(benefit(company("KR-BIZ-9000000002", identifiers={"stockCode": "900001"})), opendart(dart("90000002", stockCode="900001")), failed, b"second-b", b"second-d")
+        self.assertEqual([], later["linked"])
+
+    def test_prior_identifier_reuse_and_partial_bad_component_quarantine_all_implicated(self):
+        prior = empty_previous()
+        prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001", "stockCode": "900001"}, "corpCode": "90000001", "corpName": "과거", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
+        reused = build_ledger(benefit(company("KR-BIZ-9000000002", identifiers={"stockCode": "900001"})), opendart(dart("90000002", stockCode="900001")), prior, b"b", b"d")
+        self.assertEqual([], reused["linked"])
+        self.assertTrue(any("KR-BIZ-9000000002" in item["canonicalCompanyIds"] and "90000002" in item["corpCodes"] for item in reused["quarantined"]))
+
+        benefits = benefit(
+            company("KR-BIZ-9000000001", identifiers={"businessRegistrationNumber": "9000000001", "stockCode": "900002"}),
+            company("KR-BIZ-9000000002", identifiers={"stockCode": "900001"}),
+        )
+        darts = opendart(
+            dart("90000001", stockCode="900001"),
+            dart("90000002", businessRegistrationNumber="9000000001", stockCode="900003"),
+        )
+        split = build_ledger(benefits, darts, prior, b"b", b"d")
+        self.assertEqual([], split["linked"])
+        quarantined_cids = {cid for item in split["quarantined"] for cid in item["canonicalCompanyIds"]}
+        quarantined_codes = {code for item in split["quarantined"] for code in item["corpCodes"]}
+        self.assertEqual({"KR-BIZ-9000000001", "KR-BIZ-9000000002"}, quarantined_cids)
+        self.assertEqual({"90000001", "90000002"}, quarantined_codes)
 
     def test_previous_review_and_quarantine_are_retained(self):
         prior = empty_previous()
@@ -120,7 +165,7 @@ class CompanyIdentityTests(unittest.TestCase):
 
     def test_prior_link_cannot_silently_disappear(self):
         prior = empty_previous()
-        prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "가상새벽 주식회사", "aliases": ["옛가상명"], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000001", "corpName": "가상새벽", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "old", "mode": "synthetic"}}]
+        prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "가상새벽 주식회사", "aliases": ["옛가상명"], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000001", "corpName": "가상새벽", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         result = build_ledger(benefit(), opendart(), prior, b"b", b"d")
         self.assertEqual([], result["linked"])
         self.assertEqual("previous_binding_missing", result["quarantined"][0]["reason"])
@@ -204,7 +249,7 @@ class CompanyIdentityTests(unittest.TestCase):
 
     def test_prior_quarantine_inherits_strong_ids_from_prior_link(self):
         prior = empty_previous()
-        prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거회사", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000099", "corpName": "과거회사", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "old", "mode": "synthetic"}}]
+        prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "과거회사", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000099", "corpName": "과거회사", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         tombstone = {"canonicalCompanyIds": ["KR-BIZ-9000000001"], "corpCodes": ["90000099"], "reason": "previous_binding_conflict", "evidence": []}
         prior["quarantined"] = [tombstone]
         current = company("KR-CRN-9000000000002", identifiers={"businessRegistrationNumber": "9000000001"})
@@ -296,7 +341,7 @@ class CompanyIdentityTests(unittest.TestCase):
             build_ledger(benefit(), production, empty_previous(), b"b", b"d")
 
     def test_rejects_unsafe_unicode_json_depth_and_sanitizes_decode_errors(self):
-        for unsafe in ("\u202e", "\ue000", "\ud800"):
+        for unsafe in ("\u202e", "\ue000", "\ud800", "\u2028", "\u2029"):
             with self.subTest(unsafe=repr(unsafe)), self.assertRaises(IdentityError):
                 build_ledger(benefit(company(name="가상" + unsafe)), opendart(), empty_previous(), b"b", b"d")
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
@@ -313,6 +358,44 @@ class CompanyIdentityTests(unittest.TestCase):
             with self.assertRaises(IdentityError) as caught:
                 load_json(path, "input")
             self.assertEqual("input: invalid JSON", str(caught.exception))
+
+    def test_schema_checks_alias_and_quarantine_evidence_element_types_before_sets(self):
+        malformed_benefit = benefit(company(aliases=[{"secret": "value"}]))
+        with self.assertRaises(IdentityError):
+            build_ledger(malformed_benefit, opendart(), empty_previous(), b"b", b"d")
+        prior = empty_previous()
+        prior["quarantined"] = [{"canonicalCompanyIds": ["KR-BIZ-9000000001"], "corpCodes": [], "reason": "history", "evidence": [["not", "hashable"]]}]
+        with self.assertRaises(IdentityError):
+            build_ledger(benefit(), opendart(), prior, b"b", b"d")
+
+    def test_prior_receipt_requires_exact_opendart_source_and_consistent_mode(self):
+        base = {"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "가상", "aliases": [], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000001", "corpName": "가상", "modifyDate": "20250101"}
+        receipts = (
+            {"fixtureKind": "synthetic", "sourceId": "wrong", "mode": "synthetic"},
+            {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "production"},
+        )
+        for receipt in receipts:
+            prior = empty_previous(); prior["linked"] = [dict(base, sourceReceipt=receipt)]
+            with self.subTest(receipt=receipt), self.assertRaises(IdentityError):
+                build_ledger(benefit(), opendart(), prior, b"b", b"d")
+
+    def test_four_thousand_isolated_records_compile_near_linearly(self):
+        count = 4_000
+        benefits = [company(f"KR-BIZ-{9100000000 + index:010d}", f"혜택{index}", identifiers={}) for index in range(count)]
+        darts = [dart(f"{91000000 + index:08d}", f"공시{index}") for index in range(count)]
+        started = time.monotonic()
+        result = build_ledger(benefit(*benefits), opendart(*darts), empty_previous(), b"b", b"d")
+        elapsed = time.monotonic() - started
+        self.assertEqual(count * 2, len(result["unmatched"]))
+        self.assertLess(elapsed, 5.0)
+
+    def test_large_ambiguous_component_is_linear_and_evidence_cap_fails_closed(self):
+        count = 2_000
+        benefits = [company(f"KR-BIZ-{9200000000 + index:010d}", f"충돌{index}", identifiers={"stockCode": "920001"}) for index in range(count)]
+        started = time.monotonic()
+        with self.assertRaisesRegex(IdentityError, "quarantine evidence limit exceeded"):
+            build_ledger(benefit(*benefits), opendart(dart(stockCode="920001")), empty_previous(), b"b", b"d")
+        self.assertLess(time.monotonic() - started, 3.0)
 
     def test_output_sets_are_mutually_disjoint_after_new_quarantine(self):
         result = build_ledger(
@@ -331,151 +414,78 @@ class CompanyIdentityTests(unittest.TestCase):
         unmatched_codes = {x["corpCode"] for x in result["unmatched"] if x["kind"] == "opendart"}
         self.assertEqual(sum(map(len, (linked_codes, review_codes, quarantine_codes, unmatched_codes))), len(linked_codes | review_codes | quarantine_codes | unmatched_codes))
 
-    def test_atomic_write_rolls_back_directory_fsync_failure_and_leaves_no_residue(self):
+    def test_candidate_writer_is_exclusive_and_never_touches_existing_paths(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
             base = Path(td)
-            for had_old in (True, False):
-                output = base / f"ledger-{had_old}.json"
-                if had_old:
-                    output.write_bytes(b"old bytes")
-                real_fsync = os.fsync
-                calls = 0
-                def fail_installed_directory_fsync(fd):
-                    nonlocal calls
-                    calls += 1
-                    if calls == (4 if had_old else 2):
-                        raise OSError("injected directory fsync failure")
-                    return real_fsync(fd)
-                with mock.patch.object(company_identity.os, "fsync", side_effect=fail_installed_directory_fsync):
-                    with self.assertRaisesRegex(IdentityError, "atomic output failed"):
-                        company_identity._write_atomic(output, b"new bytes", set())
-                if had_old:
-                    self.assertEqual(b"old bytes", output.read_bytes())
-                else:
-                    self.assertFalse(output.exists())
-                self.assertEqual([], [p.name for p in base.iterdir() if p.name.startswith(f".{output.name}.")])
+            output = base / "ledger.json"
+            output.write_bytes(b"foreign bytes")
+            with self.assertRaisesRegex(IdentityError, "candidate output exists"):
+                company_identity._write_candidate(output, b"new bytes")
+            self.assertEqual(b"foreign bytes", output.read_bytes())
+            target = base / "target.json"
+            target.write_bytes(b"protected")
+            output.unlink()
+            output.symlink_to(target)
+            with self.assertRaisesRegex(IdentityError, "candidate output exists"):
+                company_identity._write_candidate(output, b"forbidden")
+            self.assertEqual(b"protected", target.read_bytes())
+            output.unlink()
+            os.link(target, output)
+            with self.assertRaisesRegex(IdentityError, "candidate output exists"):
+                company_identity._write_candidate(output, b"forbidden")
+            self.assertEqual(b"protected", target.read_bytes())
 
-    def test_atomic_write_preserves_old_bytes_for_all_precommit_faults(self):
+    def test_candidate_writer_prelink_faults_leave_no_output_or_residue(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
             base = Path(td)
-            for fault in ("write", "temp_fsync", "backup_fsync", "replace"):
+            faults = (
+                ("write", company_identity.os, "write"),
+                ("file_sync", company_identity.os, "fdatasync"),
+                ("chmod", company_identity.os, "fchmod"),
+                ("link", company_identity, "_link_tmpfile"),
+            )
+            for fault, owner, attribute in faults:
                 with self.subTest(fault=fault):
                     output = base / f"{fault}.json"
-                    output.write_bytes(b"old bytes")
-                    patches = []
-                    if fault == "write":
-                        real_fdopen = os.fdopen
-                        class FailingWrite:
-                            def __init__(self, fd, mode): self.handle = real_fdopen(fd, mode)
-                            def __enter__(self): return self
-                            def __exit__(self, *args): self.handle.close()
-                            def write(self, _payload): raise OSError("injected write failure")
-                        patches.append(mock.patch.object(company_identity.os, "fdopen", side_effect=FailingWrite))
-                    elif fault in {"temp_fsync", "backup_fsync"}:
-                        target = 1 if fault == "temp_fsync" else 2
-                        real_fsync = os.fsync
-                        calls = 0
-                        def fail_fsync(fd):
-                            nonlocal calls
-                            calls += 1
-                            if calls == target: raise OSError("injected fsync failure")
-                            return real_fsync(fd)
-                        patches.append(mock.patch.object(company_identity.os, "fsync", side_effect=fail_fsync))
-                    else:
-                        patches.append(mock.patch.object(company_identity.os, "replace", side_effect=OSError("injected replace failure")))
-                    with patches[0], self.assertRaisesRegex(IdentityError, "atomic output failed"):
-                        company_identity._write_atomic(output, b"new bytes", set())
-                    self.assertEqual(b"old bytes", output.read_bytes())
-                    self.assertEqual([], [p.name for p in base.iterdir() if p.name.startswith(f".{output.name}.")])
+                    with mock.patch.object(owner, attribute, side_effect=OSError("injected")):
+                        with self.assertRaisesRegex(IdentityError, "candidate output failed"):
+                            company_identity._write_candidate(output, b"new bytes")
+                    self.assertFalse(output.exists())
+                    self.assertEqual([], list(base.glob(f".{output.name}.*")))
 
-
-    def test_atomic_commit_point_rolls_back_backup_unlink_and_final_fsync_failures(self):
-        for fault in ("backup_unlink", "final_fsync"):
-            with self.subTest(fault=fault), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
-                output = Path(td) / "ledger.json"
-                output.write_bytes(b"old bytes")
-                os.chmod(output, 0o640)
-                real_unlink, real_fsync = os.unlink, os.fsync
-                fsync_calls = 0
-                def unlink(path, *args, **kwargs):
-                    if fault == "backup_unlink" and ".bak." in os.fspath(path):
-                        raise OSError("injected backup unlink")
-                    return real_unlink(path, *args, **kwargs)
-                def fsync(fd):
-                    nonlocal fsync_calls
-                    fsync_calls += 1
-                    if fault == "final_fsync" and fsync_calls == 5:
-                        raise OSError("injected final fsync")
-                    return real_fsync(fd)
-                with mock.patch.object(company_identity.os, "unlink", side_effect=unlink), mock.patch.object(company_identity.os, "fsync", side_effect=fsync):
-                    with self.assertRaisesRegex(IdentityError, "atomic output failed"):
-                        company_identity._write_atomic(output, b"new bytes", set())
-                self.assertEqual(b"old bytes", output.read_bytes())
-                self.assertEqual(0o640, stat.S_IMODE(output.stat().st_mode))
-                self.assert_no_atomic_residue(td)
-
-    def test_atomic_write_preserves_mode_rejects_hardlinks_and_uses_0644_for_new_output(self):
-        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
-            base = Path(td)
-            existing = base / "existing.json"
-            existing.write_bytes(b"old")
-            os.chmod(existing, 0o751)
-            company_identity._write_atomic(existing, b"new", set())
-            self.assertEqual(0o751, stat.S_IMODE(existing.stat().st_mode))
-            created = base / "created.json"
-            company_identity._write_atomic(created, b"new", set())
-            self.assertEqual(0o644, stat.S_IMODE(created.stat().st_mode))
-            linked = base / "linked.json"
-            os.link(existing, linked)
-            with self.assertRaisesRegex(IdentityError, "hard-linked"):
-                company_identity._write_atomic(existing, b"forbidden", set())
-            self.assertEqual(b"new", linked.read_bytes())
-            self.assert_no_atomic_residue(td)
-
-    def test_atomic_backup_is_restricted_until_it_is_removed(self):
-        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
-            output = Path(td) / "ledger.json"
-            output.write_bytes(b"old")
-            os.chmod(output, 0o755)
-            real_unlink = os.unlink
-            observed = []
-            def inspect_unlink(path, *args, **kwargs):
-                if ".bak." in os.fspath(path):
-                    observed.append(stat.S_IMODE(os.lstat(path).st_mode))
-                return real_unlink(path, *args, **kwargs)
-            with mock.patch.object(company_identity.os, "unlink", side_effect=inspect_unlink):
-                company_identity._write_atomic(output, b"new", set())
-            self.assertEqual([0o600], observed)
-            self.assertEqual(0o755, stat.S_IMODE(output.stat().st_mode))
-            self.assert_no_atomic_residue(td)
-
-    def test_directory_close_errors_are_suppressed_after_success(self):
+    def test_candidate_link_is_commit_point_and_close_fault_does_not_false_fail(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
             output = Path(td) / "ledger.json"
             real_close = os.close
+            calls = 0
             def close(fd):
-                try:
-                    mode = os.fstat(fd).st_mode
-                except OSError:
-                    return real_close(fd)
+                nonlocal calls
+                calls += 1
                 real_close(fd)
-                if stat.S_ISDIR(mode):
-                    raise OSError("injected directory close failure")
+                raise OSError("injected close failure")
             with mock.patch.object(company_identity.os, "close", side_effect=close):
-                company_identity._write_atomic(output, b"new bytes", set())
+                company_identity._write_candidate(output, b"new bytes")
+            self.assertGreaterEqual(calls, 1)
             self.assertEqual(b"new bytes", output.read_bytes())
-            self.assert_no_atomic_residue(td)
+            self.assertEqual(0o644, stat.S_IMODE(output.stat().st_mode))
 
-    def test_output_rejects_symlink_ancestors_and_oversized_payload(self):
+    def test_candidate_writer_rejects_symlink_ancestors_and_oversized_payload(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
             base = Path(td)
             real = base / "real"; real.mkdir()
             alias = base / "alias"; alias.symlink_to(real, target_is_directory=True)
             with self.assertRaisesRegex(IdentityError, "output ancestor"):
-                company_identity._write_atomic(alias / "ledger.json", b"x", set())
+                company_identity._write_candidate(alias / "ledger.json", b"x")
             with self.assertRaisesRegex(IdentityError, "output size limit exceeded"):
-                company_identity._write_atomic(real / "ledger.json", b"x" * (16 * 1024 * 1024 + 1), set())
+                company_identity._write_candidate(real / "ledger.json", b"x" * (16 * 1024 * 1024 + 1))
             self.assertEqual([], list(real.iterdir()))
+
+    def test_candidate_writer_has_no_pathname_replacement_or_cleanup_primitives(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        writer = source[source.index("def _write_candidate"):source.index("def main")]
+        for forbidden in ("os.replace", "os.rename", "os.unlink", "tempfile", ".tmp.", ".bak."):
+            self.assertNotIn(forbidden, writer)
+        self.assertNotIn("fsync(directory", writer)
 
     def test_fixtures_are_synthetic_and_production_ledger_is_honestly_empty(self):
         fixture_files = sorted(FIXTURES.glob("*.json"))
@@ -492,31 +502,37 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual("not_acquired", ledger["generatedFrom"]["status"])
         self.assertEqual([[], [], [], []], [ledger[k] for k in ("linked", "reviewCandidates", "quarantined", "unmatched")])
 
-    def test_cli_atomic_replace_and_output_symlink_fail_closed(self):
+    def test_cli_writes_only_an_absent_candidate_and_existing_output_is_untouched(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
             base = Path(td)
             paths = {name: base / f"{name}.json" for name in ("benefit", "opendart", "previous")}
             values = {"benefit": benefit(company()), "opendart": opendart(dart(businessRegistrationNumber="9000000001")), "previous": empty_previous()}
             for name, path in paths.items():
                 path.write_text(json.dumps(values[name], ensure_ascii=False), encoding="utf-8")
-            output = base / "ledger.json"
-            output.write_text("old bytes", encoding="utf-8")
+            output = base / "ledger-candidate.json"
             command = ["python3", str(SCRIPT), "--benefit-companies", str(paths["benefit"]), "--opendart-companies", str(paths["opendart"]), "--previous-ledger", str(paths["previous"]), "--output", str(output)]
             completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
             self.assertEqual(0, completed.returncode, completed.stderr)
             raw = output.read_bytes()
             self.assertTrue(raw.endswith(b"\n"))
-            self.assertEqual(json.loads(raw), json.loads(raw.decode("utf-8")))
-            paths["benefit"].write_text('{"schemaVersion":"broken"}', encoding="utf-8")
-            invalid = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
-            self.assertNotEqual(0, invalid.returncode)
+            second = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+            self.assertEqual(1, second.returncode)
+            self.assertEqual("company-identity: compilation-failed\n", second.stderr)
             self.assertEqual(raw, output.read_bytes())
-            paths["benefit"].write_text(json.dumps(values["benefit"], ensure_ascii=False), encoding="utf-8")
-            target = base / "target"; target.write_text("protected", encoding="utf-8")
-            output.unlink(); output.symlink_to(target)
-            failed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
-            self.assertNotEqual(0, failed.returncode)
-            self.assertEqual("protected", target.read_text(encoding="utf-8"))
+
+    def test_two_concurrent_cli_writers_commit_exactly_one_complete_candidate(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
+            base = Path(td)
+            paths = {name: base / f"{name}.json" for name in ("benefit", "opendart", "previous")}
+            values = {"benefit": benefit(company()), "opendart": opendart(dart(businessRegistrationNumber="9000000001")), "previous": empty_previous()}
+            for name, path in paths.items():
+                path.write_text(json.dumps(values[name], ensure_ascii=False), encoding="utf-8")
+            output = base / "ledger-candidate.json"
+            command = ["python3", str(SCRIPT), "--benefit-companies", str(paths["benefit"]), "--opendart-companies", str(paths["opendart"]), "--previous-ledger", str(paths["previous"]), "--output", str(output)]
+            writers = [subprocess.Popen(command, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+            results = [writer.communicate(timeout=15) + (writer.returncode,) for writer in writers]
+            self.assertEqual([0, 1], sorted(result[2] for result in results))
+            self.assertEqual(1, len(json.loads(output.read_text(encoding="utf-8"))["linked"]))
 
     def test_cli_errors_are_fixed_and_never_leak_private_paths_or_residue_names(self):
         private = "/private/DO_NOT_LEAK/company-benefit.json"
@@ -527,6 +543,18 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertNotIn("private", completed.stderr)
         self.assertNotIn(".tmp.", completed.stderr)
         self.assertNotIn(".bak.", completed.stderr)
+
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
+            base = Path(td)
+            malformed = benefit(company(aliases=[{"DO_NOT_LEAK": "secret"}]))
+            paths = [base / name for name in ("benefit.json", "dart.json", "prior.json")]
+            for path, value in zip(paths, (malformed, opendart(), empty_previous())):
+                path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+            sanitized = subprocess.run(["python3", str(SCRIPT), "--benefit-companies", str(paths[0]), "--opendart-companies", str(paths[1]), "--previous-ledger", str(paths[2]), "--output", str(base / "candidate.json")], cwd=ROOT, text=True, capture_output=True)
+            self.assertEqual(1, sanitized.returncode)
+            self.assertEqual("company-identity: compilation-failed\n", sanitized.stderr)
+            self.assertEqual("", sanitized.stdout)
+            self.assertFalse((base / "candidate.json").exists())
 
     def test_generated_hashes_and_counts_are_exact(self):
         result = build_ledger(benefit(), opendart(), empty_previous(), b"benefit-bytes", b"dart-bytes")
