@@ -38,10 +38,11 @@ describe('DataAtlasHomePage', () => {
   it('lists services in the required order with only 기업·복지 available', () => {
     render(<DataAtlasApp />)
 
+    expect(screen.getByRole('heading', { level: 2, name: '데이터 서비스' })).toBeInTheDocument()
     const catalog = screen.getByRole('list', { name: '데이터 서비스' })
     const cards = within(catalog).getAllByRole('listitem')
     expect(cards).toHaveLength(5)
-    expect(cards.map((card) => within(card).getByRole('heading', { level: 2 }).textContent)).toEqual(serviceLabels)
+    expect(cards.map((card) => within(card).getByRole('heading', { level: 3 }).textContent)).toEqual(serviceLabels)
 
     const benefitsLink = within(cards[0]).getByRole('link', { name: '기업·복지 살펴보기' })
     expect(benefitsLink).toHaveAttribute('href', '/benefits/')

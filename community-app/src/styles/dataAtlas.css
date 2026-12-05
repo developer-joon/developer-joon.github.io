@@ -109,7 +109,7 @@
   color: var(--accent);
 }
 
-.data-atlas-service h2 {
+.data-atlas-service h3 {
   min-width: 0;
   margin: 48px 0 14px;
   font-size: clamp(23px, 3vw, 30px);

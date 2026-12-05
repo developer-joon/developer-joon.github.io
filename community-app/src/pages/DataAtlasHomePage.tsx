@@ -27,7 +27,7 @@ export function DataAtlasHomePage() {
                   <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
                   <span>{service.status === 'available' ? '이용 가능' : '준비 중'}</span>
                 </div>
-                <h2>{service.label}</h2>
+                <h3>{service.label}</h3>
                 <p>{service.description}</p>
                 {service.status === 'available' ? (
                   <a className="data-atlas-service__link" href={service.href}>
