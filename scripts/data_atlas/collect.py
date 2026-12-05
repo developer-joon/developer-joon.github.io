@@ -522,19 +522,32 @@ def _write_receipt(path: Path, receipt: dict[str, Any], mutation_hook: Callable[
             _remove_owned_regular_name(temporary, staged_identity)
 
 
-def _verify_inventory(root: Path, expected: list[dict[str, Any]]) -> None:
-    actual: list[dict[str, Any]] = []
-    for path in sorted(root.rglob("*")):
-        info = path.lstat()
-        if stat.S_ISDIR(info.st_mode):
-            continue
-        if not stat.S_ISREG(info.st_mode):
-            raise CollectionError("published output is not regular")
-        body = path.read_bytes()
-        actual.append({"path": path.relative_to(root).as_posix(), "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)})
-    physical_expected = [{key: item[key] for key in ("path", "sha256", "bytes")} for item in expected]
-    if actual != physical_expected:
-        raise CollectionError("published inventory mismatch")
+def _verify_inventory(root: Path, expected: dict[str, tuple[Any, ...]]) -> None:
+    """Verify the installed name still binds the exact staged tree closure."""
+    parent_fd = root_fd = None
+    try:
+        parent_fd = os.open(root.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        named = os.stat(root.name, dir_fd=parent_fd, follow_symlinks=False)
+        root_fd = _open_directory_at(parent_fd, root.name)
+        opened = os.fstat(root_fd)
+        expected_root = expected.get(".")
+        if (expected_root is None or expected_root[0] != "directory"
+                or not _same_inode_type(named, opened)
+                or (opened.st_dev, opened.st_ino) != (expected_root[1], expected_root[2])
+                or not _tree_matches_inventory(root_fd, expected)):
+            raise CollectionError("published inventory mismatch")
+        rebound = os.stat(root.name, dir_fd=parent_fd, follow_symlinks=False)
+        if not _same_inode_type(rebound, opened):
+            raise CollectionError("published inventory mismatch")
+    except CollectionError:
+        raise
+    except OSError:
+        raise CollectionError("published inventory mismatch") from None
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
+        if parent_fd is not None:
+            os.close(parent_fd)
 
 
 def _rename_noreplace(source: Path, target: Path) -> None:
@@ -1074,8 +1087,8 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
         info = candidate.lstat()
         if (info.st_dev, info.st_ino) != candidate_identity or not stat.S_ISDIR(info.st_mode):
             raise CollectionError("publication ownership indeterminate")
-        _verify_inventory(raw_target, raw_inventory)
-        _verify_inventory(candidate, candidate_inventory)
+        _verify_inventory(raw_target, raw_tree_inventory)
+        _verify_inventory(candidate, candidate_tree_inventory)
         _write_receipt(receipt_path, receipt, mutation_hook, restore_noreplace=receipt_rename_noreplace)
         receipt_committed = True
         return receipt

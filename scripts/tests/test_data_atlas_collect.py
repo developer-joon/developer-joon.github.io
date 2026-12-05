@@ -569,6 +569,84 @@ class CollectorTests(unittest.TestCase):
         self.assertFalse((self.raw / SERVICE / VERSION).exists())
         self.assertFalse(self.receipt.exists())
 
+    def test_unrelated_empty_directory_added_after_install_is_preserved_and_indeterminate(self):
+        for event, target in (("after_raw_rename_before_verify", self.raw / SERVICE / VERSION),
+                              ("after_candidate_rename_before_verify", self.candidate)):
+            with self.subTest(event=event):
+                unrelated = target / "unrelated-empty"
+
+                def hook(name, event=event, unrelated=unrelated):
+                    if name == event:
+                        unrelated.mkdir()
+
+                try:
+                    with self.assertRaisesRegex(CollectionError, "^published inventory mismatch$") as caught:
+                        collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+                    self.assertIn("publication rollback ownership indeterminate", caught.exception.__notes__)
+                    self.assertTrue(unrelated.is_dir())
+                    self.assertFalse(self.receipt.exists())
+                finally:
+                    shutil.rmtree(self.raw / SERVICE / VERSION, ignore_errors=True)
+                    shutil.rmtree(self.candidate, ignore_errors=True)
+                    self.receipt.unlink(missing_ok=True)
+
+    def test_missing_expected_empty_directory_is_preserved_and_indeterminate(self):
+        expected = self.candidate / "expected-empty"
+
+        def hook(name):
+            if name == "after_candidate_staging":
+                stage = next(self.candidate_parent.glob(".stage-*"))
+                (stage / expected.name).mkdir()
+            elif name == "after_candidate_rename_before_verify":
+                expected.rmdir()
+
+        with self.assertRaisesRegex(CollectionError, "^published inventory mismatch$") as caught:
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertIn("publication rollback ownership indeterminate", caught.exception.__notes__)
+        self.assertTrue(self.candidate.is_dir())
+        self.assertFalse(expected.exists())
+        self.assertEqual((self.candidate / "records.json").read_bytes(), b'[{"id":1},{"id":2}]\n')
+        self.assertFalse((self.raw / SERVICE / VERSION).exists())
+        self.assertFalse(self.receipt.exists())
+
+    def test_expected_directory_replaced_by_regular_file_is_preserved_and_indeterminate(self):
+        expected = self.candidate / "structural"
+
+        def hook(name):
+            if name == "after_candidate_staging":
+                stage = next(self.candidate_parent.glob(".stage-*"))
+                (stage / expected.name).mkdir()
+            elif name == "after_candidate_rename_before_verify":
+                expected.rmdir()
+                expected.write_bytes(b"replacement")
+
+        with self.assertRaisesRegex(CollectionError, "^published inventory mismatch$") as caught:
+            collect(self.args(), adapters={SERVICE: Adapter()}, mutation_hook=hook)
+        self.assertIn("publication rollback ownership indeterminate", caught.exception.__notes__)
+        self.assertEqual(expected.read_bytes(), b"replacement")
+        self.assertFalse((self.raw / SERVICE / VERSION).exists())
+        self.assertFalse(self.receipt.exists())
+
+    def test_nested_and_empty_directories_verify_but_receipt_inventory_remains_files_only(self):
+        adapter = Adapter()
+        adapter.normalize = lambda raw_result, context: [
+            {"path": "nested/deeper/records.json", "bytes": b'[{"id":1},{"id":2}]\n', "rows": 2}
+        ]
+
+        def hook(name):
+            if name == "after_candidate_staging":
+                stage = next(self.candidate_parent.glob(".stage-*"))
+                (stage / "expected-empty").mkdir()
+
+        receipt = collect(self.args(), adapters={SERVICE: adapter}, mutation_hook=hook)
+        self.assertTrue((self.candidate / "expected-empty").is_dir())
+        self.assertEqual((self.candidate / "nested" / "deeper" / "records.json").read_bytes(),
+                         b'[{"id":1},{"id":2}]\n')
+        self.assertEqual([item["path"] for item in receipt["candidateFiles"]],
+                         ["nested/deeper/records.json"])
+        self.assertEqual([item["path"] for item in json.loads(self.receipt.read_text())["candidateFiles"]],
+                         ["nested/deeper/records.json"])
+
     def test_inventory_mismatch_restores_nested_symlink_and_modified_owned_file(self):
         target = self.base / "symlink-target"
         target.write_bytes(b"foreign")
