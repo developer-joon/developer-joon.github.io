@@ -5,6 +5,8 @@ import { chmod, readFile, readdir, stat, symlink, writeFile } from 'node:fs/prom
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
+import { sourceDecisionSetSchema } from '../community-app/src/dataAtlas/contracts.ts'
+import { validatePublicationAuthority } from './data-atlas-publication-authority.mjs'
 import { buildCandidate, canonical, createPublisherFixture, json, sha } from './fixtures/data-atlas-publisher/fixture.mjs'
 
 const cli=path.join(import.meta.dirname,'publish-data-atlas-artifact.mjs')
@@ -16,6 +18,8 @@ async function fixtureTest(fn){const f=await createPublisherFixture();try{await 
 async function pointer(f){return JSON.parse(await readFile(path.join(f.serviceRoot,'active.json'),'utf8'))}
 async function assertNoResidue(f){const names=await readdir(f.serviceRoot);assert.equal(names.some(name=>name.startsWith('.publish-')||name.endsWith('.lock')||name.startsWith('.stage-')),false,names.join(','))}
 async function repinDecision(f,c,mutate){const value=JSON.parse(await readFile(f.decisionPath));mutate(value);const bytes=json(value);await writeFile(f.decisionPath,bytes,{mode:0o600});const pin=sha(bytes);const set=JSON.parse(await readFile(c.decisionSetPath));set.entries[0].decisionSha256=pin;const setBytes=canonical(set);await writeFile(c.decisionSetPath,setBytes);const candidate=JSON.parse(await readFile(c.candidatePath));candidate.sourceDecisionSetSha256=sha(setBytes);await writeFile(c.candidatePath,json(candidate));const registry=JSON.parse(await readFile(f.registryPath));registry.sources[0].reviewSeal.decisionSha256=pin;registry.sources[0].reviewSeal.permissions=value.permissions;await writeFile(f.registryPath,json(registry))}
+async function repinDecisionSet(c,mutate){const before=await readFile(c.decisionSetPath),value=JSON.parse(before);mutate(value);assert.equal(sourceDecisionSetSchema.safeParse(value).success,true);const bytes=canonical(value);assert.notEqual(sha(bytes),sha(before));await writeFile(c.decisionSetPath,bytes);const candidate=JSON.parse(await readFile(c.candidatePath));candidate.sourceDecisionSetSha256=sha(bytes);await writeFile(c.candidatePath,json(candidate));assert.equal(candidate.sourceDecisionSetSha256,sha(await readFile(c.decisionSetPath)));return candidate}
+async function authorityError(f,c,candidate=null){candidate??=JSON.parse(await readFile(c.candidatePath));try{validatePublicationAuthority({candidate,decisionSetPath:c.decisionSetPath,sourceRegistryPath:f.registryPath});assert.fail('authority mutation was accepted')}catch(error){return error}}
 
 await test('installs a verified immutable version and commits active pointer last',async()=>fixtureTest(async f=>{
   const c=await buildCandidate(f,'synthetic-2026.1',null);const result=run(f,c);assert.equal(result.status,0,result.stderr)
@@ -101,18 +105,60 @@ await test('service verification fails closed on retained authority, pointer, pr
 })
 
 await test('fixed publication authority mutation matrix rejects candidate, decision-set, raw decision, and registry drift before pointer commit',async()=>{
-  const cases=['candidate-source','decision-missing','decision-extra','decision-duplicate','decision-blocked','decision-retired','registry-missing','registry-status','registry-seal','registry-permission']
+  const cases=['candidate-source','decision-blocked','decision-retired','registry-missing','registry-status','registry-seal','registry-permission']
   for(const kind of cases)await fixtureTest(async f=>{
     const first=await buildCandidate(f,'synthetic-2026.1');assert.equal(run(f,first).status,0)
     const candidate=await buildCandidate(f,`synthetic-${kind}`,'synthetic-2026.1'),activePath=path.join(f.serviceRoot,'active.json'),before=await readFile(activePath)
     if(kind==='candidate-source'){const value=JSON.parse(await readFile(candidate.candidatePath));value.sources=['other-source'];await writeFile(candidate.candidatePath,json(value))}
-    else if(kind.startsWith('decision-')&&['missing','extra','duplicate'].includes(kind.slice(9))){const value=JSON.parse(await readFile(candidate.decisionSetPath));if(kind==='decision-missing')value.entries=[];else if(kind==='decision-extra')value.entries.push({...value.entries[0],sourceId:'z-source'});else value.entries.push({...value.entries[0]});await writeFile(candidate.decisionSetPath,canonical(value))}
     else if(kind==='decision-blocked'||kind==='decision-retired')await repinDecision(f,candidate,value=>{value.status=kind.slice(9)})
     else if(kind==='registry-missing'){const value=JSON.parse(await readFile(f.registryPath));value.sources=[];await writeFile(f.registryPath,json(value))}
     else if(kind==='registry-status'){const value=JSON.parse(await readFile(f.registryPath));value.sources[0].status='blocked';await writeFile(f.registryPath,json(value))}
     else if(kind==='registry-seal'){const value=JSON.parse(await readFile(f.registryPath));value.sources[0].reviewSeal.decisionSha256='e'.repeat(64);await writeFile(f.registryPath,json(value))}
     else await repinDecision(f,candidate,value=>{value.permissions.normalize=false})
     const receipt=path.join(f.receipts,`${kind}.json`),result=run(f,candidate,{receipt});assert.notEqual(result.status,0,kind);assert.deepEqual(await readFile(activePath),before,kind);await assert.rejects(readFile(receipt));await assertNoResidue(f)
+  })
+})
+
+await test('valid coherently repinned decision-set source mutations reach exact source-set equality guard',async()=>{
+  for(const kind of ['missing','extra','duplicate'])await fixtureTest(async f=>{
+    const c=await buildCandidate(f,`synthetic-source-set-${kind}`)
+    let candidate
+    if(kind==='missing'){
+      candidate=await repinDecisionSet(c,value=>value.entries.push({...value.entries[0],sourceId:'z-source'}))
+      candidate.sources.push('z-source');await writeFile(c.candidatePath,json(candidate))
+      candidate=await repinDecisionSet(c,value=>value.entries.pop())
+    }else candidate=await repinDecisionSet(c,value=>value.entries.push(kind==='extra'?{sourceId:'z-source',decisionPath:path.join(f.custody,'z-source.json'),decisionSha256:'d'.repeat(64)}:{...value.entries[0],sourceId:'z-source'}))
+    const error=await authorityError(f,c,candidate)
+    assert.equal(error.category,'source-set-equality',`${kind}: ${error.stack}`)
+    const result=run(f,c,{receipt:path.join(f.receipts,`${kind}.json`)})
+    assert.notEqual(result.status,0,kind);assert.equal(result.stderr,'data-atlas-publisher: publication-failed\n',kind)
+  })
+})
+
+await test('valid registry seal projection mutations reach full projection equality guard with raw pins fixed',async()=>{
+  const cases=[
+    ['requestSha256',seal=>seal.requestSha256='d'.repeat(64)],
+    ['snapshotSha256',seal=>seal.snapshotSha256='d'.repeat(64)],
+    ['reviewerActor',seal=>seal.reviewerActor='other-reviewer'],
+    ['decidedAt',seal=>seal.decidedAt='2026-12-05T00:00:01Z'],
+    ['reviewRuleVersion',seal=>seal.reviewRuleVersion='synthetic-v2'],
+    ['permissions.quote',seal=>seal.permissions.quote=!seal.permissions.quote],
+    ['permissions.summarize',seal=>seal.permissions.summarize=!seal.permissions.summarize],
+    ['terms.bodySha256',seal=>seal.terms.bodySha256='d'.repeat(64)],
+    ['attribution',seal=>seal.attribution='Other attribution'],
+    ['notes',seal=>seal.notes='projection drift'],
+  ]
+  for(const [name,mutate] of cases)await fixtureTest(async f=>{
+    const c=await buildCandidate(f,`synthetic-seal-${name.replaceAll('.','-')}`)
+    const decisionBefore=await readFile(f.decisionPath),setBefore=await readFile(c.decisionSetPath),set=JSON.parse(setBefore)
+    const registry=JSON.parse(await readFile(f.registryPath));mutate(registry.sources[0].reviewSeal);await writeFile(f.registryPath,json(registry))
+    assert.deepEqual(await readFile(f.decisionPath),decisionBefore,name);assert.deepEqual(await readFile(c.decisionSetPath),setBefore,name)
+    assert.equal(registry.sources[0].status,'approved',name);assert.equal(registry.sources[0].reviewSeal.decisionSha256,set.entries[0].decisionSha256,name)
+    assert.equal(registry.sources[0].reviewSeal.permissions.normalize,true,name);assert.equal(registry.sources[0].reviewSeal.permissions.redistribute,true,name)
+    const error=await authorityError(f,c)
+    assert.equal(error.category,'seal-projection-equality',`${name}: ${error.stack}`)
+    const result=run(f,c,{receipt:path.join(f.receipts,`${name}.json`)})
+    assert.notEqual(result.status,0,name);assert.equal(result.stderr,'data-atlas-publisher: publication-failed\n',name)
   })
 })
 

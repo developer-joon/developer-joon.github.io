@@ -8,7 +8,10 @@ import { validateDecision, validateRegistry } from './data-atlas-source-review.m
 const MAX_JSON = 2 * 1024 * 1024
 const MAX_DECISION = 64 * 1024
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const fail = () => { throw Error('publication-authority-invalid') }
+export class PublicationAuthorityError extends Error {
+  constructor(category = 'invalid') { super('publication-authority-invalid'); this.name = 'PublicationAuthorityError'; this.category = category }
+}
+const fail = category => { throw new PublicationAuthorityError(category) }
 
 function realDirectory(target) {
   if (!path.isAbsolute(target) || path.normalize(target) !== target || target.includes('\\') || target.includes('\0')) fail()
@@ -98,7 +101,7 @@ export function validatePublicationAuthority({ candidate, candidateBytes, decisi
   const descriptor = candidateValue.data
   const decisionSet = parsedDecisionSet.data
   if (digest(decisionBytes) !== descriptor.sourceDecisionSetSha256 || decisionSet.service !== descriptor.service) fail()
-  if (decisionSet.entries.length !== descriptor.sources.length || decisionSet.entries.some((entry, index) => entry.sourceId !== descriptor.sources[index])) fail()
+  if (decisionSet.entries.length !== descriptor.sources.length || decisionSet.entries.some((entry, index) => entry.sourceId !== descriptor.sources[index])) fail('source-set-equality')
   const selected = registry.sources.filter(source => descriptor.sources.includes(source.sourceId))
   if (selected.length !== descriptor.sources.length || selected.some((source, index) => source.sourceId !== descriptor.sources[index] || source.service !== descriptor.service)) fail()
   const decisions = []
@@ -112,7 +115,7 @@ export function validatePublicationAuthority({ candidate, candidateBytes, decisi
     if (decision.sourceId !== entry.sourceId || decision.status !== 'approved' || source.status !== 'approved' || source.reviewSeal.decisionSha256 !== entry.decisionSha256) fail()
     if (!decision.permissions.normalize || !decision.permissions.redistribute) fail()
     const projected = { ...sealProjection(decision), requestPath: source.reviewSeal.requestPath, decisionSha256: entry.decisionSha256 }
-    if (!isDeepStrictEqual(projected, source.reviewSeal)) fail()
+    if (!isDeepStrictEqual(projected, source.reviewSeal)) fail('seal-projection-equality')
     decisions.push({ sourceId: entry.sourceId, decisionSha256: entry.decisionSha256 })
   }
   return { candidate: descriptor, decisionSet, decisions, decisionBytes, registryBytes, sourceRegistrySha256: digest(registryBytes) }

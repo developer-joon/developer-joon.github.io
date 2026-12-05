@@ -315,7 +315,7 @@ node scripts/data-atlas-decision-set.mjs \
 **Run:**
 
 ```bash
-node --test scripts/publish-data-atlas-artifact.test.mjs
+node --test scripts/data-atlas-decision-set.test.mjs scripts/publish-data-atlas-artifact.test.mjs
 ```
 
 **Commit:** `feat: publish versioned data atlas artifacts`
