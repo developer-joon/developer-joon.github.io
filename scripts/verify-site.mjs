@@ -930,28 +930,50 @@ const MAX_MANIFEST_STRING_LENGTH = 1_024
 const SAFE_EAGER_JS_PATH = /^assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.js$/
 const EAGER_BENEFITS_ROLES = new Map([
   ['benefits-main', {
-    key: /^_benefits-main-([A-Za-z0-9_-]{8,})\.js$/,
-    file: /^assets\/benefits-main-([A-Za-z0-9_-]{8,})\.js$/,
+    variants: [{
+      name: 'benefits-main',
+      key: /^_benefits-main-([A-Za-z0-9_-]{8,})\.js$/,
+      file: /^assets\/benefits-main-([A-Za-z0-9_-]{8,})\.js$/,
+    }],
     imports: new Set(['benefits', 'react', 'jsx-runtime']),
   }],
   ['benefits', {
-    key: /^_benefits-([A-Za-z0-9_-]{8,})\.js$/,
-    file: /^assets\/benefits-([A-Za-z0-9_-]{8,})\.js$/,
+    variants: [{
+      name: 'benefits',
+      key: /^_benefits-([A-Za-z0-9_-]{8,})\.js$/,
+      file: /^assets\/benefits-([A-Za-z0-9_-]{8,})\.js$/,
+    }],
     imports: new Set(['react', 'jsx-runtime', 'benefitCompanyId']),
   }],
   ['benefitCompanyId', {
-    key: /^_benefitCompanyId-([A-Za-z0-9_-]{8,})\.js$/,
-    file: /^assets\/benefitCompanyId-([A-Za-z0-9_-]{8,})\.js$/,
+    variants: [{
+      name: 'benefitCompanyId',
+      key: /^_benefitCompanyId-([A-Za-z0-9_-]{8,})\.js$/,
+      file: /^assets\/benefitCompanyId-([A-Za-z0-9_-]{8,})\.js$/,
+    }],
     imports: new Set(),
   }],
   ['react', {
-    key: /^_(?:react|community)-([A-Za-z0-9_-]{8,})\.js$/,
-    file: /^assets\/(?:react|community)-([A-Za-z0-9_-]{8,})\.js$/,
+    variants: [
+      {
+        name: 'react',
+        key: /^_react-([A-Za-z0-9_-]{8,})\.js$/,
+        file: /^assets\/react-([A-Za-z0-9_-]{8,})\.js$/,
+      },
+      {
+        name: 'community',
+        key: /^_community-([A-Za-z0-9_-]{8,})\.js$/,
+        file: /^assets\/community-([A-Za-z0-9_-]{8,})\.js$/,
+      },
+    ],
     imports: new Set(['jsx-runtime']),
   }],
   ['jsx-runtime', {
-    key: /^_jsx-runtime-([A-Za-z0-9_-]{8,})\.js$/,
-    file: /^assets\/jsx-runtime-([A-Za-z0-9_-]{8,})\.js$/,
+    variants: [{
+      name: 'jsx-runtime',
+      key: /^_jsx-runtime-([A-Za-z0-9_-]{8,})\.js$/,
+      file: /^assets\/jsx-runtime-([A-Za-z0-9_-]{8,})\.js$/,
+    }],
     imports: new Set(),
   }],
 ])
@@ -965,9 +987,13 @@ function assertEagerRoleRecord(key, record) {
   if (!descriptor) {
     throw new Error(`eager import record ${JSON.stringify(key)} does not match an allowed eager role descriptor`)
   }
-  const keyMatch = descriptor.key.exec(key)
-  const fileMatch = typeof record.file === 'string' ? descriptor.file.exec(record.file) : null
-  if (!keyMatch || !fileMatch || keyMatch[1] !== fileMatch[1]) {
+  const variant = descriptor.variants.find((candidate) => {
+    if (record.name !== candidate.name || typeof record.file !== 'string') return false
+    const keyMatch = candidate.key.exec(key)
+    const fileMatch = candidate.file.exec(record.file)
+    return keyMatch && fileMatch && keyMatch[1] === fileMatch[1]
+  })
+  if (!variant) {
     throw new Error(`eager import record ${JSON.stringify(key)} does not match the ${JSON.stringify(record.name)} role descriptor`)
   }
   for (const field of ['src', 'isEntry', 'isDynamicEntry']) {

@@ -873,6 +873,39 @@ test('accepts the current production shared community runtime role', async () =>
   })
 })
 
+for (const [description, mutate] of [
+  ['community name with a react key and file', async (manifest) => {
+    manifest['_react-Zy98Xw76.js'].name = 'community'
+  }],
+  ['react name with a community key and file', async (manifest, root) => {
+    await put(root, 'community/assets/community-Zy98Xw76.js')
+    const runtime = manifest['_react-Zy98Xw76.js']
+    delete manifest['_react-Zy98Xw76.js']
+    manifest['_community-Zy98Xw76.js'] = {
+      ...runtime,
+      file: 'assets/community-Zy98Xw76.js',
+    }
+    for (const record of Object.values(manifest)) {
+      if (Array.isArray(record.imports)) {
+        record.imports = record.imports.map((key) => key === '_react-Zy98Xw76.js' ? '_community-Zy98Xw76.js' : key)
+      }
+    }
+  }],
+  ['react key with a community file', async (manifest, root) => {
+    await put(root, 'community/assets/community-Zy98Xw76.js')
+    manifest['_react-Zy98Xw76.js'].file = 'assets/community-Zy98Xw76.js'
+  }],
+]) {
+  test(`rejects a mixed shared runtime variant: ${description}`, async () => {
+    await withArtifact(async (root) => {
+      await mutateManifest(root, (manifest) => mutate(manifest, root))
+      const result = verify(root)
+      assert.notEqual(result.status, 0, `verifier unexpectedly accepted ${description}`)
+      assert.match(result.stderr, /role descriptor/i)
+    })
+  })
+}
+
 test('rejects an extra public-looking module in the eager closure', async () => {
   await withArtifact(async (root) => {
     await put(root, 'community/assets/public-shell-Ab12Cd34.js')
