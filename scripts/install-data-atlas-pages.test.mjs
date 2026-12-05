@@ -11,40 +11,72 @@ import { fileURLToPath } from 'node:url'
 import { buildCandidate, createPublisherFixture, json, sha } from './fixtures/data-atlas-publisher/fixture.mjs'
 import { publish } from './publish-data-atlas-artifact.mjs'
 import { canonicalJsonBytes } from './verify-data-atlas-artifacts.mjs'
+import * as installerModule from './install-data-atlas-pages.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const installer = path.join(repoRoot, 'scripts/install-data-atlas-pages.mjs')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const sitemapBase = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>https://www.breadlab.ai/</loc></url>\n</urlset>\n'
 
-async function rebuildCandidate(candidate, { pagePath = 'pages/certifications/alpha/index.html', releaseState = 'available', recordState = 'in_scope' } = {}) {
+async function rebuildCandidate(candidate, {
+  pagePath = 'pages/certifications/alpha/index.html', releaseState = 'available', recordState = 'in_scope',
+  html = null, secondPagePath = null,
+} = {}) {
   const oldPage = path.join(candidate.candidate, 'pages/a.html')
   const newPage = path.join(candidate.candidate, ...pagePath.split('/'))
   await mkdir(path.dirname(newPage), { recursive: true })
   await rename(oldPage, newPage)
+  if (html !== null) await writeFile(newPage, html)
   await rm(path.join(candidate.candidate, 'pages'), { recursive: false }).catch(() => {})
   const shardPath = path.join(candidate.candidate, 'shards/a.json')
   const shard = JSON.parse(await readFile(shardPath, 'utf8'))
   shard.records[0].recordState = recordState
+  if (secondPagePath) {
+    const secondRecord = structuredClone(shard.records[0])
+    secondRecord.id = 'synthetic-record-b'
+    secondRecord.certificationCode = 'SYNTHETIC-B'
+    secondRecord.name = 'Synthetic second fixture'
+    shard.records.push(secondRecord)
+    const secondHtml = Buffer.from('<!doctype html><html><body>Synthetic second fixture.</body></html>')
+    const secondTarget = path.join(candidate.candidate, ...secondPagePath.split('/'))
+    await mkdir(path.dirname(secondTarget), { recursive: true })
+    await writeFile(secondTarget, secondHtml)
+    const indexPath = path.join(candidate.candidate, 'search-index.json')
+    const index = JSON.parse(await readFile(indexPath, 'utf8'))
+    index.records.push({ id: secondRecord.id, shard: 'shards/a.json', label: secondRecord.name, searchTokens: ['synthetic'] })
+    await writeFile(indexPath, json(index))
+  }
   await writeFile(shardPath, json(shard))
   const manifestPath = path.join(candidate.candidate, 'manifest.json')
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
   manifest.releaseState = releaseState
+  manifest.recordCount = shard.records.length
   manifest.pages[0].path = pagePath
   manifest.pages[0].recordSha256 = digest(canonicalJsonBytes(shard.records[0]))
+  const originalPageDescriptor = manifest.files.find(file => file.path === 'pages/a.html')
+  originalPageDescriptor.path = pagePath
+  if (secondPagePath) {
+    const bytes = await readFile(path.join(candidate.candidate, ...secondPagePath.split('/')))
+    manifest.files.push({ ...originalPageDescriptor, path: secondPagePath, sha256: sha(bytes), byteCount: bytes.length })
+    manifest.pages.push({ path: secondPagePath, datasetVersion: manifest.datasetVersion, recordId: shard.records[1].id, recordSha256: digest(canonicalJsonBytes(shard.records[1])), htmlSha256: sha(bytes) })
+  }
   for (const descriptor of manifest.files) {
-    if (descriptor.path === 'pages/a.html') descriptor.path = pagePath
     const bytes = await readFile(path.join(candidate.candidate, ...descriptor.path.split('/')))
     descriptor.sha256 = sha(bytes)
     descriptor.byteCount = bytes.length
+    if (descriptor.schemaVersion === 'shard-v1' || descriptor.schemaVersion === 'search-index-v1') descriptor.recordCount = shard.records.length
   }
   manifest.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
-  manifest.pages[0].htmlSha256 = manifest.files.find(file => file.path === pagePath).sha256
+  manifest.pages.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+  for (const page of manifest.pages) page.htmlSha256 = manifest.files.find(file => file.path === page.path).sha256
   const manifestBytes = json(manifest)
   await writeFile(manifestPath, manifestBytes)
   const receiptPath = path.join(candidate.candidate, 'verification/receipt.json')
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
   receipt.manifestSha256 = sha(manifestBytes)
+  receipt.totals.files = manifest.files.length
+  receipt.totals.pages = manifest.pages.length
+  receipt.totals.records = shard.records.length
   receipt.totals.bytes = (await Promise.all(manifest.files.map(async file => (await stat(path.join(candidate.candidate, ...file.path.split('/')))).size))).reduce((a, b) => a + b, 0)
   const receiptBytes = json(receipt)
   await writeFile(receiptPath, receiptBytes)
@@ -71,6 +103,29 @@ async function fixture(options = {}) {
   return { ...f, site, candidate, run(env = {}) {
     return spawnSync(process.execPath, [installer, '--site-root', site, '--source-registry', f.registryPath], { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, ...env } })
   } }
+}
+
+async function repinPublished(f, mutate) {
+  const root = path.join(f.site, 'data-artifacts/certifications/v1')
+  const manifestPath = path.join(root, 'manifest.json')
+  const candidatePath = path.join(root, 'verification/candidate-v1.json')
+  const receiptPath = path.join(root, 'verification/receipt.json')
+  const activePath = path.join(f.site, 'data-artifacts/certifications/active.json')
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  const candidate = JSON.parse(await readFile(candidatePath, 'utf8'))
+  await mutate({ root, manifest, candidate })
+  const manifestBytes = json(manifest); await writeFile(manifestPath, manifestBytes)
+  const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
+  receipt.manifestSha256 = sha(manifestBytes)
+  receipt.totals.pages = manifest.pages.length
+  const receiptBytes = json(receipt); await writeFile(receiptPath, receiptBytes)
+  candidate.manifestSha256 = sha(manifestBytes)
+  candidate.verifierReceiptSha256 = sha(receiptBytes)
+  for (const pin of candidate.files) pin.sha256 = sha(await readFile(path.join(root, ...pin.path.split('/'))))
+  await writeFile(candidatePath, json(candidate))
+  const active = JSON.parse(await readFile(activePath, 'utf8'))
+  active.current.manifestSha256 = sha(manifestBytes)
+  await writeFile(activePath, json(active))
 }
 
 test('installs the active current detail page and appends its eligible canonical URL', async t => {
@@ -166,12 +221,148 @@ test('rolls back service pages and leaves sitemap byte-identical when sitemap co
   await assert.rejects(stat(path.join(f.site, 'data')))
 })
 
-test('fresh rerun is deterministic while an existing mismatch is a collision', async t => {
+test('freezes installer page-count and aggregate HTML byte ceilings', () => {
+  assert.doesNotThrow(() => installerModule.assertPageCountWithinLimit(10_000))
+  assert.throws(() => installerModule.assertPageCountWithinLimit(10_001), /installation-failed/)
+  assert.equal(installerModule.addAggregateHtmlBytes(256 * 1024 * 1024 - 1, 1), 256 * 1024 * 1024)
+  assert.throws(() => installerModule.addAggregateHtmlBytes(256 * 1024 * 1024, 1), /installation-failed/)
+})
+
+test('rejects component-aware planned destination ancestor overlap before materialization', () => {
+  const root = path.join(path.parse(repoRoot).root, 'site')
+  const parent = path.join(root, 'data/certifications/alpha/index.html')
+  const child = path.join(parent, 'index.html')
+  assert.throws(() => installerModule.assertNoPlannedDestinationOverlap([parent, child]), /installation-failed/)
+  assert.doesNotThrow(() => installerModule.assertNoPlannedDestinationOverlap([
+    path.join(root, 'data/certifications/alpha/index.html'),
+    path.join(root, 'data/certifications/alphabet/index.html'),
+  ]))
+})
+
+test('rejects traversal, percent, backslash, wrong-service, and non-index route shapes', () => {
+  for (const pagePath of [
+    'pages/certifications/../index.html',
+    'pages/certifications/%2e%2e/index.html',
+    'pages/certifications/alpha\\index.html',
+    'pages/other/alpha/index.html',
+    'pages/certifications/alpha/page.html',
+  ]) assert.throws(() => installerModule.routeFor(pagePath, 'certifications'), /installation-failed/, pagePath)
+})
+
+test('rejects every existing destination kind, including byte-identical files', async t => {
+  for (const kind of ['file', 'directory', 'symlink']) {
+    const f = await fixture(); t.after(() => f.cleanup())
+    const target = path.join(f.site, 'data/certifications/alpha/index.html')
+    await mkdir(path.dirname(target), { recursive: true })
+    if (kind === 'file') await writeFile(target, await readFile(path.join(f.site, 'data-artifacts/certifications/v1/pages/certifications/alpha/index.html')))
+    else if (kind === 'directory') await mkdir(target)
+    else {
+      const outside = path.join(f.root, 'outside-page'); await writeFile(outside, 'outside')
+      await (await import('node:fs/promises')).symlink(outside, target)
+    }
+    const before = await readFile(path.join(f.site, 'sitemap.xml'))
+    assert.notEqual(f.run().status, 0, kind)
+    assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before, kind)
+  }
+})
+
+test('source approval, service, and permission mutations omit sitemap listing but still install truthful pages', async t => {
+  const mutations = [
+    ['research', source => { source.status = 'research'; source.reviewSeal = null }],
+    ['blocked', source => { source.status = 'blocked' }],
+    ['wrong-service', source => { source.service = 'apartments' }],
+    ['normalize-denied', source => { source.reviewSeal.permissions.normalize = false }],
+    ['redistribute-denied', source => { source.reviewSeal.permissions.redistribute = false }],
+  ]
+  for (const [label, mutate] of mutations) {
+    const f = await fixture(); t.after(() => f.cleanup())
+    const registry = JSON.parse(await readFile(f.registryPath, 'utf8')); mutate(registry.sources[0])
+    await writeFile(f.registryPath, json(registry))
+    const result = f.run()
+    assert.equal(result.status, 0, `${label}: ${result.stderr}`)
+    await stat(path.join(f.site, 'data/certifications/alpha/index.html'))
+    assert.equal(await readFile(path.join(f.site, 'sitemap.xml'), 'utf8'), sitemapBase, label)
+  }
+})
+
+test('fails closed when required sitemap or registry artifacts are absent', async t => {
+  for (const missing of ['sitemap', 'registry']) {
+    const f = await fixture(); t.after(() => f.cleanup())
+    await rm(missing === 'sitemap' ? path.join(f.site, 'sitemap.xml') : f.registryPath)
+    assert.notEqual(f.run().status, 0, missing)
+    await assert.rejects(stat(path.join(f.site, 'data')))
+  }
+})
+
+test('direct CLI mutations reach dataset, record, HTML, missing-page, and exact-source guards', async t => {
+  const cases = [
+    ['dataset-version', ({ manifest }) => { manifest.pages[0].datasetVersion = 'v2' }],
+    ['record-hash', ({ manifest }) => { manifest.pages[0].recordSha256 = '0'.repeat(64) }],
+    ['html-hash', ({ manifest }) => { manifest.pages[0].htmlSha256 = '0'.repeat(64) }],
+    ['missing-page-receipt', ({ manifest }) => { manifest.pages = [] }],
+    ['duplicate-route', ({ manifest }) => { manifest.pages.push(structuredClone(manifest.pages[0])) }],
+    ['duplicate-record', ({ manifest }) => { manifest.pages.push({ ...structuredClone(manifest.pages[0]), path: 'pages/certifications/beta/index.html' }) }],
+    ['source-exact-mismatch', ({ manifest, candidate }) => { manifest.sources = ['other-source']; candidate.sources = ['other-source'] }],
+  ]
+  for (const [label, mutate] of cases) {
+    const f = await fixture(); t.after(() => f.cleanup())
+    await repinPublished(f, mutate)
+    const before = await readFile(path.join(f.site, 'sitemap.xml'))
+    const result = f.run()
+    if (label === 'source-exact-mismatch') {
+      assert.equal(result.status, 0, `${label}: ${result.stderr}`)
+      assert.equal(await readFile(path.join(f.site, 'sitemap.xml'), 'utf8'), sitemapBase)
+    } else assert.notEqual(result.status, 0, label)
+    assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before, label)
+  }
+})
+
+test('rejects symlink and special-file artifact sources through the CLI', async t => {
+  for (const kind of ['symlink', 'fifo']) {
+    const f = await fixture(); t.after(() => f.cleanup())
+    const source = path.join(f.site, 'data-artifacts/certifications/v1/pages/certifications/alpha/index.html')
+    await rm(source)
+    if (kind === 'symlink') await (await import('node:fs/promises')).symlink(path.join(f.root, 'missing'), source)
+    else spawnSync('mkfifo', [source])
+    assert.notEqual(f.run().status, 0, kind)
+    await assert.rejects(stat(path.join(f.site, 'data')))
+  }
+})
+
+test('rejects HTML above 4 MiB through the CLI before destination materialization', async t => {
+  const f = await fixture({ html: Buffer.alloc(4 * 1024 * 1024 + 1, 0x61) }); t.after(() => f.cleanup())
+  assert.notEqual(f.run().status, 0)
+  await assert.rejects(stat(path.join(f.site, 'data')))
+})
+
+test('page-write and second-page sitemap faults roll back every created page and directory', async t => {
+  for (const fault of ['page-write', 'sitemap-rename']) {
+    const f = await fixture({ secondPagePath: 'pages/certifications/beta/index.html' }); t.after(() => f.cleanup())
+    const before = await readFile(path.join(f.site, 'sitemap.xml'))
+    const result = f.run({ DATA_ATLAS_INSTALL_FAULT: fault })
+    assert.notEqual(result.status, 0, fault)
+    assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before, fault)
+    await assert.rejects(stat(path.join(f.site, 'data')), undefined, fault)
+  }
+})
+
+test('installed pages do not expose custody, candidate, or raw-source metadata', async t => {
   const f = await fixture(); t.after(() => f.cleanup())
   assert.equal(f.run().status, 0)
-  const sitemap = await readFile(path.join(f.site, 'sitemap.xml'))
-  assert.equal(f.run().status, 0)
-  assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), sitemap)
-  await writeFile(path.join(f.site, 'data/certifications/alpha/index.html'), 'changed')
-  assert.notEqual(f.run().status, 0)
+  const page = await readFile(path.join(f.site, 'data/certifications/alpha/index.html'), 'utf8')
+  assert.doesNotMatch(page, /custody|candidate-v1|sourcePayload|rawRetention|reviewerActor|decisionSha256/i)
+})
+
+test('fresh installs are deterministic while rerunning the same target collision-fails without mutation', async t => {
+  const first = await fixture(); t.after(() => first.cleanup())
+  const second = await fixture(); t.after(() => second.cleanup())
+  assert.equal(first.run().status, 0)
+  assert.equal(second.run().status, 0)
+  const firstPage = await readFile(path.join(first.site, 'data/certifications/alpha/index.html'))
+  const firstSitemap = await readFile(path.join(first.site, 'sitemap.xml'))
+  assert.deepEqual(await readFile(path.join(second.site, 'data/certifications/alpha/index.html')), firstPage)
+  assert.deepEqual(await readFile(path.join(second.site, 'sitemap.xml')), firstSitemap)
+  assert.notEqual(first.run().status, 0)
+  assert.deepEqual(await readFile(path.join(first.site, 'data/certifications/alpha/index.html')), firstPage)
+  assert.deepEqual(await readFile(path.join(first.site, 'sitemap.xml')), firstSitemap)
 })

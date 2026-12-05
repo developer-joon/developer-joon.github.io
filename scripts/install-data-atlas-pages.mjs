@@ -14,8 +14,16 @@ const COMPONENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const MAX_HTML = 4 * 1024 * 1024
 const MAX_SITEMAP = 20 * 1024 * 1024
 const MAX_PAGES = 10_000
+const MAX_AGGREGATE_HTML = 256 * 1024 * 1024
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const fail = () => { throw new Error('installation-failed') }
+
+export function assertPageCountWithinLimit(count) { if (!Number.isInteger(count) || count < 0 || count > MAX_PAGES) fail() }
+export function addAggregateHtmlBytes(total, size) {
+  const next = total + size
+  if (!Number.isSafeInteger(next) || next > MAX_AGGREGATE_HTML) fail()
+  return next
+}
 
 function args(argv) {
   if (argv.length !== 4) fail()
@@ -156,7 +164,7 @@ function sitemapLocations(xml) {
   return locations
 }
 
-function routeFor(pagePath, service) {
+export function routeFor(pagePath, service) {
   if (typeof pagePath !== 'string' || pagePath.includes('%') || pagePath.includes('\\') || /[\u0000-\u001f\u007f]/.test(pagePath) || pagePath.includes('//')) fail()
   const parts = pagePath.split('/')
   if (parts.length < 4 || parts[0] !== 'pages' || parts[1] !== service || parts.at(-1) !== 'index.html') fail()
@@ -187,6 +195,14 @@ function approved(manifest, registry) {
     const source = sources.get(id)
     return source && source.service === manifest.service && source.status === 'approved' && source.reviewSeal && source.reviewSeal.permissions.normalize === true && source.reviewSeal.permissions.redistribute === true
   })
+}
+
+export function assertNoPlannedDestinationOverlap(destinations) {
+  const ordered = [...destinations].sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
+  for (let index = 1; index < ordered.length; index++) {
+    const relative = path.relative(ordered[index - 1], ordered[index])
+    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) fail()
+  }
 }
 
 function preflightParents(siteRoot, destination) {
@@ -287,33 +303,37 @@ export async function install(argv = process.argv.slice(2)) {
     const context = verified.current
     context.root = path.join(serviceRoot, verified.pointer.current.datasetVersion)
     const manifest = context.manifest
-    if (manifest.pages.length > MAX_PAGES) fail()
+    assertPageCountWithinLimit(manifest.pages.length)
     const records = recordsFor(context)
     const plans = [], destinations = new Set(), routes = new Set()
-    let aggregate = 0
     for (const page of manifest.pages) {
       const route = routeFor(page.path, entry.name)
       const routeText = route.join('/')
       const destination = path.join(options.siteRoot, 'data', ...route, 'index.html')
       const relative = path.relative(options.siteRoot, destination)
       if (relative.startsWith('..') || path.isAbsolute(relative) || destination === path.join(options.siteRoot, 'data/index.html') || destinations.has(destination) || routes.has(routeText)) fail()
-      const source = path.join(context.root, ...page.path.split('/'))
-      const html = readRegular(source, MAX_HTML)
-      aggregate += html.length; if (aggregate > 256 * 1024 * 1024) fail()
-      const record = records.get(page.recordId)
-      if (!record || page.datasetVersion !== manifest.datasetVersion || digest(html) !== page.htmlSha256 || digest(canonicalJsonBytes(record)) !== page.recordSha256) fail()
-      preflightParents(options.siteRoot, destination)
-      const existing = missingOrStat(destination)
-      if (existing && (existing.isSymbolicLink() || !existing.isFile() || !readRegular(destination, MAX_HTML).equals(html))) fail()
       destinations.add(destination); routes.add(routeText)
-      plans.push({ destination, html, record, url: `${ORIGIN}/data/${routeText}/`, existing: Boolean(existing) })
+      plans.push({ page, routeText, destination, source: path.join(context.root, ...page.path.split('/')) })
+    }
+    assertNoPlannedDestinationOverlap(destinations)
+    for (const plan of plans) {
+      preflightParents(options.siteRoot, plan.destination)
+      if (missingOrStat(plan.destination)) fail()
+    }
+    let aggregate = 0
+    for (const plan of plans) {
+      const html = readRegular(plan.source, MAX_HTML)
+      aggregate = addAggregateHtmlBytes(aggregate, html.length)
+      const record = records.get(plan.page.recordId)
+      if (!record || plan.page.datasetVersion !== manifest.datasetVersion || digest(html) !== plan.page.htmlSha256 || digest(canonicalJsonBytes(record)) !== plan.page.recordSha256) fail()
+      plan.html = html; plan.record = record; plan.url = `${ORIGIN}/data/${plan.routeText}/`
     }
     const canList = manifest.releaseState === 'available' && approved(manifest, registry)
     const urls = canList ? plans.filter(plan => plan.record.recordState === 'in_scope').map(plan => plan.url) : []
     const nextSitemap = mergeSitemap(sitemapBytes, urls)
     const ownedFiles = [], ownedDirs = []
     try {
-      for (const plan of plans) if (!plan.existing) { ensureParents(options.siteRoot, plan.destination, ownedDirs); writeFileDurable(plan.destination, plan.html, ownedFiles) }
+      for (const plan of plans) { ensureParents(options.siteRoot, plan.destination, ownedDirs); writeFileDurable(plan.destination, plan.html, ownedFiles) }
       if (!nextSitemap.equals(sitemapBytes)) atomicSitemap(sitemapPath, nextSitemap)
       sitemapBytes = nextSitemap
     } catch (error) { rollback(ownedFiles, ownedDirs); throw error }
