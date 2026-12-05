@@ -14,6 +14,13 @@ const sha = value => createHash('sha256').update(value).digest('hex')
 const json = value => Buffer.from(`${JSON.stringify(value)}\n`)
 const generatedAt = '2026-12-05T01:02:03Z'
 
+function sortJson(value) {
+  if (Array.isArray(value)) return value.map(sortJson)
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort((a, b) => a < b ? -1 : a > b ? 1 : 0).map(key => [key, sortJson(value[key])]))
+  return value
+}
+const canonicalJson = value => Buffer.from(JSON.stringify(sortJson(value)))
+
 async function put(root, relative, bytes) {
   const target = path.join(root, relative)
   await mkdir(path.dirname(target), { recursive: true })
@@ -31,7 +38,7 @@ async function buildFixture() {
   payloads.set('schemas/certification-v1.schema.json', await readFile(path.join(fixtureRoot, 'certification-v1.schema.json')))
   for (const [relative, bytes] of payloads) await put(root, relative, bytes)
   const shard = JSON.parse(payloads.get('shards/a.json'))
-  const recordBytes = Buffer.from(JSON.stringify(shard.records[0]))
+  const recordBytes = canonicalJson(shard.records[0])
   const files = [...payloads].map(([relative, bytes]) => ({
     path: relative,
     sha256: sha(bytes),
@@ -134,6 +141,59 @@ test('verifies an exact immutable artifact and returns its deterministic receipt
   assert.deepEqual(await verifyDataAtlasArtifact(root), receipt)
   assert.deepEqual(await snapshot(root), before)
 }))
+
+test('canonical JSON bytes ignore object insertion order and use UTF-16 key ordering', async () => {
+  const { canonicalJsonBytes } = await loadVerifier()
+  const left = { z: { b: 2, a: 1 }, '\uE000': 3, '𐀀': 4 }
+  const right = { '𐀀': 4, '\uE000': 3, z: { a: 1, b: 2 } }
+  assert.deepEqual(canonicalJsonBytes(left), canonicalJsonBytes(right))
+  assert.equal(canonicalJsonBytes(left).toString(), '{"z":{"a":1,"b":2},"𐀀":4,"":3}')
+  assert.throws(() => canonicalJsonBytes({ value: String.fromCharCode(0xD800) }), /surrogate/)
+})
+
+test('accepts a production-shaped service record in a shard', async () => withFixture(async ({ root }) => {
+  const shard = JSON.parse(await readFile(path.join(root, 'shards/a.json'), 'utf8'))
+  assert.equal(shard.records[0].schemaVersion, 'certification-v1')
+  assert.equal(shard.records[0].recordState, 'not_collected')
+  const { verifyDataAtlasArtifact } = await loadVerifier()
+  await verifyDataAtlasArtifact(root)
+}))
+
+test('rejects a generic-only shard record after all mutable digests are repinned', async () => withFixture(async fixture => {
+  await mutateJson(path.join(fixture.root, 'shards/a.json'), shard => { shard.records[0] = { id: 'synthetic-record-a' } })
+  await repinPublicFile(fixture.parent, fixture.root, 'shards/a.json')
+  const { verifyDataAtlasArtifact } = await loadVerifier()
+  await assert.rejects(verifyDataAtlasArtifact(fixture.root), /service record|record.*schema/)
+}))
+
+test('page record pins use canonical bytes rather than insertion order', async () => withFixture(async fixture => {
+  await mutateJson(path.join(fixture.root, 'shards/a.json'), shard => {
+    shard.records[0] = Object.fromEntries(Object.entries(shard.records[0]).reverse())
+  })
+  await repinPublicFile(fixture.parent, fixture.root, 'shards/a.json')
+  const { verifyDataAtlasArtifact } = await loadVerifier()
+  await verifyDataAtlasArtifact(fixture.root)
+
+  const shard = JSON.parse(await readFile(path.join(fixture.root, 'shards/a.json'), 'utf8'))
+  await mutateJson(path.join(fixture.root, 'manifest.json'), manifest => {
+    manifest.pages[0].recordSha256 = sha(Buffer.from(JSON.stringify(shard.records[0])))
+  })
+  await repinArtifact(fixture.parent, fixture.root)
+  await assert.rejects(verifyDataAtlasArtifact(fixture.root), /page record/)
+}))
+
+test('inventory bounds every descendant entry including empty directories', async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), 'data-atlas-inventory-test-'))
+  try {
+    await mkdir(path.join(parent, 'one'))
+    await mkdir(path.join(parent, 'two'))
+    const { inventory } = await loadVerifier()
+    assert.deepEqual(await inventory(parent, { maxEntries: 2 }), [])
+    await mkdir(path.join(parent, 'three'))
+    await assert.rejects(inventory(parent, { maxEntries: 2 }), /entry limit/)
+    assert.deepEqual(await inventory(parent, { maxEntries: 1_000_000 }), [])
+  } finally { await rm(parent, { recursive: true, force: true }) }
+})
 
 async function snapshot(root) {
   const result = []

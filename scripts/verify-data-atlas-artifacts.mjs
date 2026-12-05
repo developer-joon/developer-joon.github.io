@@ -13,8 +13,11 @@ import {
 } from '../community-app/src/dataAtlas/contracts.ts'
 
 const MAX_FILES = 10_000
+const MAX_ENTRIES = 10_000
 const MAX_FILE_BYTES = 32 * 1024 * 1024
 const MAX_TOTAL_BYTES = 256 * 1024 * 1024
+const MAX_CANONICAL_DEPTH = 32
+const MAX_CANONICAL_VALUES = 1_000_000
 const CHECKED_SCHEMA_ROOT = path.resolve(import.meta.dirname, '../data/data-atlas/schemas')
 const SERVICE_SCHEMA = {
   'company-employment': 'company-employment-v1', certifications: 'certification-v1', apartments: 'apartment-cost-v1',
@@ -33,6 +36,40 @@ class VerificationError extends Error {
 }
 const fail = message => { throw new VerificationError(message) }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+
+function assertScalarString(value) {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      const next = value.charCodeAt(index + 1)
+      if (!Number.isInteger(next) || next < 0xDC00 || next > 0xDFFF) fail('canonical JSON contains a lone surrogate')
+      index++
+    } else if (code >= 0xDC00 && code <= 0xDFFF) fail('canonical JSON contains a lone surrogate')
+  }
+}
+
+export function canonicalJsonBytes(value) {
+  let visited = 0
+  function serialize(current, depth) {
+    if (++visited > MAX_CANONICAL_VALUES || depth > MAX_CANONICAL_DEPTH) fail('canonical JSON exceeds structural limit')
+    if (current === null || typeof current === 'boolean') return JSON.stringify(current)
+    if (typeof current === 'string') { assertScalarString(current); return JSON.stringify(current) }
+    if (typeof current === 'number') {
+      if (!Number.isFinite(current)) fail('canonical JSON contains an unsupported number')
+      return JSON.stringify(current)
+    }
+    if (Array.isArray(current)) return `[${current.map(item => serialize(item, depth + 1)).join(',')}]`
+    if (typeof current === 'object' && Object.getPrototypeOf(current) === Object.prototype) {
+      const keys = Object.keys(current).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
+      return `{${keys.map(key => {
+        assertScalarString(key)
+        return `${JSON.stringify(key)}:${serialize(current[key], depth + 1)}`
+      }).join(',')}}`
+    }
+    fail('canonical JSON contains an unsupported value')
+  }
+  return Buffer.from(serialize(value, 0))
+}
 
 function assertCanonicalAbsolute(target) {
   if (!path.isAbsolute(target) || path.normalize(target) !== target || target.includes('\\') || target.includes('\0')) fail('artifact root must be a canonical absolute path')
@@ -116,16 +153,21 @@ function parseJson(bytes, label) {
   try { return JSON.parse(text) } catch { fail(`${label} is malformed JSON`) }
 }
 
-async function inventory(root) {
+export async function inventory(root, options = {}) {
+  const maxEntries = Math.min(options.maxEntries ?? MAX_ENTRIES, MAX_ENTRIES)
+  const maxFiles = Math.min(options.maxFiles ?? MAX_FILES, MAX_FILES)
+  if (!Number.isInteger(maxEntries) || maxEntries < 0 || !Number.isInteger(maxFiles) || maxFiles < 0) fail('artifact inventory has invalid limits')
   const result = []
   const pending = ['']
   let total = 0
   let fileCount = 0
+  let entryCount = 0
   while (pending.length) {
     const relativeDirectory = pending.pop()
     const absoluteDirectory = relativeDirectory ? path.join(root, ...relativeDirectory.split('/')) : root
     const entries = await readdir(absoluteDirectory, { withFileTypes: true })
     for (const entry of entries) {
+      if (++entryCount > maxEntries) fail('artifact inventory exceeds entry limit')
       if (!entry.name || entry.name === '.' || entry.name === '..' || entry.name.includes('/') || entry.name.includes('\\')) fail('unsafe artifact entry name')
       const relative = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name
       const absolute = path.join(root, ...relative.split('/'))
@@ -133,7 +175,7 @@ async function inventory(root) {
       if (stat.isSymbolicLink()) fail('artifact inventory contains a symbolic link')
       if (stat.isDirectory()) pending.push(relative)
       else if (stat.isFile()) {
-        if (++fileCount > MAX_FILES) fail('artifact inventory exceeds file limit')
+        if (++fileCount > maxFiles) fail('artifact inventory exceeds file limit')
         if (stat.size > MAX_FILE_BYTES || (total += stat.size) > MAX_TOTAL_BYTES) fail('artifact inventory exceeds byte limit')
         result.push({ path: relative, size: stat.size })
       } else fail('artifact inventory contains a special entry')
@@ -164,7 +206,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
 
   const [candidateBytes, decisionBytes, rootInventory] = await Promise.all([
     readRegular(candidatePath, 'candidate descriptor', 2 * 1024 * 1024),
-    readRegular(decisionPath, 'source decision set', 2 * 1024 * 1024), inventory(root),
+    readRegular(decisionPath, 'source decision set', 2 * 1024 * 1024), inventory(root, options.inventoryLimits),
   ])
   const candidate = parseWith(candidateSchema, parseJson(candidateBytes, 'candidate descriptor'), 'candidate descriptor')
   const decisionSet = parseWith(sourceDecisionSetSchema, parseJson(decisionBytes, 'source decision set'), 'source decision set')
@@ -212,9 +254,10 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
       actualCount = shard.records.length
       countedRecords += actualCount
       for (const record of shard.records) {
-        const id = record.id
+        const serviceRecord = parseWith(RECORD_SCHEMA[SERVICE_SCHEMA[manifest.service]], record, 'service record')
+        const id = serviceRecord.id
         if (records.has(id)) fail('duplicate record across shards')
-        records.set(id, record)
+        records.set(id, serviceRecord)
         recordOrigins.set(id, descriptor.path)
       }
     } else if (descriptor.schemaVersion === 'search-index-v1') {
@@ -257,7 +300,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     const html = bytesByPath.get(page.path)
     const record = records.get(page.recordId)
     if (!descriptor || !html || !record) fail('missing page, descriptor, or record')
-    if (page.datasetVersion !== manifest.datasetVersion || digest(html) !== page.htmlSha256 || digest(Buffer.from(JSON.stringify(record))) !== page.recordSha256) fail('page record or HTML hash mismatch')
+    if (page.datasetVersion !== manifest.datasetVersion || digest(html) !== page.htmlSha256 || digest(canonicalJsonBytes(record)) !== page.recordSha256) fail('page record or HTML hash mismatch')
   }
   const htmlPaths = manifest.files.filter(file => file.schemaVersion === 'page-html-v1').map(file => file.path)
   if (!equalPaths([...pagePaths].sort((a, b) => a.localeCompare(b, 'en')), htmlPaths)) fail('orphan or missing page receipt')
