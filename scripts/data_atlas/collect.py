@@ -317,18 +317,14 @@ def _safe_output_parent(path: Path, *, protected_roots: tuple[Path, ...] = ()) -
     parent = Path(path)
     if not parent.is_absolute() or parent != Path(os.path.realpath(parent)):
         raise CollectionError("invalid candidate parent")
+    if any(component in _RESERVED_OUTPUT_COMPONENTS for component in parent.parts[1:]):
+        raise CollectionError("invalid candidate parent")
     current = Path(parent.anchor)
-    caller_owned = False
     try:
         for component in parent.parts[1:]:
             current /= component
             info = current.lstat()
-            mode = stat.S_IMODE(info.st_mode)
             if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
-                raise CollectionError("invalid candidate parent")
-            if info.st_uid == os.getuid() and mode == 0o700:
-                caller_owned = True
-            if caller_owned and component in _RESERVED_OUTPUT_COMPONENTS:
                 raise CollectionError("invalid candidate parent")
         info = parent.lstat()
     except CollectionError:

@@ -165,22 +165,41 @@ class CertificationOutputParentPolicyTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="output-policy-", dir=scratch))
         os.chmod(self.root, 0o700)
         (self.root / "foreign.bin").write_bytes(b"foreign bytes must survive")
+        self.permissive_root = Path(tempfile.mkdtemp(prefix="output-policy-permissive-", dir="/tmp"))
+        os.chmod(self.permissive_root, 0o755)
+        (self.permissive_root / "foreign.bin").write_bytes(b"foreign bytes must survive")
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
+        shutil.rmtree(self.permissive_root, ignore_errors=True)
 
     def snapshot(self):
         result = []
-        for path in [self.root, *sorted(self.root.rglob("*"))]:
-            info = path.lstat()
-            kind = "link" if path.is_symlink() else "dir" if path.is_dir() else "file"
-            body = os.readlink(path) if kind == "link" else path.read_bytes() if kind == "file" else None
-            result.append((path.relative_to(self.root).as_posix(), kind, stat.S_IMODE(info.st_mode), body))
+        for label, root in (("private", self.root), ("permissive", self.permissive_root)):
+            for path in [root, *sorted(root.rglob("*"))]:
+                info = path.lstat()
+                kind = "link" if path.is_symlink() else "dir" if path.is_dir() else "file"
+                body = os.readlink(path) if kind == "link" else path.read_bytes() if kind == "file" else None
+                result.append((label, path.relative_to(root).as_posix(), kind,
+                               stat.S_IMODE(info.st_mode), body))
         return result
 
     def make_private(self, relative):
         path = self.root / relative
         path.mkdir(parents=True)
+        current = self.root
+        for component in path.relative_to(self.root).parts:
+            current /= component
+            os.chmod(current, 0o700)
+        return path
+
+    def make_permissive_ancestry_private_final(self, relative):
+        path = self.permissive_root / relative
+        path.mkdir(parents=True)
+        current = self.permissive_root
+        for component in path.relative_to(self.permissive_root).parts[:-1]:
+            current /= component
+            os.chmod(current, 0o755)
         os.chmod(path, 0o700)
         return path
 
@@ -211,6 +230,12 @@ class CertificationOutputParentPolicyTests(unittest.TestCase):
         for name in ("public", "custody", "raw"):
             reserved[f"{name}-root"] = self.make_private(name)
             reserved[f"{name}-nested"] = self.make_private(f"nested/{name}/isolated")
+            reserved[f"{name}-after-permissive-root"] = self.make_permissive_ancestry_private_final(
+                f"{name}/isolated")
+            reserved[f"{name}-after-permissive-nested"] = self.make_permissive_ancestry_private_final(
+                f"outer/{name}/isolated")
+        permissive_publication = self.make_permissive_ancestry_private_final("publication/isolated")
+        permissive_draw = self.make_permissive_ancestry_private_final("draw/isolated")
         permissive = self.make_private("permissive")
         os.chmod(permissive, 0o755)
         wrong_private_mode = self.make_private("wrong-private-mode")
@@ -227,6 +252,8 @@ class CertificationOutputParentPolicyTests(unittest.TestCase):
             ("draw", draw, True),
             ("custodial", custodial, True),
             ("case-distinct", case_distinct, True),
+            ("publication-after-permissive", permissive_publication, True),
+            ("draw-after-permissive", permissive_draw, True),
             *((name, path, False) for name, path in reserved.items()),
             ("repository-public", ROOT / "public", False),
             ("symlink-parent", parent_link, False),
@@ -258,5 +285,26 @@ class CertificationOutputParentPolicyTests(unittest.TestCase):
                         self.assertEqual(stderr.getvalue(), expected_error)
                         self.assertNotIn(str(parent), stderr.getvalue())
                         self.assertEqual(self.snapshot(), before)
+
+    def test_reserved_component_policy_is_independent_of_ancestor_modes(self):
+        paths = []
+        for root, mode in ((self.root, 0o700), (self.permissive_root, 0o755)):
+            ancestor = root / f"mode-{mode:o}"
+            parent = ancestor / "public" / "isolated"
+            parent.mkdir(parents=True)
+            os.chmod(ancestor, mode)
+            os.chmod(ancestor / "public", mode)
+            os.chmod(parent, 0o700)
+            paths.append(parent)
+        outcomes = []
+        for parent in paths:
+            before = self.snapshot()
+            with self.assertRaises(collector.CollectionError) as raised:
+                collector._safe_output_parent(parent)
+            self.assertEqual(str(raised.exception), "invalid candidate parent")
+            self.assertNotIn(str(parent), str(raised.exception))
+            self.assertEqual(self.snapshot(), before)
+            outcomes.append(type(raised.exception))
+        self.assertEqual(outcomes, [collector.CollectionError, collector.CollectionError])
 
 if __name__ == "__main__": unittest.main()
