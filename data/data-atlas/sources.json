@@ -4,8 +4,8 @@
     {
       "sourceId": "hrdkorea-ntq-exam-fees",
       "service": "certifications",
-      "officialDatasetId": "data.go.kr-15003029-getFeeList",
-      "provider": "한국산업인력공단 Q-Net via 공공데이터포털",
+      "officialDatasetId": "15003029",
+      "provider": "한국산업인력공단",
       "canonicalDocumentUrl": "https://www.data.go.kr/data/15003029/openapi.do",
       "endpoints": [
         {
@@ -27,9 +27,9 @@
         ]
       },
       "license": {
-        "type": "research only; dataset-specific redistribution review pending",
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
         "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
-        "attribution": "한국산업인력공단 Q-Net 국가기술자격 종목별 응시수수료",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가기술자격 종목별 시험정보」, 공공데이터포털 (https://www.data.go.kr/data/15003029/openapi.do)",
         "rawRetentionDays": 30,
         "correctionUrl": "https://www.data.go.kr/data/15003029/openapi.do"
       },
@@ -39,8 +39,8 @@
     {
       "sourceId": "hrdkorea-ntq-exam-schedules",
       "service": "certifications",
-      "officialDatasetId": "data.go.kr-15003029-getJMList",
-      "provider": "한국산업인력공단 Q-Net via 공공데이터포털",
+      "officialDatasetId": "15003029",
+      "provider": "한국산업인력공단",
       "canonicalDocumentUrl": "https://www.data.go.kr/data/15003029/openapi.do",
       "endpoints": [
         {
@@ -62,9 +62,9 @@
         ]
       },
       "license": {
-        "type": "research only; dataset-specific redistribution review pending",
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
         "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
-        "attribution": "한국산업인력공단 Q-Net 국가기술자격 종목별 시험일정",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가기술자격 종목별 시험정보」, 공공데이터포털 (https://www.data.go.kr/data/15003029/openapi.do)",
         "rawRetentionDays": 30,
         "correctionUrl": "https://www.data.go.kr/data/15003029/openapi.do"
       },
@@ -74,8 +74,8 @@
     {
       "sourceId": "hrdkorea-ntq-qualification-metadata",
       "service": "certifications",
-      "officialDatasetId": "data.go.kr-15003024-getList",
-      "provider": "한국산업인력공단 Q-Net via 공공데이터포털",
+      "officialDatasetId": "15003024",
+      "provider": "한국산업인력공단",
       "canonicalDocumentUrl": "https://www.data.go.kr/data/15003024/openapi.do",
       "endpoints": [
         {
@@ -97,9 +97,9 @@
         ]
       },
       "license": {
-        "type": "research only; dataset-specific redistribution review pending",
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
         "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
-        "attribution": "한국산업인력공단 Q-Net 국가기술자격 종목 목록",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가자격 종목 목록 정보」, 공공데이터포털 (https://www.data.go.kr/data/15003024/openapi.do)",
         "rawRetentionDays": 30,
         "correctionUrl": "https://www.data.go.kr/data/15003024/openapi.do"
       },
@@ -109,8 +109,8 @@
     {
       "sourceId": "hrdkorea-ntq-qualification-statistics",
       "service": "certifications",
-      "officialDatasetId": "data.go.kr-15089380-getList",
-      "provider": "한국산업인력공단 Q-Net via 공공데이터포털",
+      "officialDatasetId": "15089380",
+      "provider": "한국산업인력공단",
       "canonicalDocumentUrl": "https://www.data.go.kr/data/15089380/openapi.do",
       "endpoints": [
         {
@@ -132,9 +132,9 @@
         ]
       },
       "license": {
-        "type": "research only; dataset-specific redistribution review pending",
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
         "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
-        "attribution": "한국산업인력공단 Q-Net 연도별 회별 국가기술자격 합격률",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_연도별 회별 국가기술자격 합격률」, 공공데이터포털 (https://www.data.go.kr/data/15089380/openapi.do)",
         "rawRetentionDays": 30,
         "correctionUrl": "https://www.data.go.kr/data/15089380/openapi.do"
       },

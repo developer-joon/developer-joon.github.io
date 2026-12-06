@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto'
-import { resolve, join } from 'node:path'
+import {
+  closeSync, constants as C, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync,
+} from 'node:fs'
+import { resolve, join, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   boundedRead,
@@ -8,7 +11,6 @@ import {
   validateRequest,
   validateDecision,
   validateReviewChronology,
-  reviewRoot,
   repoCustody,
   REPO_ROOT,
   REGISTRY_REL,
@@ -16,6 +18,91 @@ import {
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right)
+const MAX_SNAPSHOT_FILES = 256
+const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
+const MAX_SNAPSHOT_AGGREGATE = 64 * 1024 * 1024
+
+function validateCustodyRoot(root) {
+  if (typeof root !== 'string' || !root || !isAbsolute(root) || resolve(root) !== root) {
+    throw Error('invalid review root')
+  }
+  if (realpathSync(root) !== root) throw Error('invalid review root')
+  for (const path of [root, join(root, 'snapshots'), join(root, 'decisions')]) {
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink() || !stat.isDirectory() || realpathSync(path) !== path ||
+        stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0) {
+      throw Error('invalid review root')
+    }
+  }
+  return root
+}
+
+export function reviewRoots() {
+  const single = process.env.DATA_ATLAS_REVIEW_ROOT
+  const list = process.env.DATA_ATLAS_REVIEW_ROOTS_JSON
+  if (Boolean(single) === Boolean(list)) throw Error('invalid review roots')
+  if (single) return [validateCustodyRoot(single)]
+  let values
+  try { values = JSON.parse(list) } catch { throw Error('invalid review roots') }
+  if (!Array.isArray(values) || values.length < 1 || values.length > 64 ||
+      values.some(value => typeof value !== 'string') || new Set(values).size !== values.length) {
+    throw Error('invalid review roots')
+  }
+  return values.map(validateCustodyRoot)
+}
+
+function snapshotInventory(root) {
+  const parent = join(root, 'snapshots')
+  const entries = readdirSync(parent, { withFileTypes: true })
+  if (entries.length > MAX_SNAPSHOT_FILES) throw Error('snapshot inventory exceeds entry limit')
+  let aggregate = 0
+  const digestCounts = new Map()
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || !entry.isFile() || entry.isSymbolicLink()) {
+      throw Error('invalid snapshot inventory entry')
+    }
+    const { digest, size } = streamHash(join(parent, entry.name), MAX_SNAPSHOT_BYTES)
+    aggregate += size
+    if (aggregate > MAX_SNAPSHOT_AGGREGATE) throw Error('snapshot inventory exceeds aggregate limit')
+    digestCounts.set(digest, (digestCounts.get(digest) ?? 0) + 1)
+  }
+  return digestCounts
+}
+
+function streamHash(path, cap) {
+  const fd = openSync(path, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK)
+  try {
+    const stat = fstatSync(fd)
+    if (!stat.isFile()) throw Error('snapshot inventory entry must be a regular file')
+    if (stat.size > cap) throw Error('snapshot inventory entry exceeds size limit')
+    const digest = createHash('sha256')
+    const chunk = Buffer.alloc(64 * 1024)
+    let offset = 0
+    while (offset < stat.size) {
+      const count = readSync(fd, chunk, 0, Math.min(chunk.length, stat.size - offset), offset)
+      if (count <= 0) throw Error('short snapshot inventory read')
+      digest.update(chunk.subarray(0, count))
+      offset += count
+    }
+    return { digest: digest.digest('hex'), size: stat.size }
+  } finally { closeSync(fd) }
+}
+
+function present(path) {
+  try { lstatSync(path); return true } catch (error) {
+    if (error.code === 'ENOENT') return false
+    throw error
+  }
+}
+
+function sourceRoot(sourceId, roots) {
+  const decisionRoots = roots.filter(root => present(join(root, 'decisions', `${sourceId}.json`)))
+  const snapshotRoots = roots.filter(root => present(join(root, 'snapshots', `${sourceId}.bin`)))
+  if (decisionRoots.length !== 1 || snapshotRoots.length !== 1 || decisionRoots[0] !== snapshotRoots[0]) {
+    throw Error('source custody root mismatch')
+  }
+  return decisionRoots[0]
+}
 
 function parse(bytes, label) {
   try {
@@ -58,7 +145,7 @@ function verifyProjection(decision, seal) {
   ) throw Error('review projection mismatch')
 }
 
-function verifySource(source, root) {
+function verifySource(source, root, inventory) {
   const seal = source.reviewSeal
   const expectedRequest = `data/data-atlas/source-reviews/${source.sourceId}.request.json`
   if (seal.requestPath !== expectedRequest) throw Error('request path binding mismatch')
@@ -71,6 +158,7 @@ function verifySource(source, root) {
   const decision = validateDecision(parse(decisionBytes, 'decision'))
   verifyBindings(source, request, decision, seal)
   verifyProjection(decision, seal)
+  if (inventory.get(decision.terms.bodySha256) !== 1) throw Error('terms evidence mismatch')
 
   const snapshot = boundedRead(join(root, 'snapshots', `${source.sourceId}.bin`), 16777216, root)
   if (hash(snapshot) !== seal.snapshotSha256) throw Error('snapshot digest mismatch')
@@ -86,8 +174,12 @@ export function verify(registryArgument) {
   ))
   const sealed = registry.sources.filter(source => source.status !== 'research')
   if (!sealed.length) return registry
-  const root = reviewRoot()
-  for (const source of sealed) verifySource(source, root)
+  const roots = reviewRoots()
+  const inventories = new Map(roots.map(root => [root, snapshotInventory(root)]))
+  for (const source of sealed) {
+    const root = sourceRoot(source.sourceId, roots)
+    verifySource(source, root, inventories.get(root))
+  }
   return registry
 }
 
