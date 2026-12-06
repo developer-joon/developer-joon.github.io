@@ -226,22 +226,17 @@ describe('service-specific sourced-number semantics', () => {
     }
   })
 
-  it('bounds certification fee, integer counts, pass rate, and reported rate consistency', () => {
+  it('enforces certification partition numeric and denominator semantics', () => {
     const base = fixture('certifications','valid')
-    const mutations = [
-      ['fee', -1], ['applicants', -1], ['applicants', 1.5], ['passed', -1], ['passed', 1.5], ['passRate', -0.01], ['passRate', 100.01], ['passRate', 50.11],
-    ] as const
-    for (const [field,value] of mutations) {
-      const mutated=clone(base)
-      const target = field === 'fee' ? mutated.fee : mutated.annualStats[field]
-      target.value=value
-      fails(certificationSchema,mutated)
+    for (const [field,value] of [['examinees',-1],['examinees',1.5],['passed',-1],['passed',1.5],['passRate',-0.01],['passRate',100.01],['passRate',50.11]] as const) {
+      const mutated=clone(base); mutated.statisticsPartitions[0][field].value=value; fails(certificationSchema,mutated)
     }
-    const rounded=clone(base); rounded.annualStats.passRate.value=49.9; expect(certificationSchema.safeParse(rounded).success).toBe(true)
-    const zero=clone(base)
-    zero.annualStats.applicants={status:'reported_zero',value:0,unit:'people',sourceRefs}
-    zero.annualStats.passed={status:'reported_zero',value:0,unit:'people',sourceRefs}
-    zero.annualStats.passRate={status:'reported_zero',value:0,unit:'percent',sourceRefs}
+    const fee=clone(base); fee.fees[0].amount.value=-1; fails(certificationSchema,fee)
+    const rounded=clone(base); rounded.statisticsPartitions[0].passRate.value=49.9; expect(certificationSchema.safeParse(rounded).success).toBe(true)
+    const zero=clone(base); const stats=zero.statisticsPartitions[0]
+    stats.examinees={status:'reported_zero',value:0,unit:'people',sourceRefs}
+    stats.passed={status:'reported_zero',value:0,unit:'people',sourceRefs}
+    stats.passRate={status:'reported_zero',value:0,unit:'percent',sourceRefs}
     fails(certificationSchema,zero)
   })
 
@@ -263,13 +258,14 @@ describe('service collection determinism and exact state matrices', () => {
     fails(companyEmploymentSchema,{...base,employees:[base.employees[0],clone(base.employees[0])]})
   })
 
-  it('requires certification stages sorted unique by lifecycle order', () => {
+  it('requires certification partitions and fees sorted unique by year/round/stage', () => {
     const base=fixture('certifications','valid')
-    const practical={...clone(base.stages[0]),stage:'practical'}
-    const interview={...clone(base.stages[0]),stage:'interview'}
-    expect(certificationSchema.safeParse({...base,stages:[base.stages[0],practical,interview]}).success).toBe(true)
-    fails(certificationSchema,{...base,stages:[practical,base.stages[0]]})
-    fails(certificationSchema,{...base,stages:[base.stages[0],clone(base.stages[0])]})
+    const later={...clone(base.schedulePartitions[0]),stage:'practical'}
+    expect(certificationSchema.safeParse({...base,schedulePartitions:[base.schedulePartitions[0],later]}).success).toBe(true)
+    fails(certificationSchema,{...base,schedulePartitions:[later,base.schedulePartitions[0]]})
+    fails(certificationSchema,{...base,schedulePartitions:[base.schedulePartitions[0],clone(base.schedulePartitions[0])]})
+    fails(certificationSchema,{...base,statisticsPartitions:[base.statisticsPartitions[0],clone(base.statisticsPartitions[0])]})
+    fails(certificationSchema,{...base,fees:[base.fees[0],clone(base.fees[0])]})
   })
 
   it('requires apartment costs sorted unique by kind', () => {
@@ -344,8 +340,9 @@ describe('recursive boundary strictness mutations', () => {
     ['source terms',sourceReviewDecisionSchema,decision,['terms']],
     ['decision-set entry',sourceDecisionSetSchema,decisionSet,['entries',0]],
     ['employment employee',companyEmploymentSchema,employment,['employees',0]],
-    ['certification stage',certificationSchema,certification,['stages',0]],
-    ['certification stats',certificationSchema,certification,['annualStats']],
+    ['certification schedule',certificationSchema,certification,['schedulePartitions',0]],
+    ['certification stats',certificationSchema,certification,['statisticsPartitions',0]],
+    ['certification fee',certificationSchema,certification,['fees',0]],
     ['apartment cost',apartmentCostSchema,apartment,['costs',0]],
     ['apartment cohort',apartmentCostSchema,apartment,['cohort']],
     ['support derived',supportProgramSchema,support,['derived']],
@@ -452,9 +449,9 @@ describe('checked-in Draft 2020-12 schemas', () => {
 
     const certificationSchema = compileChecked('certification-v1')
     const certification = fixture('certifications','valid')
-    for (const [field,value] of [['fee',-1],['applicants',-1],['applicants',1.5],['passed',-1],['passed',1.5],['passRate',-0.01],['passRate',100.01]] as const) {
+    for (const [field,value] of [['fee',-1],['examinees',-1],['examinees',1.5],['passed',-1],['passed',1.5],['passRate',-0.01],['passRate',100.01]] as const) {
       const mutated=clone(certification)
-      const target=field==='fee'?mutated.fee:mutated.annualStats[field]
+      const target=field==='fee'?mutated.fees[0].amount:mutated.statisticsPartitions[0][field]
       target.value=value
       fails(certificationSchema,mutated)
     }
@@ -471,8 +468,8 @@ describe('checked-in Draft 2020-12 schemas', () => {
     expect(certificationSchema.safeParse(certification).success).toBe(true)
     expect(apartmentSchema.safeParse(apartment).success).toBe(true)
     expect(medicalSchema.safeParse(medical).success).toBe(true)
-    const zero=clone(certification); zero.fee={status:'reported_zero',value:0,unit:'KRW',sourceRefs}; expect(certificationSchema.safeParse(zero).success).toBe(true)
-    const missing=clone(certification); missing.fee={status:'missing',value:null,unit:null,sourceRefs:[]}; expect(certificationSchema.safeParse(missing).success).toBe(true)
+    const zero=clone(certification); zero.fees[0].amount={status:'reported_zero',value:0,unit:'KRW',sourceRefs}; expect(certificationSchema.safeParse(zero).success).toBe(true)
+    const missing=clone(certification); missing.fees[0].amount={status:'missing',value:null,unit:null,sourceRefs:[]}; expect(certificationSchema.safeParse(missing).success).toBe(true)
   })
 
   it('compiles every checked schema with Zod and independently enforces single-field safety', () => {

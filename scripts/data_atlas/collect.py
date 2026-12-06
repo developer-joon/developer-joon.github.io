@@ -253,6 +253,7 @@ class AdapterContext:
     accept_synthetic_input: bool = False
     source_observed_at: str | None = None
     decoded_bytes_limit: int | None = field(default=None, repr=False)
+    generated_at: str | None = None
 
     def credential_for(self, source_id: str, endpoint: str) -> str | None:
         if not isinstance(source_id, str):
@@ -361,7 +362,7 @@ def _actual_candidate_rows(relative: str, body: bytes, max_rows: int) -> int:
         value = bounded_json_loads(body, max_rows=max_rows)
         if relative == "shards/0000.json" and isinstance(value, dict) and isinstance(value.get("records"), list):
             return len(value["records"])
-        if (relative in {"manifest.json", "search-index.json", "compilation/lineage-receipt.json", "verification/receipt.json",
+        if (relative in {"manifest.json", "search-index.json", "compilation/lineage-receipt.json", "compilation/certification-receipt.json", "verification/receipt.json",
                          "verification/candidate-v1.json"}
                 or relative.startswith("schemas/")):
             return 0
@@ -949,6 +950,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         _connect_timeout=validated_limits["connect_timeout"],
         _read_timeout=validated_limits["read_timeout"],
         decoded_bytes_limit=validated_limits["decoded_bytes"],
+        generated_at=getattr(args, "generated_at", None),
     )
     try:
         preflight = getattr(adapter, "preflight", None)
@@ -1195,6 +1197,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--previous-employment-shard-sha256")
     parser.add_argument("--fixture-input")
     parser.add_argument("--accept-synthetic-input", action="store_true")
+    parser.add_argument("--accept-synthetic", action="store_true", dest="accept_synthetic_input")
+    parser.add_argument("--generated-at")
     return parser
 
 
@@ -1217,6 +1221,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.service == "company-employment" and args.service not in ADAPTERS:
             from . import opendart_employees
             ADAPTERS[args.service] = opendart_employees.ADAPTER
+        if args.service == "certifications" and args.service not in ADAPTERS:
+            from . import certifications
+            ADAPTERS[args.service] = certifications.ADAPTER
         collect(args)
         return 0
     except (CollectionError, TransportError, argparse.ArgumentError):

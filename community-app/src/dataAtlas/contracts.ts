@@ -176,23 +176,33 @@ export const companyEmploymentSchema=z.strictObject({schemaVersion:z.literal('co
 })
 export type CompanyEmployment=z.infer<typeof companyEmploymentSchema>
 
-const stage=z.strictObject({stage:z.enum(['written','practical','interview']),applicationStart:date.nullable(),applicationEnd:date.nullable(),examDate:date.nullable(),resultDate:date.nullable()}).superRefine((v,ctx)=>{const d=[v.applicationStart,v.applicationEnd,v.examDate,v.resultDate].filter((x):x is string=>x!==null);for(let i=1;i<d.length;i++)if(d[i-1]>d[i])ctx.addIssue({code:'custom',message:'stage date order'})})
 const PASS_RATE_ROUNDING_TOLERANCE = 0.1
-const annualStats=z.strictObject({applicants:nonnegativeIntegerSourcedNumberSchema,passed:nonnegativeIntegerSourcedNumberSchema,passRate:percentSourcedNumberSchema}).superRefine((v,ctx)=>{
-  requireNonnegative(v.applicants,ctx,['applicants','value'],{label:'applicants',integer:true})
+const certificationStage=z.enum(['written','practical','interview'])
+type CertificationStage='written'|'practical'|'interview'
+type PartitionFreshness={state:z.infer<typeof freshnessState>,staleAfterHours:number,expireAfterHours:number}
+type SchedulePartition={year:number,round:number,stage:CertificationStage,registrationStart:string|null,registrationEnd:string|null,examStart:string|null,examEnd:string|null,resultDate:string|null,sourceRefs:string[],sourceObservedAt:string,freshness:PartitionFreshness}
+type StatisticsPartition={year:number,round:number,stage:CertificationStage,examinees:SourcedNumber,passed:SourcedNumber,passRate:SourcedNumber,sourceRefs:string[],sourceObservedAt:string,freshness:PartitionFreshness}
+const partitionFreshness=z.strictObject({state:freshnessState,staleAfterHours:z.number().int().positive().max(19200),expireAfterHours:z.number().int().positive().max(19200)}).refine((v:PartitionFreshness)=>v.expireAfterHours>=v.staleAfterHours,'expiry precedes staleness')
+const schedulePartition=z.strictObject({year:z.number().int().min(1900).max(2200),round:z.number().int().positive().max(100),stage:certificationStage,registrationStart:date.nullable(),registrationEnd:date.nullable(),examStart:date.nullable(),examEnd:date.nullable(),resultDate:date.nullable(),sourceRefs:sortedUnique(id,1),sourceObservedAt:timestamp,freshness:partitionFreshness}).superRefine((v:SchedulePartition,ctx:z.RefinementCtx)=>{const d=[v.registrationStart,v.registrationEnd,v.examStart,v.examEnd,v.resultDate].filter((x):x is string=>x!==null);for(let i=1;i<d.length;i++)if(d[i-1]>d[i])ctx.addIssue({code:'custom',message:'schedule date order'})})
+const statisticsPartition=z.strictObject({year:z.number().int().min(1900).max(2200),round:z.number().int().positive().max(100),stage:certificationStage,examinees:nonnegativeIntegerSourcedNumberSchema,passed:nonnegativeIntegerSourcedNumberSchema,passRate:percentSourcedNumberSchema,sourceRefs:sortedUnique(id,1),sourceObservedAt:timestamp,freshness:partitionFreshness}).superRefine((v:StatisticsPartition,ctx:z.RefinementCtx)=>{
+  requireNonnegative(v.examinees,ctx,['examinees','value'],{label:'examinees',integer:true})
   requireNonnegative(v.passed,ctx,['passed','value'],{label:'passed',integer:true})
   requireNonnegative(v.passRate,ctx,['passRate','value'],{label:'pass rate',max:100})
-  if(v.applicants.value!==null&&v.passed.value!==null&&v.passed.value>v.applicants.value)ctx.addIssue({code:'custom',message:'passed exceeds applicants'})
-  if(v.applicants.value===0&&v.passRate.value!==null)ctx.addIssue({code:'custom',message:'numeric pass rate requires applicants'})
-  if(v.applicants.value!==null&&v.applicants.value>0&&v.passed.value!==null&&v.passRate.value!==null){
-    const expected=v.passed.value/v.applicants.value*100
+  if(v.examinees.value!==null&&v.passed.value!==null&&v.passed.value>v.examinees.value)ctx.addIssue({code:'custom',message:'passed exceeds examinees'})
+  if(v.examinees.value===0&&v.passRate.value!==null)ctx.addIssue({code:'custom',message:'numeric pass rate requires examinees'})
+  if(v.examinees.value!==null&&v.examinees.value>0&&v.passed.value!==null&&v.passRate.value!==null){
+    const expected=v.passed.value/v.examinees.value*100
     if(Math.abs(v.passRate.value-expected)>PASS_RATE_ROUNDING_TOLERANCE+Number.EPSILON*100)ctx.addIssue({code:'custom',message:'pass rate inconsistent within 0.1 percentage point',path:['passRate','value']})
   }
 })
-export const certificationSchema=z.strictObject({schemaVersion:z.literal('certification-v1'),...common,certificationCode:id,name:text(256),grade:text(128),field:text(128),year:z.number().int().min(1900).max(2200),session:z.number().int().positive().max(100),stages:z.array(stage).min(1).max(3),fee:nonnegativeSourcedNumberSchema,annualStats,officialUrl:httpsUrl}).superRefine((v,ctx)=>{
-  requireNonnegative(v.fee,ctx,['fee','value'],{label:'fee'})
+type CertificationFee={stage:CertificationStage,amount:SourcedNumber,sourceRefs:string[],sourceObservedAt:string}
+type CertificationRecord={schedulePartitions:SchedulePartition[],statisticsPartitions:StatisticsPartition[],fees:CertificationFee[]}
+const certificationFee=z.strictObject({stage:certificationStage,amount:nonnegativeSourcedNumberSchema,sourceRefs:sortedUnique(id,1),sourceObservedAt:timestamp}).superRefine((v:CertificationFee,ctx:z.RefinementCtx)=>requireNonnegative(v.amount,ctx,['amount','value'],{label:'fee'}))
+const certificationTuple=(v:{year:number,round:number,stage:CertificationStage})=>[String(v.year).padStart(4,'0'),String(v.round).padStart(3,'0'),String({written:0,practical:1,interview:2}[v.stage])]
+export const certificationSchema=z.strictObject({schemaVersion:z.literal('certification-v1'),...common,qualificationId:id,name:text(256),grade:text(128),jobField:text(128),schedulePartitions:z.array(schedulePartition).max(10_000),statisticsPartitions:z.array(statisticsPartition).max(10_000),fees:z.array(certificationFee).max(3),officialUrl:httpsUrl}).superRefine((v:CertificationRecord,ctx:z.RefinementCtx)=>{
   const rank={written:0,practical:1,interview:2}
-  for(let i=1;i<v.stages.length;i++)if(rank[v.stages[i-1].stage]>=rank[v.stages[i].stage])ctx.addIssue({code:'custom',message:'stages must follow lifecycle order and be unique',path:['stages',i]})
+  for(const field of ['schedulePartitions','statisticsPartitions'] as const)for(let i=1;i<v[field].length;i++)if(compareTuple(certificationTuple(v[field][i-1]),certificationTuple(v[field][i]))>=0)ctx.addIssue({code:'custom',message:`${field} must be sorted and unique`,path:[field,i]})
+  for(let i=1;i<v.fees.length;i++)if(rank[v.fees[i-1].stage]>=rank[v.fees[i].stage])ctx.addIssue({code:'custom',message:'fees must be sorted and unique',path:['fees',i]})
 })
 export type Certification=z.infer<typeof certificationSchema>
 

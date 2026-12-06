@@ -1,0 +1,59 @@
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+from scripts.data_atlas import collect as collector
+
+ROOT=Path(__file__).resolve().parents[2]
+REGISTRY=ROOT/"data/data-atlas/sources.json"
+FIXTURE=ROOT/"scripts/fixtures/data-atlas/certifications/synthetic-certifications.json"
+SERVICE="certifications"
+VERSION="2026-12-07-collector"
+SOURCE_IDS=["hrdkorea-ntq-exam-fees","hrdkorea-ntq-exam-schedules","hrdkorea-ntq-qualification-metadata","hrdkorea-ntq-qualification-statistics"]
+
+class CertificationCollectorTests(unittest.TestCase):
+    def setUp(self):
+        scratch=Path(os.environ.get("TMPDIR","/tmp")).resolve(); self.base=Path(tempfile.mkdtemp(prefix="atlas-cert-",dir=scratch)); os.chmod(self.base,0o700)
+        self.run_root=self.base/"run"; self.run_root.mkdir(mode=0o700); self.raw=self.run_root/"raw"; self.raw.mkdir(mode=0o700); (self.raw/SERVICE).mkdir(mode=0o700)
+        self.parent=scratch/"data-atlas-candidates"/SERVICE; self.parent.mkdir(parents=True,exist_ok=True); os.chmod(self.parent,0o700)
+        self.candidate=self.parent/VERSION; shutil.rmtree(self.candidate,ignore_errors=True); self.receipt=self.run_root/"collection-receipt.json"
+    def tearDown(self): shutil.rmtree(self.base,ignore_errors=True); shutil.rmtree(self.candidate,ignore_errors=True)
+    def cli(self, registry=REGISTRY):
+        return ["--service",SERVICE,"--mode","fixture","--source-registry",str(registry),"--dataset-version",VERSION,"--raw-root",str(self.raw),"--candidate",str(self.candidate),"--receipt",str(self.receipt),"--fixture-input",str(FIXTURE),"--generated-at","2026-12-07T00:00:00Z","--accept-synthetic"]
+    def test_fixture_collector_accounts_each_source_and_emits_only_intermediate(self):
+        self.assertEqual(collector.main(self.cli()),0)
+        receipt=json.loads(self.receipt.read_text())
+        self.assertEqual(receipt["sourceIds"],SOURCE_IDS); self.assertEqual(len(receipt["sources"]),4)
+        self.assertEqual(sum(x["rowCount"] for x in receipt["sources"]),7)
+        shard=json.loads((self.candidate/"shards/0000.json").read_text()); self.assertEqual(len(shard["records"]),1)
+        private=json.loads((self.candidate/"compilation/certification-receipt.json").read_text())
+        self.assertEqual(private["candidateRecordCount"],1); self.assertEqual(set(private["sourceCounts"]),set(SOURCE_IDS))
+        actual={p.relative_to(self.candidate).as_posix() for p in self.candidate.rglob("*") if p.is_file()}
+        self.assertFalse(any("manifest" in p or "verification" in p or "candidate-v1" in p or "page" in p for p in actual))
+    def test_permission_and_source_registry_mutations_fail_before_output(self):
+        registry=json.loads(REGISTRY.read_text()); certifications=[s for s in registry["sources"] if s["service"]==SERVICE]
+        cases=[]
+        missing={"schemaVersion":"source-registry-v1","sources":certifications[1:]}; cases.append(missing)
+        blocked=json.loads(json.dumps(certifications)); blocked[0]["reviewSeal"]["permissions"]["redistribute"]=False; cases.append({"schemaVersion":"source-registry-v1","sources":blocked})
+        for value in cases:
+            path=self.base/f"registry-{len(list(self.base.glob('registry-*')))}.json"; path.write_text(json.dumps(value))
+            stderr=io.StringIO()
+            with contextlib.redirect_stderr(stderr): self.assertEqual(collector.main(self.cli(path)),1)
+            self.assertEqual(stderr.getvalue(),"data-atlas-collector: collection-failed\n"); self.assertFalse(self.candidate.exists()); self.assertFalse(self.receipt.exists())
+    def test_live_is_operationally_blocked_before_credential_or_transport(self):
+        args=self.cli(); args[args.index("fixture") ]="live"
+        real_get=os.environ.get
+        def guarded(name,default=None):
+            if name=="DATA_GO_KR_SERVICE_KEY": raise AssertionError("credential read")
+            return real_get(name,default)
+        with mock.patch("scripts.data_atlas.collect.os.environ.get",side_effect=guarded), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(collector.main(args),1)
+        self.assertFalse(self.candidate.exists())
+
+if __name__=="__main__": unittest.main()

@@ -39,7 +39,7 @@ async function rebuildCandidate(candidate, {
   if (secondPagePath) {
     const secondRecord = structuredClone(shard.records[0])
     secondRecord.id = 'synthetic-record-b'
-    secondRecord.certificationCode = 'SYNTHETIC-B'
+    secondRecord.qualificationId = 'SYNTHETIC-B'
     secondRecord.name = 'Synthetic second fixture'
     shard.records.push(secondRecord)
     const secondHtml = Buffer.from('<!doctype html><html><body>Synthetic second fixture.</body></html>')
@@ -383,7 +383,7 @@ test('production service install rejects ancestor-overlapping page destinations 
   const originalDescriptor = input.context.manifest.files.find(file => file.path === originalPage.path)
   const secondRecord = structuredClone(JSON.parse(await readFile(path.join(input.context.root, 'shards/a.json'), 'utf8')).records[0])
   secondRecord.id = 'synthetic-record-b'
-  secondRecord.certificationCode = 'SYNTHETIC-B'
+  secondRecord.qualificationId = 'SYNTHETIC-B'
   secondRecord.name = 'Synthetic second fixture'
   const secondPath = 'pages/certifications/alpha/index.html/index.html'
   input.context.manifest.pages.push({
