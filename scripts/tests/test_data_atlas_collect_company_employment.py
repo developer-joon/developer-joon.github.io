@@ -12,8 +12,10 @@ import urllib.parse
 
 import jsonschema
 
-from scripts.data_atlas.http_transport import BoundedResponse
+from scripts.data_atlas.http_transport import BoundedResponse, TransportError
 from scripts.data_atlas import collect as collector
+from scripts.data_atlas.collect import HTTPStatusError, TransientCollectionError, retry_page
+from scripts.data_atlas.opendart_employees import ADAPTER
 from scripts.tests.test_data_atlas_opendart_employees import canonical, clean_ledger, ledger
 
 
@@ -154,6 +156,64 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         self.assertNotIn(SECRET, repr(json.loads(self.receipt.read_text())))
         raw = next((self.raw / SERVICE / VERSION).iterdir()).read_bytes()
         self.assertEqual(raw, FakeTransport.body)
+
+    def test_live_attempt_lifecycle_retries_status_read_and_closes_every_attempt(self):
+        good = FakeTransport.body
+
+        class Response:
+            def __init__(self, status, body=good, *, close_error=False):
+                self.status, self.body, self.closed, self.close_error = status, body, False, close_error
+            def close(self):
+                self.closed = True
+                if self.close_error:
+                    raise RuntimeError("cleanup")
+
+        class Transport:
+            def __init__(self, outcome, events):
+                self.outcome, self.events, self.closed = outcome, events, False
+            def request(self, url, **kwargs):
+                self.events.append(("request", url, kwargs))
+                if isinstance(self.outcome, BaseException):
+                    raise self.outcome
+                return self.outcome
+            def close(self):
+                self.closed = True
+                self.events.append(("transport-close",))
+                raise RuntimeError("cleanup")
+
+        class Context:
+            mode = "live"; dataset_version = VERSION; source_observed_at = None
+            def __init__(self, outcomes):
+                self.outcomes, self.transports, self.events = list(outcomes), [], []
+            def credential_for(self, source, endpoint): return SECRET
+            def transport(self, source, endpoint):
+                transport = Transport(self.outcomes.pop(0), self.events)
+                self.transports.append(transport)
+                return transport
+            def fetch_page(self, operation, source, max_attempts=3):
+                return retry_page(operation, retryable_statuses={429, 500, 502, 503, 504},
+                                  sleep=lambda _: None, max_attempts=max_attempts)
+
+        cases = [
+            ([Response(503, close_error=True), Response(503), Response(200)], 3, True),
+            ([Response(503), Response(503), Response(503)], 3, False),
+            ([Response(400)], 1, False),
+            ([TransportError("read failed"), Response(200)], 2, True),
+        ]
+        with mock.patch.object(ADAPTER, "_identity", return_value=({"00000000": "KR-BIZ-0000000000"}, "a" * 64)):
+            for outcomes, attempts, success in cases:
+                context = Context(outcomes)
+                with self.subTest(statuses=[getattr(item, "status", type(item).__name__) for item in outcomes]):
+                    if success:
+                        result = ADAPTER.live(context)
+                        self.assertEqual(result["rowCount"], 2)
+                    else:
+                        with self.assertRaises((HTTPStatusError, TransientCollectionError)):
+                            ADAPTER.live(context)
+                    self.assertEqual(len(context.transports), attempts)
+                    self.assertTrue(all(item.closed for item in context.transports))
+                    self.assertTrue(all(item.closed for item in outcomes if isinstance(item, Response)))
+        self.assertNotIn(SECRET, repr(cases))
 
     def test_identity_failures_happen_before_credential_or_transport_and_write_nothing(self):
         real_get = os.environ.get

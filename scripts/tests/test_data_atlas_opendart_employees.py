@@ -15,12 +15,14 @@ from unittest import mock
 from scripts.data_atlas.opendart_employees import (
     EmployeesError,
     build_candidate_files,
+    canonical_json_bytes,
     load_fixture,
     load_identity_ledger,
     load_previous_employment_shard,
     main as normalizer_main,
     normalize_responses,
     parse_response,
+    _raw_result,
 )
 
 
@@ -158,6 +160,29 @@ class OpenDartEmployeesTests(unittest.TestCase):
         with self.assertRaises(EmployeesError):
             parse_response(canonical(unsafe))
 
+    def test_response_preflight_rejects_source_page_overflow_and_depth_before_json_loads(self):
+        row = self.response["list"][0]
+        accepted = copy.deepcopy(self.response); accepted["list"] = [row] * 1000
+        self.assertEqual(len(parse_response(canonical(accepted), max_rows=1000)["list"]), 1000)
+        rejected = copy.deepcopy(accepted); rejected["list"].append(row)
+        with mock.patch("scripts.data_atlas.opendart_employees.json.loads",
+                        side_effect=AssertionError("json.loads called")):
+            with self.assertRaisesRegex(EmployeesError, "OpenDART response rejected"):
+                parse_response(canonical(rejected), max_rows=1000)
+        nested = b'{"status":"000","message":"x","list":' + b'[' * 33 + b']' * 33 + b'}'
+        with mock.patch("scripts.data_atlas.opendart_employees.json.loads",
+                        side_effect=AssertionError("json.loads called")):
+            with self.assertRaisesRegex(EmployeesError, "invalid response"):
+                parse_response(nested, max_rows=1000)
+
+    def test_raw_result_enforces_per_page_and_aggregate_row_limits(self):
+        item = {"content": b"{}", "sourceId": "opendart-employees", "pageIdentity": "page"}
+        with self.assertRaisesRegex(EmployeesError, "response row limit exceeded"):
+            _raw_result([{**item, "rowCount": 1001}], 1, page_limit=1000)
+        pages = [{**item, "pageIdentity": str(index), "rowCount": 1000} for index in range(1001)]
+        with self.assertRaisesRegex(EmployeesError, "response row limit exceeded"):
+            _raw_result(pages, 1, page_limit=1000)
+
     def test_identity_ledger_is_pinned_linked_and_mode_bound(self):
         path = self.write_ledger()
         mapping, digest = load_identity_ledger(path, self.digest, accept_synthetic=True, required_mode="synthetic")
@@ -286,6 +311,42 @@ class OpenDartEmployeesTests(unittest.TestCase):
         with self.assertRaisesRegex(EmployeesError, "duplicate employee row"):
             normalize_responses([canonical(duplicate)], {CORP_CODE: COMPANY_ID}, self.digest, "2026-12-05", None)
 
+    def test_canonical_projection_bytes_match_ecmascript_number_semantics(self):
+        script = (
+            "const canonicalJsonBytes=value=>Buffer.from(function s(v){"
+            "if(v===null||typeof v==='boolean'||typeof v==='number'||typeof v==='string')return JSON.stringify(v);"
+            "if(Array.isArray(v))return '['+v.map(s).join(',')+']';"
+            "return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+s(v[k])).join(',')+'}'}(value));"
+            "const chunks=[];for await(const c of process.stdin)chunks.push(c);"
+            "process.stdout.write(canonicalJsonBytes(JSON.parse(Buffer.concat(chunks))).toString('hex'))"
+        )
+        values = [0.0000001, 0.000001, 1.0, 1e20, 1e21, 9007199254740991]
+        for value in values:
+            python_bytes = canonical_json_bytes({"value": value, "\U00010000": 1, "\ue000": 2})
+            completed = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                                       input=python_bytes, capture_output=True, timeout=20)
+            self.assertEqual(completed.returncode, 0, completed.stderr.decode())
+            self.assertEqual(completed.stdout.decode(), python_bytes.hex())
+
+        for raw in ("0.000001", "1.0", "999999999.999999"):
+            response = copy.deepcopy(self.response)
+            response["list"][0]["avrg_cnwk_sdytrn"] = raw
+            record = normalize_responses([canonical(response)], {CORP_CODE: COMPANY_ID}, self.digest,
+                                         "2026-12-05", None)[0]
+            projection = {key: record[key] for key in ("companyId", "reportId", "correctedReportId", "employees")}
+            projection_bytes = canonical_json_bytes(projection)
+            self.assertEqual(record["projectionSha256"], hashlib.sha256(projection_bytes).hexdigest())
+            completed = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                                       input=projection_bytes, capture_output=True, timeout=20)
+            self.assertEqual(completed.returncode, 0, completed.stderr.decode())
+            self.assertEqual(completed.stdout.decode(), projection_bytes.hex())
+        for raw in ("0.0000001", "1000000000", "1.0000001"):
+            response = copy.deepcopy(self.response)
+            response["list"][0]["avrg_cnwk_sdytrn"] = raw
+            with self.assertRaisesRegex(EmployeesError, "invalid numeric precision"):
+                normalize_responses([canonical(response)], {CORP_CODE: COMPANY_ID}, self.digest,
+                                    "2026-12-05", None)
+
     def test_identity_miss_and_ambiguous_report_snapshots_fail(self):
         with self.assertRaisesRegex(EmployeesError, "identity link unavailable"):
             normalize_responses([canonical(self.response)], {}, self.digest, "2026-12-05", None)
@@ -319,6 +380,24 @@ class OpenDartEmployeesTests(unittest.TestCase):
             normalize_responses([canonical(response)], {"90000001": "KR-BIZ-9000000001"},
                                 self.digest, "2026-12-05", fixture["observedAt"],
                                 previous + [collision])
+
+    def test_external_predecessor_has_exactly_one_lineage_owner(self):
+        previous = json.loads(PREVIOUS_SHARD.read_text())["records"]
+        first = copy.deepcopy(previous[0])
+        first["correctedReportId"] = "20981231000009"
+        second = copy.deepcopy(first)
+        second.update(id="KR-BIZ-OTHER-annual-2025", companyId="KR-BIZ-OTHER",
+                      reportId="20991231000008")
+        with self.assertRaisesRegex(EmployeesError, "invalid report lineage"):
+            normalize_responses([canonical(self.response)], {CORP_CODE: COMPANY_ID}, self.digest,
+                                "2026-12-05", None, [first, second])
+        second["correctedReportId"] = "20981231000007"
+        current = copy.deepcopy(self.response)
+        for row in current["list"]:
+            row["rcept_no"] = "20991231000006"
+        records = normalize_responses([canonical(current)], {CORP_CODE: COMPANY_ID}, self.digest,
+                                      "2026-12-05", None, [first, second])
+        self.assertEqual(len(records), 1)
 
     def test_same_report_preserves_older_predecessor_and_rejects_cycles_and_duplicates(self):
         previous = json.loads(PREVIOUS_SHARD.read_text())["records"]

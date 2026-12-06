@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -30,11 +31,15 @@ if __package__ in {None, ""}:
         sys.path.insert(0, str(_REPOSITORY_ROOT))
     from scripts.data_atlas.company_identity import _validate_prior, IdentityError
     from scripts.data_atlas.collect import (ADAPTERS, CollectionError, HTTPStatusError,
+                                            TransientCollectionError,
                                             _canonical_private_directory, _rename_noreplace)
+    from scripts.data_atlas.http_transport import TransportError
 else:
     from .company_identity import _validate_prior, IdentityError
     from .collect import (ADAPTERS, CollectionError, HTTPStatusError,
+                          TransientCollectionError,
                           _canonical_private_directory, _rename_noreplace)
+    from .http_transport import TransportError
 
 SOURCE_ID = "opendart-employees"
 SERVICE = "company-employment"
@@ -42,7 +47,9 @@ ENDPOINT = "https://opendart.fss.or.kr/api/empSttus.json"
 REPORT_CODE = "11011"
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ROWS = 1_000_000
+SERVICE_MAX_ROWS = 1_000
 MAX_DEPTH = 32
+TENURE_MAX = Decimal("999999999.999999")
 SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 CORP_CODE = re.compile(r"[0-9]{8}\Z")
 DATASET_VERSION = re.compile(r"([0-9]{4})-[0-9]{2}-[0-9]{2}(?:[._-][A-Za-z0-9._-]+)?\Z")
@@ -165,12 +172,58 @@ def _timestamp(value, label):
     return value
 
 
-def parse_response(data: bytes) -> dict[str, Any]:
+def _response_preflight(data: bytes, max_rows: int) -> None:
+    if (not isinstance(data, bytes) or len(data) > MAX_BYTES or isinstance(max_rows, bool)
+            or not isinstance(max_rows, int) or not 1 <= max_rows <= min(MAX_ROWS, SERVICE_MAX_ROWS)):
+        raise EmployeesError("invalid response")
+    frames: list[dict[str, Any]] = []
+    in_string = escape = False
+    for byte in data:
+        char = chr(byte)
+        if in_string:
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            if frames and frames[-1]["kind"] == "[" and not frames[-1]["value"]:
+                frames[-1]["value"] = True
+            in_string = True
+        elif char in "[{":
+            if frames and frames[-1]["kind"] == "[" and not frames[-1]["value"]:
+                frames[-1]["value"] = True
+            frames.append({"kind": char, "count": 0, "value": False})
+            if len(frames) > MAX_DEPTH:
+                raise EmployeesError("invalid response")
+        elif char in "]}":
+            if not frames or (char == "]") != (frames[-1]["kind"] == "["):
+                raise EmployeesError("invalid response")
+            frame = frames.pop()
+            if frame["kind"] == "[" and frame["value"] and frame["count"] + 1 > max_rows:
+                raise EmployeesError("OpenDART response rejected")
+        elif char == "," and frames and frames[-1]["kind"] == "[":
+            frame = frames[-1]
+            if frame["value"]:
+                frame["count"] += 1
+                if frame["count"] + 1 > max_rows:
+                    raise EmployeesError("OpenDART response rejected")
+                frame["value"] = False
+        elif not char.isspace() and char not in ":," and frames and frames[-1]["kind"] == "[":
+            frames[-1]["value"] = True
+    if frames or in_string or escape:
+        raise EmployeesError("invalid response")
+
+
+def parse_response(data: bytes, *, max_rows: int = SERVICE_MAX_ROWS) -> dict[str, Any]:
+    _response_preflight(data, max_rows)
     value = _decode(data)
     _exact(value, {"status", "message", "list"}, "response")
     status = _string(value["status"], "response")
     _string(value["message"], "response", allow_empty=True)
-    if status != "000" or not isinstance(value["list"], list) or len(value["list"]) > MAX_ROWS:
+    if status != "000" or not isinstance(value["list"], list) or len(value["list"]) > max_rows:
         raise EmployeesError("OpenDART response rejected")
     for row in value["list"]:
         _exact(row, ROW_KEYS, "employee row")
@@ -310,10 +363,13 @@ def _metric(raw: str, unit: str, *, decimal=False):
     if number < 0:
         raise EmployeesError("invalid numeric value")
     if decimal:
-        if len(number.as_tuple().digits) > 15:
+        integral = number == number.to_integral()
+        scale = max(0, -int(number.as_tuple().exponent))
+        if (len(number.as_tuple().digits) > 15 or scale > 6 or number > TENURE_MAX
+                or (number != 0 and number < Decimal("0.000001"))):
             raise EmployeesError("invalid numeric precision")
-        value: int | float = int(number) if number == number.to_integral() else float(number)
-        if Decimal(str(value)) != number:
+        value: int | float = int(number) if integral else float(number)
+        if not integral and Decimal(str(float(number))) != number:
             raise EmployeesError("invalid numeric precision")
     else:
         value = int(number)
@@ -327,8 +383,75 @@ def _utf16(value: str):
     return value.encode("utf-16-be")
 
 
+def _canonical_number(value: int | float | Decimal) -> str:
+    if isinstance(value, bool):
+        raise EmployeesError("unsupported canonical value")
+    if isinstance(value, int):
+        if abs(value) > 9007199254740991:
+            raise EmployeesError("unsupported canonical number")
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value) or value == 0 and math.copysign(1.0, value) < 0:
+            raise EmployeesError("unsupported canonical number")
+        number = Decimal(str(value))
+    elif isinstance(value, Decimal):
+        if not value.is_finite() or value.is_zero() and value.is_signed():
+            raise EmployeesError("unsupported canonical number")
+        number = value
+    else:
+        raise EmployeesError("unsupported canonical number")
+    if number == 0:
+        return "0"
+    negative = number < 0
+    number = abs(number).normalize()
+    digits = "".join(str(item) for item in number.as_tuple().digits)
+    exponent = int(number.as_tuple().exponent)
+    adjusted = len(digits) + exponent - 1
+    if -6 <= adjusted < 21:
+        point = len(digits) + exponent
+        if point <= 0:
+            rendered = "0." + "0" * (-point) + digits
+        elif point >= len(digits):
+            rendered = digits + "0" * (point - len(digits))
+        else:
+            rendered = digits[:point] + "." + digits[point:]
+    else:
+        coefficient = digits[0] + (("." + digits[1:]) if len(digits) > 1 else "")
+        rendered = coefficient + "e" + ("+" if adjusted >= 0 else "") + str(adjusted)
+    return ("-" if negative else "") + rendered
+
+
+def canonical_json_bytes(value: Any) -> bytes:
+    visited = 0
+
+    def serialize(current: Any, depth: int) -> str:
+        nonlocal visited
+        visited += 1
+        if visited > MAX_ROWS or depth > MAX_DEPTH:
+            raise EmployeesError("canonical JSON exceeds structural limit")
+        if current is None:
+            return "null"
+        if isinstance(current, bool):
+            return "true" if current else "false"
+        if isinstance(current, str):
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in current):
+                raise EmployeesError("unsupported canonical string")
+            return json.dumps(current, ensure_ascii=False, separators=(",", ":"))
+        if isinstance(current, (int, float, Decimal)):
+            return _canonical_number(current)
+        if isinstance(current, list):
+            return "[" + ",".join(serialize(item, depth + 1) for item in current) + "]"
+        if isinstance(current, dict) and all(isinstance(key, str) for key in current):
+            keys = sorted(current, key=_utf16)
+            return "{" + ",".join(serialize(key, depth + 1) + ":" + serialize(current[key], depth + 1)
+                                    for key in keys) + "}"
+        raise EmployeesError("unsupported canonical value")
+
+    return serialize(value, 0).encode("utf-8")
+
+
 def canonical_bytes(value: Any) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+    return canonical_json_bytes(value) + b"\n"
 
 
 def _canonical_response_digest(value):
@@ -365,11 +488,14 @@ def _previous_lineage(records):
             raise EmployeesError("invalid report lineage")
         if key in indexed:
             raise EmployeesError("ambiguous previous report lineage")
-        if report_id in report_owners:
+        if report_id in report_owners and report_owners[report_id] != key:
             raise EmployeesError("invalid report lineage")
         indexed[key] = record
         report_owners[report_id] = key
         if corrected is not None:
+            if corrected in report_owners and report_owners[corrected] != key:
+                raise EmployeesError("invalid report lineage")
+            report_owners[corrected] = key
             edges[report_id] = corrected
     _validate_lineage_graph(report_owners, edges)
     return indexed, report_owners, edges
@@ -404,7 +530,8 @@ def _validate_lineage_graph(report_owners, edges):
 
 def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledger_digest: str,
                         dataset_version: str, observed_at: str | None,
-                        previous_records: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+                        previous_records: list[dict[str, Any]] | None = None,
+                        *, max_rows: int = SERVICE_MAX_ROWS) -> list[dict[str, Any]]:
     if (not isinstance(payloads, list) or not 1 <= len(payloads) <= 10_000
             or any(not isinstance(item, bytes) for item in payloads)
             or not isinstance(identities, dict)
@@ -421,7 +548,7 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
     reports_by_company: dict[str, set[str]] = {}
     digests: dict[tuple[str, str], set[str]] = {}
     for body in payloads:
-        response = parse_response(body)
+        response = parse_response(body, max_rows=max_rows)
         response_digest = _canonical_response_digest(response)
         for row in response["list"]:
             code = row["corp_code"]
@@ -474,6 +601,10 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
         if corrected_report_id is None:
             current_edges.pop(report_id, None)
         else:
+            predecessor_owner = current_owners.get(corrected_report_id)
+            if predecessor_owner is not None and predecessor_owner != lineage_key:
+                raise EmployeesError("invalid report lineage")
+            current_owners[corrected_report_id] = lineage_key
             current_edges[report_id] = corrected_report_id
         projection = {"companyId": identities[code], "reportId": report_id,
                       "correctedReportId": corrected_report_id, "employees": employees}
@@ -484,7 +615,7 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
             "sourceRefs": source_refs,
             "sourceObservedAt": observed_at,
             "sourcePayloadSha256": next(iter(digests[(code, report_id)])),
-            "projectionSha256": hashlib.sha256(canonical_bytes(projection)).hexdigest(),
+            "projectionSha256": hashlib.sha256(canonical_json_bytes(projection)).hexdigest(),
             "licenseRefs": ["https://opendart.fss.or.kr/intro/terms.do"],
             "companyId": identities[code], "reportId": report_id, "reportType": "annual",
             "reportPeriodStart": f"{year:04d}-01-01", "reportPeriodEnd": f"{year:04d}-12-31",
@@ -563,6 +694,18 @@ def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, o
 
 
 class OpenDartEmployeesAdapter:
+    def _page_limit(self, context):
+        configured = SERVICE_MAX_ROWS
+        for source in getattr(context, "sources", ()):
+            if source.get("sourceId") != SOURCE_ID:
+                continue
+            for endpoint in source.get("endpoints", ()):
+                if endpoint.get("url") == ENDPOINT:
+                    configured = endpoint.get("maxPageSize")
+        if isinstance(configured, bool) or not isinstance(configured, int) or configured <= 0:
+            raise EmployeesError("invalid source page limit")
+        return min(MAX_ROWS, SERVICE_MAX_ROWS, configured)
+
     def _identity(self, context):
         mode = "synthetic" if context.mode == "fixture" else "production"
         return load_identity_ledger(Path(context.identity_ledger), context.identity_ledger_sha256,
@@ -593,47 +736,67 @@ class OpenDartEmployeesAdapter:
         context.source_observed_at = fixture["observedAt"]
         payloads = []
         candidate_keys = set()
+        page_limit = self._page_limit(context)
         year = str(_year(context.dataset_version))
         for request in requests:
             if request["businessYear"] != year or request["reprtCode"] != REPORT_CODE:
                 raise EmployeesError("fixture request mismatch")
             body = canonical_bytes(request["response"])
-            parsed = parse_response(body)
+            parsed = parse_response(body, max_rows=page_limit)
             candidate_keys.update((row["corp_code"], row["rcept_no"]) for row in parsed["list"])
             identity = _page_identity(request["corpCode"], year)
             payloads.append({"content": body, "sourceId": SOURCE_ID, "pageIdentity": identity,
                              "rowCount": len(parsed["list"])})
-        return _raw_result(payloads, len(candidate_keys))
+        return _raw_result(payloads, len(candidate_keys), page_limit=page_limit)
 
     def live(self, context):
         identities, _ = self._identity(context)
         year = str(_year(context.dataset_version))
         payloads = []
         candidate_keys = set()
+        page_limit = self._page_limit(context)
         credential = context.credential_for(SOURCE_ID, ENDPOINT)
         if not credential:
             raise EmployeesError("credential unavailable")
         for code in sorted(identities, key=_utf16):
             query = urllib.parse.urlencode({"crtfc_key": credential, "corp_code": code, "bsns_year": year, "reprt_code": REPORT_CODE})
             url = f"{ENDPOINT}?{query}"
-            transport = context.transport(SOURCE_ID, ENDPOINT)
-            response = context.fetch_page(lambda transport=transport, url=url: transport.request(url, content_types={"application/json"}), SOURCE_ID)
-            if response.status != 200:
-                raise HTTPStatusError(response.status)
-            parsed = parse_response(response.body)
-            if any(row["corp_code"] != code for row in parsed["list"]):
-                raise EmployeesError("response company mismatch")
+
+            def attempt():
+                transport = response = None
+                try:
+                    transport = context.transport(SOURCE_ID, ENDPOINT)
+                    response = transport.request(url, content_types={"application/json"})
+                    if response.status != 200:
+                        raise HTTPStatusError(response.status)
+                    parsed = parse_response(response.body, max_rows=page_limit)
+                    if any(row["corp_code"] != code for row in parsed["list"]):
+                        raise EmployeesError("response company mismatch")
+                    return response.body, parsed
+                except TransportError:
+                    raise TransientCollectionError("transient transport failure") from None
+                finally:
+                    for resource in (response, transport):
+                        close = getattr(resource, "close", None)
+                        if callable(close):
+                            try:
+                                close()
+                            except Exception:
+                                pass
+
+            body, parsed = context.fetch_page(attempt, SOURCE_ID)
             candidate_keys.update((row["corp_code"], row["rcept_no"]) for row in parsed["list"])
-            payloads.append({"content": response.body, "sourceId": SOURCE_ID,
+            payloads.append({"content": body, "sourceId": SOURCE_ID,
                              "pageIdentity": _page_identity(code, year),
                              "rowCount": len(parsed["list"])})
-        return _raw_result(payloads, len(candidate_keys))
+        return _raw_result(payloads, len(candidate_keys), page_limit=page_limit)
 
     def normalize(self, raw_result, context):
         identities, digest = self._identity(context)
         previous, previous_digest, previous_version = self._previous(context)
         records = normalize_responses([item["content"] for item in raw_result["rawPayloads"]], identities, digest,
-                                      context.dataset_version, context.source_observed_at, previous)
+                                      context.dataset_version, context.source_observed_at, previous,
+                                      max_rows=self._page_limit(context))
         repo = Path(__file__).resolve().parents[2]
         schema = (repo / "data/data-atlas/schemas/company-employment-v1.schema.json").read_bytes()
         return build_candidate_files(records, context.dataset_version, context.source_observed_at, schema,
@@ -644,8 +807,14 @@ def _page_identity(code, year):
     return "opendart-employees:" + hashlib.sha256(f"{SOURCE_ID}\0{code}\0{year}\0{REPORT_CODE}".encode()).hexdigest()
 
 
-def _raw_result(payloads, candidate_record_count):
-    rows = sum(item["rowCount"] for item in payloads)
+def _raw_result(payloads, candidate_record_count, *, page_limit=SERVICE_MAX_ROWS):
+    rows = 0
+    for item in payloads:
+        count = item.get("rowCount") if isinstance(item, dict) else None
+        if (isinstance(count, bool) or not isinstance(count, int) or count < 0
+                or count > page_limit or rows > MAX_ROWS - count):
+            raise EmployeesError("response row limit exceeded")
+        rows += count
     identities = [item["pageIdentity"] for item in payloads]
     return {"rawPayloads": payloads, "pageCount": len(payloads), "rowCount": rows,
             "candidateRecordCount": candidate_record_count,
