@@ -16,6 +16,11 @@ import * as installerModule from './install-data-atlas-pages.mjs'
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const installer = path.join(repoRoot, 'scripts/install-data-atlas-pages.mjs')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+test('maps company employment canonical pages to the public benefits route', () => {
+  assert.deepEqual(installerModule.routeFor('pages/benefits/company/KR-BIZ-9000000001/index.html', 'company-employment'),
+    ['benefits', 'company', 'KR-BIZ-9000000001'])
+})
+
 const sitemapBase = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd" xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>https://www.breadlab.ai/</loc><lastmod>2026-12-01T21:25:05+00:00</lastmod></url>\n</urlset>\n'
 
 async function rebuildCandidate(candidate, {

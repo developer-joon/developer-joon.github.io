@@ -136,6 +136,36 @@ async function repinPublicFile(parent, root, relative, { serviceSchema = false }
   await repinArtifact(parent, root)
 }
 
+test('validates the exact company employment lineage runtime contract and record bindings', async () => {
+  const { validateCompanyEmploymentLineageReceipt } = await loadVerifier()
+  const record = { companyId: 'KR-BIZ-1', reportType: 'annual', reportPeriodStart: '2026-01-01', reportPeriodEnd: '2026-12-31', reportId: '20261231000001', correctedReportId: '20251231000001' }
+  const valid = { schemaVersion: 'company-employment-lineage-receipt-v1', previousShardSha256: 'a'.repeat(64), previousDatasetVersion: '2025', currentDatasetVersion: '2026', records: [
+    { companyId: record.companyId, reportType: record.reportType, reportPeriodStart: record.reportPeriodStart, reportPeriodEnd: record.reportPeriodEnd,
+      currentReportId: record.reportId, previousReportId: '20251231000001', correctedReportId: record.correctedReportId },
+  ] }
+  assert.equal(validateCompanyEmploymentLineageReceipt(valid, [record], { service: 'company-employment', datasetVersion: '2026', previousDatasetVersion: '2025' }), valid)
+  const mutations = [
+    value => { value.extra = true }, value => { value.previousShardSha256 = null }, value => { value.currentDatasetVersion = 'other' },
+    value => { value.records = [] }, value => { value.records[0].currentReportId = 'wrong' }, value => { value.records[0].correctedReportId = null },
+    value => { value.records[0].previousReportId = 'unbound' },
+  ]
+  for (const mutate of mutations) {
+    const changed = structuredClone(valid); mutate(changed)
+    assert.throws(() => validateCompanyEmploymentLineageReceipt(changed, [record], { service: 'company-employment', datasetVersion: '2026', previousDatasetVersion: '2025' }), /lineage/)
+  }
+})
+
+test('rejects a retained company lineage receipt on a cross-service candidate after repinning inventory', async () => withFixture(async fixture => {
+  const bytes = Buffer.from('{"currentDatasetVersion":"synthetic-2026.1","previousDatasetVersion":null,"previousShardSha256":null,"records":[],"schemaVersion":"company-employment-lineage-receipt-v1"}\n')
+  await put(fixture.root, 'verification/lineage-receipt.json', bytes)
+  await mutateJson(path.join(fixture.parent, 'candidate-v1.json'), candidate => {
+    candidate.files.push({ path: 'verification/lineage-receipt.json', sha256: sha(bytes) })
+    candidate.files.sort((a, b) => compareCodeUnits(a.path, b.path))
+  })
+  const { verifyDataAtlasArtifact } = await loadVerifier()
+  await assert.rejects(verifyDataAtlasArtifact(fixture.root), /lineage.*forbidden|forbidden.*lineage/)
+}))
+
 test('verifies an exact immutable artifact and returns its deterministic receipt without writing', async () => withFixture(async ({ root, receipt }) => {
   const before = await snapshot(root)
   const { verifyDataAtlasArtifact } = await loadVerifier()

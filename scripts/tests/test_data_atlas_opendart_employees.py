@@ -310,6 +310,7 @@ class OpenDartEmployeesTests(unittest.TestCase):
         self.assertEqual(record["reportId"], "20991231000001")
         self.assertIsNone(record["correctedReportId"])
         self.assertIn(PIN + self.digest, record["sourceRefs"])
+        self.assertEqual(record["sourceRefs"], sorted(record["sourceRefs"], key=lambda value: value.encode("utf-16-be")))
         self.assertTrue(any(ref == "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20991231000001" for ref in record["sourceRefs"]))
         male, female = record["employees"]
         self.assertEqual(male["employeeCount"], {"status": "reported_value", "value": 10, "unit": "people", "sourceRefs": ["opendart-employees"]})

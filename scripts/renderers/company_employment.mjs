@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+
+import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
+import process from 'node:process'
+import { pathToFileURL } from 'node:url'
+import { companyEmploymentSchema, compareCodeUnits, searchIndexSchema, shardSchema } from '../../community-app/src/dataAtlas/contracts.ts'
+import { canonicalJsonBytes, validateCompanyEmploymentLineageReceipt } from '../verify-data-atlas-artifacts.mjs'
+
+const SERVICE = 'company-employment'
+const SOURCE = 'opendart-employees'
+const MAX_FILE = 32 * 1024 * 1024
+const MAX_TOTAL = 256 * 1024 * 1024
+const MAX_PAGES = 10_000
+const MAX_HTML = 4 * 1024 * 1024
+const EXPECTED_INPUT = ['compilation/lineage-receipt.json', 'schemas/company-employment-v1.schema.json', 'search-index.json', 'shards/0000.json']
+const SAFE_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const VERSION = 'company-employment-renderer-v1'
+const STALE_DAYS = 30
+const EXPIRE_DAYS = 90
+const REPO = path.resolve(import.meta.dirname, '../..')
+const CHECKED_SCHEMA = path.join(REPO, 'data/data-atlas/schemas/company-employment-v1.schema.json')
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+const fail = () => { throw new Error('rendering-failed') }
+
+function canonicalAbsolute(value) {
+  return typeof value === 'string' && path.isAbsolute(value) && path.normalize(value) === value && !value.includes('\\') && !value.includes('\0')
+}
+
+function parseArgs(argv) {
+  if (argv.length !== 8) fail()
+  const allowed = new Set(['--input', '--output', '--generated-at', '--previous-dataset-version'])
+  const values = {}
+  for (let i = 0; i < argv.length; i += 2) {
+    const option = argv[i], value = argv[i + 1]
+    if (!allowed.has(option) || Object.hasOwn(values, option) || typeof value !== 'string' || !value) fail()
+    values[option] = value
+  }
+  const input = values['--input'], output = values['--output']
+  if (!canonicalAbsolute(input) || !canonicalAbsolute(output)) fail()
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(values['--generated-at']) || !Number.isFinite(Date.parse(values['--generated-at']))) fail()
+  const previous = values['--previous-dataset-version']
+  if (previous !== 'none' && !SAFE_COMPONENT.test(previous)) fail()
+  return { input, output, generatedAt: values['--generated-at'], previousDatasetVersion: previous === 'none' ? null : previous }
+}
+
+function assertRealDirectory(target, modePrivate = false) {
+  const parsed = path.parse(target)
+  let current = parsed.root
+  for (const part of target.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part)
+    const stat = lstatSync(current)
+    if (stat.isSymbolicLink() || !stat.isDirectory()) fail()
+  }
+  if (modePrivate && (lstatSync(target).mode & 0o077) !== 0) fail()
+}
+
+function readRegular(target, cap = MAX_FILE) {
+  const before = lstatSync(target)
+  if (before.isSymbolicLink() || !before.isFile() || before.size <= 0 || before.size > cap) fail()
+  const fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try {
+    const stat = fstatSync(fd)
+    if (!stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino || stat.size !== before.size) fail()
+    return readFileSync(fd)
+  } finally { closeSync(fd) }
+}
+
+function inventory(root) {
+  const files = [], directories = [], pending = ['']
+  let total = 0, entries = 0
+  while (pending.length) {
+    const relative = pending.pop()
+    for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      if (++entries > 32) fail()
+      const next = relative ? `${relative}/${entry.name}` : entry.name
+      const stat = lstatSync(path.join(root, next))
+      if (stat.isSymbolicLink()) fail()
+      if (stat.isDirectory()) { directories.push(next); pending.push(next) }
+      else if (stat.isFile()) { if ((total += stat.size) > MAX_TOTAL) fail(); files.push(next) }
+      else fail()
+    }
+  }
+  files.sort(compareCodeUnits); directories.sort(compareCodeUnits)
+  if (JSON.stringify(files) !== JSON.stringify(EXPECTED_INPUT) || JSON.stringify(directories) !== JSON.stringify(['compilation', 'schemas', 'shards'])) fail()
+}
+
+function duplicateKeys(text) {
+  const stack = []; let index = 0
+  while (index < text.length) {
+    if (text[index] === '"') {
+      const start = index++; let escaped = false
+      while (index < text.length) { const c = text[index++]; if (escaped) escaped = false; else if (c === '\\') escaped = true; else if (c === '"') break }
+      let next = index; while (/\s/.test(text[next] ?? '')) next++
+      const frame = stack.at(-1)
+      if (text[next] === ':' && frame?.keys) { let key; try { key = JSON.parse(text.slice(start, index)) } catch { fail() }; if (frame.keys.has(key)) fail(); frame.keys.add(key) }
+    } else { if (text[index] === '{') stack.push({ keys: new Set() }); else if (text[index] === '[') stack.push({}); else if (text[index] === '}' || text[index] === ']') stack.pop(); index++ }
+  }
+}
+
+function parseJson(bytes) {
+  let text
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { fail() }
+  duplicateKeys(text)
+  try { return JSON.parse(text) } catch { fail() }
+}
+
+function esc(value) {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+}
+
+function groupDigits(value) {
+  const text = String(value), [whole, fraction] = text.split('.')
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return fraction === undefined ? grouped : `${grouped}.${fraction}`
+}
+
+function shown(field, kind) {
+  const states = { missing: '미공시', withheld: '비공개', invalid: '유효하지 않음' }
+  if (field.status in states) return states[field.status]
+  const value = groupDigits(field.value)
+  if (kind === 'people') return `${value}명`
+  if (kind === 'years') return `${value}년`
+  return `${value}원`
+}
+
+function recordState(value) {
+  return ({ in_scope: '수집 범위 내', out_of_scope: '수집 범위 밖', not_collected: '미수집', not_reported: '미공시' })[value]
+}
+
+function renderHtml(record, label) {
+  const reportUrl = `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${record.reportId}`
+  const rows = record.employees.map(row => `        <tr><td>${esc(row.businessSegment)}</td><td>${esc(row.gender)}</td><td>${esc(row.employmentType)}</td><td>${shown(row.employeeCount, 'people')}</td><td>${shown(row.averageTenureYears, 'years')}</td><td>${shown(row.annualPayroll, 'money')}</td><td>${shown(row.averageAnnualPay, 'money')}</td></tr>`).join('\n')
+  const correction = record.correctedReportId === null ? '정정 전 보고서 없음' : `정정 전 보고서: ${esc(record.correctedReportId)}`
+  const unsupported = record.unsupportedFields.length ? record.unsupportedFields.map(value => `<li>${esc(value)}</li>`).join('') : '<li>없음</li>'
+  return Buffer.from(`<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(label)} 직원 현황</title><link rel="canonical" href="https://www.breadlab.ai/benefits/company/${encodeURIComponent(record.companyId)}/"></head>
+<body><main>
+  <h1>${esc(label)}</h1>
+  <section aria-labelledby="report"><h2 id="report">기업 직원 현황</h2>
+    <dl><dt>기업 ID</dt><dd>${esc(record.companyId)}</dd><dt>보고서 유형</dt><dd>${esc(record.reportType)}</dd><dt>보고 기간</dt><dd>${esc(record.reportPeriodStart)} ~ ${esc(record.reportPeriodEnd)}</dd><dt>자료 관찰 시각·기준일</dt><dd>${esc(record.sourceObservedAt ?? '미수집')}</dd><dt>수집 상태</dt><dd>${recordState(record.recordState)}</dd></dl>
+    <p>출처: 금융감독원 전자공시시스템 OpenDART 직원 현황</p>
+    <p>접수번호 rcept_no: <a href="${reportUrl}">${esc(record.reportId)}</a></p><p>${correction}</p>
+  </section>
+  <section aria-labelledby="employees"><h2 id="employees">직원 현황</h2><table><thead><tr><th>사업부문</th><th>성별</th><th>고용 형태</th><th>직원 수</th><th>평균 근속연수</th><th>연간 급여 총액</th><th>1인 평균 급여액</th></tr></thead><tbody>
+${rows}
+  </tbody></table><p>평균 근속연수 단위는 년, 직원 수 단위는 명, 1인 평균 급여액 단위는 원입니다. 1인 평균 급여액은 개인 연봉이나 입사 초봉이 아닙니다.</p></section>
+  <section aria-labelledby="scope"><h2 id="scope">수집 범위</h2><p>OpenDART 사업보고서의 직원 현황 중 사업부문·성별·고용 형태, 직원 수, 평균 근속연수, 1인 평균 급여액을 표시합니다. 범위 밖 또는 미수집·미공시 값은 상태로 구분합니다.</p><h3>지원하지 않는 항목</h3><ul>${unsupported}</ul></section>
+  <aside><p>본 페이지는 공시 제출인의 책임으로 제출된 내용을 정리한 것입니다. 금융감독원은 공시 내용의 정확성·완전성을 보증하지 않습니다.</p></aside>
+</main></body></html>`, 'utf8')
+}
+
+function descriptor(relative, bytes, recordCount, schemaVersion) {
+  return { path: relative, sha256: digest(bytes), byteCount: bytes.length, recordCount, schemaVersion }
+}
+
+function freshness(generatedAt, observedAt) {
+  if (observedAt === null) return 'expired'
+  const age = Math.max(0, Date.parse(generatedAt) - Date.parse(observedAt)) / 86_400_000
+  return age >= EXPIRE_DAYS ? 'expired' : age >= STALE_DAYS ? 'stale' : 'fresh'
+}
+
+function writeDurable(target, bytes) {
+  mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
+  const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
+  try { writeFileSync(fd, bytes); fsyncSync(fd) } finally { closeSync(fd) }
+}
+
+function fsyncDirectory(target) {
+  const fd = openSync(target, constants.O_RDONLY)
+  try { fsyncSync(fd) } finally { closeSync(fd) }
+}
+
+function fsyncTreeDirectories(root) {
+  const directories = []
+  const pending = [root]
+  while (pending.length) {
+    const current = pending.pop(); directories.push(current)
+    for (const entry of readdirSync(current, { withFileTypes: true })) if (entry.isDirectory()) pending.push(path.join(current, entry.name))
+  }
+  for (const directory of directories.reverse()) fsyncDirectory(directory)
+}
+
+export function renderCompanyEmployment({ input, output, generatedAt, previousDatasetVersion, durationMs = 0, peakMemoryBytes = 0, measurePerformance = null }) {
+  assertRealDirectory(input); assertRealDirectory(path.dirname(output), true)
+  try { lstatSync(output); fail() } catch (error) { if (error.message === 'rendering-failed' || error.code !== 'ENOENT') throw error }
+  if (path.relative(input, output) === '' || !path.relative(input, output).startsWith('..') || !path.relative(output, input).startsWith('..')) fail()
+  const inputVersion = path.basename(input)
+  if (path.basename(output) !== `${inputVersion}-rendered`) fail()
+  inventory(input)
+  const shardBytes = readRegular(path.join(input, 'shards/0000.json'))
+  const indexBytes = readRegular(path.join(input, 'search-index.json'))
+  const schemaBytes = readRegular(path.join(input, 'schemas/company-employment-v1.schema.json'))
+  const lineageBytes = readRegular(path.join(input, 'compilation/lineage-receipt.json'), 2 * 1024 * 1024)
+  if (!schemaBytes.equals(readFileSync(CHECKED_SCHEMA))) fail()
+  const shardResult = shardSchema.safeParse(parseJson(shardBytes)), indexResult = searchIndexSchema.safeParse(parseJson(indexBytes))
+  if (!shardResult.success || !indexResult.success) fail()
+  const shard = shardResult.data, index = indexResult.data
+  if (shard.service !== SERVICE || index.service !== SERVICE || shard.datasetVersion !== inputVersion || index.datasetVersion !== inputVersion || shard.shard !== '0000') fail()
+  if (shard.records.length === 0 || shard.records.length > MAX_PAGES || index.records.length !== shard.records.length) fail()
+  const records = shard.records.map(value => { const parsed = companyEmploymentSchema.safeParse(value); if (!parsed.success) fail(); return parsed.data })
+  const byId = new Map(records.map(record => [record.id, record]))
+  for (let i = 0; i < index.records.length; i++) {
+    const row = index.records[i], record = records[i]
+    if (row.id !== record.id || row.shard !== 'shards/0000.json' || !byId.has(row.id) || !SAFE_COMPONENT.test(record.companyId)) fail()
+  }
+  const lineage = parseJson(lineageBytes)
+  validateCompanyEmploymentLineageReceipt(lineage, records, { service: SERVICE, datasetVersion: inputVersion, previousDatasetVersion })
+  if (!Buffer.concat([canonicalJsonBytes(lineage), Buffer.from('\n')]).equals(lineageBytes)) fail()
+  const observed = [...new Set(records.map(record => record.sourceObservedAt))]
+  if (observed.length !== 1 || observed[0] === null) fail()
+  const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim()
+  if (!/^[a-f0-9]{40}$/.test(revision)) fail()
+  const generatorCommit = digest(Buffer.from(revision, 'ascii'))
+  const payloads = new Map([
+    ['schemas/company-employment-v1.schema.json', schemaBytes], ['search-index.json', indexBytes], ['shards/0000.json', shardBytes],
+  ])
+  const pages = [], usedCompanies = new Set(), indexById = new Map(index.records.map(row => [row.id, row]))
+  let htmlTotal = 0
+  for (const record of records) {
+    if (usedCompanies.has(record.companyId)) fail(); usedCompanies.add(record.companyId)
+    const relative = `pages/benefits/company/${record.companyId}/index.html`
+    const html = renderHtml(record, indexById.get(record.id).label)
+    if (html.length > MAX_HTML || (htmlTotal += html.length) > MAX_TOTAL) fail()
+    payloads.set(relative, html)
+    pages.push({ path: relative, datasetVersion: inputVersion, recordId: record.id, recordSha256: digest(canonicalJsonBytes(record)), htmlSha256: digest(html) })
+  }
+  pages.sort((a, b) => compareCodeUnits(a.path, b.path))
+  const files = [...payloads].map(([relative, bytes]) => descriptor(relative, bytes,
+    relative === 'search-index.json' || relative === 'shards/0000.json' ? records.length : 0,
+    relative === 'search-index.json' ? 'search-index-v1' : relative === 'shards/0000.json' ? 'shard-v1' : relative.endsWith('.html') ? 'page-html-v1' : 'json-schema-v1')).sort((a, b) => compareCodeUnits(a.path, b.path))
+  const manifest = {
+    schemaVersion: 'manifest-v1', service: SERVICE, datasetVersion: inputVersion, generatedAt, sourceObservedAt: observed[0], sources: [SOURCE],
+    scopeText: 'OpenDART 사업보고서 직원 현황의 사업부문·성별·고용형태별 직원 수, 평균 근속연수, 급여 공시',
+    coverage: ['사업부문·성별·고용형태별 직원 수', '평균 근속연수', '연간 급여 총액', '1인 평균 급여액'].sort(compareCodeUnits),
+    exclusions: ['개인 연봉 및 입사 초봉', '정규직·계약직 세부 구분과 비고 등 unsupportedFields'].sort(compareCodeUnits),
+    freshnessPolicy: { staleAfterDays: STALE_DAYS, expireAfterDays: EXPIRE_DAYS }, releaseState: 'available',
+    freshnessState: freshness(generatedAt, observed[0]), recordCount: records.length, schemaSha256: digest(schemaBytes),
+    generatorVersion: VERSION, generatorCommit, previousDatasetVersion, files, pages,
+  }
+  const manifestBytes = Buffer.from(`${JSON.stringify(manifest)}\n`)
+  const measured = measurePerformance === null ? { durationMs, peakMemoryBytes } : measurePerformance()
+  if (!measured || !Number.isFinite(measured.durationMs) || measured.durationMs < 0 || !Number.isSafeInteger(measured.peakMemoryBytes) || measured.peakMemoryBytes < 0) fail()
+  const receipt = { schemaVersion: 'verifier-receipt-v1', service: SERVICE, datasetVersion: inputVersion, manifestSha256: digest(manifestBytes),
+    verifiedAt: generatedAt, verifierVersion: 'data-atlas-artifact-verifier-v1', status: 'verified',
+    totals: { files: files.length, pages: pages.length, records: records.length, bytes: files.reduce((sum, file) => sum + file.byteCount, 0) },
+    performance: measured }
+  const stage = path.join(path.dirname(output), `.company-employment-stage-${randomBytes(16).toString('hex')}`)
+  mkdirSync(stage, { mode: 0o700 })
+  try {
+    for (const [relative, bytes] of payloads) writeDurable(path.join(stage, ...relative.split('/')), bytes)
+    writeDurable(path.join(stage, 'verification/lineage-receipt.json'), lineageBytes)
+    writeDurable(path.join(stage, 'manifest.json'), manifestBytes)
+    writeDurable(path.join(stage, 'verification/receipt.json'), Buffer.from(`${JSON.stringify(receipt)}\n`))
+    fsyncTreeDirectories(stage)
+    renameSync(stage, output)
+    try { fsyncDirectory(path.dirname(output)) } catch { /* rename is the no-clobber commit boundary */ }
+  } finally { rmSync(stage, { recursive: true, force: true }) }
+  return { manifest, receipt }
+}
+
+async function main() {
+  const started = process.hrtime.bigint(), before = process.memoryUsage().rss
+  const options = parseArgs(process.argv.slice(2))
+  renderCompanyEmployment({ ...options, measurePerformance: () => ({
+    durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+    peakMemoryBytes: Math.max(before, process.memoryUsage().rss),
+  }) })
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try { await main() } catch { process.stderr.write('company-employment-renderer: rendering-failed\n'); process.exitCode = 1 }
+}

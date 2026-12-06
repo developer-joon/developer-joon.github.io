@@ -590,7 +590,8 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
                 "averageAnnualPay": _metric(row["jan_salary_am"], "KRW"),
             })
         employees.sort(key=lambda item: tuple(_utf16(item[key]) for key in ("businessSegment", "gender", "employmentType")))
-        source_refs = [SOURCE_ID, f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={report_id}", f"identity-ledger-sha256:{ledger_digest}"]
+        source_refs = sorted([SOURCE_ID, f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={report_id}",
+                              f"identity-ledger-sha256:{ledger_digest}"], key=_utf16)
         lineage_key = (identities[code], "annual", f"{year:04d}-01-01", f"{year:04d}-12-31")
         owner = current_owners.get(report_id)
         if owner is not None and owner != lineage_key:

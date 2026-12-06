@@ -252,6 +252,11 @@ function sitemapLocations(xml) {
 export function routeFor(pagePath, service) {
   if (typeof pagePath !== 'string' || pagePath.includes('%') || pagePath.includes('\\') || /[\u0000-\u001f\u007f]/.test(pagePath) || pagePath.includes('//')) fail()
   const parts = pagePath.split('/')
+  const companyRoute = service === 'company-employment' && parts.length === 5 && parts[0] === 'pages' && parts[1] === 'benefits' && parts[2] === 'company' && parts[4] === 'index.html'
+  if (companyRoute) {
+    if (!COMPONENT.test(parts[3]) || parts[3] === '.' || parts[3] === '..') fail()
+    return ['benefits', 'company', parts[3]]
+  }
   if (parts.length < 4 || parts[0] !== 'pages' || parts[1] !== service || parts.at(-1) !== 'index.html') fail()
   const route = parts.slice(1, -1)
   if (route.length < 2 || route.some(part => !COMPONENT.test(part) || part === '.' || part === '..')) fail()
@@ -394,11 +399,12 @@ export function buildInstallPlan({ siteRoot, service, context }) {
     aggregate = addAggregateHtmlBytes(aggregate, descriptor.byteCount)
     const route = routeFor(page.path, service)
     const routeText = route.join('/')
-    const destination = path.join(siteRoot, 'data', ...route, 'index.html')
+    const publicBenefitsRoute = service === 'company-employment' && route[0] === 'benefits' && route[1] === 'company'
+    const destination = path.join(siteRoot, ...(publicBenefitsRoute ? [] : ['data']), ...route, 'index.html')
     const relative = path.relative(siteRoot, destination)
     if (relative.startsWith('..') || path.isAbsolute(relative) || destination === path.join(siteRoot, 'data/index.html') || destinations.has(destination) || routes.has(routeText)) fail()
     destinations.add(destination); routes.add(routeText)
-    plans.push({ page, descriptor, record, routeText, destination, source: path.join(context.root, ...page.path.split('/')) })
+    plans.push({ page, descriptor, record, routeText, publicBenefitsRoute, destination, source: path.join(context.root, ...page.path.split('/')) })
   }
   assertNoPlannedDestinationOverlap(destinations)
   for (const plan of plans) {
@@ -408,7 +414,7 @@ export function buildInstallPlan({ siteRoot, service, context }) {
   for (const plan of plans) {
     const html = readRegular(plan.source, MAX_HTML)
     if (html.length !== plan.descriptor.byteCount || digest(html) !== plan.page.htmlSha256) fail()
-    plan.html = html; plan.url = `${ORIGIN}/data/${plan.routeText}/`
+    plan.html = html; plan.url = `${ORIGIN}/${plan.publicBenefitsRoute ? '' : 'data/'}${plan.routeText}/`
   }
   return plans
 }

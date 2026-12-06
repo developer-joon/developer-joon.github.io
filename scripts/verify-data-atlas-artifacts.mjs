@@ -198,6 +198,51 @@ function parseWith(schema, value, label) {
 
 function equalPaths(left, right) { return left.length === right.length && left.every((value, index) => value === right[index]) }
 
+const LINEAGE_KEYS = ['schemaVersion', 'previousShardSha256', 'previousDatasetVersion', 'currentDatasetVersion', 'records']
+const LINEAGE_RECORD_KEYS = ['companyId', 'reportType', 'reportPeriodStart', 'reportPeriodEnd', 'currentReportId', 'previousReportId', 'correctedReportId']
+const DATASET_VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const PIN = /^[a-f0-9]{64}$/
+const REPORT_ID = /^\S{1,128}$/
+function exactKeys(value, keys) {
+  return value && typeof value === 'object' && !Array.isArray(value) && equalPaths(Object.keys(value).sort(compareCodeUnits), [...keys].sort(compareCodeUnits))
+}
+
+export function validateCompanyEmploymentLineageReceipt(value, records, binding) {
+  if (!exactKeys(value, LINEAGE_KEYS) || value.schemaVersion !== 'company-employment-lineage-receipt-v1' ||
+      !DATASET_VERSION.test(value.currentDatasetVersion ?? '') || !Array.isArray(value.records) || value.records.length > MAX_FILES) fail('company employment lineage receipt violates schema')
+  const previousNull = value.previousShardSha256 === null && value.previousDatasetVersion === null
+  const previousPinned = typeof value.previousShardSha256 === 'string' && PIN.test(value.previousShardSha256) &&
+    typeof value.previousDatasetVersion === 'string' && DATASET_VERSION.test(value.previousDatasetVersion)
+  if (!previousNull && !previousPinned) fail('company employment lineage receipt previous binding mismatch')
+  if (!binding || binding.service !== 'company-employment' || value.currentDatasetVersion !== binding.datasetVersion ||
+      value.previousDatasetVersion !== binding.previousDatasetVersion) fail('company employment lineage receipt dataset binding mismatch')
+  if (!Array.isArray(records) || value.records.length !== records.length) fail('company employment lineage receipt record coverage mismatch')
+  const expected = new Map()
+  for (const record of records) {
+    if (!record || typeof record !== 'object') fail('company employment lineage receipt record binding mismatch')
+    const key = JSON.stringify([record.companyId, record.reportType, record.reportPeriodStart, record.reportPeriodEnd])
+    if (expected.has(key)) fail('company employment lineage receipt duplicate record binding')
+    expected.set(key, record)
+  }
+  const seen = new Set()
+  for (const row of value.records) {
+    if (!exactKeys(row, LINEAGE_RECORD_KEYS) || ![row.companyId, row.reportType, row.reportPeriodStart, row.reportPeriodEnd, row.currentReportId]
+      .every(item => typeof item === 'string' && item.length > 0 && item.length <= 128) ||
+      !REPORT_ID.test(row.currentReportId) || (row.previousReportId !== null && !REPORT_ID.test(row.previousReportId ?? '')) ||
+      (row.correctedReportId !== null && !REPORT_ID.test(row.correctedReportId ?? ''))) fail('company employment lineage receipt record violates schema')
+    const key = JSON.stringify([row.companyId, row.reportType, row.reportPeriodStart, row.reportPeriodEnd])
+    const record = expected.get(key)
+    const lineagePairValid = row.previousReportId === null
+      ? row.correctedReportId === null
+      : row.previousReportId === row.currentReportId
+        ? row.correctedReportId !== row.currentReportId
+        : row.correctedReportId === row.previousReportId
+    if (!record || seen.has(key) || row.currentReportId !== record.reportId || row.correctedReportId !== record.correctedReportId || !lineagePairValid) fail('company employment lineage receipt record binding mismatch')
+    seen.add(key)
+  }
+  return value
+}
+
 export function exactArtifactDirectories(candidate, { retained = false } = {}) {
   const directories = new Set()
   const paths = candidate.files.map(entry => entry.path).concat(retained ? ['verification/candidate-v1.json'] : [])
@@ -232,7 +277,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   if (!retained && decisionSet.service !== candidate.service) fail('source decision set service mismatch')
   const decisionSources = retained ? candidate.sources : decisionSet.entries.map(entry => entry.sourceId)
   if (!equalPaths(decisionSources, candidate.sources)) fail('source decision sources mismatch')
-  if (candidate.datasetVersion !== path.basename(root)) fail('candidate dataset binding mismatch')
+  if (![candidate.datasetVersion, `${candidate.datasetVersion}-rendered`].includes(path.basename(root))) fail('candidate dataset binding mismatch')
 
   const actualPaths = rootInventory.files.map(entry => entry.path)
   const candidatePaths = candidate.files.map(entry => entry.path).concat(retained ? ['verification/candidate-v1.json'] : []).sort(compareCodeUnits)
@@ -253,7 +298,10 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   if (manifest.service !== candidate.service || manifest.datasetVersion !== candidate.datasetVersion) fail('manifest service or dataset binding mismatch')
   if (!equalPaths(manifest.sources, candidate.sources) || !equalPaths(manifest.sources, decisionSources)) fail('manifest source authority binding mismatch')
 
-  const operational = new Set(['manifest.json', candidate.verifierReceiptPath, ...(retained ? ['verification/candidate-v1.json'] : [])])
+  const lineagePath = 'verification/lineage-receipt.json'
+  const hasLineage = actualPaths.includes(lineagePath)
+  if (hasLineage && candidate.service !== 'company-employment') fail('lineage receipt is forbidden for this service')
+  const operational = new Set(['manifest.json', candidate.verifierReceiptPath, ...(hasLineage ? [lineagePath] : []), ...(retained ? ['verification/candidate-v1.json'] : [])])
   const publicPaths = actualPaths.filter(value => !operational.has(value))
   if (!equalPaths(publicPaths, manifest.files.map(file => file.path))) fail('manifest exact public file inventory mismatch')
 
@@ -306,6 +354,15 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
       if (!records.has(id) || recordOrigins.get(id) !== shardPath) fail('search index record shard binding mismatch')
     }
   }
+
+  if (manifest.service === 'company-employment' && records.size > 0) {
+    if (!hasLineage) fail('company employment lineage receipt is missing')
+    const lineageBytes = bytesByPath.get(lineagePath)
+    if (!lineageBytes) fail('company employment lineage receipt is missing')
+    const lineage = parseJson(lineageBytes, 'company employment lineage receipt')
+    if (!Buffer.concat([canonicalJsonBytes(lineage), Buffer.from('\n')]).equals(lineageBytes)) fail('company employment lineage receipt is not canonical')
+    validateCompanyEmploymentLineageReceipt(lineage, [...records.values()], manifest)
+  } else if (hasLineage) fail('orphan company employment lineage receipt')
 
   const schemaPath = `schemas/${SERVICE_SCHEMA[manifest.service]}.schema.json`
   const schemaBytes = bytesByPath.get(schemaPath)
