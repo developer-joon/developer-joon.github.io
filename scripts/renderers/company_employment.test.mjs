@@ -2,12 +2,14 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { canonicalJsonBytes, verifyDataAtlasArtifact } from '../verify-data-atlas-artifacts.mjs'
+import { renderCompanyEmployment } from './company_employment.mjs'
+import { manifestSchema } from '../../community-app/src/dataAtlas/contracts.ts'
 
 const root = path.resolve(import.meta.dirname, '../..')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -34,6 +36,9 @@ function render(input, output, extra = [], env = process.env) {
   return spawnSync(process.execPath, ['scripts/renderers/company_employment.mjs', '--input', input, '--output', output,
     '--generated-at', generatedAt, '--previous-dataset-version', '2026-12-04', ...extra], { cwd: root, env, encoding: 'utf8' })
 }
+
+const fixedFailure = result => assert.deepEqual([result.status, result.stdout, result.stderr], [1, '', 'company-employment-renderer: rendering-failed\n'])
+const cleanOwnedResidue = async parent => assert.deepEqual((await readdir(parent)).filter(name => name.startsWith('.company-employment-')), [])
 
 async function files(rootPath) {
   const found = []
@@ -82,6 +87,9 @@ test('production CLI renders the Task13a candidate into a deterministic finalize
     assert.match(manifest.generatorCommit, /^[a-f0-9]{64}$/)
     assert.equal(manifest.generatorCommit, sha(Buffer.from(spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim(), 'ascii')))
     const receipt = JSON.parse(await readFile(path.join(f.output, 'verification/receipt.json')))
+    assert.equal(manifestSchema.safeParse(manifest).success, true)
+    assert.equal(Number.isSafeInteger(receipt.performance.peakMemoryBytes), true)
+    assert.ok(receipt.performance.peakMemoryBytes > 0 && receipt.performance.peakMemoryBytes <= 512 * 1024 * 1024)
     assert.equal(receipt.manifestSha256, sha(await readFile(path.join(f.output, 'manifest.json'))))
     assert.deepEqual(receipt.totals, { files: manifest.files.length, pages: 1, records: 1,
       bytes: manifest.files.reduce((sum, file) => sum + file.byteCount, 0) })
@@ -116,6 +124,9 @@ test('renders value statuses distinctly and escapes all record and index text', 
     row.averageTenureYears = { status: 'missing', value: null, unit: null, sourceRefs: [] }
     row.annualPayroll = { status: 'withheld', value: null, unit: null, sourceRefs: [] }
     row.averageAnnualPay = { status: 'invalid', value: null, unit: null, sourceRefs: [] }
+    const projection = { companyId:shard.records[0].companyId, reportId:shard.records[0].reportId,
+      correctedReportId:shard.records[0].correctedReportId, employees:shard.records[0].employees }
+    shard.records[0].projectionSha256 = sha(canonicalJsonBytes(projection))
     await writeFile(shardPath, `${JSON.stringify(shard)}\n`)
     await writeFile(indexPath, `${JSON.stringify(index)}\n`)
     const result = render(f.input, f.output)
@@ -144,13 +155,115 @@ test('rejects malformed CLI and invalid inputs with one fixed error and no outpu
   } finally { await rm(f.temp, { recursive: true, force: true }) }
 })
 
+test('generated-at acceptance is identical to the Task5 manifest timestamp contract', async () => {
+  const f = await fixture()
+  try {
+    const corpus = [
+      '2024-02-29T23:59:59Z', '2026-01-01T00:00:00+23:59', '2026-01-01T00:00:00.123456789012345678Z',
+      '2026-02-30T00:00:00Z', '2026-01-01T24:00:00Z', '2026-01-01T00:00:00+24:00',
+      '2026-01-01T00:00:00+01', '2026-01-01T00:00:00.1234567890123456789Z',
+    ]
+    for (const [index, timestamp] of corpus.entries()) {
+      const expected = manifestSchema.safeParse({
+        schemaVersion: 'manifest-v1', service: 'company-employment', datasetVersion: 'v', generatedAt: timestamp,
+        sourceObservedAt: null, sources: ['s'], scopeText: 's', coverage: [], exclusions: [], freshnessPolicy: { staleAfterDays: 1, expireAfterDays: 2 },
+        releaseState: 'available', freshnessState: 'fresh', recordCount: 0, schemaSha256: 'a'.repeat(64), generatorVersion: 'v',
+        generatorCommit: 'b'.repeat(64), previousDatasetVersion: null, files: [], pages: [],
+      }).success
+      const output = f.output
+      const result = spawnSync(process.execPath, ['scripts/renderers/company_employment.mjs', '--input', f.input, '--output', output,
+        '--generated-at', timestamp, '--previous-dataset-version', '2026-12-04'], { cwd: root, env: process.env, encoding: 'utf8' })
+      assert.equal(result.status === 0, expected, timestamp)
+      if (!expected) fixedFailure(result)
+      await rm(output, { recursive: true, force: true })
+    }
+  } finally { await rm(f.temp, { recursive: true, force: true }) }
+})
+
+test('checked schema, lineage, index, shard, path types, and preparse budgets fail closed', async t => {
+  const cases = [
+    ['checked schema bytes', async f => writeFile(path.join(f.input, 'schemas/company-employment-v1.schema.json'), '{}\n')],
+    ['missing lineage', async f => rm(path.join(f.input, 'compilation/lineage-receipt.json'))],
+    ['lineage cross binding', async f => { const p=path.join(f.input,'compilation/lineage-receipt.json'); const v=JSON.parse(await readFile(p)); v.currentDatasetVersion='other'; await writeFile(p,`${JSON.stringify(v)}\n`) }],
+    ['lineage record tamper', async f => { const p=path.join(f.input,'compilation/lineage-receipt.json'); const v=JSON.parse(await readFile(p)); v.records[0].currentReportId='tampered'; await writeFile(p,`${JSON.stringify(v)}\n`) }],
+    ['lineage orphan', async f => { const p=path.join(f.input,'compilation/lineage-receipt.json'); const v=JSON.parse(await readFile(p)); v.records.push(structuredClone(v.records[0])); await writeFile(p,`${JSON.stringify(v)}\n`) }],
+    ['index coverage', async f => { const p=path.join(f.input,'search-index.json'); const v=JSON.parse(await readFile(p)); v.records=[]; await writeFile(p,`${JSON.stringify(v)}\n`) }],
+    ['record projection hash', async f => { const p=path.join(f.input,'shards/0000.json'); const v=JSON.parse(await readFile(p)); v.records[0].projectionSha256='0'.repeat(64); await writeFile(p,`${JSON.stringify(v)}\n`) }],
+    ['shard ordering', async f => { const p=path.join(f.input,'shards/0000.json'); const v=JSON.parse(await readFile(p)); v.records.push(structuredClone(v.records[0])); await writeFile(p,`${JSON.stringify(v)}\n`) }],
+    ['symlink leaf', async f => { const p=path.join(f.input,'search-index.json'); const b=await readFile(p); const outside=path.join(f.temp,'outside.json'); await rm(p); await writeFile(outside,b); await symlink(outside,p) }],
+    ['symlink ancestor', async f => { const p=path.join(f.input,'shards'); await rm(p,{recursive:true}); await symlink(path.join(f.input,'schemas'),p) }],
+    ['per-file oversize', async f => truncate(path.join(f.input,'search-index.json'),32*1024*1024+1)],
+    ['aggregate oversize', async f => { for (const p of ['search-index.json','shards/0000.json','schemas/company-employment-v1.schema.json','compilation/lineage-receipt.json']) await truncate(path.join(f.input,p),20*1024*1024) }],
+  ]
+  for (const [name, mutate] of cases) await t.test(name, async () => {
+    const f=await fixture(); try { await mutate(f); const result=render(f.input,f.output); fixedFailure(result); await assert.rejects(lstat(f.output)); await cleanOwnedResidue(path.dirname(f.output)) } finally { await rm(f.temp,{recursive:true,force:true}) }
+  })
+  await t.test('FIFO is rejected without hanging', async () => {
+    const f=await fixture(); try { const p=path.join(f.input,'search-index.json'); await rm(p); assert.equal(spawnSync('mkfifo',[p]).status,0); const result=spawnSync(process.execPath,['scripts/renderers/company_employment.mjs','--input',f.input,'--output',f.output,'--generated-at',generatedAt,'--previous-dataset-version','2026-12-04'],{cwd:root,encoding:'utf8',timeout:2000}); assert.equal(result.signal,null); fixedFailure(result) } finally { await rm(f.temp,{recursive:true,force:true}) }
+  })
+})
+
+test('precommit failures remove every owned stage and probe', async () => {
+  for (const fault of ['write','fsync','helper']) {
+    const f=await fixture()
+    try { const result=render(f.input,f.output,[],{...process.env,DATA_ATLAS_RENDERER_TEST_FAULT:fault}); fixedFailure(result); await assert.rejects(lstat(f.output)); await cleanOwnedResidue(path.dirname(f.output)) }
+    finally { await rm(f.temp,{recursive:true,force:true}) }
+  }
+})
+
+test('rename helper returns fixed silent codes and never replaces a destination', async () => {
+  const parent=await mkdtemp(path.join(os.tmpdir(),'company-employment-helper-')); await chmod(parent,0o700)
+  try {
+    const helper=path.join(root,'scripts/renderers/rename_noreplace.py')
+    const invalid=spawnSync('/usr/bin/python3',[helper,'relative','relative2'],{encoding:'utf8'})
+    assert.deepEqual([invalid.status,invalid.stdout,invalid.stderr],[12,'',''])
+    const source=path.join(parent,`.company-employment-stage-${'a'.repeat(32)}`), destination=path.join(parent,'v-rendered')
+    await mkdir(source); await mkdir(destination,{mode:0o711})
+    const exists=spawnSync('/usr/bin/python3',[helper,source,destination],{encoding:'utf8'})
+    assert.deepEqual([exists.status,exists.stdout,exists.stderr],[10,'',''])
+    assert.equal((await lstat(source)).isDirectory(),true)
+    assert.equal((await lstat(destination)).mode & 0o777,0o711)
+  } finally { await rm(parent,{recursive:true,force:true}) }
+})
+
+test('deterministic performance injection fails closed above the lifecycle memory policy', async () => {
+  const f = await fixture()
+  try {
+    assert.throws(() => renderCompanyEmployment({ input:f.input, output:f.output, generatedAt, previousDatasetVersion:'2026-12-04',
+      measurePerformance:()=>({durationMs:1,peakMemoryBytes:512*1024*1024+1}) }), /rendering-failed/)
+    await assert.rejects(lstat(f.output))
+    await cleanOwnedResidue(path.dirname(f.output))
+  } finally { await rm(f.temp,{recursive:true,force:true}) }
+})
+
+test('atomic no-replace preserves an empty foreign directory created at commit', async () => {
+  const f=await fixture()
+  try {
+    const result=render(f.input,f.output,[],{...process.env,DATA_ATLAS_RENDERER_TEST_HOOK:'create-output-before-commit'})
+    fixedFailure(result)
+    const foreign=await lstat(f.output)
+    assert.equal(foreign.isDirectory(),true)
+    assert.equal(foreign.mode & 0o777,0o711)
+    assert.deepEqual(await readdir(f.output),[])
+    await cleanOwnedResidue(path.dirname(f.output))
+  } finally { await rm(f.temp,{recursive:true,force:true}) }
+})
+
+test('secret sentinels never reach stderr or a failed output tree', async () => {
+  const f=await fixture()
+  try { await writeFile(path.join(f.input,'search-index.json'),'SECRET_RENDERER_SENTINEL'); const result=render(f.input,f.output); fixedFailure(result); assert.equal(result.stderr.includes('SECRET_RENDERER_SENTINEL'),false); await assert.rejects(lstat(f.output)) }
+  finally { await rm(f.temp,{recursive:true,force:true}) }
+})
+
 test('no-clobber publication permits exactly one concurrent renderer', async () => {
   const f = await fixture()
   try {
     const args = ['scripts/renderers/company_employment.mjs', '--input', f.input, '--output', f.output,
       '--generated-at', generatedAt, '--previous-dataset-version', '2026-12-04']
-    const run = () => new Promise(resolve => { const child = spawn(process.execPath, args, { cwd: root }); child.on('exit', code => resolve(code)) })
-    assert.deepEqual((await Promise.all([run(), run()])).sort(), [0, 1])
+    const run = () => new Promise(resolve => { const child = spawn(process.execPath, args, { cwd: root, stdio:['ignore','pipe','pipe'] }); let stdout='',stderr=''; child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8'); child.stdout.on('data',value=>{stdout+=value}); child.stderr.on('data',value=>{stderr+=value}); child.on('exit', code => resolve([code,stdout,stderr])) })
+    const results = await Promise.all([run(), run()])
+    assert.deepEqual(results.sort((left,right)=>left[0]-right[0]), [[0,'',''],[1,'','company-employment-renderer: rendering-failed\n']])
     assert.ok((await files(f.output)).includes('manifest.json'))
+    await cleanOwnedResidue(path.dirname(f.output))
   } finally { await rm(f.temp, { recursive: true, force: true }) }
 })

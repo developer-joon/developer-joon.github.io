@@ -277,7 +277,10 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   if (!retained && decisionSet.service !== candidate.service) fail('source decision set service mismatch')
   const decisionSources = retained ? candidate.sources : decisionSet.entries.map(entry => entry.sourceId)
   if (!equalPaths(decisionSources, candidate.sources)) fail('source decision sources mismatch')
-  if (![candidate.datasetVersion, `${candidate.datasetVersion}-rendered`].includes(path.basename(root))) fail('candidate dataset binding mismatch')
+  const expectedBasename = candidate.service === 'company-employment'
+    ? [candidate.datasetVersion, `${candidate.datasetVersion}-rendered`]
+    : [candidate.datasetVersion]
+  if (!expectedBasename.includes(path.basename(root))) fail('candidate dataset binding mismatch')
 
   const actualPaths = rootInventory.files.map(entry => entry.path)
   const candidatePaths = candidate.files.map(entry => entry.path).concat(retained ? ['verification/candidate-v1.json'] : []).sort(compareCodeUnits)

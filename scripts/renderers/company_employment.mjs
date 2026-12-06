@@ -1,18 +1,21 @@
 #!/usr/bin/env node
 
-import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import { companyEmploymentSchema, compareCodeUnits, searchIndexSchema, shardSchema } from '../../community-app/src/dataAtlas/contracts.ts'
+import { companyEmploymentSchema, compareCodeUnits, manifestSchema, searchIndexSchema, shardSchema, verifierReceiptSchema } from '../../community-app/src/dataAtlas/contracts.ts'
 import { canonicalJsonBytes, validateCompanyEmploymentLineageReceipt } from '../verify-data-atlas-artifacts.mjs'
 
 const SERVICE = 'company-employment'
 const SOURCE = 'opendart-employees'
 const MAX_FILE = 32 * 1024 * 1024
+const MAX_INPUT_TOTAL = 64 * 1024 * 1024
 const MAX_TOTAL = 256 * 1024 * 1024
+// Node reports maxRSS in KiB on Linux; receipts normalize it to bytes.
+const MAX_PEAK_MEMORY_BYTES = 512 * 1024 * 1024
 const MAX_PAGES = 10_000
 const MAX_HTML = 4 * 1024 * 1024
 const EXPECTED_INPUT = ['compilation/lineage-receipt.json', 'schemas/company-employment-v1.schema.json', 'search-index.json', 'shards/0000.json']
@@ -22,8 +25,22 @@ const STALE_DAYS = 30
 const EXPIRE_DAYS = 90
 const REPO = path.resolve(import.meta.dirname, '../..')
 const CHECKED_SCHEMA = path.join(REPO, 'data/data-atlas/schemas/company-employment-v1.schema.json')
+const RENAME_HELPER = path.join(import.meta.dirname, 'rename_noreplace.py')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const fail = () => { throw new Error('rendering-failed') }
+
+function validTimestamp(value) {
+  if (typeof value !== 'string' || value.length > 40) return false
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value)
+  if (!match) return false
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, , zone, , offsetHourText, offsetMinuteText] = match
+  const year=Number(yearText), month=Number(monthText), day=Number(dayText), hour=Number(hourText), minute=Number(minuteText), second=Number(secondText)
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return false
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+  if (day < 1 || day > days) return false
+  return zone === 'Z' || (Number(offsetHourText) <= 23 && Number(offsetMinuteText) <= 59)
+}
 
 function canonicalAbsolute(value) {
   return typeof value === 'string' && path.isAbsolute(value) && path.normalize(value) === value && !value.includes('\\') && !value.includes('\0')
@@ -40,7 +57,7 @@ function parseArgs(argv) {
   }
   const input = values['--input'], output = values['--output']
   if (!canonicalAbsolute(input) || !canonicalAbsolute(output)) fail()
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(values['--generated-at']) || !Number.isFinite(Date.parse(values['--generated-at']))) fail()
+  if (!validTimestamp(values['--generated-at'])) fail()
   const previous = values['--previous-dataset-version']
   if (previous !== 'none' && !SAFE_COMPONENT.test(previous)) fail()
   return { input, output, generatedAt: values['--generated-at'], previousDatasetVersion: previous === 'none' ? null : previous }
@@ -79,7 +96,7 @@ function inventory(root) {
       const stat = lstatSync(path.join(root, next))
       if (stat.isSymbolicLink()) fail()
       if (stat.isDirectory()) { directories.push(next); pending.push(next) }
-      else if (stat.isFile()) { if ((total += stat.size) > MAX_TOTAL) fail(); files.push(next) }
+      else if (stat.isFile()) { if ((total += stat.size) > MAX_INPUT_TOTAL) fail(); files.push(next) }
       else fail()
     }
   }
@@ -183,12 +200,36 @@ function fsyncTreeDirectories(root) {
   for (const directory of directories.reverse()) fsyncDirectory(directory)
 }
 
+function atomicNoReplace(source, destination) {
+  if (process.env.DATA_ATLAS_RENDERER_TEST_FAULT === 'helper') fail()
+  const result = execFileSync('/usr/bin/python3', [RENAME_HELPER, source, destination], {
+    encoding: 'buffer', env: { PATH: '/usr/bin:/bin', LANG: 'C' }, timeout: 5_000, maxBuffer: 1_024,
+  })
+  if (result.length !== 0) fail()
+}
+
+function runAtomicNoReplace(source, destination) {
+  try { atomicNoReplace(source, destination) } catch { fail() }
+}
+
+function preflightNoReplace(parent) {
+  const token = randomBytes(16).toString('hex')
+  const source = path.join(parent, `.company-employment-probe-source-${token}`)
+  const destination = path.join(parent, `.company-employment-probe-target-${token}`)
+  mkdirSync(source, { mode: 0o700 })
+  try { runAtomicNoReplace(source, destination) } finally {
+    rmSync(source, { recursive: true, force: true })
+    rmSync(destination, { recursive: true, force: true })
+  }
+}
+
 export function renderCompanyEmployment({ input, output, generatedAt, previousDatasetVersion, durationMs = 0, peakMemoryBytes = 0, measurePerformance = null }) {
   assertRealDirectory(input); assertRealDirectory(path.dirname(output), true)
   try { lstatSync(output); fail() } catch (error) { if (error.message === 'rendering-failed' || error.code !== 'ENOENT') throw error }
   if (path.relative(input, output) === '' || !path.relative(input, output).startsWith('..') || !path.relative(output, input).startsWith('..')) fail()
   const inputVersion = path.basename(input)
   if (path.basename(output) !== `${inputVersion}-rendered`) fail()
+  preflightNoReplace(path.dirname(output))
   inventory(input)
   const shardBytes = readRegular(path.join(input, 'shards/0000.json'))
   const indexBytes = readRegular(path.join(input, 'search-index.json'))
@@ -200,7 +241,14 @@ export function renderCompanyEmployment({ input, output, generatedAt, previousDa
   const shard = shardResult.data, index = indexResult.data
   if (shard.service !== SERVICE || index.service !== SERVICE || shard.datasetVersion !== inputVersion || index.datasetVersion !== inputVersion || shard.shard !== '0000') fail()
   if (shard.records.length === 0 || shard.records.length > MAX_PAGES || index.records.length !== shard.records.length) fail()
-  const records = shard.records.map(value => { const parsed = companyEmploymentSchema.safeParse(value); if (!parsed.success) fail(); return parsed.data })
+  const records = shard.records.map(value => {
+    const parsed = companyEmploymentSchema.safeParse(value)
+    if (!parsed.success) fail()
+    const record = parsed.data
+    const projection = { companyId: record.companyId, reportId: record.reportId, correctedReportId: record.correctedReportId, employees: record.employees }
+    if (record.projectionSha256 !== digest(canonicalJsonBytes(projection))) fail()
+    return record
+  })
   const byId = new Map(records.map(record => [record.id, record]))
   for (let i = 0; i < index.records.length; i++) {
     const row = index.records[i], record = records[i]
@@ -241,33 +289,42 @@ export function renderCompanyEmployment({ input, output, generatedAt, previousDa
     generatorVersion: VERSION, generatorCommit, previousDatasetVersion, files, pages,
   }
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest)}\n`)
+  if (!manifestSchema.safeParse(manifest).success) fail()
   const measured = measurePerformance === null ? { durationMs, peakMemoryBytes } : measurePerformance()
-  if (!measured || !Number.isFinite(measured.durationMs) || measured.durationMs < 0 || !Number.isSafeInteger(measured.peakMemoryBytes) || measured.peakMemoryBytes < 0) fail()
+  if (!measured || !Number.isFinite(measured.durationMs) || measured.durationMs < 0 || !Number.isSafeInteger(measured.peakMemoryBytes) || measured.peakMemoryBytes <= 0 || measured.peakMemoryBytes > MAX_PEAK_MEMORY_BYTES) fail()
   const receipt = { schemaVersion: 'verifier-receipt-v1', service: SERVICE, datasetVersion: inputVersion, manifestSha256: digest(manifestBytes),
     verifiedAt: generatedAt, verifierVersion: 'data-atlas-artifact-verifier-v1', status: 'verified',
     totals: { files: files.length, pages: pages.length, records: records.length, bytes: files.reduce((sum, file) => sum + file.byteCount, 0) },
     performance: measured }
+  if (!verifierReceiptSchema.safeParse(receipt).success) fail()
   const stage = path.join(path.dirname(output), `.company-employment-stage-${randomBytes(16).toString('hex')}`)
   mkdirSync(stage, { mode: 0o700 })
   try {
-    for (const [relative, bytes] of payloads) writeDurable(path.join(stage, ...relative.split('/')), bytes)
+    for (const [relative, bytes] of payloads) {
+      if (process.env.DATA_ATLAS_RENDERER_TEST_FAULT === 'write') fail()
+      writeDurable(path.join(stage, ...relative.split('/')), bytes)
+    }
     writeDurable(path.join(stage, 'verification/lineage-receipt.json'), lineageBytes)
     writeDurable(path.join(stage, 'manifest.json'), manifestBytes)
     writeDurable(path.join(stage, 'verification/receipt.json'), Buffer.from(`${JSON.stringify(receipt)}\n`))
+    if (process.env.DATA_ATLAS_RENDERER_TEST_FAULT === 'fsync') fail()
     fsyncTreeDirectories(stage)
-    renameSync(stage, output)
+    if (process.env.DATA_ATLAS_RENDERER_TEST_HOOK === 'create-output-before-commit') mkdirSync(output, { mode: 0o711 })
+    runAtomicNoReplace(stage, output)
     try { fsyncDirectory(path.dirname(output)) } catch { /* rename is the no-clobber commit boundary */ }
   } finally { rmSync(stage, { recursive: true, force: true }) }
   return { manifest, receipt }
 }
 
 async function main() {
-  const started = process.hrtime.bigint(), before = process.memoryUsage().rss
+  const started = process.hrtime.bigint()
   const options = parseArgs(process.argv.slice(2))
-  renderCompanyEmployment({ ...options, measurePerformance: () => ({
-    durationMs: Number(process.hrtime.bigint() - started) / 1e6,
-    peakMemoryBytes: Math.max(before, process.memoryUsage().rss),
-  }) })
+  renderCompanyEmployment({ ...options, measurePerformance: () => {
+    if (process.platform !== 'linux' || typeof process.resourceUsage !== 'function') fail()
+    const maxRSS = process.resourceUsage().maxRSS
+    if (!Number.isSafeInteger(maxRSS) || maxRSS <= 0 || maxRSS > Math.floor(Number.MAX_SAFE_INTEGER / 1024)) fail()
+    return { durationMs: Number(process.hrtime.bigint() - started) / 1e6, peakMemoryBytes: maxRSS * 1024 }
+  } })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

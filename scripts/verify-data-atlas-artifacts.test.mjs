@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -171,6 +171,14 @@ test('verifies an exact immutable artifact and returns its deterministic receipt
   const { verifyDataAtlasArtifact } = await loadVerifier()
   assert.deepEqual(await verifyDataAtlasArtifact(root), receipt)
   assert.deepEqual(await snapshot(root), before)
+}))
+
+test('only company employment may use the temporary rendered dataset basename', async () => withFixture(async fixture => {
+  const rendered = `${fixture.root}-rendered`
+  await rename(fixture.root, rendered)
+  fixture.root = rendered
+  const { verifyDataAtlasArtifact } = await loadVerifier()
+  await assert.rejects(verifyDataAtlasArtifact(fixture.root), /dataset binding mismatch/)
 }))
 
 test('canonical JSON bytes ignore object insertion order and use UTF-16 key ordering', async () => {
