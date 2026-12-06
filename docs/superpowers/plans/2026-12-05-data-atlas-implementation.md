@@ -414,7 +414,7 @@ python3 scripts/data_atlas/company_identity.py \
 - Modify: `scripts/data_atlas/collect.py`
 - Create: `scripts/tests/test_data_atlas_collect_company_employment.py`
 
-Task 12 ledger를 입력으로 받아 source-key raw projection을 canonical company record로 결합한다. 정정 lineage, 성별·사업부문 중복 방지, 단위, 값 상태를 검증한다. 이 단계의 compiled/pre-render candidate는 정확히 record shard, shard에 결합된 search index, 검증된 service schema만 포함한다. Collection receipt는 수집 권한과 정확한 intermediate inventory를 기록하지만 artifact verifier receipt가 아니다. Task 13a는 `manifest.json`, `verification/*`, `candidate-v1.json`, `source-decision-set.json`을 내부나 sibling 경로에 만들지 않으며 Task 8 verifier를 실행하지 않는다.
+Task 12 ledger를 입력으로 받아 source-key raw projection을 canonical company record로 결합한다. 정정 lineage, 성별·사업부문 중복 방지, 단위, 값 상태를 검증한다. 선택적인 이전 `company-employment` shard는 독립 lower-hex SHA-256 pin과 항상 쌍으로 받고, pin을 constant-time으로 확인한 뒤 Task 5 `shard-v1` 및 모든 `company-employment-v1` record를 strict 검증한다. lineage key는 정확히 `(companyId, reportType, reportPeriodStart, reportPeriodEnd)`이며 숫자 report id 순서로 predecessor를 추정하지 않는다. 이 단계의 compiled/pre-render candidate inventory는 정확히 record shard, shard에 결합된 search index, 검증된 service schema, private `compilation/lineage-receipt.json`의 4개 파일이다. Private receipt는 경로나 시각 없이 이전 shard digest/datasetVersion과 current datasetVersion 및 record별 direct lineage pair를 보존한다. Collection receipt는 수집 권한과 정확한 intermediate inventory를 기록하지만 artifact verifier receipt가 아니다. Task 13a는 `manifest.json`, `verification/*`, `candidate-v1.json`, `source-decision-set.json`을 내부나 sibling 경로에 만들지 않으며 Task 8 verifier를 실행하지 않는다.
 
 Fixture wrapper의 strict `observedAt` 날짜가 datasetVersion이다. 아래 standalone 예시는 Task 12의 tracked synthetic ledger를 독립적으로 SHA-256 pin하고, 명시적 synthetic 승인을 요구하며, 부재한 TMP output에만 기록한다.
 
@@ -425,6 +425,8 @@ python3 -m unittest scripts.tests.test_data_atlas_opendart_employees -v
 python3 -m unittest scripts.tests.test_data_atlas_collect_company_employment -v
 identity_ledger="scripts/fixtures/data-atlas/opendart/synthetic-previous-ledger.json"
 identity_ledger_sha256="$(sha256sum "$identity_ledger" | cut -d ' ' -f 1)"
+previous_shard="scripts/fixtures/data-atlas/opendart/previous/synthetic-previous-employment-shard.json"
+previous_shard_sha256="$(sha256sum "$previous_shard" | cut -d ' ' -f 1)"
 output="$TMPDIR/data-atlas-candidates/company-employment/2026-12-05"
 install -d -m 0700 "$(dirname "$output")"
 test ! -e "$output"
@@ -432,17 +434,19 @@ python3 scripts/data_atlas/opendart_employees.py \
   --fixture scripts/fixtures/data-atlas/opendart/employees-response-linked.json \
   --identity-ledger "$identity_ledger" \
   --identity-ledger-sha256 "$identity_ledger_sha256" \
+  --previous-employment-shard "$previous_shard" \
+  --previous-employment-shard-sha256 "$previous_shard_sha256" \
   --output "$output" \
   --accept-synthetic-input
 ```
 
-**Commit:** `fix: separate employment compilation stages`
+**Commit:** `feat: preserve employment correction lineage`
 
 ### Task 13b: 기업 상세 renderer와 artifact finalizer
 
 **Files:** `scripts/renderers/company_employment.mjs`, corresponding Node test.
 
-Task 13a의 exact pre-render inventory를 소비해 기업별 HTML을 생성하고 h1·핵심값·기준일·출처·범위·record/html SHA를 검사한다. 모든 page bytes와 `pages[]` totals가 확정된 뒤에만 final `manifest.json`과 `verification/receipt.json`을 생성한다. Task 13b도 source decision set이나 candidate descriptor를 만들지 않고 publish하지 않는다.
+Task 13a의 exact 4-file pre-render inventory를 소비해 기업별 HTML을 생성하고 h1·핵심값·기준일·출처·범위·record/html SHA를 검사한다. `compilation/lineage-receipt.json`의 exact schema와 shard lineage equality를 재검증하고 private receipt bytes를 변경 없이 유지하되 public manifest inventory와 배포 경로에서는 제외한다. 모든 page bytes와 `pages[]` totals가 확정된 뒤에만 final `manifest.json`과 `verification/receipt.json`을 생성한다. Task 13b도 source decision set이나 candidate descriptor를 만들지 않고 publish하지 않는다.
 
 **Run:** renderer/finalizer test only; Task 8 final artifact verification is deferred until Task 13c has supplied the external decision set and sibling descriptor.
 
@@ -450,7 +454,7 @@ Task 13a의 exact pre-render inventory를 소비해 기업별 HTML을 생성하�
 
 ### Task 13c: 기업 근무 artifact decision, descriptor, verify, publish
 
-OpenDART external `source-decision-set.json`을 먼저 만들고 그 exact digest를 사용해 final artifact의 sibling `<candidate-parent>/candidate-v1.json`을 만든다. 그 descriptor는 Task 13b의 final manifest와 verifier receipt를 pin한다. 그 뒤에만 Task 8 verifier와 Task 9 publisher를 실행하고 `community-app/public/data-artifacts/company-employment/active.json`의 current/previous datasetVersion과 manifest SHA를 재확인한다. Individual decision digest를 decision-set digest로 대체하지 않는다.
+OpenDART external `source-decision-set.json`을 먼저 만들고 그 exact digest를 사용해 final artifact의 sibling `<candidate-parent>/candidate-v1.json`을 만든다. 그 descriptor는 Task 13b의 final manifest와 verifier receipt뿐 아니라 private `compilation/lineage-receipt.json`의 exact path/digest도 `files[]`에 pin한다. Task 8 verifier는 이 한 private compiler receipt가 public manifest에는 없고 배포 대상에서도 제외되는 것을 명시적으로 검증하도록 확장한 뒤 실행한다. 그 뒤에만 Task 9 publisher를 실행하고 `community-app/public/data-artifacts/company-employment/active.json`의 current/previous datasetVersion과 manifest SHA를 재확인한다. Individual decision digest를 decision-set digest로 대체하지 않는다.
 
 **Commit:** `data: publish company employment artifact`
 

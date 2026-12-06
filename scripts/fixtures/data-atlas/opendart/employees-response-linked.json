@@ -14,7 +14,7 @@
         "message": "synthetic success",
         "list": [
           {
-            "rcept_no": "20991231000001",
+            "rcept_no": "20991231000002",
             "corp_cls": "E",
             "corp_code": "90000001",
             "corp_name": "가상새벽",
@@ -34,7 +34,7 @@
             "rm": "synthetic row"
           },
           {
-            "rcept_no": "20991231000001",
+            "rcept_no": "20991231000002",
             "corp_cls": "E",
             "corp_code": "90000001",
             "corp_name": "가상새벽",

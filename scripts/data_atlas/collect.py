@@ -247,6 +247,8 @@ class AdapterContext:
     _read_timeout: int = field(default=READ_TIMEOUT, repr=False)
     identity_ledger: str | None = None
     identity_ledger_sha256: str | None = None
+    previous_employment_shard: str | None = None
+    previous_employment_shard_sha256: str | None = None
     fixture_input: str | None = None
     accept_synthetic_input: bool = False
     source_observed_at: str | None = None
@@ -358,7 +360,7 @@ def _actual_candidate_rows(relative: str, body: bytes, max_rows: int) -> int:
         value = bounded_json_loads(body, max_rows=max_rows)
         if relative == "shards/0000.json" and isinstance(value, dict) and isinstance(value.get("records"), list):
             return len(value["records"])
-        if (relative in {"manifest.json", "search-index.json", "verification/receipt.json",
+        if (relative in {"manifest.json", "search-index.json", "compilation/lineage-receipt.json", "verification/receipt.json",
                          "verification/candidate-v1.json"}
                 or relative.startswith("schemas/")):
             return 0
@@ -938,6 +940,8 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         args.service, args.mode, args.dataset_version, tuple(service_sources),
         identity_ledger=getattr(args, "identity_ledger", None),
         identity_ledger_sha256=getattr(args, "identity_ledger_sha256", None),
+        previous_employment_shard=getattr(args, "previous_employment_shard", None),
+        previous_employment_shard_sha256=getattr(args, "previous_employment_shard_sha256", None),
         fixture_input=getattr(args, "fixture_input", None),
         accept_synthetic_input=getattr(args, "accept_synthetic_input", False),
         _transport_factory=transport_factory,
@@ -1176,6 +1180,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--receipt", required=True)
     parser.add_argument("--identity-ledger")
     parser.add_argument("--identity-ledger-sha256")
+    parser.add_argument("--previous-employment-shard")
+    parser.add_argument("--previous-employment-shard-sha256")
     parser.add_argument("--fixture-input")
     parser.add_argument("--accept-synthetic-input", action="store_true")
     return parser

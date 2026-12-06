@@ -245,6 +245,43 @@ def load_identity_ledger(path: Path, expected_sha256: str | None, *, accept_synt
     return mapping, digest
 
 
+def load_previous_employment_shard(path: Path, expected_sha256: str | None):
+    if not isinstance(expected_sha256, str) or SHA256.fullmatch(expected_sha256) is None:
+        raise EmployeesError("invalid previous employment shard pin")
+    data = _read_regular(path, "previous employment shard")
+    digest = hashlib.sha256(data).hexdigest()
+    if not hmac.compare_digest(digest, expected_sha256):
+        raise EmployeesError("previous employment shard pin mismatch")
+    try:
+        value = _decode(data, "previous employment shard")
+        _exact(value, {"schemaVersion", "service", "datasetVersion", "shard", "records"},
+               "previous employment shard")
+        if (value["schemaVersion"] != "shard-v1" or value["service"] != SERVICE
+                or not isinstance(value["datasetVersion"], str)
+                or not isinstance(value["shard"], str) or not isinstance(value["records"], list)
+                or len(value["records"]) > MAX_ROWS):
+            raise EmployeesError("invalid previous employment shard")
+        repo = Path(__file__).resolve().parents[2]
+        shard_schema = _decode((repo / "data/data-atlas/schemas/shard-v1.schema.json").read_bytes(), "shard schema")
+        record_schema = _decode((repo / "data/data-atlas/schemas/company-employment-v1.schema.json").read_bytes(),
+                                "service schema")
+        Draft202012Validator.check_schema(shard_schema)
+        Draft202012Validator.check_schema(record_schema)
+        checker = FormatChecker()
+        if list(Draft202012Validator(shard_schema, format_checker=checker).iter_errors(value)):
+            raise EmployeesError("invalid previous employment shard")
+        validator = Draft202012Validator(record_schema, format_checker=checker)
+        for record in value["records"]:
+            if list(validator.iter_errors(record)):
+                raise EmployeesError("invalid previous employment shard")
+        _previous_lineage(value["records"])
+    except EmployeesError:
+        raise EmployeesError("invalid previous employment shard") from None
+    except Exception:
+        raise EmployeesError("invalid previous employment shard") from None
+    return value["records"], digest, value["datasetVersion"]
+
+
 def _year(dataset_version: str) -> int:
     match = DATASET_VERSION.fullmatch(dataset_version) if isinstance(dataset_version, str) else None
     if match is None:
@@ -300,8 +337,39 @@ def _canonical_response_digest(value):
     return hashlib.sha256(canonical_bytes(normalized)).hexdigest()
 
 
+def _lineage_key(record):
+    return (record["companyId"], record["reportType"], record["reportPeriodStart"], record["reportPeriodEnd"])
+
+
+def _previous_lineage(records):
+    if not isinstance(records, list):
+        raise EmployeesError("invalid previous report lineage")
+    indexed = {}
+    for record in records:
+        if not isinstance(record, dict):
+            raise EmployeesError("invalid previous report lineage")
+        try:
+            key = _lineage_key(record)
+            report_id = record["reportId"]
+            corrected = record["correctedReportId"]
+        except KeyError:
+            raise EmployeesError("invalid previous report lineage") from None
+        if (any(not isinstance(item, str) or not item for item in key)
+                or not isinstance(report_id, str) or REPORT_ID.fullmatch(report_id) is None
+                or (corrected is not None and (not isinstance(corrected, str)
+                                               or REPORT_ID.fullmatch(corrected) is None))):
+            raise EmployeesError("invalid previous report lineage")
+        if corrected == report_id:
+            raise EmployeesError("invalid report lineage")
+        if key in indexed:
+            raise EmployeesError("ambiguous previous report lineage")
+        indexed[key] = record
+    return indexed
+
+
 def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledger_digest: str,
-                        dataset_version: str, observed_at: str | None) -> list[dict[str, Any]]:
+                        dataset_version: str, observed_at: str | None,
+                        previous_records: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     if (not isinstance(payloads, list) or not 1 <= len(payloads) <= 10_000
             or any(not isinstance(item, bytes) for item in payloads)
             or not isinstance(identities, dict)
@@ -312,6 +380,7 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
     if observed_at is not None:
         _timestamp(observed_at, "observed timestamp")
     year = _year(dataset_version)
+    previous = _previous_lineage([] if previous_records is None else previous_records)
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     reports_by_company: dict[str, set[str]] = {}
     digests: dict[tuple[str, str], set[str]] = {}
@@ -348,7 +417,16 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
             })
         employees.sort(key=lambda item: tuple(_utf16(item[key]) for key in ("businessSegment", "gender", "employmentType")))
         source_refs = [SOURCE_ID, f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={report_id}", f"identity-ledger-sha256:{ledger_digest}"]
-        projection = {"companyId": identities[code], "reportId": report_id, "employees": employees}
+        lineage_key = (identities[code], "annual", f"{year:04d}-01-01", f"{year:04d}-12-31")
+        prior = previous.get(lineage_key)
+        corrected_report_id = None
+        if prior is not None:
+            if prior["correctedReportId"] == report_id:
+                raise EmployeesError("invalid report lineage")
+            corrected_report_id = (prior["correctedReportId"] if prior["reportId"] == report_id
+                                   else prior["reportId"])
+        projection = {"companyId": identities[code], "reportId": report_id,
+                      "correctedReportId": corrected_report_id, "employees": employees}
         record = {
             "schemaVersion": "company-employment-v1",
             "id": f"{identities[code]}-annual-{year}",
@@ -360,7 +438,7 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
             "licenseRefs": ["https://opendart.fss.or.kr/intro/terms.do"],
             "companyId": identities[code], "reportId": report_id, "reportType": "annual",
             "reportPeriodStart": f"{year:04d}-01-01", "reportPeriodEnd": f"{year:04d}-12-31",
-            "correctedReportId": None, "employees": employees,
+            "correctedReportId": corrected_report_id, "employees": employees,
             "unsupportedFields": [
                 "contract employee breakdown", "pre-reform employee breakdown",
                 "regular employee breakdown", "remark",
@@ -376,12 +454,18 @@ def _descriptor(path, body, rows):
 
 
 def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, observed_at: str | None,
-                          schema_bytes: bytes):
+                          schema_bytes: bytes, previous_records: list[dict[str, Any]] | None = None,
+                          previous_shard_sha256: str | None = None,
+                          previous_dataset_version: str | None = None):
     _year(dataset_version)
     if not isinstance(records, list) or not records or not isinstance(schema_bytes, bytes):
         raise EmployeesError("invalid candidate input")
     if observed_at is not None:
         _timestamp(observed_at, "observed timestamp")
+    if ((previous_shard_sha256 is None) != (previous_dataset_version is None)
+            or (previous_shard_sha256 is not None and SHA256.fullmatch(previous_shard_sha256) is None)):
+        raise EmployeesError("invalid lineage authority")
+    previous = _previous_lineage([] if previous_records is None else previous_records)
     try:
         schema = _decode(schema_bytes, "service schema")
         if (not isinstance(schema, dict) or schema.get("title") != "company-employment-v1"
@@ -403,7 +487,22 @@ def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, o
     index = {"schemaVersion": "search-index-v1", "service": SERVICE, "datasetVersion": dataset_version,
              "records": [{"id": record["id"], "shard": shard_path, "label": record["companyId"],
                           "searchTokens": [record["companyId"]]} for record in records]}
+    lineage_records = []
+    for record in records:
+        prior = previous.get(_lineage_key(record))
+        lineage_records.append({
+            "companyId": record["companyId"], "reportType": record["reportType"],
+            "reportPeriodStart": record["reportPeriodStart"], "reportPeriodEnd": record["reportPeriodEnd"],
+            "currentReportId": record["reportId"],
+            "previousReportId": None if prior is None else prior["reportId"],
+            "correctedReportId": record["correctedReportId"],
+        })
+    lineage = {"schemaVersion": "company-employment-lineage-receipt-v1",
+               "previousShardSha256": previous_shard_sha256,
+               "previousDatasetVersion": previous_dataset_version,
+               "currentDatasetVersion": dataset_version, "records": lineage_records}
     compiled = {
+        "compilation/lineage-receipt.json": (canonical_bytes(lineage), 0, "private-lineage-receipt-v1"),
         shard_path: (canonical_bytes(shard), len(records), "shard-v1"),
         "search-index.json": (canonical_bytes(index), len(records), "search-index-v1"),
         "schemas/company-employment-v1.schema.json": (schema_bytes, 0, "json-schema-v1"),
@@ -420,6 +519,19 @@ class OpenDartEmployeesAdapter:
 
     def preflight(self, context):
         self._identity(context)
+        self._previous(context)
+
+    def _previous(self, context):
+        cached = getattr(context, "_employment_previous", None)
+        if cached is not None:
+            return cached
+        path = getattr(context, "previous_employment_shard", None)
+        pin = getattr(context, "previous_employment_shard_sha256", None)
+        if (path is None) != (pin is None):
+            raise EmployeesError("invalid previous employment shard arguments")
+        value = ([], None, None) if path is None else load_previous_employment_shard(Path(path), pin)
+        context._employment_previous = value
+        return value
 
     def fixture(self, context):
         fixture = load_fixture(Path(context.fixture_input), accept_synthetic=context.accept_synthetic_input)
@@ -462,11 +574,13 @@ class OpenDartEmployeesAdapter:
 
     def normalize(self, raw_result, context):
         identities, digest = self._identity(context)
+        previous, previous_digest, previous_version = self._previous(context)
         records = normalize_responses([item["content"] for item in raw_result["rawPayloads"]], identities, digest,
-                                      context.dataset_version, context.source_observed_at)
+                                      context.dataset_version, context.source_observed_at, previous)
         repo = Path(__file__).resolve().parents[2]
         schema = (repo / "data/data-atlas/schemas/company-employment-v1.schema.json").read_bytes()
-        return build_candidate_files(records, context.dataset_version, context.source_observed_at, schema)
+        return build_candidate_files(records, context.dataset_version, context.source_observed_at, schema,
+                                     previous, previous_digest, previous_version)
 
 
 def _page_identity(code, year):
@@ -496,6 +610,8 @@ def _parser():
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--identity-ledger", type=Path, required=True)
     parser.add_argument("--identity-ledger-sha256", required=True)
+    parser.add_argument("--previous-employment-shard", type=Path)
+    parser.add_argument("--previous-employment-shard-sha256")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--accept-synthetic-input", action="store_true")
     return parser
@@ -510,15 +626,20 @@ def _reject_duplicate_options(argv):
 def main(argv=None):
     supplied = list(sys.argv[1:] if argv is None else argv)
     if supplied == ["--help"]:
-        print("opendart-employees: --fixture PATH --identity-ledger PATH --identity-ledger-sha256 SHA256 --output PATH --accept-synthetic-input")
+        print("opendart-employees: --fixture PATH --identity-ledger PATH --identity-ledger-sha256 SHA256 --previous-employment-shard PATH --previous-employment-shard-sha256 SHA256 --output PATH --accept-synthetic-input")
         return 0
     try:
         _reject_duplicate_options(supplied)
         args = _parser().parse_args(supplied)
+        if (args.previous_employment_shard is None) != (args.previous_employment_shard_sha256 is None):
+            raise EmployeesError("invalid previous employment shard arguments")
         fixture = load_fixture(args.fixture, accept_synthetic=args.accept_synthetic_input)
         dataset_version = fixture["observedAt"][:10]
         identities, digest = load_identity_ledger(args.identity_ledger, args.identity_ledger_sha256,
                                                   accept_synthetic=args.accept_synthetic_input, required_mode="synthetic")
+        previous, previous_digest, previous_version = (([], None, None) if args.previous_employment_shard is None
+            else load_previous_employment_shard(args.previous_employment_shard,
+                                                args.previous_employment_shard_sha256))
         if {item["corpCode"] for item in fixture["requests"]} != set(identities):
             raise EmployeesError("fixture identity coverage mismatch")
         expected = Path(os.path.realpath(os.environ.get("TMPDIR", "/tmp"))) / "data-atlas-candidates" / SERVICE / dataset_version
@@ -526,9 +647,10 @@ def main(argv=None):
             raise EmployeesError("invalid candidate path")
         _canonical_private_directory(args.output.parent, "candidate parent")
         records = normalize_responses([canonical_bytes(item["response"]) for item in fixture["requests"]], identities,
-                                      digest, dataset_version, fixture["observedAt"])
+                                      digest, dataset_version, fixture["observedAt"], previous)
         schema = (Path(__file__).resolve().parents[2] / "data/data-atlas/schemas/company-employment-v1.schema.json").read_bytes()
-        files = build_candidate_files(records, dataset_version, fixture["observedAt"], schema)
+        files = build_candidate_files(records, dataset_version, fixture["observedAt"], schema,
+                                      previous, previous_digest, previous_version)
         stage = args.output.parent / f".stage-{uuid.uuid4().hex}"
         stage.mkdir(mode=0o700)
         try:

@@ -1,5 +1,7 @@
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -15,6 +17,7 @@ from scripts.data_atlas.opendart_employees import (
     build_candidate_files,
     load_fixture,
     load_identity_ledger,
+    load_previous_employment_shard,
     main as normalizer_main,
     normalize_responses,
     parse_response,
@@ -26,6 +29,7 @@ FIXTURE = ROOT / "scripts/fixtures/data-atlas/opendart/employees-response.json"
 SCHEMA = ROOT / "data/data-atlas/schemas/company-employment-v1.schema.json"
 LINKED_FIXTURE = ROOT / "scripts/fixtures/data-atlas/opendart/employees-response-linked.json"
 TRACKED_LEDGER = ROOT / "scripts/fixtures/data-atlas/opendart/synthetic-previous-ledger.json"
+PREVIOUS_SHARD = ROOT / "scripts/fixtures/data-atlas/opendart/previous/synthetic-previous-employment-shard.json"
 PLAN = ROOT / "docs/superpowers/plans/2026-12-05-data-atlas-implementation.md"
 CORP_CODE = "00000000"
 COMPANY_ID = "KR-BIZ-0000000000"
@@ -159,6 +163,39 @@ class OpenDartEmployeesTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(EmployeesError):
                 load_identity_ledger(path, digest, accept_synthetic=True, required_mode="synthetic")
 
+    def test_previous_shard_is_pinned_and_strictly_task5_validated(self):
+        pin = hashlib.sha256(PREVIOUS_SHARD.read_bytes()).hexdigest()
+        records, digest, version = load_previous_employment_shard(PREVIOUS_SHARD, pin)
+        self.assertEqual((digest, version), (pin, "2026-12-04"))
+        self.assertEqual(records[0]["reportId"], "20991231000001")
+        for bad_pin in (None, "BAD", "0" * 64):
+            with self.subTest(pin=bad_pin), self.assertRaises(EmployeesError):
+                load_previous_employment_shard(PREVIOUS_SHARD, bad_pin)
+        shard = json.loads(PREVIOUS_SHARD.read_text())
+        mutations = (
+            lambda value: value.update(service="certifications"),
+            lambda value: value.update(schemaVersion="shard-v2"),
+            lambda value: value["records"][0].update(schemaVersion="company-employment-v2"),
+            lambda value: value["records"][0].update(reportId=[]),
+        )
+        for mutate in mutations:
+            malformed = copy.deepcopy(shard); mutate(malformed)
+            path = self.write_json(malformed)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with self.subTest(malformed=malformed), self.assertRaisesRegex(EmployeesError, "invalid previous employment shard"):
+                load_previous_employment_shard(path, digest)
+        duplicate = PREVIOUS_SHARD.read_bytes().replace(b'"service": "company-employment",',
+                                                         b'"service": "company-employment", "service": "company-employment",')
+        path = self.write_bytes(duplicate)
+        with self.assertRaisesRegex(EmployeesError, "invalid previous employment shard"):
+            load_previous_employment_shard(path, hashlib.sha256(duplicate).hexdigest())
+
+    def write_bytes(self, value):
+        handle = tempfile.NamedTemporaryFile(dir=os.environ.get("TMPDIR"), delete=False)
+        path = Path(handle.name); handle.write(value); handle.close()
+        self.addCleanup(path.unlink, missing_ok=True)
+        return path
+
     def test_normalization_preserves_authoritative_identity_and_value_statuses(self):
         records = normalize_responses([canonical(self.response)], {CORP_CODE: COMPANY_ID}, self.digest, "2026-12-05", "2026-12-05T00:00:00Z")
         self.assertEqual(len(records), 1)
@@ -193,6 +230,43 @@ class OpenDartEmployeesTests(unittest.TestCase):
         with self.assertRaisesRegex(EmployeesError, "ambiguous report lineage"):
             normalize_responses([canonical(self.response), canonical(correction)], {CORP_CODE: COMPANY_ID}, self.digest, "2026-12-05", None)
 
+    def test_correction_lineage_comes_only_from_exact_previous_key(self):
+        previous, _, _ = load_previous_employment_shard(
+            PREVIOUS_SHARD, hashlib.sha256(PREVIOUS_SHARD.read_bytes()).hexdigest())
+        fixture = load_fixture(LINKED_FIXTURE, accept_synthetic=True)
+        response = fixture["requests"][0]["response"]
+        records = normalize_responses([canonical(response)], {"90000001": "KR-BIZ-9000000001"},
+                                      self.digest, "2026-12-05", fixture["observedAt"], previous)
+        self.assertEqual(records[0]["reportId"], "20991231000002")
+        self.assertEqual(records[0]["correctedReportId"], "20991231000001")
+        no_match = copy.deepcopy(previous); no_match[0]["companyId"] = "KR-BIZ-IMPOSSIBLE-MISMATCH"
+        unlinked = normalize_responses([canonical(response)], {"90000001": "KR-BIZ-9000000001"},
+                                       self.digest, "2026-12-05", fixture["observedAt"], no_match)
+        self.assertIsNone(unlinked[0]["correctedReportId"])
+        self.assertNotEqual(records[0]["projectionSha256"], unlinked[0]["projectionSha256"])
+
+    def test_same_report_preserves_older_predecessor_and_rejects_cycles_and_duplicates(self):
+        previous = json.loads(PREVIOUS_SHARD.read_text())["records"]
+        fixture = load_fixture(LINKED_FIXTURE, accept_synthetic=True)
+        response = fixture["requests"][0]["response"]
+        for row in response["list"]: row["rcept_no"] = previous[0]["reportId"]
+        previous[0]["correctedReportId"] = "20981231000009"
+        records = normalize_responses([canonical(response)], {"90000001": "KR-BIZ-9000000001"},
+                                      self.digest, "2026-12-05", fixture["observedAt"], previous)
+        self.assertEqual(records[0]["correctedReportId"], "20981231000009")
+        duplicate = previous + [copy.deepcopy(previous[0])]
+        with self.assertRaisesRegex(EmployeesError, "ambiguous previous report lineage"):
+            normalize_responses([canonical(response)], {"90000001": "KR-BIZ-9000000001"},
+                                self.digest, "2026-12-05", fixture["observedAt"], duplicate)
+        for corrected in (previous[0]["reportId"], "20991231000002"):
+            cyclic = copy.deepcopy(previous); cyclic[0]["correctedReportId"] = corrected
+            current = copy.deepcopy(response)
+            if corrected == "20991231000002":
+                for row in current["list"]: row["rcept_no"] = "20991231000002"
+            with self.subTest(corrected=corrected), self.assertRaisesRegex(EmployeesError, "invalid report lineage"):
+                normalize_responses([canonical(current)], {"90000001": "KR-BIZ-9000000001"},
+                                    self.digest, "2026-12-05", fixture["observedAt"], cyclic)
+
     def test_reordered_rows_produce_deterministic_pre_render_candidate(self):
         reversed_response = copy.deepcopy(self.response); reversed_response["list"].reverse()
         left = normalize_responses([canonical(self.response)], {CORP_CODE: COMPANY_ID}, self.digest, "2026-12-05", "2026-12-05T00:00:00Z")
@@ -200,7 +274,8 @@ class OpenDartEmployeesTests(unittest.TestCase):
         self.assertEqual(canonical(left), canonical(right))
         files = build_candidate_files(left, "2026-12-05", "2026-12-05T00:00:00Z", SCHEMA.read_bytes())
         paths = {item["path"] for item in files}
-        self.assertEqual(paths, {"schemas/company-employment-v1.schema.json", "search-index.json", "shards/0000.json"})
+        self.assertEqual(paths, {"compilation/lineage-receipt.json", "schemas/company-employment-v1.schema.json",
+                                 "search-index.json", "shards/0000.json"})
         self.assertFalse(any(path == "manifest.json" or path.startswith("verification/")
                              or path.endswith("candidate-v1.json") or path.endswith("source-decision-set.json")
                              for path in paths))
@@ -211,6 +286,29 @@ class OpenDartEmployeesTests(unittest.TestCase):
         self.assertIn("opendart-employees", shard["records"][0]["sourceRefs"])
         joined = b"".join(item["bytes"] for item in files)
         self.assertNotIn(b"crtfc_key", joined)
+        lineage = json.loads(next(item["bytes"] for item in files if item["path"] == "compilation/lineage-receipt.json"))
+        self.assertEqual(set(lineage), {"schemaVersion", "previousShardSha256", "previousDatasetVersion",
+                                        "currentDatasetVersion", "records"})
+        self.assertEqual(lineage["previousShardSha256"], None)
+        self.assertEqual(lineage["currentDatasetVersion"], "2026-12-05")
+
+    def test_reordered_previous_records_produce_identical_lineage_receipt(self):
+        previous = json.loads(PREVIOUS_SHARD.read_text())["records"]
+        unmatched = copy.deepcopy(previous[0])
+        unmatched.update(id="KR-BIZ-IMPOSSIBLE-OTHER-annual-2025",
+                         companyId="KR-BIZ-IMPOSSIBLE-OTHER", reportId="20991231000008")
+        prior = previous + [unmatched]
+        fixture = load_fixture(LINKED_FIXTURE, accept_synthetic=True)
+        records = normalize_responses([canonical(fixture["requests"][0]["response"])],
+                                      {"90000001": "KR-BIZ-9000000001"}, self.digest,
+                                      "2026-12-05", fixture["observedAt"], prior)
+        pin = hashlib.sha256(PREVIOUS_SHARD.read_bytes()).hexdigest()
+        left = build_candidate_files(records, "2026-12-05", fixture["observedAt"], SCHEMA.read_bytes(),
+                                     prior, pin, "2026-12-04")
+        right = build_candidate_files(records, "2026-12-05", fixture["observedAt"], SCHEMA.read_bytes(),
+                                      list(reversed(prior)), pin, "2026-12-04")
+        self.assertEqual({item["path"]: item["bytes"] for item in left},
+                         {item["path"]: item["bytes"] for item in right})
 
     def test_fixture_validates_primitive_types_before_operations(self):
         cases = []
@@ -265,7 +363,8 @@ class OpenDartEmployeesTests(unittest.TestCase):
         args = self.cli_args(path, candidate)
         self.assertEqual(normalizer_main(args), 0)
         self.assertEqual({item.relative_to(candidate).as_posix() for item in candidate.rglob("*") if item.is_file()},
-                         {"schemas/company-employment-v1.schema.json", "search-index.json", "shards/0000.json"})
+                         {"compilation/lineage-receipt.json", "schemas/company-employment-v1.schema.json",
+                          "search-index.json", "shards/0000.json"})
         with open(os.devnull, "w") as sink, mock.patch("sys.stderr", sink):
             self.assertEqual(normalizer_main(args), 1)
 
@@ -289,23 +388,60 @@ class OpenDartEmployeesTests(unittest.TestCase):
         candidate.parent.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(candidate, ignore_errors=True)
         pin = hashlib.sha256(TRACKED_LEDGER.read_bytes()).hexdigest()
-        completed = subprocess.run([
-            sys.executable, "scripts/data_atlas/opendart_employees.py",
+        arguments = [
             "--fixture", str(LINKED_FIXTURE),
             "--identity-ledger", str(TRACKED_LEDGER),
             "--identity-ledger-sha256", pin,
+            "--previous-employment-shard", str(PREVIOUS_SHARD),
+            "--previous-employment-shard-sha256", hashlib.sha256(PREVIOUS_SHARD.read_bytes()).hexdigest(),
             "--output", str(candidate), "--accept-synthetic-input",
-        ], cwd=ROOT, capture_output=True, text=True, timeout=20)
+        ]
+        for prefix in ([sys.executable, "scripts/data_atlas/opendart_employees.py"],
+                       [sys.executable, "-m", "scripts.data_atlas.opendart_employees"]):
+            shutil.rmtree(candidate, ignore_errors=True)
+            completed = subprocess.run(prefix + arguments, cwd=ROOT, capture_output=True, text=True, timeout=20)
+            self.assertEqual((completed.returncode, completed.stdout, completed.stderr), (0, "", ""))
+            self.assertTrue((candidate / "shards/0000.json").is_file())
+            shard = json.loads((candidate / "shards/0000.json").read_text())
+            self.assertEqual(shard["records"][0]["correctedReportId"], "20991231000001")
+            lineage = json.loads((candidate / "compilation/lineage-receipt.json").read_text())
+            self.assertEqual(lineage["previousShardSha256"], hashlib.sha256(PREVIOUS_SHARD.read_bytes()).hexdigest())
         self.addCleanup(shutil.rmtree, candidate, ignore_errors=True)
-        self.assertEqual((completed.returncode, completed.stdout, completed.stderr), (0, "", ""))
-        self.assertTrue((candidate / "shards/0000.json").is_file())
+
+    def test_help_lists_optional_previous_shard_pair(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(normalizer_main(["--help"]), 0)
+        self.assertIn("--previous-employment-shard PATH", stdout.getvalue())
+        self.assertIn("--previous-employment-shard-sha256 SHA256", stdout.getvalue())
+
+    def test_standalone_previous_pair_is_all_or_nothing_and_fixed_error(self):
+        path = self.write_ledger()
+        scratch = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+        candidate = scratch / "data-atlas-candidates/company-employment/2026-12-05"
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        base = self.cli_args(path, candidate)
+        pin = hashlib.sha256(PREVIOUS_SHARD.read_bytes()).hexdigest()
+        cases = (["--previous-employment-shard", str(PREVIOUS_SHARD)],
+                 ["--previous-employment-shard-sha256", pin],
+                 ["--previous-employment-shard", str(PREVIOUS_SHARD),
+                  "--previous-employment-shard-sha256", "0" * 64])
+        for prefix in ([sys.executable, "scripts/data_atlas/opendart_employees.py"],
+                       [sys.executable, "-m", "scripts.data_atlas.opendart_employees"]):
+            for extra in cases:
+                shutil.rmtree(candidate, ignore_errors=True)
+                completed = subprocess.run(prefix + base + list(extra), cwd=ROOT, capture_output=True, text=True, timeout=20)
+                self.assertEqual((completed.returncode, completed.stdout, completed.stderr),
+                                 (1, "", "opendart-employees: compilation-failed\n"))
+                self.assertFalse(candidate.exists())
 
     def test_plan_freezes_acyclic_13a_13b_13c_contract(self):
         plan = PLAN.read_text()
         task13 = plan[plan.index("### Task 13a"):plan.index("### Task 14")]
         for phrase in ("compiled/pre-render candidate", "artifact verifier receipt", "Task 8 verifier",
                        "external `source-decision-set.json`", "sibling `<candidate-parent>/candidate-v1.json`",
-                       "Individual decision digest"):
+                       "Individual decision digest", "private `compilation/lineage-receipt.json`",
+                       "exact 4-file pre-render inventory"):
             self.assertIn(phrase, task13)
         self.assertIn("synthetic-previous-ledger.json", task13)
         self.assertIn("--accept-synthetic-input", task13)

@@ -20,6 +20,7 @@ from scripts.tests.test_data_atlas_opendart_employees import canonical, clean_le
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "data/data-atlas/sources.json"
 FIXTURE = ROOT / "scripts/fixtures/data-atlas/opendart/employees-response.json"
+PREVIOUS_SHARD = ROOT / "scripts/fixtures/data-atlas/opendart/previous/synthetic-previous-employment-shard.json"
 SERVICE = "company-employment"
 VERSION = "2026-12-05"
 SECRET = "SENTINEL-OPENDART-KEY"
@@ -75,6 +76,11 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         if accept: args.append("--accept-synthetic-input")
         return args
 
+    def with_previous(self, args, *, pin=None):
+        return args + ["--previous-employment-shard", str(PREVIOUS_SHARD),
+                       "--previous-employment-shard-sha256",
+                       pin if pin is not None else hashlib.sha256(PREVIOUS_SHARD.read_bytes()).hexdigest()]
+
     def all_bytes(self):
         paths = [path for path in self.base.rglob("*") if path.is_file()]
         if self.candidate.exists(): paths.extend(path for path in self.candidate.rglob("*") if path.is_file())
@@ -92,10 +98,12 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         self.assertEqual((receipt["pageCount"], receipt["rowCount"]), (1, 1))
         self.assertEqual(receipt["sourceIds"], ["opendart-employees"])
         self.assertEqual({item["path"] for item in receipt["candidateFiles"]}, {
-            "schemas/company-employment-v1.schema.json", "search-index.json", "shards/0000.json",
+            "compilation/lineage-receipt.json", "schemas/company-employment-v1.schema.json",
+            "search-index.json", "shards/0000.json",
         })
         actual = {path.relative_to(self.candidate).as_posix() for path in self.candidate.rglob("*") if path.is_file()}
-        self.assertEqual(actual, {"schemas/company-employment-v1.schema.json", "search-index.json", "shards/0000.json"})
+        self.assertEqual(actual, {"compilation/lineage-receipt.json", "schemas/company-employment-v1.schema.json",
+                                  "search-index.json", "shards/0000.json"})
         self.assertFalse(any(path == "manifest.json" or path.startswith("verification/")
                              or path.endswith("candidate-v1.json") or path.endswith("source-decision-set.json")
                              for path in actual))
@@ -161,6 +169,26 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
                 self.assertFalse(any(item.requests for item in FakeTransport.instances))
                 self.assertFalse(self.receipt.exists()); self.assertFalse(self.candidate.exists())
                 self.assertFalse((self.raw / SERVICE / VERSION).exists())
+
+    def test_previous_shard_failure_preflights_before_credential_or_transport(self):
+        self.write_ledger(clean_ledger(ledger(mode="production")))
+        real_get = os.environ.get
+        def forbidden_get(name, default=None):
+            if name == "OPENDART_API_KEY": raise AssertionError("credential read")
+            return real_get(name, default)
+        cases = (self.with_previous(self.cli("live"), pin="0" * 64),
+                 self.cli("live") + ["--previous-employment-shard", str(PREVIOUS_SHARD)])
+        for args in cases:
+            FakeTransport.instances = []
+            with mock.patch.object(collector, "PinnedHTTPSConnection", FakeTransport), \
+                    mock.patch("scripts.data_atlas.collect.os.environ.get", side_effect=forbidden_get):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    self.assertEqual(collector.main(args), 1)
+            self.assertEqual(stderr.getvalue(), "data-atlas-collector: collection-failed\n")
+            self.assertFalse(any(item.requests for item in FakeTransport.instances))
+            self.assertFalse(self.receipt.exists()); self.assertFalse(self.candidate.exists())
+            self.assertFalse((self.raw / SERVICE / VERSION).exists())
 
 
 if __name__ == "__main__":
