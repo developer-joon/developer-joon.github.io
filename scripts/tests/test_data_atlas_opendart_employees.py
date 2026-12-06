@@ -327,19 +327,37 @@ class OpenDartEmployeesTests(unittest.TestCase):
                              (1, "", "opendart-employees: compilation-failed\n"))
             self.assertNotIn(str(fixture_path), completed.stderr)
 
-    def test_cli_sanitizes_unknown_missing_and_duplicate_flags_with_entrypoint_parity(self):
-        cases = (["--unknown", "secret/path"], ["--fixture"], ["--fixture", "a", "--fixture", "b"])
+    def test_cli_sanitizes_malformed_and_normalized_duplicate_options_with_entrypoint_parity(self):
+        path = self.write_ledger()
+        scratch = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+        candidate = scratch / "data-atlas-candidates/company-employment/2026-12-05"
+        tail = self.cli_args(path, candidate)[2:]
+        cases = (
+            ["--unknown", "raw-secret-value"],
+            ["--fixture"],
+            ["--"],
+            ["raw-secret-value"],
+            ["--fixture", "raw-secret-value", "--fixture", str(FIXTURE), *tail],
+            ["--fixture", "raw-secret-value", f"--fixture={FIXTURE}", *tail],
+            ["--fixture=raw-secret-value", "--fixture", str(FIXTURE), *tail],
+            ["--fixture=raw-secret-value", f"--fixture={FIXTURE}", *tail],
+        )
         entrypoints = ([sys.executable, "scripts/data_atlas/opendart_employees.py"],
                        [sys.executable, "-m", "scripts.data_atlas.opendart_employees"])
         for prefix in entrypoints:
             for arguments in cases:
                 with self.subTest(prefix=prefix, arguments=arguments):
+                    shutil.rmtree(candidate, ignore_errors=True)
                     completed = subprocess.run(prefix + list(arguments), cwd=ROOT, capture_output=True,
                                                text=True, timeout=20)
                     self.assertEqual(completed.returncode, 1)
                     self.assertEqual(completed.stdout, "")
                     self.assertEqual(completed.stderr, "opendart-employees: compilation-failed\n")
-                    self.assertNotIn("Traceback", completed.stderr)
+                    self.assertFalse(candidate.exists())
+                    combined = completed.stdout + completed.stderr
+                    self.assertNotIn("usage:", combined.lower())
+                    self.assertNotIn("raw-secret-value", combined)
+                    self.assertNotIn("Traceback", combined)
 
 
 if __name__ == "__main__":

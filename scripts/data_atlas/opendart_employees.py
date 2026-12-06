@@ -502,7 +502,7 @@ def _parser():
 
 
 def _reject_duplicate_options(argv):
-    options = [item for item in argv if isinstance(item, str) and item.startswith("--")]
+    options = [item.split("=", 1)[0] for item in argv if isinstance(item, str) and item.startswith("--")]
     if len(options) != len(set(options)):
         raise EmployeesError("invalid arguments")
 
