@@ -244,7 +244,53 @@ test('certification CLI provenance ignores PATH git and binds the authenticated 
 })
 
 test('official URL is component-encoded then attribute-escaped',()=>{
-  assert.equal(renderOfficialHref('https://example.go.kr/cert/T100?a="&b=x'), 'https://example.go.kr/cert/T100?a=%22%26b%3Dx')
+  assert.equal(renderOfficialHref('https://example.go.kr/cert/T100?a="&b=x'), 'https://example.go.kr/cert/T100?a=%22&amp;b=x')
+})
+
+function htmlDecodedOfficialHref(html) {
+  const match=/<p>공식 출처: <a href="([^"]+)">/.exec(html);assert.ok(match)
+  return match[1].replaceAll('&amp;','&').replaceAll('&quot;','"').replaceAll('&#39;',"'").replaceAll('&lt;','<').replaceAll('&gt;','>')
+}
+
+test('production HTML preserves official URL query tuples and fragment semantics',async t=>{
+  const cases=[
+    ['Q-Net two parameters','https://www.q-net.or.kr/crf005.do?id=crf00503&jmCd=1320',[['id','crf00503'],['jmCd','1320']],''],
+    ['repeated names in order','https://example.go.kr/cert/T100?stage=written&stage=practical&stage=interview',[['stage','written'],['stage','practical'],['stage','interview']],''],
+    ['empty values','https://example.go.kr/cert/T100?empty=&alsoEmpty=',[['empty',''],['alsoEmpty','']],''],
+    ['fragment','https://example.go.kr/cert/T100?id=T100#시험 일정',[['id','T100']],'#%EC%8B%9C%ED%97%98%20%EC%9D%BC%EC%A0%95'],
+    ['reserved value data','https://example.go.kr/cert/T100?return=%2Fdetail%3Fa%3D1%26b%3D2%23part',[['return','/detail?a=1&b=2#part']],''],
+    ['non-ASCII value','https://example.go.kr/cert/T100?name=정보처리기사',[['name','정보처리기사']],''],
+    ['single parameter','https://example.go.kr/cert/T100?id=T100',[['id','T100']],''],
+  ]
+  for(const [name,officialUrl,parameters,hash] of cases)await t.test(name,async()=>{const f=await fixture();try{
+    await rewriteCandidate(f,async shard=>{shard.records[0].officialUrl=officialUrl})
+    const result=render(f.input,f.output);assert.equal(result.status,0,result.stderr)
+    const html=await readFile(path.join(f.output,'pages/certifications/T100/index.html'),'utf8')
+    const encoded=renderOfficialHref(officialUrl);assert.ok(html.includes(`href="${encoded}"`),encoded)
+    if(name==='Q-Net two parameters')assert.ok(html.includes('href="https://www.q-net.or.kr/crf005.do?id=crf00503&amp;jmCd=1320"'))
+    const navigated=new URL(htmlDecodedOfficialHref(html)),expected=new URL(officialUrl)
+    assert.deepEqual([navigated.protocol,navigated.hostname,navigated.port,navigated.pathname],[expected.protocol,expected.hostname,expected.port,expected.pathname])
+    assert.deepEqual([...navigated.searchParams],parameters);assert.equal(navigated.hash,hash)
+  }finally{await rm(f.temp,{recursive:true,force:true})}})
+})
+
+test('official URL contract keeps rejecting hostile and invalid inputs before output',async t=>{
+  const cases=[
+    ['scheme','http://example.go.kr/cert/T100'],
+    ['missing authority','https:/cert/T100'],
+    ['credentials','https://user:pass@example.go.kr/cert/T100'],
+    ['localhost authority','https://localhost/cert/T100'],
+    ['control','https://example.go.kr/cert/T100?name=line\nbreak'],
+    ['wrong scalar type',42],
+  ]
+  for(const [name,officialUrl] of cases)await t.test(name,()=>assertNoWriteFailure(f=>rewriteCandidate(f,async shard=>{shard.records[0].officialUrl=officialUrl})))
+  await t.test('lone scalar surrogate',()=>assertNoWriteFailure(async f=>{
+    const shardPath=path.join(f.input,'shards/0000.json'),receiptPath=path.join(f.input,'compilation/certification-receipt.json')
+    const shard=JSON.parse(await readFile(shardPath));shard.records[0].officialUrl='https://example.go.kr/cert/T100?name=\ud800'
+    const bytes=Buffer.from(`${JSON.stringify(shard)}\n`);await writeFile(shardPath,bytes)
+    const receipt=JSON.parse(await readFile(receiptPath)),pin=receipt.files.find(x=>x.path==='shards/0000.json');pin.sha256=sha(bytes);pin.byteCount=bytes.length
+    await writeFile(receiptPath,Buffer.concat([canonicalJsonBytes(receipt),Buffer.from('\n')]))
+  }))
 })
 
 test('renders exact pre-final tree, truthful content, and a bounded page receipt', async()=>{
