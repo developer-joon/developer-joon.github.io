@@ -1251,10 +1251,10 @@ async function main() {
     fail('Kkorinote obsolete pricacy output must be absent')
   }
   const nextickChecks = [
-    ['nextick/index.html', 'Nextick', '남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.'],
-    ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', '개인정보의 국외 이전'],
-    ['nextick/terms/index.html', 'Nextick 이용약관', 'Apple 표준 최종 사용자 사용권 계약'],
-    ['nextick/support/index.html', 'Nextick 지원', 'nextick.support@gmail.com'],
+    ['nextick/index.html', 'Nextick', '남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', ['시작일 또는 기준 날짜', '다른 사람이 올린 루틴', '내 루틴을 공유', '작성자를 팔로우', '개발 중 · 곧 출시']],
+    ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', '개인정보의 국외 이전', ['법률 자문이 아니며', '대한민국에서 직접 운영', 'PostgreSQL', 'Apple', 'Google', '카카오', '네이버', '이메일과 실명은 저장하지 않습니다', 'APNs 푸시 토큰', '즉시 삭제', '최대 30일', '내 데이터 받기', 'JSON', '만 16세', 'ATT', 'UMP', '제3자 제공·처리위탁', '계약 이행', '정당한 이익', '감독기관', '[N개월 — 운영자 결정 필요]']],
+    ['nextick/terms/index.html', 'Nextick 이용약관', 'Apple 표준 최종 사용자 사용권 계약', ['법률 자문이 아니며', '만 16세', '혐오·차별', '괴롭힘', '음란', '폭력', '스팸·광고', '개인정보 노출', '사기', '무관용', '이용자는 루틴·댓글·사용자를 신고하고 다른 이용자를 차단', '운영자는 신고를 검토하고 콘텐츠 숨김과 계정 정지', '이의 제기', '[신고]', '조건부 알림', '데이터 손실']],
+    ['nextick/support/index.html', 'Nextick 지원', 'nextick.support@gmail.com', ['로그인이 안 돼요', '다른 기기에서 내 루틴이 안 보여요', '회원 탈퇴는 어떻게 하나요', '내 데이터를 받고 싶어요', 'JSON', '신고하거나 차단하려면', '운영 정책으로 중단됨', '이의 제기', '서버 푸시', '[신고]', '콘텐츠 주소 또는 이름']],
   ]
   const nextickAppStoreDestination = /(?:https?:)?\/\/apps\.apple\.com(?:[/?#"'<>\s]|$)/i
   const nextickDownloadCtas = [
@@ -1264,7 +1264,7 @@ async function main() {
     /지금\s*(?:다운로드|설치)(?:하세요|하기)?/i,
   ]
   const nextickCompletedLaunchClaim = /(?:출시\s*완료|정식(?:으로)?\s*출시|출시(?:되었|됐|했)(?:습니다|어요))/
-  for (const [relativePath, heading, coreCopy] of nextickChecks) {
+  for (const [relativePath, heading, coreCopy, requiredCopy] of nextickChecks) {
     const html = await readText(relativePath)
     const renderedHtml = withoutHtmlComments(html)
     const escapedHeading = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -1272,6 +1272,9 @@ async function main() {
       fail(`${relativePath} is missing its Nextick page heading`)
     }
     assertIncludes(renderedHtml, coreCopy, relativePath, 'Nextick core copy')
+    for (const copy of requiredCopy) {
+      assertIncludes(renderedHtml, copy, relativePath, 'Nextick server-based contract copy')
+    }
     assertIncludes(renderedHtml, '<link rel="stylesheet" href="/css/nextick.css">', relativePath, 'Nextick stylesheet')
     assertIncludes(renderedHtml, '© 2026 김준우', relativePath, 'Nextick common footer copyright')
     for (const [href, label] of [
@@ -1287,6 +1290,15 @@ async function main() {
     if (renderedHtml.toLowerCase().includes(privateEmail)) fail(`${relativePath} contains a private email`)
     if (/\b(?:TODO|TBD)\b/i.test(renderedHtml) || /\[(?:앱 이름|개발자 이름|이메일|날짜|URL)\]/i.test(renderedHtml)) {
       fail(`${relativePath} contains a placeholder or TODO marker`)
+    }
+    if (/iCloud|운영자 서버 없음|운영자는 (?:이용자의 )?기록에 접근하거나 복구할 수 없습니다/u.test(renderedHtml)) {
+      fail(`${relativePath} contains obsolete device-only storage copy`)
+    }
+    if (relativePath === 'nextick/index.html' && /목표일/u.test(renderedHtml)) {
+      fail(`${relativePath} contains obsolete target-date terminology`)
+    }
+    if (/(?:관련 )?법(?:령|률)(?:을|을 모두|을 완전히)? (?:완전히 )?준수(?:합니다|한다)|모든 (?:관련 )?법(?:령|률)을 준수/u.test(renderedHtml)) {
+      fail(`${relativePath} contains an unsupported blanket compliance claim`)
     }
     if (nextickAppStoreDestination.test(renderedHtml) || nextickDownloadCtas.some(pattern => pattern.test(renderedHtml))) {
       fail(`${relativePath} contains an unverified App Store download claim`)
