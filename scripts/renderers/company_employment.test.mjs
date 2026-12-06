@@ -77,8 +77,25 @@ test('repository HEAD resolver handles detached, loose, packed, and linked-workt
   })
   await t.test('symbolic packed ref', async () => {
     const temp = await mkdtemp(path.join(os.tmpdir(), 'renderer-head-'))
-    try { const repo=path.join(temp,'repo'); await mkdir(path.join(repo,'.git'),{recursive:true}); await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`# pack-refs with: sorted\n${commitA} refs/heads/main\n${commitB} refs/heads/other\n`); assert.equal(resolveRepositoryHead(repo),commitA) }
+    try { const repo=path.join(temp,'repo'); await mkdir(path.join(repo,'.git'),{recursive:true}); await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`# pack-refs with: sorted\n\n${commitA} refs/heads/main\n# unrelated metadata\n${commitB} refs/tags/v1\n^${'3'.repeat(40)}\n${commitB} refs/heads/other\n`); assert.equal(resolveRepositoryHead(repo),commitA) }
     finally { await rm(temp,{recursive:true,force:true}) }
+  })
+  await t.test('real packed refs with an unrelated annotated tag', async () => {
+    const temp = await mkdtemp(path.join(os.tmpdir(), 'renderer-head-git-'))
+    try {
+      const repo = path.join(temp, 'repo')
+      const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
+      await mkdir(repo)
+      assert.equal(git('init', '-b', 'main').status, 0)
+      assert.equal(git('config', 'user.name', 'Renderer Test').status, 0)
+      assert.equal(git('config', 'user.email', 'renderer@example.invalid').status, 0)
+      assert.equal(git('commit', '--allow-empty', '-m', 'fixture').status, 0)
+      assert.equal(git('tag', '-a', 'v1', '-m', 'fixture tag').status, 0)
+      const expected = git('rev-parse', 'HEAD').stdout.trim()
+      assert.equal(git('pack-refs', '--all').status, 0)
+      assert.match(await readFile(path.join(repo, '.git/packed-refs'), 'ascii'), /\n\^[a-f0-9]{40}\n/)
+      assert.equal(resolveRepositoryHead(repo), expected)
+    } finally { await rm(temp,{recursive:true,force:true}) }
   })
   await t.test('linked worktree common loose ref', async () => {
     const temp = await mkdtemp(path.join(os.tmpdir(), 'renderer-head-'))
@@ -114,6 +131,10 @@ test('repository HEAD resolver rejects malformed, ambiguous, symlinked, and over
   await run('oversized HEAD', async repo => writeFile(path.join(repo,'.git/HEAD'),'x'.repeat(4097)))
   await run('oversized packed refs', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),'x'.repeat(4*1024*1024+1)) })
   await run('duplicate packed target', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit} refs/heads/main\n${'4'.repeat(40)} refs/heads/main\n`) })
+  await run('orphan peeled packed line', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`^${'4'.repeat(40)}\n${commit} refs/heads/main\n`) })
+  await run('multiple peeled packed lines', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit} refs/heads/main\n${'4'.repeat(40)} refs/tags/v1\n^${'5'.repeat(40)}\n^${'6'.repeat(40)}\n`) })
+  await run('malformed peeled object id', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit} refs/heads/main\n${'4'.repeat(40)} refs/tags/v1\n^${'5'.repeat(39)}g\n`) })
+  await run('peeled line after branch', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit} refs/heads/main\n^${'4'.repeat(40)}\n`) })
   await run('ambiguous worktree and common loose refs', async (repo,temp) => { const common=path.join(temp,'main.git'),gitdir=path.join(common,'worktrees/w1'); await rm(path.join(repo,'.git'),{recursive:true}); await mkdir(path.join(gitdir,'refs/heads'),{recursive:true}); await mkdir(path.join(common,'refs/heads'),{recursive:true}); await writeFile(path.join(repo,'.git'),`gitdir: ${gitdir}\n`); await writeFile(path.join(gitdir,'commondir'),'../..\n'); await writeFile(path.join(gitdir,'HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(gitdir,'refs/heads/main'),`${commit}\n`); await writeFile(path.join(common,'refs/heads/main'),`${commit}\n`) })
   await run('peeled packed entry', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/tags/v1\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit} refs/tags/v1\n^${'4'.repeat(40)}\n`) })
   await run('tag-only packed entry', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/tags/v1\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit} refs/tags/v1\n`) })

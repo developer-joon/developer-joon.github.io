@@ -139,12 +139,20 @@ function parseCommit(text) {
 function packedCommit(commonDirectory, ref) {
   const text = readMetadata(commonDirectory, path.join(commonDirectory, 'packed-refs'), MAX_PACKED_REFS)
   if (!text.endsWith('\n')) fail()
-  let found = null
-  for (const [index, line] of text.slice(0, -1).split('\n').entries()) {
-    if (index === 0 && /^# pack-refs with: (?:peeled|fully-peeled|sorted)(?: (?:peeled|fully-peeled|sorted))* ?$/.test(line)) continue
-    if (line.startsWith('^')) fail()
+  let found = null, peelableTag = false
+  for (const line of text.slice(0, -1).split('\n')) {
+    if (line === '' || line.startsWith('#')) {
+      peelableTag = false
+      continue
+    }
+    if (/^\^[a-f0-9]{40}$/.test(line)) {
+      if (!peelableTag) fail()
+      peelableTag = false
+      continue
+    }
     const match = /^([a-f0-9]{40}) (refs\/[A-Za-z0-9._\/-]+)$/.exec(line)
     if (!match || !validRefName(match[2])) fail()
+    peelableTag = match[2].startsWith('refs/tags/')
     if (match[2] === ref) {
       if (found !== null) fail()
       found = match[1]
