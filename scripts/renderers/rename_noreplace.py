@@ -33,11 +33,11 @@ def main() -> int:
         return EXIT_FAILURE
     source_name = os.path.basename(source)
     destination_name = os.path.basename(destination)
-    stage = re.fullmatch(r"\.company-employment-stage-[a-f0-9]{32}", source_name)
-    probe = re.fullmatch(r"\.company-employment-probe-source-([a-f0-9]{32})", source_name)
+    stage = re.fullmatch(r"\.(?:company-employment|certification)-stage-[a-f0-9]{32}", source_name)
+    probe = re.fullmatch(r"\.(company-employment|certification)-probe-source-([a-f0-9]{32})", source_name)
     if not stage and not probe:
         return EXIT_FAILURE
-    if probe and destination_name != f".company-employment-probe-target-{probe.group(1)}":
+    if probe and destination_name != f".{probe.group(1)}-probe-target-{probe.group(2)}":
         return EXIT_FAILURE
     if stage and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,136}", destination_name) is None:
         return EXIT_FAILURE
