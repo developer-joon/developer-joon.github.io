@@ -3,17 +3,35 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { lstatSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { canonicalJsonBytes, verifyDataAtlasArtifact } from '../verify-data-atlas-artifacts.mjs'
-import { renderCompanyEmployment, renderReportHref } from './company_employment.mjs'
+import { renderCompanyEmployment, renderReportHref, resolveRepositoryHead, walkBoundedInventory } from './company_employment.mjs'
 import { manifestSchema } from '../../community-app/src/dataAtlas/contracts.ts'
 
 const root = path.resolve(import.meta.dirname, '../..')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const generatedAt = '2026-12-06T00:00:00Z'
+
+function independentlyReadHead(repository) {
+  const dotGit = path.join(repository, '.git')
+  const dotGitStat = lstatSync(dotGit)
+  const gitDirectory = dotGitStat.isDirectory() ? dotGit : path.resolve(repository, readFileSync(dotGit, 'utf8').match(/^gitdir: (.+)\n$/)[1])
+  const head = readFileSync(path.join(gitDirectory, 'HEAD'), 'ascii')
+  if (/^[a-f0-9]{40}\n$/.test(head)) return head.trim()
+  const ref = head.match(/^ref: (refs\/[A-Za-z0-9._\/-]+)\n$/)[1]
+  let common = gitDirectory
+  try { common = path.resolve(gitDirectory, readFileSync(path.join(gitDirectory, 'commondir'), 'utf8').trim()) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  for (const base of [gitDirectory, common]) {
+    try { return readFileSync(path.join(base, ...ref.split('/')), 'ascii').trim() } catch (error) { if (error.code !== 'ENOENT') throw error }
+  }
+  const matches = readFileSync(path.join(common, 'packed-refs'), 'ascii').split('\n').filter(line => line.endsWith(` ${ref}`))
+  assert.equal(matches.length, 1)
+  return matches[0].slice(0, 40)
+}
 
 async function fixture() {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'company-employment-renderer-'))
@@ -43,6 +61,79 @@ const cleanOwnedResidue = async parent => assert.deepEqual((await readdir(parent
 test('report href deterministically encodes the query value and escapes the complete attribute URL', () => {
   assert.equal(renderReportHref('20991231000001'), 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20991231000001')
   assert.equal(renderReportHref('"& hostile'), 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=%22%26%20hostile')
+})
+
+test('repository HEAD resolver handles detached, loose, packed, and linked-worktree metadata', async t => {
+  const commitA = '1'.repeat(40), commitB = '2'.repeat(40)
+  await t.test('detached HEAD', async () => {
+    const temp = await mkdtemp(path.join(os.tmpdir(), 'renderer-head-'))
+    try { const repo=path.join(temp,'repo'); await mkdir(path.join(repo,'.git'),{recursive:true}); await writeFile(path.join(repo,'.git/HEAD'),`${commitA}\n`); assert.equal(resolveRepositoryHead(repo),commitA) }
+    finally { await rm(temp,{recursive:true,force:true}) }
+  })
+  await t.test('symbolic loose ref', async () => {
+    const temp = await mkdtemp(path.join(os.tmpdir(), 'renderer-head-'))
+    try { const repo=path.join(temp,'repo'); await mkdir(path.join(repo,'.git/refs/heads'),{recursive:true}); await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/refs/heads/main'),`${commitB}\n`); await writeFile(path.join(repo,'.git/packed-refs'),'malformed\n'); assert.equal(resolveRepositoryHead(repo),commitB) }
+    finally { await rm(temp,{recursive:true,force:true}) }
+  })
+  await t.test('symbolic packed ref', async () => {
+    const temp = await mkdtemp(path.join(os.tmpdir(), 'renderer-head-'))
+    try { const repo=path.join(temp,'repo'); await mkdir(path.join(repo,'.git'),{recursive:true}); await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`# pack-refs with: sorted\n${commitA} refs/heads/main\n${commitB} refs/heads/other\n`); assert.equal(resolveRepositoryHead(repo),commitA) }
+    finally { await rm(temp,{recursive:true,force:true}) }
+  })
+  await t.test('linked worktree common loose ref', async () => {
+    const temp = await mkdtemp(path.join(os.tmpdir(), 'renderer-head-'))
+    try {
+      const repo=path.join(temp,'repo'), common=path.join(temp,'main.git'), gitdir=path.join(common,'worktrees/w1')
+      await mkdir(repo); await mkdir(path.join(common,'refs/heads'),{recursive:true}); await mkdir(gitdir,{recursive:true})
+      await writeFile(path.join(repo,'.git'),'gitdir: ../main.git/worktrees/w1\n'); await writeFile(path.join(gitdir,'commondir'),'../..\n')
+      await writeFile(path.join(gitdir,'HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(common,'refs/heads/main'),`${commitB}\n`)
+      assert.equal(resolveRepositoryHead(repo),commitB)
+    } finally { await rm(temp,{recursive:true,force:true}) }
+  })
+  await t.test('linked worktree common packed ref', async () => {
+    const temp = await mkdtemp(path.join(os.tmpdir(), 'renderer-head-'))
+    try {
+      const repo=path.join(temp,'repo'), common=path.join(temp,'main.git'), gitdir=path.join(common,'worktrees/w1')
+      await mkdir(repo); await mkdir(gitdir,{recursive:true}); await writeFile(path.join(repo,'.git'),`gitdir: ${gitdir}\n`)
+      await writeFile(path.join(gitdir,'commondir'),'../..\n'); await writeFile(path.join(gitdir,'HEAD'),'ref: refs/heads/main\n')
+      await writeFile(path.join(common,'packed-refs'),`# pack-refs with: peeled fully-peeled sorted \n${commitA} refs/heads/main\n`)
+      assert.equal(resolveRepositoryHead(repo),commitA)
+    } finally { await rm(temp,{recursive:true,force:true}) }
+  })
+})
+
+test('repository HEAD resolver rejects malformed, ambiguous, symlinked, and oversized metadata', async t => {
+  const commit = '3'.repeat(40)
+  const run = async (name, setup) => t.test(name, async () => {
+    const temp=await mkdtemp(path.join(os.tmpdir(),'renderer-head-bad-'))
+    try { const repo=path.join(temp,'repo'); await mkdir(path.join(repo,'.git'),{recursive:true}); await setup(repo,temp); assert.throws(()=>resolveRepositoryHead(repo),/rendering-failed/) }
+    finally { await rm(temp,{recursive:true,force:true}) }
+  })
+  await run('malformed HEAD', async repo => writeFile(path.join(repo,'.git/HEAD'),'ref: ../escape\n'))
+  await run('missing symbolic ref', async repo => writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/missing\n'))
+  await run('oversized HEAD', async repo => writeFile(path.join(repo,'.git/HEAD'),'x'.repeat(4097)))
+  await run('oversized packed refs', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),'x'.repeat(4*1024*1024+1)) })
+  await run('duplicate packed target', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit} refs/heads/main\n${'4'.repeat(40)} refs/heads/main\n`) })
+  await run('ambiguous worktree and common loose refs', async (repo,temp) => { const common=path.join(temp,'main.git'),gitdir=path.join(common,'worktrees/w1'); await rm(path.join(repo,'.git'),{recursive:true}); await mkdir(path.join(gitdir,'refs/heads'),{recursive:true}); await mkdir(path.join(common,'refs/heads'),{recursive:true}); await writeFile(path.join(repo,'.git'),`gitdir: ${gitdir}\n`); await writeFile(path.join(gitdir,'commondir'),'../..\n'); await writeFile(path.join(gitdir,'HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(gitdir,'refs/heads/main'),`${commit}\n`); await writeFile(path.join(common,'refs/heads/main'),`${commit}\n`) })
+  await run('peeled packed entry', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/tags/v1\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit} refs/tags/v1\n^${'4'.repeat(40)}\n`) })
+  await run('tag-only packed entry', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/tags/v1\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit} refs/tags/v1\n`) })
+  await run('unexpected packed line', async repo => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await writeFile(path.join(repo,'.git/packed-refs'),`${commit}  refs/heads/main\n`) })
+  await run('symlinked loose ref', async (repo,temp) => { await writeFile(path.join(repo,'.git/HEAD'),'ref: refs/heads/main\n'); await mkdir(path.join(repo,'.git/refs/heads'),{recursive:true}); const outside=path.join(temp,'outside'); await writeFile(outside,`${commit}\n`); await symlink(outside,path.join(repo,'.git/refs/heads/main')) })
+})
+
+test('bounded inventory streams entries, counts empty directories, and closes on read failure', async () => {
+  const temp=await mkdtemp(path.join(os.tmpdir(),'renderer-inventory-'))
+  try {
+    await mkdir(path.join(temp,'empty-a')); await mkdir(path.join(temp,'empty-b')); await writeFile(path.join(temp,'a'),'a'); await writeFile(path.join(temp,'b'),'b')
+    const exact=walkBoundedInventory(temp,{maxEntries:4,maxDepth:4,maxTotalBytes:2})
+    assert.deepEqual(exact,{files:['a','b'],directories:['empty-a','empty-b'],totalBytes:2,entries:4})
+    assert.throws(()=>walkBoundedInventory(temp,{maxEntries:3,maxDepth:4,maxTotalBytes:2}),/rendering-failed/)
+    let closed=false
+    const injected=()=>({readSync(){throw new Error('injected-read')},closeSync(){closed=true;throw new Error('injected-close')}})
+    assert.throws(()=>walkBoundedInventory(temp,{maxEntries:4,maxDepth:4,maxTotalBytes:2,opendir:injected}),/injected-read/)
+    assert.equal(closed,true)
+    assert.doesNotMatch(await readFile(path.join(root,'scripts/renderers/company_employment.mjs'),'utf8'),/readdirSync/)
+  } finally { await rm(temp,{recursive:true,force:true}) }
 })
 
 async function files(rootPath) {
@@ -90,7 +181,7 @@ test('production CLI renders the Task13a candidate into a deterministic finalize
     assert.equal(manifest.releaseState, 'available')
     assert.equal(manifest.freshnessState, 'fresh')
     assert.match(manifest.generatorCommit, /^[a-f0-9]{64}$/)
-    assert.equal(manifest.generatorCommit, sha(Buffer.from(spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim(), 'ascii')))
+    assert.equal(manifest.generatorCommit, sha(Buffer.from(independentlyReadHead(root), 'ascii')))
     const receipt = JSON.parse(await readFile(path.join(f.output, 'verification/receipt.json')))
     assert.equal(manifestSchema.safeParse(manifest).success, true)
     assert.equal(Number.isSafeInteger(receipt.performance.peakMemoryBytes), true)
@@ -113,6 +204,21 @@ test('production CLI renders the Task13a candidate into a deterministic finalize
     await writeFile(path.join(parent, 'candidate-v1.json'), `${JSON.stringify(candidate)}\n`)
     assert.deepEqual(await verifyDataAtlasArtifact(f.output), receipt)
   } finally { await rm(f.temp, { recursive: true, force: true }) }
+})
+
+test('PATH-first fake git is never invoked and manifest binds the real repository HEAD', async () => {
+  const f=await fixture()
+  try {
+    const bin=path.join(f.temp,'bin'), sentinel=path.join(f.temp,'git-invoked')
+    await mkdir(bin); const fake=path.join(bin,'git')
+    await writeFile(fake,`#!/bin/sh\n: > "${sentinel}"\n/bin/sleep 30\n`); await chmod(fake,0o700)
+    const result=spawnSync(process.execPath,['scripts/renderers/company_employment.mjs','--input',f.input,'--output',f.output,
+      '--generated-at',generatedAt,'--previous-dataset-version','2026-12-04'],{cwd:root,env:{...process.env,PATH:`${bin}:${process.env.PATH}`},encoding:'utf8',timeout:5000})
+    assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[0,null,'',''])
+    await assert.rejects(lstat(sentinel))
+    const manifest=JSON.parse(await readFile(path.join(f.output,'manifest.json')))
+    assert.equal(manifest.generatorCommit,sha(Buffer.from(independentlyReadHead(root),'ascii')))
+  } finally { await rm(f.temp,{recursive:true,force:true}) }
 })
 
 test('renders value statuses distinctly and escapes all record and index text', async () => {

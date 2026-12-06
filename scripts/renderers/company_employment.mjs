@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -18,6 +18,12 @@ const MAX_TOTAL = 256 * 1024 * 1024
 const MAX_PEAK_MEMORY_BYTES = 512 * 1024 * 1024
 const MAX_PAGES = 10_000
 const MAX_HTML = 4 * 1024 * 1024
+const MAX_INPUT_ENTRIES = 32
+const MAX_INPUT_DEPTH = 16
+const MAX_GIT_POINTER = 4 * 1024
+const MAX_GIT_HEAD = 4 * 1024
+const MAX_GIT_REF = 4 * 1024
+const MAX_PACKED_REFS = 4 * 1024 * 1024
 const EXPECTED_INPUT = ['compilation/lineage-receipt.json', 'schemas/company-employment-v1.schema.json', 'search-index.json', 'shards/0000.json']
 const SAFE_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const VERSION = 'company-employment-renderer-v1'
@@ -85,22 +91,156 @@ function readRegular(target, cap = MAX_FILE) {
   } finally { closeSync(fd) }
 }
 
-function inventory(root) {
-  const files = [], directories = [], pending = ['']
-  let total = 0, entries = 0
+function isWithin(root, target) {
+  const relative = path.relative(root, target)
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+}
+
+function assertNoSymlinkDirectory(target) {
+  if (!path.isAbsolute(target) || path.normalize(target) !== target) fail()
+  const parsed = path.parse(target)
+  let current = parsed.root
+  for (const component of target.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, component)
+    const stat = lstatSync(current)
+    if (stat.isSymbolicLink() || !stat.isDirectory()) fail()
+  }
+}
+
+function readMetadata(root, target, cap, optional = false) {
+  if (!isWithin(root, target) || path.normalize(target) !== target) fail()
+  const relative = path.relative(root, target)
+  let current = root
+  for (const component of relative.split(path.sep).filter(Boolean)) {
+    current = path.join(current, component)
+    let stat
+    try { stat = lstatSync(current) } catch (error) { if (optional && error.code === 'ENOENT') return null; throw error }
+    if (stat.isSymbolicLink()) fail()
+    if (current !== target && !stat.isDirectory()) fail()
+  }
+  let bytes
+  try { bytes = readRegular(target, cap) } catch (error) { if (optional && error.code === 'ENOENT') return null; throw error }
+  if (bytes.some(byte => byte > 0x7f)) fail()
+  return bytes.toString('ascii')
+}
+
+function validRefName(ref) {
+  if (!ref.startsWith('refs/') || ref.length > 1024 || ref.includes('..') || ref.includes('//')) return false
+  const components = ref.split('/')
+  return components.length >= 3 && components.every((component, index) => index === 0 ||
+    (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(component) && !component.endsWith('.') && !component.endsWith('.lock')))
+}
+
+function parseCommit(text) {
+  if (!/^[a-f0-9]{40}\n$/.test(text)) fail()
+  return text.slice(0, 40)
+}
+
+function packedCommit(commonDirectory, ref) {
+  const text = readMetadata(commonDirectory, path.join(commonDirectory, 'packed-refs'), MAX_PACKED_REFS)
+  if (!text.endsWith('\n')) fail()
+  let found = null
+  for (const [index, line] of text.slice(0, -1).split('\n').entries()) {
+    if (index === 0 && /^# pack-refs with: (?:peeled|fully-peeled|sorted)(?: (?:peeled|fully-peeled|sorted))* ?$/.test(line)) continue
+    if (line.startsWith('^')) fail()
+    const match = /^([a-f0-9]{40}) (refs\/[A-Za-z0-9._\/-]+)$/.exec(line)
+    if (!match || !validRefName(match[2])) fail()
+    if (match[2] === ref) {
+      if (found !== null) fail()
+      found = match[1]
+    }
+  }
+  if (found === null) fail()
+  return found
+}
+
+function resolveRepositoryHeadInternal(repository) {
+  assertNoSymlinkDirectory(repository)
+  const dotGit = path.join(repository, '.git')
+  const dotGitStat = lstatSync(dotGit)
+  if (dotGitStat.isSymbolicLink()) fail()
+  let gitDirectory, commonDirectory
+  if (dotGitStat.isDirectory()) {
+    gitDirectory = dotGit
+    commonDirectory = dotGit
+    assertNoSymlinkDirectory(gitDirectory)
+  } else if (dotGitStat.isFile()) {
+    const pointer = readMetadata(repository, dotGit, MAX_GIT_POINTER)
+    const match = /^gitdir: ([^\0\r\n]+)\n$/.exec(pointer)
+    if (!match) fail()
+    gitDirectory = path.resolve(repository, match[1])
+    assertNoSymlinkDirectory(gitDirectory)
+    const commonPointer = readMetadata(gitDirectory, path.join(gitDirectory, 'commondir'), MAX_GIT_POINTER)
+    if (!/^[^\0\r\n]+\n$/.test(commonPointer)) fail()
+    commonDirectory = path.resolve(gitDirectory, commonPointer.slice(0, -1))
+    assertNoSymlinkDirectory(commonDirectory)
+    const worktrees = path.join(commonDirectory, 'worktrees')
+    const relativeWorktree = path.relative(worktrees, gitDirectory)
+    if (!SAFE_COMPONENT.test(relativeWorktree) || relativeWorktree.includes(path.sep)) fail()
+  } else fail()
+
+  const head = readMetadata(gitDirectory, path.join(gitDirectory, 'HEAD'), MAX_GIT_HEAD)
+  if (/^[a-f0-9]{40}\n$/.test(head)) return head.slice(0, 40)
+  const symbolic = /^ref: ([^\r\n]+)\n$/.exec(head)
+  if (!symbolic || !validRefName(symbolic[1])) fail()
+  const ref = symbolic[1]
+  if (ref.startsWith('refs/tags/')) fail()
+  const loose = []
+  for (const base of gitDirectory === commonDirectory ? [gitDirectory] : [gitDirectory, commonDirectory]) {
+    const value = readMetadata(base, path.join(base, ...ref.split('/')), MAX_GIT_REF, true)
+    if (value !== null) loose.push(parseCommit(value))
+  }
+  if (loose.length > 1) fail()
+  if (loose.length === 1) return loose[0]
+  return packedCommit(commonDirectory, ref)
+}
+
+export function resolveRepositoryHead(repository) {
+  try { return resolveRepositoryHeadInternal(repository) } catch (error) { if (error?.message === 'rendering-failed') throw error; fail() }
+}
+
+function forEachDirectoryEntry(target, visit, opendir = opendirSync) {
+  const directory = opendir(target)
+  let primaryError = null
+  try {
+    for (;;) {
+      const entry = directory.readSync()
+      if (entry === null) break
+      visit(entry)
+    }
+  } catch (error) {
+    primaryError = error
+    throw error
+  } finally {
+    try { directory.closeSync() } catch (error) { if (primaryError === null) throw error }
+  }
+}
+
+export function walkBoundedInventory(root, {
+  maxEntries = MAX_INPUT_ENTRIES, maxDepth = MAX_INPUT_DEPTH, maxTotalBytes = MAX_INPUT_TOTAL, opendir = opendirSync,
+} = {}) {
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 0 || !Number.isSafeInteger(maxDepth) || maxDepth < 0 ||
+      !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 0 || typeof opendir !== 'function') fail()
+  const files = [], directories = [], pending = [{ relative: '', depth: 0 }]
+  let totalBytes = 0, entries = 0
   while (pending.length) {
-    const relative = pending.pop()
-    for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
-      if (++entries > 32) fail()
+    const { relative, depth } = pending.pop()
+    forEachDirectoryEntry(path.join(root, relative), entry => {
+      if (++entries > maxEntries || depth + 1 > maxDepth) fail()
       const next = relative ? `${relative}/${entry.name}` : entry.name
       const stat = lstatSync(path.join(root, next))
       if (stat.isSymbolicLink()) fail()
-      if (stat.isDirectory()) { directories.push(next); pending.push(next) }
-      else if (stat.isFile()) { if ((total += stat.size) > MAX_INPUT_TOTAL) fail(); files.push(next) }
+      if (stat.isDirectory()) { directories.push(next); pending.push({ relative: next, depth: depth + 1 }) }
+      else if (stat.isFile()) { if ((totalBytes += stat.size) > maxTotalBytes) fail(); files.push(next) }
       else fail()
-    }
+    }, opendir)
   }
   files.sort(compareCodeUnits); directories.sort(compareCodeUnits)
+  return { files, directories, totalBytes, entries }
+}
+
+function inventory(root) {
+  const { files, directories } = walkBoundedInventory(root)
   if (JSON.stringify(files) !== JSON.stringify(EXPECTED_INPUT) || JSON.stringify(directories) !== JSON.stringify(['compilation', 'schemas', 'shards'])) fail()
 }
 
@@ -199,7 +339,7 @@ function fsyncTreeDirectories(root) {
   const pending = [root]
   while (pending.length) {
     const current = pending.pop(); directories.push(current)
-    for (const entry of readdirSync(current, { withFileTypes: true })) if (entry.isDirectory()) pending.push(path.join(current, entry.name))
+    forEachDirectoryEntry(current, entry => { if (entry.isDirectory()) pending.push(path.join(current, entry.name)) })
   }
   for (const directory of directories.reverse()) fsyncDirectory(directory)
 }
@@ -263,8 +403,7 @@ export function renderCompanyEmployment({ input, output, generatedAt, previousDa
   if (!Buffer.concat([canonicalJsonBytes(lineage), Buffer.from('\n')]).equals(lineageBytes)) fail()
   const observed = [...new Set(records.map(record => record.sourceObservedAt))]
   if (observed.length !== 1 || observed[0] === null) fail()
-  const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim()
-  if (!/^[a-f0-9]{40}$/.test(revision)) fail()
+  const revision = resolveRepositoryHead(REPO)
   const generatorCommit = digest(Buffer.from(revision, 'ascii'))
   const payloads = new Map([
     ['schemas/company-employment-v1.schema.json', schemaBytes], ['search-index.json', indexBytes], ['shards/0000.json', shardBytes],
