@@ -100,8 +100,8 @@ def _timestamp_key(v,label="timestamp"):
     delta=parsed.replace(microsecond=0)-datetime(1970,1,1,tzinfo=timezone.utc)
     return (delta.days*86400+delta.seconds)*1_000_000_000+int((match.group(1) or "").ljust(9,"0") or "0")
 def _observed(v,generated_v):
-    observed=_timestamp(v,"source observation")
-    if _timestamp_key(v,"source observation")>_timestamp_key(generated_v,"generated timestamp"):
+    observed=_timestamp_key(v,"source observation")
+    if observed>_timestamp_key(generated_v,"generated timestamp"):
         raise CertificationError("future source observation")
     return observed
 def _calendar(v,label):
@@ -126,8 +126,9 @@ def _sourced(n,unit,source):
     return {"status":"reported_zero" if value==0 else "reported_value","value":value,"unit":unit,"sourceRefs":[source]}
 def _freshness(observed,generated,stale,expire):
     if observed>generated:raise CertificationError("future source observation")
-    age=(generated-observed).total_seconds()/3600
-    state="fresh" if age<=stale else "stale" if age<=expire else "expired"
+    age=generated-observed
+    hour_ns=3_600_000_000_000
+    state="fresh" if age<=stale*hour_ns else "stale" if age<=expire*hour_ns else "expired"
     return {"state":state,"staleAfterHours":stale,"expireAfterHours":expire}
 def _validate_dates(values):
     actual=[x for x in values if x is not None]
@@ -228,7 +229,7 @@ def parse_statistics_rows(rows):
     return {"rows":[],"quarantined":len(rows),"zeroDenominatorRows":zero}
 
 def _normalize_fixture(v,dataset_version,generated_at):
-    generated=_timestamp(generated_at,"generated timestamp"); sources=v["sources"]
+    generated=_timestamp_key(generated_at,"generated timestamp"); sources=v["sources"]
     row_keys={
         METADATA:{"qualificationId","name","grade","jobField","officialUrl","sourceObservedAt"},
         SCHEDULES:{"qualificationId","year","round","stage","registrationStart","registrationEnd","examStart","examEnd","resultDate","sourceObservedAt"},

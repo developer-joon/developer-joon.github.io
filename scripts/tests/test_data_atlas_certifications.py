@@ -198,6 +198,83 @@ class CertificationCompilerTests(unittest.TestCase):
         with contextlib.redirect_stderr(stderr): self.assertEqual(main(args),1)
         self.assertEqual(stderr.getvalue(),"certifications: compilation-failed\n");self.assertEqual(list(parent.iterdir()),[])
 
+    def test_freshness_boundaries_use_exact_nanoseconds_for_every_partition_policy(self):
+        policies={
+            SOURCE_IDS[1]:("schedulePartitions",[(48,"2026-12-05"),(168,"2026-11-30")]),
+            SOURCE_IDS[3]:("statisticsPartitions",[(9600,"2025-11-02"),(19200,"2024-09-28")]),
+        }
+        representations=[
+            ("2026-12-07T00:00:00.000000001Z","T00:00:00", "Z"),
+            ("2026-12-07T09:00:00.000000001+09:00","T09:00:00", "+09:00"),
+        ]
+        for source,(field,thresholds) in policies.items():
+            for generated_at,time,zone in representations:
+                for threshold,date_value in thresholds:
+                    for suffix,expected in ((".000000001","fresh" if threshold in (48,9600) else "stale"),
+                                            ("","stale" if threshold in (48,9600) else "expired")):
+                        with self.subTest(source=source,threshold=threshold,zone=zone,suffix=suffix):
+                            value=json.loads(FIXTURE.read_text())
+                            observed=f"{date_value}{time}{suffix}{zone}"
+                            for row in value["sources"][source]:row["sourceObservedAt"]=observed
+                            records,_,_=self.compile_value(value,generated_at)
+                            for partition in records[0][field]:
+                                self.assertEqual(partition["freshness"]["state"],expected)
+                                self.assertEqual(partition["sourceObservedAt"],observed)
+
+    def test_rfc3339_precision_offsets_leap_day_and_top_level_chronology_are_preserved(self):
+        accepted=[
+            "2024-02-29T12:34:56.1Z",
+            "2024-02-29T21:34:56.123456+09:00",
+            "2024-02-29T07:34:56.123456789-05:00",
+        ]
+        for timestamp in accepted:
+            with self.subTest(timestamp=timestamp):
+                value=json.loads(FIXTURE.read_text())
+                for rows in value["sources"].values():
+                    for row in rows:row["sourceObservedAt"]=timestamp
+                records,receipt,_=self.compile_value(value,timestamp)
+                self.assertEqual(receipt["generatedAt"],timestamp)
+                self.assertEqual(records[0]["sourceObservedAt"],timestamp)
+                self.assertTrue(all(p["sourceObservedAt"]==timestamp for p in records[0]["schedulePartitions"]+records[0]["statisticsPartitions"]+records[0]["fees"]))
+
+        value=json.loads(FIXTURE.read_text())
+        for rows in value["sources"].values():
+            for row in rows:row["sourceObservedAt"]="2026-12-06T23:59:59Z"
+        value["sources"][SOURCE_IDS[2]][0]["sourceObservedAt"]="2026-12-07T08:59:59.000000001+09:00"
+        value["sources"][SOURCE_IDS[0]][0]["sourceObservedAt"]="2026-12-06T23:59:59.000000002Z"
+        record=self.compile_value(value,"2026-12-07T00:00:00Z")[0][0]
+        self.assertEqual(record["sourceObservedAt"],"2026-12-06T23:59:59.000000002Z")
+
+    def test_timestamp_precision_changes_projection_hash_without_normalizing_raw_values(self):
+        hashes=[];payload_hashes=[];receipt_hashes=[]
+        for observed in ("2026-12-05T00:00:00.000000001Z","2026-12-05T00:00:00.000000002Z"):
+            value=json.loads(FIXTURE.read_text())
+            value["sources"][SOURCE_IDS[1]][0]["sourceObservedAt"]=observed
+            record,receipt,_=self.compile_value(value,"2026-12-07T00:00:00.000000002Z")
+            self.assertEqual(record[0]["schedulePartitions"][0]["sourceObservedAt"],observed)
+            self.assertEqual(receipt["generatedAt"],"2026-12-07T00:00:00.000000002Z")
+            hashes.append(record[0]["projectionSha256"])
+            payload_hashes.append(record[0]["sourcePayloadSha256"])
+            receipt_hashes.append(receipt["sourceCounts"][SOURCE_IDS[1]]["payloadSha256"])
+        self.assertNotEqual(*hashes)
+        self.assertNotEqual(*payload_hashes)
+        self.assertNotEqual(*receipt_hashes)
+
+    def test_malformed_timestamp_precision_and_calendar_are_rejected_by_compiler(self):
+        malformed=[
+            ("generated","2026-12-07T00:00:00.0000000001Z"),
+            ("generated","2026-02-29T00:00:00Z"),
+            ("observed","2026-12-01T00:00:00.0000000001Z"),
+            ("observed","2026-02-29T00:00:00Z"),
+        ]
+        for target,timestamp in malformed:
+            with self.subTest(target=target,timestamp=timestamp):
+                value=json.loads(FIXTURE.read_text())
+                generated="2026-12-07T00:00:00Z"
+                if target=="generated":generated=timestamp
+                else:value["sources"][SOURCE_IDS[1]][0]["sourceObservedAt"]=timestamp
+                with self.assertRaises(CertificationError):self.compile_value(value,generated)
+
     def test_record_lineage_and_receipt_counts_only_actual_contributors(self):
         value=json.loads(FIXTURE.read_text())
         cases=[
