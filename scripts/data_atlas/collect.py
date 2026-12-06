@@ -245,6 +245,11 @@ class AdapterContext:
     _transport_factory: Callable[..., Any] = field(default=PinnedHTTPSConnection, repr=False)
     _connect_timeout: int = field(default=CONNECT_TIMEOUT, repr=False)
     _read_timeout: int = field(default=READ_TIMEOUT, repr=False)
+    identity_ledger: str | None = None
+    identity_ledger_sha256: str | None = None
+    fixture_input: str | None = None
+    accept_synthetic_input: bool = False
+    source_observed_at: str | None = None
 
     def credential_for(self, source_id: str, endpoint: str) -> str | None:
         if not isinstance(source_id, str):
@@ -351,6 +356,12 @@ def _bytes_descriptor(item: Any, *, candidate: bool, raw_index: int = 0) -> tupl
 def _actual_candidate_rows(relative: str, body: bytes, max_rows: int) -> int:
     if relative.endswith(".json"):
         value = bounded_json_loads(body, max_rows=max_rows)
+        if relative == "shards/0000.json" and isinstance(value, dict) and isinstance(value.get("records"), list):
+            return len(value["records"])
+        if (relative in {"manifest.json", "search-index.json", "verification/receipt.json",
+                         "verification/candidate-v1.json"}
+                or relative.startswith("schemas/")):
+            return 0
         if isinstance(value, list):
             return len(value)
         if isinstance(value, dict):
@@ -893,12 +904,14 @@ def _reject_credentials(value: Any, secrets: tuple[bytes, ...]) -> None:
             _reject_credentials(item, secrets)
 
 
-def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = PinnedHTTPSConnection,
+def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | None = None,
             limits: Mapping[str, int] | None = None,
             rename_noreplace: Callable[[Path, Path], None] = _rename_noreplace,
             receipt_rename_noreplace: Callable[[Path, Path], None] = _rename_noreplace,
             mutation_hook: Callable[[str], None] | None = None):
     """Collect one service using an explicitly injected, registered adapter."""
+    if transport_factory is None:
+        transport_factory = PinnedHTTPSConnection
     started = _timestamp()
     if (not isinstance(args.service, str) or args.service not in SERVICES
             or not isinstance(args.mode, str) or args.mode not in {"fixture", "live"}):
@@ -921,6 +934,27 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
     _preflight_noreplace(raw_target.parent, rename_noreplace)
     _preflight_noreplace(candidate.parent, rename_noreplace)
 
+    context = AdapterContext(
+        args.service, args.mode, args.dataset_version, tuple(service_sources),
+        identity_ledger=getattr(args, "identity_ledger", None),
+        identity_ledger_sha256=getattr(args, "identity_ledger_sha256", None),
+        fixture_input=getattr(args, "fixture_input", None),
+        accept_synthetic_input=getattr(args, "accept_synthetic_input", False),
+        _transport_factory=transport_factory,
+        _connect_timeout=validated_limits["connect_timeout"],
+        _read_timeout=validated_limits["read_timeout"],
+    )
+    try:
+        preflight = getattr(adapter, "preflight", None)
+        if preflight is not None:
+            if not callable(preflight):
+                raise CollectionError("invalid service adapter")
+            preflight(context)
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:
+        raise CollectionError("adapter collection failed") from None
+
     credentials: dict[tuple[str, str], str] = {}
     if args.mode == "live":
         for source in service_sources:
@@ -931,8 +965,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] = 
                     if not secret:
                         raise CollectionError("required credential is unavailable")
                     credentials[(source["sourceId"], endpoint["url"])] = secret
-    context = AdapterContext(args.service, args.mode, args.dataset_version, tuple(service_sources), credentials,
-                             transport_factory, validated_limits["connect_timeout"], validated_limits["read_timeout"])
+    context._credentials = credentials
     raw_stage = candidate_stage = None
     raw_parent = raw_target.parent
     installed: list[tuple[Path, tuple[int, int], dict[str, tuple[Any, ...]], str]] = []
@@ -1141,12 +1174,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--raw-root", required=True)
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--receipt", required=True)
+    parser.add_argument("--identity-ledger")
+    parser.add_argument("--identity-ledger-sha256")
+    parser.add_argument("--fixture-input")
+    parser.add_argument("--accept-synthetic-input", action="store_true")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        collect(_parser().parse_args(argv))
+        args = _parser().parse_args(argv)
+        if args.service == "company-employment" and args.service not in ADAPTERS:
+            from . import opendart_employees
+            ADAPTERS[args.service] = opendart_employees.ADAPTER
+        collect(args)
         return 0
     except (CollectionError, TransportError):
         import sys
