@@ -22,25 +22,25 @@ const RENAME_HELPER=path.join(import.meta.dirname,'rename_noreplace.py')
 const digest=b=>createHash('sha256').update(b).digest('hex')
 const fail=()=>{throw new Error('rendering-failed')}
 
-function validTimestamp(value){
-  if(typeof value!=='string'||value.length>40)return false
-  const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value);if(!m)return false
-  const y=+m[1],mo=+m[2],d=+m[3],h=+m[4],mi=+m[5],s=+m[6],leap=y%4===0&&(y%100!==0||y%400===0)
-  const days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][mo-1]
-  return mo>=1&&mo<=12&&d>=1&&d<=days&&h<24&&mi<60&&s<60&&(m[8]==='Z'||(+m[10]<24&&+m[11]<60))
-}
 function timestampNs(value){
-  if(!validTimestamp(value))fail();const m=/^(.*?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(value);if(!m)fail()
-  const millis=Date.parse(`${m[1]}${m[3]}`);if(!Number.isFinite(millis))fail()
-  return BigInt(millis)*1_000_000n+BigInt((m[2]??'').padEnd(9,'0')||'0')
+  if(typeof value!=='string'||value.length>40)fail()
+  const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value);if(!m)fail()
+  const y=+m[1],mo=+m[2],d=+m[3],h=+m[4],mi=+m[5],s=+m[6],leap=y%4===0&&(y%100!==0||y%400===0),daysInMonth=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][mo-1]
+  if(y<1||mo<1||mo>12||d<1||d>daysInMonth||h>=24||mi>=60||s>=60||(m[8]!=='Z'&&(+m[10]>=24||+m[11]>=60)))fail()
+  const priorYear=y-1,daysBeforeYear=365*priorYear+Math.floor(priorYear/4)-Math.floor(priorYear/100)+Math.floor(priorYear/400)
+  const monthStarts=leap?[0,31,60,91,121,152,182,213,244,274,305,335]:[0,31,59,90,120,151,181,212,243,273,304,334]
+  const days=daysBeforeYear+monthStarts[mo-1]+d-1-719162
+  const offset=m[8]==='Z'?0:(+m[10]*60+ +m[11])*(m[9]==='+'?1:-1)
+  const seconds=BigInt(days*86400+h*3600+mi*60+s-offset*60)
+  return seconds*1_000_000_000n+BigInt((m[7]??'').padEnd(9,'0')||'0')
 }
-function freshnessState(observed,generated,stale,expire){const age=timestampNs(generated)-timestampNs(observed);if(age<0n)fail();const hour=3_600_000_000_000n;return age<=BigInt(stale)*hour?'fresh':age<=BigInt(expire)*hour?'stale':'expired'}
+function freshnessState(observedNs,generatedNs,stale,expire){const age=generatedNs-observedNs;if(age<0n)fail();const hour=3_600_000_000_000n;return age<=BigInt(stale)*hour?'fresh':age<=BigInt(expire)*hour?'stale':'expired'}
 function canonicalAbsolute(v){return typeof v==='string'&&path.isAbsolute(v)&&path.normalize(v)===v&&!v.includes('\\')&&!v.includes('\0')}
 function parseArgs(argv){
   if(argv.length!==7||argv.filter(x=>x==='--accept-synthetic-input').length!==1)fail()
   const args=argv.filter(x=>x!=='--accept-synthetic-input'),allowed=new Set(['--input','--output','--generated-at']),v={}
   for(let i=0;i<args.length;i+=2){if(!allowed.has(args[i])||Object.hasOwn(v,args[i])||!args[i+1])fail();v[args[i]]=args[i+1]}
-  if(!canonicalAbsolute(v['--input'])||!canonicalAbsolute(v['--output'])||!validTimestamp(v['--generated-at']))fail()
+  if(!canonicalAbsolute(v['--input'])||!canonicalAbsolute(v['--output']))fail();timestampNs(v['--generated-at'])
   return{input:v['--input'],output:v['--output'],generatedAt:v['--generated-at']}
 }
 function assertRealDirectory(target,privateMode=false){const p=path.parse(target);let cur=p.root;for(const part of target.slice(p.root.length).split(path.sep).filter(Boolean)){cur=path.join(cur,part);const s=lstatSync(cur);if(s.isSymbolicLink()||!s.isDirectory())fail()}if(privateMode&&(lstatSync(target).mode&0o777)!==0o700)fail()}
@@ -66,13 +66,14 @@ function validateReceipt(receipt,bytesByPath,datasetVersion,count,generatedAt){
   for(const pin of receipt.files){const b=bytesByPath.get(pin.path);if(!b||pin.sha256!==digest(b)||pin.byteCount!==b.length||pin.recordCount!==(pin.path==='schemas/certification-v1.schema.json'?0:count))fail()}
   const totals=receipt.inventoryTotals;if(!totals||Object.keys(totals).length!==4||totals.files!==3||totals.candidateRecords!==count||totals.searchRecords!==count||totals.schemas!==1)fail()
 }
-function validateRecordRuntime(record,generatedAt){
+function validateRecordRuntime(record,generatedNs){
   if(!SAFE_COMPONENT.test(record.qualificationId)||record.id!==record.qualificationId)fail()
+  const recordObservedNs=timestampNs(record.sourceObservedAt);if(recordObservedNs>generatedNs)fail()
   const rank={written:0,practical:1,interview:2}
-  for(const field of ['schedulePartitions','statisticsPartitions']){let last=null;for(const x of record[field]){const key=`${String(x.year).padStart(4,'0')}:${String(x.round).padStart(3,'0')}:${rank[x.stage]}`;if(last!==null&&key<=last)fail();last=key;if(x.sourceObservedAt&&timestampNs(x.sourceObservedAt)>timestampNs(generatedAt))fail();const limits=field==='schedulePartitions'?[48,168]:[9600,19200];if(x.freshness.state!==freshnessState(x.sourceObservedAt,generatedAt,...limits))fail()}}
+  for(const field of ['schedulePartitions','statisticsPartitions']){let last=null;for(const x of record[field]){const key=`${String(x.year).padStart(4,'0')}:${String(x.round).padStart(3,'0')}:${rank[x.stage]}`;if(last!==null&&key<=last)fail();last=key;const observedNs=timestampNs(x.sourceObservedAt);if(observedNs>generatedNs||observedNs>recordObservedNs)fail();const limits=field==='schedulePartitions'?[48,168]:[9600,19200];if(x.freshness.state!==freshnessState(observedNs,generatedNs,...limits))fail()}}
   for(const x of record.schedulePartitions){const dates=[x.registrationStart,x.registrationEnd,x.examStart,x.examEnd,x.resultDate].filter(Boolean);for(let i=1;i<dates.length;i++)if(dates[i-1]>dates[i])fail()}
   for(const x of record.statisticsPartitions){const e=x.examinees.value,p=x.passed.value,r=x.passRate.value;if(e!==null&&p!==null&&p>e)fail();if(e===0&&r!==null)fail();if(e!==null&&e>0&&p!==null&&r!==null&&Math.abs(r-p/e*100)>0.1+Number.EPSILON*100)fail()}
-  let lastFee=-1;for(const x of record.fees){if(rank[x.stage]<=lastFee)fail();lastFee=rank[x.stage];if(timestampNs(x.sourceObservedAt)>timestampNs(generatedAt))fail()}
+  let lastFee=-1;for(const x of record.fees){if(rank[x.stage]<=lastFee)fail();lastFee=rank[x.stage];const observedNs=timestampNs(x.sourceObservedAt);if(observedNs>generatedNs||observedNs>recordObservedNs)fail()}
 }
 function writeDurable(target,bytes){mkdirSync(path.dirname(target),{recursive:true,mode:0o700});const fd=openSync(target,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);try{writeFileSync(fd,bytes);fsyncSync(fd)}finally{closeSync(fd)}}
 function forEachEntry(target,fn){const d=opendirSync(target);try{for(;;){const e=d.readSync();if(e===null)break;fn(e)}}finally{d.closeSync()}}
@@ -82,12 +83,12 @@ function expectedOutput(payloads){return [...payloads.keys()].sort(compareCodeUn
 function verifyExisting(output,payloads){const inv=walkBoundedInventory(output,{maxEntries:20_100,maxDepth:16,maxTotalBytes:MAX_TOTAL});if(JSON.stringify(inv.files)!==JSON.stringify(expectedOutput(payloads)))fail();const dirs=new Set(['compilation','schemas','shards','pages','pages/certifications','verification']);for(const p of payloads.keys()){let d=path.posix.dirname(p);while(d!=='.'){dirs.add(d);d=path.posix.dirname(d)}}if(JSON.stringify(inv.directories)!==JSON.stringify([...dirs].sort(compareCodeUnits)))fail();if((lstatSync(output).mode&0o777)!==0o700)fail();for(const d of dirs)if((lstatSync(path.join(output,...d.split('/'))).mode&0o777)!==0o700)fail();for(const [p,b] of payloads)if(!readRegular(path.join(output,...p.split('/')),Math.max(MAX_FILE,MAX_HTML)).equals(b))fail();return true}
 
 export async function renderCertification({input,output,generatedAt}){
-  assertRealDirectory(input,true);assertRealDirectory(path.dirname(output),true);const version=path.basename(input);if(path.basename(output)!==`${version}-rendered`||path.relative(input,output)===''||!path.relative(input,output).startsWith('..')||!path.relative(output,input).startsWith('..'))fail()
+  const generatedNs=timestampNs(generatedAt);assertRealDirectory(input,true);assertRealDirectory(path.dirname(output),true);const version=path.basename(input);if(path.basename(output)!==`${version}-rendered`||path.relative(input,output)===''||!path.relative(input,output).startsWith('..')||!path.relative(output,input).startsWith('..'))fail()
   const inv=walkBoundedInventory(input,{maxEntries:32,maxDepth:16,maxTotalBytes:MAX_INPUT_TOTAL});if(JSON.stringify(inv.files)!==JSON.stringify(EXPECTED)||JSON.stringify(inv.directories)!==JSON.stringify(EXPECTED_DIRS))fail();for(const d of EXPECTED_DIRS)if((lstatSync(path.join(input,d)).mode&0o777)!==0o700)fail()
   const bytesByPath=new Map(EXPECTED.map(p=>[p,readRegular(path.join(input,...p.split('/')),p===EXPECTED[0]?2*1024*1024:MAX_FILE)]));if(!bytesByPath.get(EXPECTED[1]).equals(readFileSync(CHECKED_SCHEMA)))fail()
   const rawShard=parseJson(bytesByPath.get(EXPECTED[3])),rawIndex=parseJson(bytesByPath.get(EXPECTED[2]));if(!Buffer.concat([canonicalJsonBytes(rawShard),Buffer.from('\n')]).equals(bytesByPath.get(EXPECTED[3]))||!Buffer.concat([canonicalJsonBytes(rawIndex),Buffer.from('\n')]).equals(bytesByPath.get(EXPECTED[2])))fail();const shardResult=shardSchema.safeParse(rawShard),indexResult=searchIndexSchema.safeParse(rawIndex);if(!shardResult.success||!indexResult.success)fail();const shard=shardResult.data,index=indexResult.data
   if(shard.service!==SERVICE||index.service!==SERVICE||shard.datasetVersion!==version||index.datasetVersion!==version||shard.shard!=='0000'||shard.records.length<1||shard.records.length>MAX_PAGES||index.records.length!==shard.records.length)fail()
-  const records=shard.records.map(v=>{safeScalars(v);const p=certificationSchema.safeParse(v);if(!p.success)fail();validateRecordRuntime(p.data,generatedAt);const {qualificationId,name,grade,jobField,schedulePartitions,statisticsPartitions,fees,officialUrl}=p.data;const projection={qualificationId,name,grade,jobField,schedulePartitions,statisticsPartitions,fees,officialUrl};if(p.data.projectionSha256!==digest(Buffer.concat([canonicalJsonBytes(projection),Buffer.from('\n')])) )fail();return p.data})
+  const records=shard.records.map(v=>{safeScalars(v);const p=certificationSchema.safeParse(v);if(!p.success)fail();validateRecordRuntime(p.data,generatedNs);const {qualificationId,name,grade,jobField,schedulePartitions,statisticsPartitions,fees,officialUrl}=p.data;const projection={qualificationId,name,grade,jobField,schedulePartitions,statisticsPartitions,fees,officialUrl};if(p.data.projectionSha256!==digest(Buffer.concat([canonicalJsonBytes(projection),Buffer.from('\n')])) )fail();return p.data})
   for(let i=0;i<records.length;i++){const row=index.records[i],r=records[i];safeScalars(row);if(row.id!==r.id||row.label!==r.name||row.shard!=='shards/0000.json')fail()}
   const compilation=parseJson(bytesByPath.get(EXPECTED[0]));if(!Buffer.concat([canonicalJsonBytes(compilation),Buffer.from('\n')]).equals(bytesByPath.get(EXPECTED[0])))fail();validateReceipt(compilation,bytesByPath,version,records.length,generatedAt)
   const revision=resolveRepositoryHead(REPO), generatorCommit=digest(Buffer.from(revision,'ascii')), synthetic=compilation.mode==='synthetic'

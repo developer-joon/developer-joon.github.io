@@ -46,6 +46,11 @@ async function rewriteCandidate(f, mutate) {
   await writeFile(receiptPath,Buffer.concat([canonicalJsonBytes(receipt),Buffer.from('\n')]))
 }
 
+async function rewriteCompilationReceipt(f, mutate) {
+  const receiptPath=path.join(f.input,'compilation/certification-receipt.json'),receipt=JSON.parse(await readFile(receiptPath));await mutate(receipt)
+  await writeFile(receiptPath,Buffer.concat([canonicalJsonBytes(receipt),Buffer.from('\n')]))
+}
+
 async function snapshot(rootPath) { const out=new Map(); for(const p of await treeFiles(rootPath))out.set(p,await readFile(path.join(rootPath,p))); return out }
 async function assertSnapshot(rootPath,before) { assert.deepEqual(await treeFiles(rootPath),[...before.keys()]);for(const [p,b] of before)assert.equal((await readFile(path.join(rootPath,p))).equals(b),true,p) }
 async function restoreFixtureModes(f) { for(const p of [f.input,path.join(f.input,'compilation'),path.join(f.input,'schemas'),path.join(f.input,'shards')])try{await chmod(p,0o700)}catch{} }
@@ -71,6 +76,71 @@ test('RFC3339 wire precision rejects a tenth digit without truncating chronology
     ['statistics future tenth digit','statisticsPartitions',0,'2026-12-07T00:00:00.0000000001Z'],
     ['fee malformed empty fraction','fees',0,'2026-12-07T00:00:00.Z'],
   ])await t.test(name,()=>assertNoWriteFailure(f=>rewriteCandidate(f,async s=>{s.records[0][field][index].sourceObservedAt=value})))
+})
+
+test('production CLI rejects every rebound candidate timestamp mutation without residue',async t=>{
+  const recordPaths=[
+    ['record sourceObservedAt',r=>r],
+    ...[0,1,2].map(i=>[`schedulePartitions[${i}].sourceObservedAt`,r=>r.schedulePartitions[i]]),
+    ...[0,1].map(i=>[`statisticsPartitions[${i}].sourceObservedAt`,r=>r.statisticsPartitions[i]]),
+    ['fees[0].sourceObservedAt',r=>r.fees[0]],
+  ]
+  const invalid=[
+    ['future +1ns','2026-12-07T00:00:00.000000001Z'],
+    ['tenth fractional digit','2026-12-06T00:00:00.0000000001Z'],
+    ['invalid calendar','2026-02-29T00:00:00Z'],
+  ]
+  for(const [pathName,select] of recordPaths)for(const [kind,value] of invalid)await t.test(`${pathName}: ${kind}`,()=>assertNoWriteFailure(f=>rewriteCandidate(f,async shard=>{select(shard.records[0]).sourceObservedAt=value})))
+  for(const [kind,value] of invalid)await t.test(`compilation receipt generatedAt: ${kind}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,async receipt=>{receipt.generatedAt=value})))
+})
+
+test('record observation is bounded by generation and all carried contributor observations',async t=>{
+  await t.test('stable reproduction: top-level future observation is rejected',()=>assertNoWriteFailure(f=>rewriteCandidate(f,async shard=>{shard.records[0].sourceObservedAt='2026-12-07T00:00:00.000000001Z'})))
+  await t.test('top-level observation cannot precede a carried contributor',()=>assertNoWriteFailure(f=>rewriteCandidate(f,async shard=>{shard.records[0].sourceObservedAt='2026-12-05T23:59:59.999999999Z'})))
+  await t.test('metadata observation may make the top-level maximum later than every carried partition',async()=>{const f=await fixture();try{
+    await rewriteCandidate(f,async shard=>{shard.records[0].sourceObservedAt=generatedAt});const result=render(f.input,f.output);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
+    assert.ok((await readFile(path.join(f.output,'pages/certifications/T100/index.html'),'utf8')).includes(generatedAt))
+  }finally{await rm(f.temp,{recursive:true,force:true})}})
+})
+
+test('equivalent-offset equality preserves original strings in HTML and receipts',async()=>{
+  const f=await fixture();try{
+    const offsetGenerated='2026-12-07T09:00:00+09:00',offsetObserved='2026-12-07T09:00:00.000000000+09:00',recordObserved='2026-12-07T00:00:00Z'
+    await rewriteCandidate(f,async shard=>{const r=shard.records[0];r.sourceObservedAt=recordObserved;for(const x of [...r.schedulePartitions,...r.statisticsPartitions,...r.fees]){x.sourceObservedAt=offsetObserved;if(x.freshness)x.freshness.state='fresh'}})
+    await rewriteCompilationReceipt(f,async receipt=>{receipt.generatedAt=offsetGenerated})
+    const result=render(f.input,f.output,process.env,[],offsetGenerated);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
+    const html=await readFile(path.join(f.output,'pages/certifications/T100/index.html'),'utf8'),receipt=JSON.parse(await readFile(path.join(f.output,'verification/page-receipt.json')))
+    assert.ok(html.includes(offsetGenerated));assert.ok(html.includes(offsetObserved));assert.ok(html.includes(recordObserved));assert.equal(receipt.generatedAt,offsetGenerated)
+  }finally{await rm(f.temp,{recursive:true,force:true})}
+})
+
+test('freshness policies use exact nanosecond equality and plus-one boundaries',async t=>{
+  const cases=[
+    ['schedule stale equality','schedulePartitions',0,'2026-12-05T00:00:00Z','fresh'],
+    ['schedule stale plus 1ns','schedulePartitions',0,'2026-12-04T23:59:59.999999999Z','stale'],
+    ['schedule expiry equality','schedulePartitions',0,'2026-11-30T00:00:00Z','stale'],
+    ['schedule expiry plus 1ns','schedulePartitions',0,'2026-11-29T23:59:59.999999999Z','expired'],
+    ['statistics stale equality','statisticsPartitions',0,'2025-11-02T00:00:00Z','fresh'],
+    ['statistics stale plus 1ns','statisticsPartitions',0,'2025-11-01T23:59:59.999999999Z','stale'],
+    ['statistics expiry equality','statisticsPartitions',0,'2024-09-28T00:00:00Z','stale'],
+    ['statistics expiry plus 1ns','statisticsPartitions',0,'2024-09-27T23:59:59.999999999Z','expired'],
+  ]
+  for(const [name,field,index,observed,state] of cases)await t.test(name,async()=>{const f=await fixture();try{
+    await rewriteCandidate(f,async shard=>{const x=shard.records[0][field][index];x.sourceObservedAt=observed;x.freshness.state=state})
+    const result=render(f.input,f.output);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
+    const html=await readFile(path.join(f.output,'pages/certifications/T100/index.html'),'utf8');assert.ok(html.includes(observed));assert.ok(html.includes(state))
+  }finally{await rm(f.temp,{recursive:true,force:true})}})
+})
+
+test('nanosecond precision is byte-preserved and changes record and HTML hashes',async()=>{
+  const hashes=[]
+  for(const observed of ['2026-12-05T00:00:00.000000001Z','2026-12-05T00:00:00.000000002Z']){const f=await fixture();try{
+    await rewriteCandidate(f,async shard=>{const x=shard.records[0].schedulePartitions[0];x.sourceObservedAt=observed;x.freshness.state='fresh'})
+    const result=render(f.input,f.output);assert.equal(result.status,0,result.stderr)
+    const html=await readFile(path.join(f.output,'pages/certifications/T100/index.html'),'utf8'),receipt=JSON.parse(await readFile(path.join(f.output,'verification/page-receipt.json')))
+    assert.ok(html.includes(observed));hashes.push([receipt.pages[0].recordSha256,receipt.pages[0].htmlSha256])
+  }finally{await rm(f.temp,{recursive:true,force:true})}}
+  assert.notEqual(hashes[0][0],hashes[1][0]);assert.notEqual(hashes[0][1],hashes[1][1])
 })
 
 test('special files and rebound receipt, schema, and inventory mismatches reach production guards',async t=>{
