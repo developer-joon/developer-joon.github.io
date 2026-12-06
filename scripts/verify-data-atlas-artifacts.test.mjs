@@ -153,6 +153,21 @@ test('validates the exact company employment lineage runtime contract and record
     const changed = structuredClone(valid); mutate(changed)
     assert.throws(() => validateCompanyEmploymentLineageReceipt(changed, [record], { service: 'company-employment', datasetVersion: '2026', previousDatasetVersion: '2025' }), /lineage/)
   }
+  for (const reportId of ['20991231000001"', '1234567890123', '123456789012345', '１２３４５６７８９０１２３４', '+1234567890123', '-1234567890123', ' 12345678901234', '12345678901234 ']) {
+    for (const field of ['currentReportId', 'previousReportId', 'correctedReportId']) {
+      const changed = structuredClone(valid)
+      const changedRecord = structuredClone(record)
+      if (field === 'currentReportId') {
+        changed.records[0].currentReportId = reportId
+        changedRecord.reportId = reportId
+      } else {
+        changed.records[0].previousReportId = reportId
+        changed.records[0].correctedReportId = reportId
+        changedRecord.correctedReportId = reportId
+      }
+      assert.throws(() => validateCompanyEmploymentLineageReceipt(changed, [changedRecord], { service: 'company-employment', datasetVersion: '2026', previousDatasetVersion: '2025' }), /lineage/)
+    }
+  }
 })
 
 test('rejects a retained company lineage receipt on a cross-service candidate after repinning inventory', async () => withFixture(async fixture => {

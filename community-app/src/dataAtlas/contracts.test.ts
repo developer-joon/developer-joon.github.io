@@ -204,6 +204,21 @@ describe('bounded path and external HTTPS URL refinements', () => {
 })
 
 describe('service-specific sourced-number semantics', () => {
+  it('uses the exact 14 ASCII digit OpenDART report identifier grammar in runtime and checked schemas', () => {
+    const runtime = companyEmploymentSchema
+    const checked = z.fromJSONSchema(schemaDocuments['company-employment-v1'])
+    const base = fixture('company-employment','valid')
+    base.reportId = '20991231000001'
+    base.correctedReportId = '20981231000001'
+    for (const schema of [runtime,checked]) {
+      expect(schema.safeParse(base).success).toBe(true)
+      for (const reportId of ['" onmouseover="alert(1)', '1234567890123', '123456789012345', '１２３４５６７８９０１２３４', '+1234567890123', '-1234567890123', ' 12345678901234', '12345678901234 ']) {
+        fails(schema,{...base,reportId})
+        fails(schema,{...base,correctedReportId:reportId})
+      }
+    }
+  })
+
   it('requires employment counts to be nonnegative integers and other measures nonnegative', () => {
     const base = fixture('company-employment','valid')
     for (const [field, value] of [['employeeCount', -1], ['employeeCount', 1.5], ['averageTenureYears', -1], ['annualPayroll', -1], ['averageAnnualPay', -1]] as const) {

@@ -72,9 +72,9 @@
     },
     "reportId": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 128,
-      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+      "minLength": 14,
+      "maxLength": 14,
+      "pattern": "^[0-9]{14}$"
     },
     "reportType": {
       "type": "string",
@@ -96,9 +96,9 @@
       "anyOf": [
         {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+          "minLength": 14,
+          "maxLength": 14,
+          "pattern": "^[0-9]{14}$"
         },
         {
           "type": "null"

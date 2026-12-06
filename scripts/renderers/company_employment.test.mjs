@@ -8,7 +8,7 @@ import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { canonicalJsonBytes, verifyDataAtlasArtifact } from '../verify-data-atlas-artifacts.mjs'
-import { renderCompanyEmployment } from './company_employment.mjs'
+import { renderCompanyEmployment, renderReportHref } from './company_employment.mjs'
 import { manifestSchema } from '../../community-app/src/dataAtlas/contracts.ts'
 
 const root = path.resolve(import.meta.dirname, '../..')
@@ -39,6 +39,11 @@ function render(input, output, extra = [], env = process.env) {
 
 const fixedFailure = result => assert.deepEqual([result.status, result.stdout, result.stderr], [1, '', 'company-employment-renderer: rendering-failed\n'])
 const cleanOwnedResidue = async parent => assert.deepEqual((await readdir(parent)).filter(name => name.startsWith('.company-employment-')), [])
+
+test('report href deterministically encodes the query value and escapes the complete attribute URL', () => {
+  assert.equal(renderReportHref('20991231000001'), 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20991231000001')
+  assert.equal(renderReportHref('"& hostile'), 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=%22%26%20hostile')
+})
 
 async function files(rootPath) {
   const found = []
@@ -152,6 +157,31 @@ test('rejects malformed CLI and invalid inputs with one fixed error and no outpu
     await writeFile(path.join(f.input, 'extra.json'), '{}')
     const result = render(f.input, f.output)
     assert.deepEqual([result.status, result.stderr], [1, 'company-employment-renderer: rendering-failed\n'])
+  } finally { await rm(f.temp, { recursive: true, force: true }) }
+})
+
+test('rejects a fully rebound Task13a candidate with an injected report identifier before output', async () => {
+  const f = await fixture()
+  try {
+    const hostile = '20991231000001" onmouseover="alert(1)'
+    const shardPath = path.join(f.input, 'shards/0000.json')
+    const lineagePath = path.join(f.input, 'compilation/lineage-receipt.json')
+    const shard = JSON.parse(await readFile(shardPath))
+    const lineage = JSON.parse(await readFile(lineagePath))
+    shard.records[0].reportId = hostile
+    shard.records[0].projectionSha256 = sha(canonicalJsonBytes({
+      companyId: shard.records[0].companyId, reportId: hostile,
+      correctedReportId: shard.records[0].correctedReportId, employees: shard.records[0].employees,
+    }))
+    lineage.records[0].currentReportId = hostile
+    await writeFile(shardPath, `${JSON.stringify(shard)}\n`)
+    await writeFile(lineagePath, `${JSON.stringify(lineage)}\n`)
+
+    const result = render(f.input, f.output)
+    fixedFailure(result)
+    assert.equal(result.stderr.includes(hostile), false)
+    await assert.rejects(lstat(f.output))
+    await cleanOwnedResidue(path.dirname(f.output))
   } finally { await rm(f.temp, { recursive: true, force: true }) }
 })
 

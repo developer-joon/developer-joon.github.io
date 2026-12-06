@@ -169,7 +169,8 @@ const employee=z.strictObject({gender:text(64),businessSegment:text(128),employm
   requireNonnegative(v.annualPayroll,ctx,['annualPayroll','value'],{label:'annual payroll'})
   requireNonnegative(v.averageAnnualPay,ctx,['averageAnnualPay','value'],{label:'average annual pay'})
 })
-export const companyEmploymentSchema=z.strictObject({schemaVersion:z.literal('company-employment-v1'),...common,companyId:id,reportId:id,reportType:text(64),reportPeriodStart:date,reportPeriodEnd:date,correctedReportId:id.nullable(),employees:z.array(employee).min(1).max(10_000),unsupportedFields:sortedUnique(text(256),0,256)}).superRefine((v,ctx)=>{
+const openDartReportId=z.string().length(14).regex(/^[0-9]{14}$/)
+export const companyEmploymentSchema=z.strictObject({schemaVersion:z.literal('company-employment-v1'),...common,companyId:id,reportId:openDartReportId,reportType:text(64),reportPeriodStart:date,reportPeriodEnd:date,correctedReportId:openDartReportId.nullable(),employees:z.array(employee).min(1).max(10_000),unsupportedFields:sortedUnique(text(256),0,256)}).superRefine((v,ctx)=>{
   if(v.reportPeriodStart>v.reportPeriodEnd)ctx.addIssue({code:'custom',message:'report date order'})
   for(let i=1;i<v.employees.length;i++)if(compareTuple([v.employees[i-1].businessSegment,v.employees[i-1].gender,v.employees[i-1].employmentType],[v.employees[i].businessSegment,v.employees[i].gender,v.employees[i].employmentType])>=0)ctx.addIssue({code:'custom',message:'employees must be sorted and unique',path:['employees',i]})
 })

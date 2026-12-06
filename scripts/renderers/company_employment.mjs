@@ -128,6 +128,10 @@ function esc(value) {
   return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 }
 
+export function renderReportHref(reportId) {
+  return esc(`https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${encodeURIComponent(reportId)}`)
+}
+
 function groupDigits(value) {
   const text = String(value), [whole, fraction] = text.split('.')
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
@@ -148,7 +152,7 @@ function recordState(value) {
 }
 
 function renderHtml(record, label) {
-  const reportUrl = `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${record.reportId}`
+  const reportUrl = renderReportHref(record.reportId)
   const rows = record.employees.map(row => `        <tr><td>${esc(row.businessSegment)}</td><td>${esc(row.gender)}</td><td>${esc(row.employmentType)}</td><td>${shown(row.employeeCount, 'people')}</td><td>${shown(row.averageTenureYears, 'years')}</td><td>${shown(row.annualPayroll, 'money')}</td><td>${shown(row.averageAnnualPay, 'money')}</td></tr>`).join('\n')
   const correction = record.correctedReportId === null ? '정정 전 보고서 없음' : `정정 전 보고서: ${esc(record.correctedReportId)}`
   const unsupported = record.unsupportedFields.length ? record.unsupportedFields.map(value => `<li>${esc(value)}</li>`).join('') : '<li>없음</li>'

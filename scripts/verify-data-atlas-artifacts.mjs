@@ -202,7 +202,7 @@ const LINEAGE_KEYS = ['schemaVersion', 'previousShardSha256', 'previousDatasetVe
 const LINEAGE_RECORD_KEYS = ['companyId', 'reportType', 'reportPeriodStart', 'reportPeriodEnd', 'currentReportId', 'previousReportId', 'correctedReportId']
 const DATASET_VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const PIN = /^[a-f0-9]{64}$/
-const REPORT_ID = /^\S{1,128}$/
+const REPORT_ID = /^[0-9]{14}$/
 function exactKeys(value, keys) {
   return value && typeof value === 'object' && !Array.isArray(value) && equalPaths(Object.keys(value).sort(compareCodeUnits), [...keys].sort(compareCodeUnits))
 }
