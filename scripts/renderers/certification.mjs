@@ -24,7 +24,7 @@ const fail=()=>{throw new Error('rendering-failed')}
 
 function validTimestamp(value){
   if(typeof value!=='string'||value.length>40)return false
-  const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,18}))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value);if(!m)return false
+  const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value);if(!m)return false
   const y=+m[1],mo=+m[2],d=+m[3],h=+m[4],mi=+m[5],s=+m[6],leap=y%4===0&&(y%100!==0||y%400===0)
   const days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][mo-1]
   return mo>=1&&mo<=12&&d>=1&&d<=days&&h<24&&mi<60&&s<60&&(m[8]==='Z'||(+m[10]<24&&+m[11]<60))
@@ -32,12 +32,18 @@ function validTimestamp(value){
 function timestampNs(value){
   if(!validTimestamp(value))fail();const m=/^(.*?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(value);if(!m)fail()
   const millis=Date.parse(`${m[1]}${m[3]}`);if(!Number.isFinite(millis))fail()
-  return BigInt(millis)*1_000_000n+BigInt((m[2]??'').slice(0,9).padEnd(9,'0')||'0')
+  return BigInt(millis)*1_000_000n+BigInt((m[2]??'').padEnd(9,'0')||'0')
 }
 function freshnessState(observed,generated,stale,expire){const age=timestampNs(generated)-timestampNs(observed);if(age<0n)fail();const hour=3_600_000_000_000n;return age<=BigInt(stale)*hour?'fresh':age<=BigInt(expire)*hour?'stale':'expired'}
 function canonicalAbsolute(v){return typeof v==='string'&&path.isAbsolute(v)&&path.normalize(v)===v&&!v.includes('\\')&&!v.includes('\0')}
-function parseArgs(argv){if(argv.length!==6)fail();const allowed=new Set(['--input','--output','--generated-at']),v={};for(let i=0;i<argv.length;i+=2){if(!allowed.has(argv[i])||Object.hasOwn(v,argv[i])||!argv[i+1])fail();v[argv[i]]=argv[i+1]}if(!canonicalAbsolute(v['--input'])||!canonicalAbsolute(v['--output'])||!validTimestamp(v['--generated-at']))fail();return{input:v['--input'],output:v['--output'],generatedAt:v['--generated-at']}}
-function assertRealDirectory(target,privateMode=false){const p=path.parse(target);let cur=p.root;for(const part of target.slice(p.root.length).split(path.sep).filter(Boolean)){cur=path.join(cur,part);const s=lstatSync(cur);if(s.isSymbolicLink()||!s.isDirectory())fail()}if(privateMode&&(lstatSync(target).mode&0o077)!==0)fail()}
+function parseArgs(argv){
+  if(argv.length!==7||argv.filter(x=>x==='--accept-synthetic-input').length!==1)fail()
+  const args=argv.filter(x=>x!=='--accept-synthetic-input'),allowed=new Set(['--input','--output','--generated-at']),v={}
+  for(let i=0;i<args.length;i+=2){if(!allowed.has(args[i])||Object.hasOwn(v,args[i])||!args[i+1])fail();v[args[i]]=args[i+1]}
+  if(!canonicalAbsolute(v['--input'])||!canonicalAbsolute(v['--output'])||!validTimestamp(v['--generated-at']))fail()
+  return{input:v['--input'],output:v['--output'],generatedAt:v['--generated-at']}
+}
+function assertRealDirectory(target,privateMode=false){const p=path.parse(target);let cur=p.root;for(const part of target.slice(p.root.length).split(path.sep).filter(Boolean)){cur=path.join(cur,part);const s=lstatSync(cur);if(s.isSymbolicLink()||!s.isDirectory())fail()}if(privateMode&&(lstatSync(target).mode&0o777)!==0o700)fail()}
 function readRegular(target,cap=MAX_FILE){const before=lstatSync(target);if(before.isSymbolicLink()||!before.isFile()||before.size<=0||before.size>cap||(before.mode&0o777)!==0o600)fail();const fd=openSync(target,constants.O_RDONLY|constants.O_NOFOLLOW);try{const s=fstatSync(fd);if(!s.isFile()||s.dev!==before.dev||s.ino!==before.ino||s.size!==before.size)fail();return readFileSync(fd)}finally{closeSync(fd)}}
 function parseJson(bytes){let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{fail()}try{return JSON.parse(text)}catch{fail()}}
 function safeScalars(value,depth=0){if(depth>20)fail();if(typeof value==='string'){if(/[\u0000-\u001f\u007f]|[\ud800-\udfff]/u.test(value))fail()}else if(Array.isArray(value)){for(const x of value)safeScalars(x,depth+1)}else if(value&&typeof value==='object'){for(const [k,x] of Object.entries(value)){safeScalars(k,depth+1);safeScalars(x,depth+1)}}}
@@ -75,7 +81,7 @@ function atomicNoReplace(source,dest){try{const out=execFileSync('/usr/bin/pytho
 function expectedOutput(payloads){return [...payloads.keys()].sort(compareCodeUnits)}
 function verifyExisting(output,payloads){const inv=walkBoundedInventory(output,{maxEntries:20_100,maxDepth:16,maxTotalBytes:MAX_TOTAL});if(JSON.stringify(inv.files)!==JSON.stringify(expectedOutput(payloads)))fail();const dirs=new Set(['compilation','schemas','shards','pages','pages/certifications','verification']);for(const p of payloads.keys()){let d=path.posix.dirname(p);while(d!=='.'){dirs.add(d);d=path.posix.dirname(d)}}if(JSON.stringify(inv.directories)!==JSON.stringify([...dirs].sort(compareCodeUnits)))fail();if((lstatSync(output).mode&0o777)!==0o700)fail();for(const d of dirs)if((lstatSync(path.join(output,...d.split('/'))).mode&0o777)!==0o700)fail();for(const [p,b] of payloads)if(!readRegular(path.join(output,...p.split('/')),Math.max(MAX_FILE,MAX_HTML)).equals(b))fail();return true}
 
-export function renderCertification({input,output,generatedAt}){
+export async function renderCertification({input,output,generatedAt}){
   assertRealDirectory(input,true);assertRealDirectory(path.dirname(output),true);const version=path.basename(input);if(path.basename(output)!==`${version}-rendered`||path.relative(input,output)===''||!path.relative(input,output).startsWith('..')||!path.relative(output,input).startsWith('..'))fail()
   const inv=walkBoundedInventory(input,{maxEntries:32,maxDepth:16,maxTotalBytes:MAX_INPUT_TOTAL});if(JSON.stringify(inv.files)!==JSON.stringify(EXPECTED)||JSON.stringify(inv.directories)!==JSON.stringify(EXPECTED_DIRS))fail();for(const d of EXPECTED_DIRS)if((lstatSync(path.join(input,d)).mode&0o777)!==0o700)fail()
   const bytesByPath=new Map(EXPECTED.map(p=>[p,readRegular(path.join(input,...p.split('/')),p===EXPECTED[0]?2*1024*1024:MAX_FILE)]));if(!bytesByPath.get(EXPECTED[1]).equals(readFileSync(CHECKED_SCHEMA)))fail()
@@ -92,9 +98,23 @@ export function renderCertification({input,output,generatedAt}){
   const receiptBytes=Buffer.from(`${JSON.stringify(receipt)}\n`);if(receiptBytes.length>2*1024*1024)fail();payloads.set('verification/page-receipt.json',receiptBytes)
   try{lstatSync(output);return verifyExisting(output,payloads)}catch(error){if(error?.message==='rendering-failed'||error?.code!=='ENOENT')throw error}
   const token=randomBytes(16).toString('hex'),probe=path.join(path.dirname(output),`.certification-probe-source-${token}`),probeDest=path.join(path.dirname(output),`.certification-probe-target-${token}`);mkdirSync(probe,{mode:0o700});try{atomicNoReplace(probe,probeDest)}finally{rmSync(probe,{recursive:true,force:true});rmSync(probeDest,{recursive:true,force:true})}
-  const stage=path.join(path.dirname(output),`.certification-stage-${token}`);mkdirSync(stage,{mode:0o700});let interrupted=false;const cleanup=()=>{interrupted=true;rmSync(stage,{recursive:true,force:true})};process.once('SIGINT',cleanup);process.once('SIGTERM',cleanup)
-  try{if(process.env.DATA_ATLAS_RENDERER_TEST_PAUSE==='1')Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5000);if(interrupted)fail();for(const [p,b] of payloads){if(process.env.DATA_ATLAS_RENDERER_TEST_FAULT==='write')fail();writeDurable(path.join(stage,...p.split('/')),b)}fsyncDirs(stage);atomicNoReplace(stage,output)}finally{process.removeListener('SIGINT',cleanup);process.removeListener('SIGTERM',cleanup);rmSync(stage,{recursive:true,force:true})}
+  const stage=path.join(path.dirname(output),`.certification-stage-${token}`);mkdirSync(stage,{mode:0o700});let interrupted=false,releasePause=null;const cleanup=()=>{interrupted=true;rmSync(stage,{recursive:true,force:true});releasePause?.()};process.once('SIGINT',cleanup);process.once('SIGTERM',cleanup)
+  try{
+    let written=0
+    for(const [p,b] of payloads){
+      if(process.env.DATA_ATLAS_RENDERER_TEST_FAULT==='write')fail()
+      writeDurable(path.join(stage,...p.split('/')),b);written++
+      await new Promise(resolve=>setImmediate(resolve))
+      if(process.env.DATA_ATLAS_RENDERER_TEST_HOOK==='pause-after-first-write'&&written===1){
+        process.stdout.write('materialized\n')
+        await new Promise(resolve=>{const timer=setTimeout(resolve,5000);releasePause=()=>{clearTimeout(timer);resolve()}})
+        releasePause=null
+      }
+      if(interrupted)fail()
+    }
+    fsyncDirs(stage);if(interrupted)fail();atomicNoReplace(stage,output)
+  }finally{process.removeListener('SIGINT',cleanup);process.removeListener('SIGTERM',cleanup);rmSync(stage,{recursive:true,force:true})}
   return receipt
 }
-async function main(){const o=parseArgs(process.argv.slice(2));renderCertification(o)}
+async function main(){const o=parseArgs(process.argv.slice(2));await renderCertification(o)}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){try{await main()}catch{process.stderr.write('certification-renderer: rendering-failed\n');process.exitCode=1}}

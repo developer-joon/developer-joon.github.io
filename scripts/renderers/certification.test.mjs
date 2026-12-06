@@ -28,11 +28,12 @@ async function fixture(version = '2026-12-07') {
   return { temp, input: path.join(parent, version), output: path.join(parent, `${version}-rendered`) }
 }
 
-function render(input, output, env = process.env) {
-  return spawnSync(process.execPath, ['scripts/renderers/certification.mjs', '--input', input, '--output', output, '--generated-at', generatedAt], { cwd: root, env, encoding: 'utf8', timeout: 10_000 })
+function render(input, output, env = process.env, extra = [], at = generatedAt) {
+  return spawnSync(process.execPath, ['scripts/renderers/certification.mjs', '--input', input, '--output', output, '--generated-at', at, '--accept-synthetic-input', ...extra], { cwd: root, env, encoding: 'utf8', timeout: 30_000 })
 }
 const fixedFailure = result => assert.deepEqual([result.status,result.stdout,result.stderr],[1,'','certification-renderer: rendering-failed\n'])
 async function treeFiles(rootPath) { const out=[]; async function walk(rel=''){ for(const e of await readdir(path.join(rootPath,rel),{withFileTypes:true})){const n=rel?`${rel}/${e.name}`:e.name;if(e.isDirectory())await walk(n);else out.push(n)} } await walk(); return out.sort() }
+async function treeState(rootPath) { const out=[]; async function walk(rel=''){for(const name of (await readdir(path.join(rootPath,rel))).sort()){const n=rel?`${rel}/${name}`:name,s=await lstat(path.join(rootPath,n)),type=s.isDirectory()?'dir':s.isFile()?'file':s.isSymbolicLink()?'symlink':s.isFIFO()?'fifo':'other';out.push([n,type,s.mode&0o777,s.size,type==='file'?sha(await readFile(path.join(rootPath,n))):null]);if(type==='dir')await walk(n)}}await walk();return out }
 async function cleanResidue(parent) { assert.deepEqual((await readdir(parent)).filter(x=>x.startsWith('.certification-')),[]) }
 
 async function rewriteCandidate(f, mutate) {
@@ -45,7 +46,56 @@ async function rewriteCandidate(f, mutate) {
   await writeFile(receiptPath,Buffer.concat([canonicalJsonBytes(receipt),Buffer.from('\n')]))
 }
 
-async function assertNoWriteFailure(mutate) { const f=await fixture(); try{await mutate(f);const before=new Map((await treeFiles(f.input)).map(async()=>[]));const result=render(f.input,f.output);fixedFailure(result);await assert.rejects(lstat(f.output));await cleanResidue(path.dirname(f.output))}finally{await rm(f.temp,{recursive:true,force:true})} }
+async function snapshot(rootPath) { const out=new Map(); for(const p of await treeFiles(rootPath))out.set(p,await readFile(path.join(rootPath,p))); return out }
+async function assertSnapshot(rootPath,before) { assert.deepEqual(await treeFiles(rootPath),[...before.keys()]);for(const [p,b] of before)assert.equal((await readFile(path.join(rootPath,p))).equals(b),true,p) }
+async function restoreFixtureModes(f) { for(const p of [f.input,path.join(f.input,'compilation'),path.join(f.input,'schemas'),path.join(f.input,'shards')])try{await chmod(p,0o700)}catch{} }
+async function assertNoWriteFailure(mutate, options={}) { const f=await fixture(options.version); try{await mutate(f);const before=options.skipInputCheck?null:options.inputTreeState?await treeState(f.input):await snapshot(f.input);const result=render(f.input,f.output,options.env??process.env,options.extra??[],options.generatedAt??generatedAt);fixedFailure(result);await assert.rejects(lstat(f.output));if(before)await (options.inputTreeState?assert.deepEqual(await treeState(f.input),before):assertSnapshot(f.input,before));await cleanResidue(path.dirname(f.output))}finally{await restoreFixtureModes(f);await rm(f.temp,{recursive:true,force:true})} }
+
+test('synthetic CLI requires one exact explicit operator opt-in before output mutation', async t=>{
+  for(const [name,args] of [
+    ['absent', ['--input','INPUT','--output','OUTPUT','--generated-at',generatedAt]],
+    ['duplicate', ['--input','INPUT','--output','OUTPUT','--generated-at',generatedAt,'--accept-synthetic-input','--accept-synthetic-input']],
+    ['wrong value form', ['--input','INPUT','--output','OUTPUT','--generated-at',generatedAt,'--accept-synthetic-input=true']],
+    ['unknown flag', ['--input','INPUT','--output','OUTPUT','--generated-at',generatedAt,'--accept-synthetic']],
+  ])await t.test(name,async()=>{const f=await fixture();try{const argv=args.map(x=>x==='INPUT'?f.input:x==='OUTPUT'?f.output:x);const before=await snapshot(f.input);const result=spawnSync(process.execPath,['scripts/renderers/certification.mjs',...argv],{cwd:root,encoding:'utf8',timeout:5000});fixedFailure(result);await assert.rejects(lstat(f.output));await assertSnapshot(f.input,before);await cleanResidue(path.dirname(f.output))}finally{await rm(f.temp,{recursive:true,force:true})}})
+})
+
+test('input root and every structural directory require exact 0700 modes before output mutation',async t=>{
+  for(const relative of ['', 'compilation', 'schemas', 'shards'])for(const mode of [0o500,0o755])await t.test(`${relative||'root'} ${mode.toString(8)}`,()=>assertNoWriteFailure(f=>chmod(path.join(f.input,relative),mode)))
+})
+
+test('RFC3339 wire precision rejects a tenth digit without truncating chronology',async t=>{
+  await t.test('generated-at tenth digit',()=>assertNoWriteFailure(async f=>{const p=path.join(f.input,'compilation/certification-receipt.json');const v=JSON.parse(await readFile(p));v.generatedAt='2026-12-07T00:00:00.0000000000Z';await writeFile(p,Buffer.concat([canonicalJsonBytes(v),Buffer.from('\n')]))},{generatedAt:'2026-12-07T00:00:00.0000000000Z'}))
+  for(const [name,field,index,value] of [
+    ['schedule equality tenth digit','schedulePartitions',0,'2026-12-07T00:00:00.0000000000Z'],
+    ['statistics future tenth digit','statisticsPartitions',0,'2026-12-07T00:00:00.0000000001Z'],
+    ['fee malformed empty fraction','fees',0,'2026-12-07T00:00:00.Z'],
+  ])await t.test(name,()=>assertNoWriteFailure(f=>rewriteCandidate(f,async s=>{s.records[0][field][index].sourceObservedAt=value})))
+})
+
+test('special files and rebound receipt, schema, and inventory mismatches reach production guards',async t=>{
+  await t.test('FIFO handoff leaf is rejected without hang or write',()=>assertNoWriteFailure(async f=>{const p=path.join(f.input,'search-index.json');await rm(p);assert.equal(spawnSync('mkfifo',[p]).status,0)},{inputTreeState:true}))
+  await t.test('receipt count mismatch after valid pinned inputs',()=>assertNoWriteFailure(async f=>{const p=path.join(f.input,'compilation/certification-receipt.json');const v=JSON.parse(await readFile(p));v.candidateRecordCount++;v.inventoryTotals.candidateRecords++;await writeFile(p,Buffer.concat([canonicalJsonBytes(v),Buffer.from('\n')]))}))
+  await t.test('checked schema mismatch after receipt digest refresh',()=>assertNoWriteFailure(async f=>{const schema=path.join(f.input,'schemas/certification-v1.schema.json');await writeFile(schema,'{}\n');const receiptPath=path.join(f.input,'compilation/certification-receipt.json'),v=JSON.parse(await readFile(receiptPath)),pin=v.files.find(x=>x.path==='schemas/certification-v1.schema.json'),bytes=await readFile(schema);pin.sha256=sha(bytes);pin.byteCount=bytes.length;await writeFile(receiptPath,Buffer.concat([canonicalJsonBytes(v),Buffer.from('\n')]))}))
+  await t.test('receipt inventory mismatch with valid file digests',()=>assertNoWriteFailure(async f=>{const p=path.join(f.input,'compilation/certification-receipt.json');const v=JSON.parse(await readFile(p));v.inventoryTotals.schemas=2;await writeFile(p,Buffer.concat([canonicalJsonBytes(v),Buffer.from('\n')]))}))
+})
+
+test('production inventory entry and depth bounds accept exact maxima and reject max plus one',async()=>{
+  const temp=await mkdtemp(path.join(os.tmpdir(),'certification-boundary-'));try{
+    for(let i=0;i<32;i++)await writeFile(path.join(temp,`f${String(i).padStart(2,'0')}`),'x')
+    assert.equal(walkBoundedInventory(temp,{maxEntries:32,maxDepth:16,maxTotalBytes:32}).entries,32)
+    await writeFile(path.join(temp,'overflow'),'x');assert.throws(()=>walkBoundedInventory(temp,{maxEntries:32,maxDepth:16,maxTotalBytes:33}),/rendering-failed/);await rm(path.join(temp,'overflow'))
+    let current=temp;for(let i=0;i<16;i++){current=path.join(current,'d');await mkdir(current)}
+    assert.equal(walkBoundedInventory(temp,{maxEntries:48,maxDepth:16,maxTotalBytes:32}).entries,48)
+    await mkdir(path.join(current,'d'));assert.throws(()=>walkBoundedInventory(temp,{maxEntries:49,maxDepth:16,maxTotalBytes:32}),/rendering-failed/)
+  }finally{await rm(temp,{recursive:true,force:true})}
+})
+
+test('certification CLI provenance ignores PATH git and binds the authenticated linked-worktree HEAD',async()=>{
+  const f=await fixture();try{const bin=path.join(f.temp,'bin'),sentinel=path.join(f.temp,'git-invoked');await mkdir(bin);const fake=path.join(bin,'git');await writeFile(fake,`#!/bin/sh\n: > "${sentinel}"\n/bin/sleep 30\n`);await chmod(fake,0o700)
+    const result=render(f.input,f.output,{...process.env,PATH:`${bin}:${process.env.PATH}`});assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[0,null,'','']);await assert.rejects(lstat(sentinel));const receipt=JSON.parse(await readFile(path.join(f.output,'verification/page-receipt.json')));assert.equal(receipt.generatorCommit,sha(Buffer.from(resolveRepositoryHead(root),'ascii')))
+  }finally{await rm(f.temp,{recursive:true,force:true})}
+})
 
 test('official URL is component-encoded then attribute-escaped',()=>{
   assert.equal(renderOfficialHref('https://example.go.kr/cert/T100?a="&b=x'), 'https://example.go.kr/cert/T100?a=%22%26b%3Dx')
@@ -101,9 +151,36 @@ test('bounds, failures, interruption, divergence, and deterministic exact rerun 
     let r=render(f.input,f.output,{...process.env,DATA_ATLAS_RENDERER_TEST_FAULT:'write'});fixedFailure(r);await cleanResidue(path.dirname(f.output))
     r=render(f.input,f.output);assert.equal(r.status,0,r.stderr);const first=new Map();for(const p of await treeFiles(f.output))first.set(p,await readFile(path.join(f.output,p)))
     r=render(f.input,f.output);assert.equal(r.status,0,r.stderr);for(const [p,b] of first)assert.equal((await readFile(path.join(f.output,p))).equals(b),true,p)
-    await writeFile(path.join(f.output,'divergent'),'x');r=render(f.input,f.output);fixedFailure(r);assert.equal(await readFile(path.join(f.output,'divergent'),'utf8'),'x')
   }finally{await rm(f.temp,{recursive:true,force:true})}
-  const f2=await fixture('interrupt');try{const child=spawn(process.execPath,['scripts/renderers/certification.mjs','--input',f2.input,'--output',f2.output,'--generated-at',generatedAt],{cwd:root,env:{...process.env,DATA_ATLAS_RENDERER_TEST_PAUSE:'1'}});await new Promise(r=>setTimeout(r,300));child.kill('SIGTERM');await new Promise(r=>child.once('exit',r));await assert.rejects(lstat(f2.output));await cleanResidue(path.dirname(f2.output))}finally{await rm(f2.temp,{recursive:true,force:true})}
+})
+
+test('every divergent existing-tree shape is rejected without replacement',async t=>{
+  const cases=[
+    ['extra file',f=>writeFile(path.join(f.output,'extra'),'x')],
+    ['missing file',f=>rm(path.join(f.output,'search-index.json'))],
+    ['replaced file bytes',f=>writeFile(path.join(f.output,'search-index.json'),'{}\n')],
+    ['file mode',f=>chmod(path.join(f.output,'search-index.json'),0o644)],
+    ['symlink file',async f=>{const p=path.join(f.output,'search-index.json');await rm(p);await symlink(path.join(f.output,'shards/0000.json'),p)}],
+    ['FIFO file',async f=>{const p=path.join(f.output,'search-index.json');await rm(p);assert.equal(spawnSync('mkfifo',[p]).status,0)}],
+    ['directory mode',f=>chmod(path.join(f.output,'pages'),0o755)],
+    ['missing directory',f=>rm(path.join(f.output,'pages'),{recursive:true})],
+    ['symlink directory',async f=>{const p=path.join(f.output,'pages');await rm(p,{recursive:true});await symlink(path.join(f.output,'schemas'),p)}],
+    ['extra directory',f=>mkdir(path.join(f.output,'extra-dir'))],
+  ]
+  for(const [name,mutate] of cases)await t.test(name,async()=>{const f=await fixture();try{const inputBefore=await snapshot(f.input);assert.equal(render(f.input,f.output).status,0);await mutate(f);const beforeStat=await lstat(f.output),beforeTree=await treeState(f.output);const result=render(f.input,f.output);fixedFailure(result);const afterStat=await lstat(f.output);assert.deepEqual([afterStat.dev,afterStat.ino],[beforeStat.dev,beforeStat.ino]);assert.deepEqual(await treeState(f.output),beforeTree);await assertSnapshot(f.input,inputBefore);await cleanResidue(path.dirname(f.output));for(const p of prohibited)assert.equal((await treeFiles(f.output)).includes(p),false,p)}finally{await restoreFixtureModes(f);await rm(f.temp,{recursive:true,force:true})}})
+})
+
+test('SIGTERM during actual materialization cleans owned staging and permits immediate retry',async()=>{
+  const f=await fixture('signal-write');try{const inputBefore=await snapshot(f.input),stable=path.join(path.dirname(f.output),'stable-rendered');await mkdir(stable,{mode:0o700});await writeFile(path.join(stable,'sentinel'),'stable');const stableBefore=await snapshot(stable)
+    const child=spawn(process.execPath,['scripts/renderers/certification.mjs','--input',f.input,'--output',f.output,'--generated-at',generatedAt,'--accept-synthetic-input'],{cwd:root,env:{...process.env,DATA_ATLAS_RENDERER_TEST_HOOK:'pause-after-first-write'},stdio:['ignore','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',b=>{stdout+=b});child.stderr.on('data',b=>{stderr+=b});await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('materialization readiness timeout')),5000);child.stdout.on('data',()=>{if(stdout.includes('materialized\n')){clearTimeout(timer);resolve()}});child.once('exit',()=>{clearTimeout(timer);reject(new Error('renderer exited before readiness'))})});child.kill('SIGTERM');const code=await new Promise(resolve=>child.once('exit',resolve));assert.equal(code,1);assert.equal(stdout,'materialized\n');assert.equal(stderr,'certification-renderer: rendering-failed\n');await assert.rejects(lstat(f.output));await cleanResidue(path.dirname(f.output));await assertSnapshot(f.input,inputBefore);await assertSnapshot(stable,stableBefore)
+    const retry=render(f.input,f.output);assert.equal(retry.status,0,retry.stderr)
+  }finally{await rm(f.temp,{recursive:true,force:true})}
+})
+
+test('shared rename helper permits certification names only and preserves no-replace semantics',async()=>{
+  const parent=await mkdtemp(path.join(os.tmpdir(),'certification-helper-'));await chmod(parent,0o700);try{const helper=path.join(root,'scripts/renderers/rename_noreplace.py'),token='a'.repeat(32),source=path.join(parent,`.certification-stage-${token}`),destination=path.join(parent,'v-rendered');await mkdir(source);await mkdir(destination,{mode:0o711});let result=spawnSync('/usr/bin/python3',[helper,source,destination],{encoding:'utf8'});assert.deepEqual([result.status,result.stdout,result.stderr],[10,'','']);assert.equal((await lstat(source)).isDirectory(),true);assert.equal((await lstat(destination)).mode&0o777,0o711)
+    const near=path.join(parent,`.certificationx-stage-${token}`);await mkdir(near);result=spawnSync('/usr/bin/python3',[helper,near,path.join(parent,'other-rendered')],{encoding:'utf8'});assert.deepEqual([result.status,result.stdout,result.stderr],[12,'','']);assert.equal((await lstat(near)).isDirectory(),true)
+  }finally{await rm(parent,{recursive:true,force:true})}
 })
 
 test('shared bounded inventory and safe repository resolver remain available',async()=>{
