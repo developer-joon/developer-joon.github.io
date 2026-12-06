@@ -15,7 +15,7 @@ import jsonschema
 from scripts.data_atlas.http_transport import BoundedResponse, TransportError
 from scripts.data_atlas import collect as collector
 from scripts.data_atlas.collect import HTTPStatusError, TransientCollectionError, retry_page
-from scripts.data_atlas.opendart_employees import ADAPTER, EmployeesError, OpenDartEmployeesAdapter
+from scripts.data_atlas.opendart_employees import ADAPTER, EmployeesError, OpenDartEmployeesAdapter, _raw_result
 from scripts.tests.test_data_atlas_opendart_employees import canonical, clean_ledger, ledger
 
 
@@ -183,6 +183,7 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
 
         class Context:
             mode = "live"; dataset_version = VERSION; source_observed_at = None
+            decoded_bytes_limit = 32 * 1024 * 1024
             sources = ({"sourceId": "opendart-employees", "endpoints": [{
                 "url": "https://opendart.fss.or.kr/api/empSttus.json",
                 "maxRequestsPerMinute": 10, "maxPageSize": 1000,
@@ -252,6 +253,7 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
 
         class Context:
             mode = "live"; dataset_version = VERSION; source_observed_at = None
+            decoded_bytes_limit = 32 * 1024 * 1024
             sources = ({"sourceId": "opendart-employees", "endpoints": [{
                 "url": "https://opendart.fss.or.kr/api/empSttus.json",
                 "maxRequestsPerMinute": 10, "maxPageSize": 1000,
@@ -283,6 +285,94 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         self.assertEqual(context.starts, [0.0, 6.0])
         self.assertEqual(clock.sleeps, [1, 3.0])
 
+    def test_live_bounds_aggregate_response_bytes_before_parse_or_retention(self):
+        mebibyte = 1024 * 1024
+        limit = 32 * mebibyte
+
+        def body(size):
+            envelope = b'{"status":"000","message":"","list":[]}'
+            return envelope + b" " * (size - len(envelope))
+
+        class Response:
+            status = 200
+            def __init__(self, content):
+                self.body, self.closed = content, False
+            def close(self): self.closed = True
+
+        class Transport:
+            def __init__(self, context): self.context, self.closed = context, False
+            def request(self, url, **kwargs):
+                response = Response(self.context.bodies.pop(0))
+                self.context.responses.append(response)
+                return response
+            def close(self): self.closed = True
+
+        class Context:
+            mode = "live"; dataset_version = VERSION; source_observed_at = None
+            decoded_bytes_limit = limit
+            sources = ({"sourceId": "opendart-employees", "endpoints": [{
+                "url": "https://opendart.fss.or.kr/api/empSttus.json",
+                "maxRequestsPerMinute": 10, "maxPageSize": 1000,
+            }]},)
+            def __init__(self, bodies):
+                self.bodies, self.responses, self.transports = list(bodies), [], []
+            def credential_for(self, source, endpoint): return SECRET
+            def transport(self, source, endpoint):
+                transport = Transport(self); self.transports.append(transport); return transport
+            def fetch_page(self, operation, source, max_attempts=3): return operation()
+
+        identities = {f"{index:08d}": f"KR-BIZ-{index:010d}" for index in range(3)}
+        parsed = {"status": "000", "message": "", "list": []}
+        cases = (
+            ((12 * mebibyte, 12 * mebibyte, 8 * mebibyte), True, 3),
+            ((12 * mebibyte, 12 * mebibyte, 8 * mebibyte + 1), False, 2),
+            ((12 * mebibyte, 12 * mebibyte, 12 * mebibyte), False, 2),
+        )
+        for sizes, accepted, parse_count in cases:
+            context = Context([body(size) for size in sizes])
+            readings = iter((0.0, 6.0, 12.0))
+            adapter = OpenDartEmployeesAdapter(monotonic=lambda: next(readings), sleep=lambda _: None)
+            with self.subTest(sizes=sizes), \
+                    mock.patch.object(adapter, "_identity", return_value=(identities, "a" * 64)), \
+                    mock.patch("scripts.data_atlas.opendart_employees.parse_response",
+                               return_value=parsed) as parse, \
+                    mock.patch("scripts.data_atlas.opendart_employees._raw_result",
+                               wraps=_raw_result) as finish:
+                if accepted:
+                    result = adapter.live(context)
+                    self.assertEqual(result["pageCount"], 3)
+                    self.assertEqual(finish.call_count, 1)
+                else:
+                    with self.assertRaisesRegex(EmployeesError, "^response byte limit exceeded$"):
+                        adapter.live(context)
+                    self.assertEqual(finish.call_count, 0)
+                self.assertEqual(parse.call_count, parse_count)
+            self.assertTrue(all(item.closed for item in context.responses))
+            self.assertTrue(all(item.closed for item in context.transports))
+            self.assertNotIn(SECRET, repr(context.responses))
+
+    def test_fixture_bounds_canonical_response_bytes_before_parse_or_append(self):
+        fixture = json.loads(FIXTURE.read_text())
+        fixture["requests"] = [fixture["requests"][0]] * 3
+        context = mock.Mock(mode="fixture", fixture_input=FIXTURE, accept_synthetic_input=True,
+                            dataset_version=VERSION, source_observed_at=None, decoded_bytes_limit=8,
+                            sources=({"sourceId": "opendart-employees", "endpoints": [{
+                                "url": "https://opendart.fss.or.kr/api/empSttus.json", "maxPageSize": 1000,
+                            }]},))
+        parsed = {"status": "000", "message": "", "list": []}
+        adapter = OpenDartEmployeesAdapter()
+        with mock.patch("scripts.data_atlas.opendart_employees.load_fixture", return_value=fixture), \
+                mock.patch.object(adapter, "_identity", return_value=({"00000000": "KR-BIZ-0000000000"}, "a" * 64)), \
+                mock.patch("scripts.data_atlas.opendart_employees.canonical_bytes",
+                           side_effect=(b"1234", b"5678", b"9")), \
+                mock.patch("scripts.data_atlas.opendart_employees.parse_response",
+                           return_value=parsed) as parse, \
+                mock.patch("scripts.data_atlas.opendart_employees._raw_result") as finish:
+            with self.assertRaisesRegex(EmployeesError, "^response byte limit exceeded$"):
+                adapter.fixture(context)
+        self.assertEqual(parse.call_count, 2)
+        self.assertEqual(finish.call_count, 0)
+
     def test_pacer_fails_closed_on_monotonic_anomalies_without_busy_looping(self):
         readings = iter((10.0, 9.0, 15.0))
         sleeps = []
@@ -306,6 +396,7 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         fixture["requests"] = [fixture["requests"][0], fixture["requests"][0]]
         context = mock.Mock(mode="fixture", fixture_input=FIXTURE, accept_synthetic_input=True,
                             dataset_version=VERSION, source_observed_at=None,
+                            decoded_bytes_limit=32 * 1024 * 1024,
                             sources=({"sourceId": "opendart-employees", "endpoints": [{
                                 "url": "https://opendart.fss.or.kr/api/empSttus.json", "maxPageSize": 1000,
                             }]},))

@@ -252,6 +252,7 @@ class AdapterContext:
     fixture_input: str | None = None
     accept_synthetic_input: bool = False
     source_observed_at: str | None = None
+    decoded_bytes_limit: int | None = field(default=None, repr=False)
 
     def credential_for(self, source_id: str, endpoint: str) -> str | None:
         if not isinstance(source_id, str):
@@ -947,6 +948,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         _transport_factory=transport_factory,
         _connect_timeout=validated_limits["connect_timeout"],
         _read_timeout=validated_limits["read_timeout"],
+        decoded_bytes_limit=validated_limits["decoded_bytes"],
     )
     try:
         preflight = getattr(adapter, "preflight", None)

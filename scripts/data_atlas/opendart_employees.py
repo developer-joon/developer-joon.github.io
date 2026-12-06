@@ -701,6 +701,19 @@ def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, o
             for path, (body, _, _) in sorted(compiled.items(), key=lambda item: _utf16(item[0]))]
 
 
+def _response_byte_limit(context) -> int:
+    limit = getattr(context, "decoded_bytes_limit", None)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        raise EmployeesError("invalid response byte limit")
+    return limit
+
+
+def _bounded_aggregate_bytes(running_bytes: int, body: bytes, limit: int) -> int:
+    if not isinstance(body, bytes) or len(body) > limit or running_bytes > limit - len(body):
+        raise EmployeesError("response byte limit exceeded")
+    return running_bytes + len(body)
+
+
 class OpenDartEmployeesAdapter:
     def __init__(self, *, monotonic=time.monotonic, sleep=time.sleep):
         self._monotonic = monotonic
@@ -785,12 +798,15 @@ class OpenDartEmployeesAdapter:
         payloads = []
         candidate_keys = set()
         raw_rows = 0
+        running_bytes = 0
+        byte_limit = _response_byte_limit(context)
         page_limit = self._page_limit(context)
         year = str(_year(context.dataset_version))
         for request in requests:
             if request["businessYear"] != year or request["reprtCode"] != REPORT_CODE:
                 raise EmployeesError("fixture request mismatch")
             body = canonical_bytes(request["response"])
+            running_bytes = _bounded_aggregate_bytes(running_bytes, body, byte_limit)
             parsed = parse_response(body, max_rows=page_limit)
             page_rows = len(parsed["list"])
             if raw_rows > MAX_ROWS - page_rows:
@@ -808,6 +824,8 @@ class OpenDartEmployeesAdapter:
         payloads = []
         candidate_keys = set()
         raw_rows = 0
+        running_bytes = 0
+        byte_limit = _response_byte_limit(context)
         page_limit = self._page_limit(context)
         request_interval = self._request_interval(context)
         previous_attempt_start = None
@@ -827,6 +845,7 @@ class OpenDartEmployeesAdapter:
                     response = transport.request(url, content_types={"application/json"})
                     if response.status != 200:
                         raise HTTPStatusError(response.status)
+                    _bounded_aggregate_bytes(running_bytes, response.body, byte_limit)
                     parsed = parse_response(response.body, max_rows=page_limit)
                     page_rows = len(parsed["list"])
                     if raw_rows > MAX_ROWS - page_rows:
@@ -846,6 +865,7 @@ class OpenDartEmployeesAdapter:
                                 pass
 
             body, parsed = context.fetch_page(attempt, SOURCE_ID)
+            running_bytes = _bounded_aggregate_bytes(running_bytes, body, byte_limit)
             page_rows = len(parsed["list"])
             raw_rows += page_rows
             candidate_keys.update((row["corp_code"], row["rcept_no"]) for row in parsed["list"])
