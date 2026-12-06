@@ -15,7 +15,7 @@ import jsonschema
 from scripts.data_atlas.http_transport import BoundedResponse, TransportError
 from scripts.data_atlas import collect as collector
 from scripts.data_atlas.collect import HTTPStatusError, TransientCollectionError, retry_page
-from scripts.data_atlas.opendart_employees import ADAPTER
+from scripts.data_atlas.opendart_employees import ADAPTER, EmployeesError, OpenDartEmployeesAdapter
 from scripts.tests.test_data_atlas_opendart_employees import canonical, clean_ledger, ledger
 
 
@@ -183,8 +183,15 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
 
         class Context:
             mode = "live"; dataset_version = VERSION; source_observed_at = None
+            sources = ({"sourceId": "opendart-employees", "endpoints": [{
+                "url": "https://opendart.fss.or.kr/api/empSttus.json",
+                "maxRequestsPerMinute": 10, "maxPageSize": 1000,
+            }]},)
             def __init__(self, outcomes):
                 self.outcomes, self.transports, self.events = list(outcomes), [], []
+                self.now = 0.0
+            def monotonic(self): return self.now
+            def pacing_sleep(self, seconds): self.now += seconds
             def credential_for(self, source, endpoint): return SECRET
             def transport(self, source, endpoint):
                 transport = Transport(self.outcomes.pop(0), self.events)
@@ -200,20 +207,119 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
             ([Response(400)], 1, False),
             ([TransportError("read failed"), Response(200)], 2, True),
         ]
-        with mock.patch.object(ADAPTER, "_identity", return_value=({"00000000": "KR-BIZ-0000000000"}, "a" * 64)):
-            for outcomes, attempts, success in cases:
-                context = Context(outcomes)
+        for outcomes, attempts, success in cases:
+            context = Context(outcomes)
+            adapter = OpenDartEmployeesAdapter(monotonic=context.monotonic, sleep=context.pacing_sleep)
+            with mock.patch.object(adapter, "_identity", return_value=({"00000000": "KR-BIZ-0000000000"}, "a" * 64)):
                 with self.subTest(statuses=[getattr(item, "status", type(item).__name__) for item in outcomes]):
                     if success:
-                        result = ADAPTER.live(context)
+                        result = adapter.live(context)
                         self.assertEqual(result["rowCount"], 2)
                     else:
                         with self.assertRaises((HTTPStatusError, TransientCollectionError)):
-                            ADAPTER.live(context)
+                            adapter.live(context)
                     self.assertEqual(len(context.transports), attempts)
                     self.assertTrue(all(item.closed for item in context.transports))
                     self.assertTrue(all(item.closed for item in outcomes if isinstance(item, Response)))
         self.assertNotIn(SECRET, repr(cases))
+
+    def test_live_paces_every_transport_attempt_across_companies_and_retries(self):
+        class Clock:
+            def __init__(self):
+                self.now = 0.0
+                self.sleeps = []
+            def monotonic(self): return self.now
+            def sleep(self, seconds):
+                self.sleeps.append(seconds)
+                self.now += seconds
+
+        class Response:
+            def __init__(self, status, body): self.status, self.body = status, body
+            def close(self): pass
+
+        class Transport:
+            def __init__(self, context): self.context = context
+            def request(self, url, **kwargs):
+                self.context.starts.append(self.context.clock.now)
+                self.context.clock.now += self.context.operation_seconds
+                code = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["corp_code"][0]
+                value = json.loads(FakeTransport.body)
+                for row in value["list"]:
+                    row["corp_code"] = code
+                return Response(self.context.statuses.pop(0) if self.context.statuses else 200,
+                                canonical(value))
+            def close(self): pass
+
+        class Context:
+            mode = "live"; dataset_version = VERSION; source_observed_at = None
+            sources = ({"sourceId": "opendart-employees", "endpoints": [{
+                "url": "https://opendart.fss.or.kr/api/empSttus.json",
+                "maxRequestsPerMinute": 10, "maxPageSize": 1000,
+            }]},)
+            def __init__(self, clock, statuses=(), operation_seconds=0.0):
+                self.clock, self.statuses = clock, list(statuses)
+                self.operation_seconds, self.starts = operation_seconds, []
+            def credential_for(self, source, endpoint): return SECRET
+            def transport(self, source, endpoint): return Transport(self)
+            def fetch_page(self, operation, source, max_attempts=3):
+                return retry_page(operation, retryable_statuses={503}, sleep=self.clock.sleep,
+                                  max_attempts=max_attempts)
+
+        clock = Clock()
+        adapter = OpenDartEmployeesAdapter(monotonic=clock.monotonic, sleep=clock.sleep)
+        identities = {f"{index:08d}": f"KR-BIZ-{index:010d}" for index in range(11)}
+        context = Context(clock)
+        with mock.patch.object(adapter, "_identity", return_value=(identities, "a" * 64)):
+            result = adapter.live(context)
+        self.assertEqual(result["pageCount"], 11)
+        self.assertEqual(context.starts, [index * 6.0 for index in range(11)])
+        self.assertNotIn(SECRET, repr(result))
+
+        clock = Clock()
+        adapter = OpenDartEmployeesAdapter(monotonic=clock.monotonic, sleep=clock.sleep)
+        context = Context(clock, statuses=(503, 200), operation_seconds=2.0)
+        with mock.patch.object(adapter, "_identity", return_value=({"00000000": "KR-BIZ-0000000000"}, "a" * 64)):
+            adapter.live(context)
+        self.assertEqual(context.starts, [0.0, 6.0])
+        self.assertEqual(clock.sleeps, [1, 3.0])
+
+    def test_pacer_fails_closed_on_monotonic_anomalies_without_busy_looping(self):
+        readings = iter((10.0, 9.0, 15.0))
+        sleeps = []
+        adapter = OpenDartEmployeesAdapter(monotonic=lambda: next(readings),
+                                           sleep=lambda seconds: sleeps.append(seconds))
+        first = adapter._pace(None, 6.0)
+        with self.assertRaisesRegex(EmployeesError, "request pacing failed"):
+            adapter._pace(first, 6.0)
+        self.assertEqual(sleeps, [6.0])
+
+        adapter = OpenDartEmployeesAdapter(monotonic=lambda: float("nan"), sleep=lambda _: None)
+        with self.assertRaisesRegex(EmployeesError, "request pacing failed"):
+            adapter._pace(None, 6.0)
+
+    def test_fixture_rejects_aggregate_overflow_before_offending_page_state_is_retained(self):
+        class OffendingRows(list):
+            def __iter__(self):
+                raise AssertionError("offending candidate rows retained")
+
+        fixture = json.loads(FIXTURE.read_text())
+        fixture["requests"] = [fixture["requests"][0], fixture["requests"][0]]
+        context = mock.Mock(mode="fixture", fixture_input=FIXTURE, accept_synthetic_input=True,
+                            dataset_version=VERSION, source_observed_at=None,
+                            sources=({"sourceId": "opendart-employees", "endpoints": [{
+                                "url": "https://opendart.fss.or.kr/api/empSttus.json", "maxPageSize": 1000,
+                            }]},))
+        accepted = {"list": json.loads(FIXTURE.read_text())["requests"][0]["response"]["list"]}
+        offending = {"list": OffendingRows([object()])}
+        adapter = OpenDartEmployeesAdapter(sleep=lambda _: (_ for _ in ()).throw(
+            AssertionError("fixture pacing sleep called")))
+        with mock.patch("scripts.data_atlas.opendart_employees.load_fixture", return_value=fixture), \
+                mock.patch.object(adapter, "_identity", return_value=({"00000000": "KR-BIZ-0000000000"}, "a" * 64)), \
+                mock.patch("scripts.data_atlas.opendart_employees.canonical_bytes", return_value=b"page"), \
+                mock.patch("scripts.data_atlas.opendart_employees.parse_response", side_effect=[accepted, offending]), \
+                mock.patch("scripts.data_atlas.opendart_employees.MAX_ROWS", 2):
+            with self.assertRaisesRegex(EmployeesError, "response row limit exceeded"):
+                adapter.fixture(context)
 
     def test_identity_failures_happen_before_credential_or_transport_and_write_nothing(self):
         real_get = os.environ.get

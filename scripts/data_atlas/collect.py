@@ -1172,8 +1172,14 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
                     raise CollectionError("publication ownership indeterminate") from None
 
 
+class _SanitizedParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise CollectionError("invalid arguments")
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python3 -m scripts.data_atlas.collect")
+    parser = _SanitizedParser(prog="python3 -m scripts.data_atlas.collect", add_help=False,
+                              allow_abbrev=False, exit_on_error=False)
     parser.add_argument("--service", required=True, choices=sorted(SERVICES))
     parser.add_argument("--mode", required=True, choices=("fixture", "live"))
     parser.add_argument("--source-registry", required=True)
@@ -1190,16 +1196,28 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _reject_duplicate_options(argv: list[str]) -> None:
+    options = [item.split("=", 1)[0] for item in argv
+               if isinstance(item, str) and item.startswith("--")]
+    if len(options) != len(set(options)):
+        raise CollectionError("invalid arguments")
+
+
 def main(argv: list[str] | None = None) -> int:
+    import sys
+    supplied = list(sys.argv[1:] if argv is None else argv)
+    if supplied == ["--help"]:
+        sys.stdout.write("data-atlas-collector: --service SERVICE --mode MODE --source-registry PATH --dataset-version VERSION --raw-root PATH --candidate PATH --receipt PATH\n")
+        return 0
     try:
-        args = _parser().parse_args(argv)
+        _reject_duplicate_options(supplied)
+        args = _parser().parse_args(supplied)
         if args.service == "company-employment" and args.service not in ADAPTERS:
             from . import opendart_employees
             ADAPTERS[args.service] = opendart_employees.ADAPTER
         collect(args)
         return 0
-    except (CollectionError, TransportError):
-        import sys
+    except (CollectionError, TransportError, argparse.ArgumentError):
         sys.stderr.write("data-atlas-collector: collection-failed\n")
         return 1
 

@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -221,6 +223,39 @@ class CollectorTests(unittest.TestCase):
                 contextlib.redirect_stderr(stderr):
             self.assertEqual(main(cli), 1)
         self.assertEqual(stderr.getvalue(), "data-atlas-collector: collection-failed\n")
+
+    def test_cli_sanitizes_all_parse_failures_and_normalized_duplicate_options(self):
+        base = ["--service", SERVICE, "--mode", "fixture", "--source-registry", str(self.registry),
+                "--dataset-version", VERSION, "--raw-root", str(self.raw),
+                "--candidate", str(self.candidate), "--receipt", str(self.receipt),
+                "--identity-ledger", "ledger", "--identity-ledger-sha256", "a" * 64,
+                "--fixture-input", "fixture", "--previous-employment-shard", "previous",
+                "--previous-employment-shard-sha256", "b" * 64, "--accept-synthetic-input"]
+        duplicate_names = ("service", "mode", "source-registry", "dataset-version", "raw-root",
+                           "candidate", "receipt", "identity-ledger", "identity-ledger-sha256",
+                           "fixture-input", "previous-employment-shard",
+                           "previous-employment-shard-sha256")
+        cases = (["--unknown", "RAW-SECRET-VALUE"], ["--service"],
+                 ["--service", "RAW-SECRET-VALUE"], ["--"], ["RAW-SECRET-VALUE"],
+                 base + ["--accept-synthetic-input"],
+                 ["--accept-synthetic-input=true", *base])
+        cases += tuple(case for name in duplicate_names for case in (
+            [f"--{name}=RAW-SECRET-VALUE", *base],
+            [f"--{name}", "RAW-SECRET-VALUE", *base],
+            [f"--{name}=RAW-SECRET-VALUE", f"--{name}=SECOND-SECRET-VALUE", *base],
+        ))
+        for arguments in cases:
+            with self.subTest(arguments=arguments[:2]):
+                completed = subprocess.run([sys.executable, "-m", "scripts.data_atlas.collect", *arguments],
+                                           cwd=self.repo, capture_output=True, text=True, timeout=20)
+                self.assertEqual((completed.returncode, completed.stdout, completed.stderr),
+                                 (1, "", "data-atlas-collector: collection-failed\n"))
+                combined = completed.stdout + completed.stderr
+                self.assertNotIn("RAW-SECRET-VALUE", combined)
+                self.assertNotIn("usage:", combined.lower())
+                self.assertNotIn("Traceback", combined)
+                self.assertFalse(self.receipt.exists())
+                self.assertFalse(self.candidate.exists())
 
     def test_fixture_never_reads_credential_and_uses_same_normalizer(self):
         adapter = Adapter()

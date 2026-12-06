@@ -16,6 +16,7 @@ import re
 import shutil
 import stat
 import sys
+import time
 import unicodedata
 import urllib.parse
 import uuid
@@ -542,6 +543,13 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
     if observed_at is not None:
         _timestamp(observed_at, "observed timestamp")
     year = _year(dataset_version)
+    raw_rows = 0
+    for body in payloads:
+        response = parse_response(body, max_rows=max_rows)
+        page_rows = len(response["list"])
+        if raw_rows > MAX_ROWS - page_rows:
+            raise EmployeesError("response row limit exceeded")
+        raw_rows += page_rows
     previous, report_owners, previous_edges = _previous_lineage(
         [] if previous_records is None else previous_records)
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
@@ -694,6 +702,46 @@ def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, o
 
 
 class OpenDartEmployeesAdapter:
+    def __init__(self, *, monotonic=time.monotonic, sleep=time.sleep):
+        self._monotonic = monotonic
+        self._sleep = sleep
+
+    def _request_interval(self, context):
+        rate = None
+        for source in getattr(context, "sources", ()):
+            if source.get("sourceId") != SOURCE_ID:
+                continue
+            for endpoint in source.get("endpoints", ()):
+                if endpoint.get("url") == ENDPOINT:
+                    rate = endpoint.get("maxRequestsPerMinute")
+        if isinstance(rate, bool) or not isinstance(rate, int) or rate <= 0:
+            raise EmployeesError("invalid source request rate")
+        return 60.0 / rate
+
+    def _pace(self, previous_start, interval):
+        try:
+            now = self._monotonic()
+        except BaseException:
+            raise EmployeesError("request pacing failed") from None
+        if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now):
+            raise EmployeesError("request pacing failed")
+        if previous_start is None:
+            return float(now)
+        safe_now = max(float(now), previous_start)
+        target = previous_start + interval
+        remaining = target - safe_now
+        if remaining > 0:
+            try:
+                self._sleep(remaining)
+                after = self._monotonic()
+            except BaseException:
+                raise EmployeesError("request pacing failed") from None
+            if (isinstance(after, bool) or not isinstance(after, (int, float))
+                    or not math.isfinite(after) or after < target):
+                raise EmployeesError("request pacing failed")
+            return float(after)
+        return safe_now
+
     def _page_limit(self, context):
         configured = SERVICE_MAX_ROWS
         for source in getattr(context, "sources", ()):
@@ -736,6 +784,7 @@ class OpenDartEmployeesAdapter:
         context.source_observed_at = fixture["observedAt"]
         payloads = []
         candidate_keys = set()
+        raw_rows = 0
         page_limit = self._page_limit(context)
         year = str(_year(context.dataset_version))
         for request in requests:
@@ -743,10 +792,14 @@ class OpenDartEmployeesAdapter:
                 raise EmployeesError("fixture request mismatch")
             body = canonical_bytes(request["response"])
             parsed = parse_response(body, max_rows=page_limit)
+            page_rows = len(parsed["list"])
+            if raw_rows > MAX_ROWS - page_rows:
+                raise EmployeesError("response row limit exceeded")
+            raw_rows += page_rows
             candidate_keys.update((row["corp_code"], row["rcept_no"]) for row in parsed["list"])
             identity = _page_identity(request["corpCode"], year)
             payloads.append({"content": body, "sourceId": SOURCE_ID, "pageIdentity": identity,
-                             "rowCount": len(parsed["list"])})
+                             "rowCount": page_rows})
         return _raw_result(payloads, len(candidate_keys), page_limit=page_limit)
 
     def live(self, context):
@@ -754,7 +807,10 @@ class OpenDartEmployeesAdapter:
         year = str(_year(context.dataset_version))
         payloads = []
         candidate_keys = set()
+        raw_rows = 0
         page_limit = self._page_limit(context)
+        request_interval = self._request_interval(context)
+        previous_attempt_start = None
         credential = context.credential_for(SOURCE_ID, ENDPOINT)
         if not credential:
             raise EmployeesError("credential unavailable")
@@ -763,13 +819,18 @@ class OpenDartEmployeesAdapter:
             url = f"{ENDPOINT}?{query}"
 
             def attempt():
+                nonlocal previous_attempt_start
                 transport = response = None
                 try:
+                    previous_attempt_start = self._pace(previous_attempt_start, request_interval)
                     transport = context.transport(SOURCE_ID, ENDPOINT)
                     response = transport.request(url, content_types={"application/json"})
                     if response.status != 200:
                         raise HTTPStatusError(response.status)
                     parsed = parse_response(response.body, max_rows=page_limit)
+                    page_rows = len(parsed["list"])
+                    if raw_rows > MAX_ROWS - page_rows:
+                        raise EmployeesError("response row limit exceeded")
                     if any(row["corp_code"] != code for row in parsed["list"]):
                         raise EmployeesError("response company mismatch")
                     return response.body, parsed
@@ -785,10 +846,12 @@ class OpenDartEmployeesAdapter:
                                 pass
 
             body, parsed = context.fetch_page(attempt, SOURCE_ID)
+            page_rows = len(parsed["list"])
+            raw_rows += page_rows
             candidate_keys.update((row["corp_code"], row["rcept_no"]) for row in parsed["list"])
             payloads.append({"content": body, "sourceId": SOURCE_ID,
                              "pageIdentity": _page_identity(code, year),
-                             "rowCount": len(parsed["list"])})
+                             "rowCount": page_rows})
         return _raw_result(payloads, len(candidate_keys), page_limit=page_limit)
 
     def normalize(self, raw_result, context):

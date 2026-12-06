@@ -179,9 +179,27 @@ class OpenDartEmployeesTests(unittest.TestCase):
         item = {"content": b"{}", "sourceId": "opendart-employees", "pageIdentity": "page"}
         with self.assertRaisesRegex(EmployeesError, "response row limit exceeded"):
             _raw_result([{**item, "rowCount": 1001}], 1, page_limit=1000)
-        pages = [{**item, "pageIdentity": str(index), "rowCount": 1000} for index in range(1001)]
+        boundary = [{**item, "pageIdentity": str(index), "rowCount": 1000} for index in range(1000)]
+        self.assertEqual(_raw_result(boundary, 1, page_limit=1000)["rowCount"], 1_000_000)
+        pages = boundary + [{**item, "pageIdentity": "overflow", "rowCount": 1}]
         with self.assertRaisesRegex(EmployeesError, "response row limit exceeded"):
             _raw_result(pages, 1, page_limit=1000)
+
+    def test_normalization_checks_aggregate_limit_before_processing_offending_page(self):
+        class OffendingRows(list):
+            def __iter__(self):
+                raise AssertionError("offending page processed")
+
+        accepted = copy.deepcopy(self.response)
+        offending = {"status": "000", "message": "ok", "list": OffendingRows([object()])}
+        with mock.patch("scripts.data_atlas.opendart_employees.parse_response",
+                        side_effect=[accepted, offending]), \
+                mock.patch("scripts.data_atlas.opendart_employees._previous_lineage",
+                           side_effect=AssertionError("lineage index built")), \
+                mock.patch("scripts.data_atlas.opendart_employees.MAX_ROWS", len(accepted["list"])):
+            with self.assertRaisesRegex(EmployeesError, "response row limit exceeded"):
+                normalize_responses([b"accepted", b"offending"], {CORP_CODE: COMPANY_ID},
+                                    self.digest, "2026-12-05", None)
 
     def test_identity_ledger_is_pinned_linked_and_mode_bound(self):
         path = self.write_ledger()
