@@ -102,7 +102,7 @@ test('tracked OpenDART approved source pins the bounded decision and requires ex
   assert.doesNotThrow(() => validateRegistry(registry))
   const result = spawnSync(process.execPath, [join(original, 'scripts/verify-data-atlas-sources.mjs'), REG], {
     cwd: original,
-    env: { ...process.env, DATA_ATLAS_REVIEW_ROOT: '' },
+    env: { ...process.env, DATA_ATLAS_REVIEW_ROOT: '', DATA_ATLAS_REVIEW_ROOTS_JSON: '' },
     encoding: 'utf8',
   })
   assert.equal(result.status, 1, result.stderr)

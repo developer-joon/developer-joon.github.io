@@ -408,9 +408,11 @@ export async function seal(
   const registryPath = join(REPO_ROOT, REGISTRY_REL)
   noSymlinkPath(REPO_ROOT, requestPath); noSymlinkPath(REPO_ROOT, registryPath); noSymlinkPath(root, decisionPath)
   const state = transaction(`${registryPath}.lock`)
-  acquireLock(state)
   const restoreSignals = installSignalHandlers(state)
   try {
+    // Cover the lock-acquisition boundary so an arriving signal cannot leave a
+    // lock behind before the cleanup handlers exist.
+    acquireLock(state)
     await afterLock()
     const inputs = loadInputs(a, root, sourceId, requestPath, decisionPath, registryPath)
     validateBindings(root, sourceId, inputs)
