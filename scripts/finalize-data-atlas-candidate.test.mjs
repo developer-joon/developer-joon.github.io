@@ -163,3 +163,5 @@ await test('runs compiler through active verification with synthetic custody onl
     assert.equal(JSON.parse(await readFile(receipt, 'utf8')).status, 'prepared')
   } finally { await f.cleanup() }
 })
+
+await import('./company-employment-publication.matrix.mjs')
