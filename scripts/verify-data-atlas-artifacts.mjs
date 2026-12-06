@@ -7,7 +7,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import {
-  activePointerSchema, apartmentCostSchema, candidateSchema, certificationSchema, companyEmploymentSchema,
+  activePointerSchema, apartmentCostSchema, candidateSchema, certificationSchema, certificationVerificationProjectionSchema, companyEmploymentSchema,
   compareCodeUnits, manifestSchema, medicalCostSchema, searchIndexSchema, shardSchema,
   sourceDecisionSetSchema, supportProgramSchema, verifierReceiptSchema,
 } from '../community-app/src/dataAtlas/contracts.ts'
@@ -314,6 +314,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   let searchIndexCount = 0
   let countedRecords = 0
   let totalBytes = 0
+  let certificationProjection = null
   for (const descriptor of manifest.files) {
     if (!safeRelative(descriptor.path)) fail('manifest file path is unsafe')
     const bytes = bytesByPath.get(descriptor.path)
@@ -342,6 +343,11 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
         if (indexRecords.has(row.id)) fail('duplicate record across search indexes')
         indexRecords.set(row.id, row.shard)
       }
+    } else if (descriptor.schemaVersion === 'certification-verification-projection-v1') {
+      if (certificationProjection !== null || manifest.service !== 'certifications') fail('orphan or duplicate certification verification projection')
+      certificationProjection = parseWith(certificationVerificationProjectionSchema, parseJson(bytes, 'certification verification projection'), 'certification verification projection')
+      if (certificationProjection.service !== manifest.service || certificationProjection.datasetVersion !== manifest.datasetVersion ||
+          !equalPaths(certificationProjection.sources, manifest.sources) || certificationProjection.sourceDecisionSetSha256 !== candidate.sourceDecisionSetSha256) fail('certification verification projection binding mismatch')
     } else if (SERVICE_SCHEMA[manifest.service] === descriptor.schemaVersion) {
       const record = parseWith(RECORD_SCHEMA[descriptor.schemaVersion], parseJson(bytes, 'record'), 'record')
       actualCount = 1
@@ -351,6 +357,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     if (descriptor.recordCount !== actualCount) fail('declared record count mismatch')
   }
   if (countedRecords !== manifest.recordCount) fail('manifest record count mismatch')
+  if (certificationProjection !== null && (certificationProjection.records !== countedRecords || certificationProjection.pages !== manifest.pages.length)) fail('certification verification projection coverage mismatch')
   if (searchIndexCount > 0) {
     if (indexRecords.size !== records.size) fail('search index record inventory mismatch')
     for (const [id, shardPath] of indexRecords) {
@@ -396,7 +403,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     totals: { files: manifest.files.length, pages: manifest.pages.length, records: countedRecords, bytes: totalBytes },
   }
   if (JSON.stringify(receipt) !== JSON.stringify(expected)) fail('verifier receipt totals or binding mismatch')
-  return options.returnContext ? { receipt: expected, candidate, candidateBytes, manifest, manifestBytes } : expected
+  return options.returnContext ? { receipt: expected, candidate, candidateBytes, manifest, manifestBytes, certificationProjection } : expected
 }
 
 export async function verifyDataAtlasActivePointer(serviceRoot) {
@@ -425,7 +432,8 @@ export async function verifyDataAtlasActivePointer(serviceRoot) {
 export async function verifyDataAtlasService(serviceRoot, { decisionSetPath, sourceRegistryPath }) {
   const { pointer, current, previous } = await verifyDataAtlasActivePointer(serviceRoot)
   try {
-    validatePublicationAuthority({ candidate: current.candidate, decisionSetPath, sourceRegistryPath })
+    const authority = validatePublicationAuthority({ candidate: current.candidate, decisionSetPath, sourceRegistryPath })
+    if (current.certificationProjection !== null && current.certificationProjection.sourceRegistrySha256 !== authority.sourceRegistrySha256) fail('certification verification projection registry mismatch')
   } catch { fail('current publication authority mismatch') }
   return {
     schemaVersion: 'data-atlas-service-verification-v1', service: pointer.service,

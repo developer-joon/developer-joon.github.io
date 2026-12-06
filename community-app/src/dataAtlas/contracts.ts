@@ -116,6 +116,24 @@ export const candidateSchema = z.strictObject({
 })
 export type Candidate = z.infer<typeof candidateSchema>
 
+const certificationDecisionPin=z.strictObject({sourceId:id,decisionSha256:sha256})
+const certificationInventoryPin=z.strictObject({path,sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
+type CertificationProjectionWire={sources:string[],decisions:{sourceId:string,decisionSha256:string}[],inputInventory:{path:string,sha256:string,byteCount:number}[],publicInventory:{path:string,sha256:string,byteCount:number}[]}
+export const certificationVerificationProjectionSchema=z.strictObject({
+  schemaVersion:z.literal('certification-verification-projection-v1'),service:z.literal('certifications'),datasetVersion,generatedAt:timestamp,
+  sources:sortedUnique(id,4,4),decisions:z.array(certificationDecisionPin).length(4),sourceDecisionSetSha256:sha256,sourceRegistrySha256:sha256,
+  compilationReceiptSha256:sha256,pageReceiptSha256:sha256,records:z.number().int().positive().max(MAX_RECORDS),pages:z.number().int().positive().max(10_000),
+  inputInventory:z.array(certificationInventoryPin).min(4).max(10_000),publicInventory:z.array(certificationInventoryPin).min(4).max(10_000),
+}).superRefine((v:CertificationProjectionWire,ctx:z.RefinementCtx)=>{
+  const keyOf=(entry:{sourceId:string}|{path:string}):string=>'sourceId' in entry?entry.sourceId:entry.path
+  for(const field of ['decisions','inputInventory','publicInventory'] as const)for(let i=1;i<v[field].length;i++){
+    const left=keyOf(v[field][i-1]),right=keyOf(v[field][i])
+    if(compareCodeUnits(left,right)>=0)ctx.addIssue({code:'custom',message:`${field} sorted unique`,path:[field,i]})
+  }
+  if(v.decisions.some((entry:{sourceId:string},index:number)=>entry.sourceId!==v.sources[index]))ctx.addIssue({code:'custom',message:'decision source coverage mismatch'})
+})
+export type CertificationVerificationProjection=z.infer<typeof certificationVerificationProjectionSchema>
+
 const indexRecord = z.strictObject({id,shard:path,label:text(256),searchTokens:sortedUnique(text(128),0,32)})
 export const searchIndexSchema = z.strictObject({schemaVersion:z.literal('search-index-v1'),service,datasetVersion,records:z.array(indexRecord).max(MAX_RECORDS)}).superRefine((v,ctx)=>{
   for(let i=1;i<v.records.length;i++) if(compareCodeUnits(v.records[i-1].id, v.records[i].id) >= 0) ctx.addIssue({code:'custom',message:'records sorted unique',path:['records',i,'id']})
@@ -247,7 +265,7 @@ export const medicalCostSchema=z.strictObject({schemaVersion:z.literal('medical-
 export type MedicalCost=z.infer<typeof medicalCostSchema>
 
 const schemaMap = {
-  'manifest-v1':manifestSchema,'candidate-v1':candidateSchema,'search-index-v1':searchIndexSchema,'shard-v1':shardSchema,'page-receipt-v1':pageReceiptSchema,'active-pointer-v1':activePointerSchema,'verifier-receipt-v1':verifierReceiptSchema,'source-review-request-v1':sourceReviewRequestSchema,'source-review-decision-v1':sourceReviewDecisionSchema,'source-decision-set-v1':sourceDecisionSetSchema,'company-employment-v1':companyEmploymentSchema,'certification-v1':certificationSchema,'apartment-cost-v1':apartmentCostSchema,'support-program-v1':supportProgramSchema,'medical-cost-v1':medicalCostSchema,
+  'manifest-v1':manifestSchema,'candidate-v1':candidateSchema,'certification-verification-projection-v1':certificationVerificationProjectionSchema,'search-index-v1':searchIndexSchema,'shard-v1':shardSchema,'page-receipt-v1':pageReceiptSchema,'active-pointer-v1':activePointerSchema,'verifier-receipt-v1':verifierReceiptSchema,'source-review-request-v1':sourceReviewRequestSchema,'source-review-decision-v1':sourceReviewDecisionSchema,'source-decision-set-v1':sourceDecisionSetSchema,'company-employment-v1':companyEmploymentSchema,'certification-v1':certificationSchema,'apartment-cost-v1':apartmentCostSchema,'support-program-v1':supportProgramSchema,'medical-cost-v1':medicalCostSchema,
 } as const
 export type SchemaDocumentName=keyof typeof schemaMap
 const publicPrimitiveDocument = [{type:'string',maxLength:10_000},{type:'number'},{type:'boolean'},{type:'null'}]
