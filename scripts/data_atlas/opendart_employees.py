@@ -345,6 +345,8 @@ def _previous_lineage(records):
     if not isinstance(records, list):
         raise EmployeesError("invalid previous report lineage")
     indexed = {}
+    report_owners = {}
+    edges = {}
     for record in records:
         if not isinstance(record, dict):
             raise EmployeesError("invalid previous report lineage")
@@ -363,8 +365,41 @@ def _previous_lineage(records):
             raise EmployeesError("invalid report lineage")
         if key in indexed:
             raise EmployeesError("ambiguous previous report lineage")
+        if report_id in report_owners:
+            raise EmployeesError("invalid report lineage")
         indexed[key] = record
-    return indexed
+        report_owners[report_id] = key
+        if corrected is not None:
+            edges[report_id] = corrected
+    _validate_lineage_graph(report_owners, edges)
+    return indexed, report_owners, edges
+
+
+def _validate_lineage_graph(report_owners, edges):
+    for report_id, predecessor in edges.items():
+        if predecessor == report_id:
+            raise EmployeesError("invalid report lineage")
+        predecessor_owner = report_owners.get(predecessor)
+        if predecessor_owner is not None and predecessor_owner != report_owners[report_id]:
+            raise EmployeesError("invalid report lineage")
+
+    complete = set()
+    for start in report_owners:
+        if start in complete:
+            continue
+        path = []
+        positions = set()
+        node = start
+        while node in report_owners and node not in complete:
+            if node in positions:
+                raise EmployeesError("invalid report lineage")
+            positions.add(node)
+            path.append(node)
+            predecessor = edges.get(node)
+            if predecessor is None:
+                break
+            node = predecessor
+        complete.update(path)
 
 
 def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledger_digest: str,
@@ -380,7 +415,8 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
     if observed_at is not None:
         _timestamp(observed_at, "observed timestamp")
     year = _year(dataset_version)
-    previous = _previous_lineage([] if previous_records is None else previous_records)
+    previous, report_owners, previous_edges = _previous_lineage(
+        [] if previous_records is None else previous_records)
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     reports_by_company: dict[str, set[str]] = {}
     digests: dict[tuple[str, str], set[str]] = {}
@@ -399,6 +435,9 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
     if any(len(reports) != 1 for reports in reports_by_company.values()):
         raise EmployeesError("ambiguous report lineage")
     records = []
+    current_owners = dict(report_owners)
+    current_edges = dict(previous_edges)
+    generated_reports = set()
     for (code, report_id), group in grouped.items():
         if len(group["corpNames"]) != 1 or len(digests[(code, report_id)]) != 1:
             raise EmployeesError("ambiguous report lineage")
@@ -418,6 +457,13 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
         employees.sort(key=lambda item: tuple(_utf16(item[key]) for key in ("businessSegment", "gender", "employmentType")))
         source_refs = [SOURCE_ID, f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={report_id}", f"identity-ledger-sha256:{ledger_digest}"]
         lineage_key = (identities[code], "annual", f"{year:04d}-01-01", f"{year:04d}-12-31")
+        owner = current_owners.get(report_id)
+        if owner is not None and owner != lineage_key:
+            raise EmployeesError("invalid report lineage")
+        if report_id in generated_reports:
+            raise EmployeesError("ambiguous report lineage")
+        generated_reports.add(report_id)
+        current_owners[report_id] = lineage_key
         prior = previous.get(lineage_key)
         corrected_report_id = None
         if prior is not None:
@@ -425,6 +471,10 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
                 raise EmployeesError("invalid report lineage")
             corrected_report_id = (prior["correctedReportId"] if prior["reportId"] == report_id
                                    else prior["reportId"])
+        if corrected_report_id is None:
+            current_edges.pop(report_id, None)
+        else:
+            current_edges[report_id] = corrected_report_id
         projection = {"companyId": identities[code], "reportId": report_id,
                       "correctedReportId": corrected_report_id, "employees": employees}
         record = {
@@ -445,6 +495,7 @@ def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledge
             ],
         }
         records.append(record)
+    _validate_lineage_graph(current_owners, current_edges)
     records.sort(key=lambda item: _utf16(item["id"]))
     return records
 
@@ -465,7 +516,7 @@ def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, o
     if ((previous_shard_sha256 is None) != (previous_dataset_version is None)
             or (previous_shard_sha256 is not None and SHA256.fullmatch(previous_shard_sha256) is None)):
         raise EmployeesError("invalid lineage authority")
-    previous = _previous_lineage([] if previous_records is None else previous_records)
+    previous, _, _ = _previous_lineage([] if previous_records is None else previous_records)
     try:
         schema = _decode(schema_bytes, "service schema")
         if (not isinstance(schema, dict) or schema.get("title") != "company-employment-v1"
@@ -541,20 +592,24 @@ class OpenDartEmployeesAdapter:
             raise EmployeesError("fixture identity coverage mismatch")
         context.source_observed_at = fixture["observedAt"]
         payloads = []
+        candidate_keys = set()
         year = str(_year(context.dataset_version))
         for request in requests:
             if request["businessYear"] != year or request["reprtCode"] != REPORT_CODE:
                 raise EmployeesError("fixture request mismatch")
             body = canonical_bytes(request["response"])
             parsed = parse_response(body)
+            candidate_keys.update((row["corp_code"], row["rcept_no"]) for row in parsed["list"])
             identity = _page_identity(request["corpCode"], year)
-            payloads.append({"content": body, "sourceId": SOURCE_ID, "pageIdentity": identity, "rowCount": 1})
-        return _raw_result(payloads)
+            payloads.append({"content": body, "sourceId": SOURCE_ID, "pageIdentity": identity,
+                             "rowCount": len(parsed["list"])})
+        return _raw_result(payloads, len(candidate_keys))
 
     def live(self, context):
         identities, _ = self._identity(context)
         year = str(_year(context.dataset_version))
         payloads = []
+        candidate_keys = set()
         credential = context.credential_for(SOURCE_ID, ENDPOINT)
         if not credential:
             raise EmployeesError("credential unavailable")
@@ -568,9 +623,11 @@ class OpenDartEmployeesAdapter:
             parsed = parse_response(response.body)
             if any(row["corp_code"] != code for row in parsed["list"]):
                 raise EmployeesError("response company mismatch")
+            candidate_keys.update((row["corp_code"], row["rcept_no"]) for row in parsed["list"])
             payloads.append({"content": response.body, "sourceId": SOURCE_ID,
-                             "pageIdentity": _page_identity(code, year), "rowCount": 1})
-        return _raw_result(payloads)
+                             "pageIdentity": _page_identity(code, year),
+                             "rowCount": len(parsed["list"])})
+        return _raw_result(payloads, len(candidate_keys))
 
     def normalize(self, raw_result, context):
         identities, digest = self._identity(context)
@@ -587,10 +644,11 @@ def _page_identity(code, year):
     return "opendart-employees:" + hashlib.sha256(f"{SOURCE_ID}\0{code}\0{year}\0{REPORT_CODE}".encode()).hexdigest()
 
 
-def _raw_result(payloads):
+def _raw_result(payloads, candidate_record_count):
     rows = sum(item["rowCount"] for item in payloads)
     identities = [item["pageIdentity"] for item in payloads]
     return {"rawPayloads": payloads, "pageCount": len(payloads), "rowCount": rows,
+            "candidateRecordCount": candidate_record_count,
             "sources": [{"sourceId": SOURCE_ID, "declaredTotal": rows, "rowCount": rows,
                          "pageCount": len(payloads), "paginationClosure": True, "pageIdentities": identities}]}
 

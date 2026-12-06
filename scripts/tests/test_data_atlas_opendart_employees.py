@@ -115,6 +115,22 @@ class OpenDartEmployeesTests(unittest.TestCase):
         self.addCleanup(path.unlink, missing_ok=True)
         return path
 
+    def previous_shard_with_graph(self, edges):
+        shard = json.loads(PREVIOUS_SHARD.read_text())
+        template = shard["records"][0]
+        records = []
+        for index, (report_id, corrected_report_id) in enumerate(edges):
+            record = copy.deepcopy(template)
+            record.update(
+                id=f"KR-BIZ-GRAPH-{index}-annual-2025",
+                companyId=f"KR-BIZ-GRAPH-{index}",
+                reportId=report_id,
+                correctedReportId=corrected_report_id,
+            )
+            records.append(record)
+        shard["records"] = records
+        return self.write_json(shard)
+
     def test_response_requires_exact_envelope_success_and_known_row_fields(self):
         parsed = parse_response(canonical(self.response))
         self.assertEqual(len(parsed["list"]), 2)
@@ -190,6 +206,53 @@ class OpenDartEmployeesTests(unittest.TestCase):
         with self.assertRaisesRegex(EmployeesError, "invalid previous employment shard"):
             load_previous_employment_shard(path, hashlib.sha256(duplicate).hexdigest())
 
+    def test_previous_shard_rejects_global_report_graph_collisions_and_cycles(self):
+        invalid_graphs = (
+            [("20991231000001", "20991231000002"), ("20991231000002", "20991231000001")],
+            [("20991231000001", "20991231000002"), ("20991231000002", "20991231000003"),
+             ("20991231000003", "20991231000001")],
+            [("20991231000001", "20991231000002"), ("20991231000002", None)],
+            [("20991231000001", None), ("20991231000001", None)],
+        )
+        for edges in invalid_graphs:
+            path = self.previous_shard_with_graph(edges)
+            with self.subTest(edges=edges), self.assertRaisesRegex(
+                    EmployeesError, "^invalid previous employment shard$"):
+                load_previous_employment_shard(path, hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_previous_shard_accepts_historical_leaf_outside_current_shard(self):
+        path = self.previous_shard_with_graph([
+            ("20991231000001", "20981231000009"),
+            ("20991231000002", None),
+        ])
+        records, _, _ = load_previous_employment_shard(
+            path, hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(len(records), 2)
+
+    def test_previous_graph_failure_has_fixed_standalone_cli_error(self):
+        path = self.previous_shard_with_graph([
+            ("20991231000001", "20991231000002"),
+            ("20991231000002", "20991231000001"),
+        ])
+        ledger_pin = hashlib.sha256(TRACKED_LEDGER.read_bytes()).hexdigest()
+        scratch = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+        candidate = scratch / "data-atlas-candidates/company-employment/2026-12-05"
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        arguments = [
+            "--fixture", str(LINKED_FIXTURE), "--identity-ledger", str(TRACKED_LEDGER),
+            "--identity-ledger-sha256", ledger_pin, "--previous-employment-shard", str(path),
+            "--previous-employment-shard-sha256", hashlib.sha256(path.read_bytes()).hexdigest(),
+            "--output", str(candidate), "--accept-synthetic-input",
+        ]
+        for prefix in ([sys.executable, "scripts/data_atlas/opendart_employees.py"],
+                       [sys.executable, "-m", "scripts.data_atlas.opendart_employees"]):
+            shutil.rmtree(candidate, ignore_errors=True)
+            completed = subprocess.run(prefix + arguments, cwd=ROOT, capture_output=True,
+                                       text=True, timeout=20)
+            self.assertEqual((completed.returncode, completed.stdout, completed.stderr),
+                             (1, "", "opendart-employees: compilation-failed\n"))
+            self.assertFalse(candidate.exists())
+
     def write_bytes(self, value):
         handle = tempfile.NamedTemporaryFile(dir=os.environ.get("TMPDIR"), delete=False)
         path = Path(handle.name); handle.write(value); handle.close()
@@ -244,6 +307,18 @@ class OpenDartEmployeesTests(unittest.TestCase):
                                        self.digest, "2026-12-05", fixture["observedAt"], no_match)
         self.assertIsNone(unlinked[0]["correctedReportId"])
         self.assertNotEqual(records[0]["projectionSha256"], unlinked[0]["projectionSha256"])
+
+    def test_current_report_cannot_reuse_report_owned_by_another_previous_lineage(self):
+        previous = json.loads(PREVIOUS_SHARD.read_text())["records"]
+        fixture = load_fixture(LINKED_FIXTURE, accept_synthetic=True)
+        response = fixture["requests"][0]["response"]
+        collision = copy.deepcopy(previous[0])
+        collision.update(id="KR-BIZ-OTHER-annual-2025", companyId="KR-BIZ-OTHER",
+                         reportId=response["list"][0]["rcept_no"], correctedReportId=None)
+        with self.assertRaisesRegex(EmployeesError, "invalid report lineage"):
+            normalize_responses([canonical(response)], {"90000001": "KR-BIZ-9000000001"},
+                                self.digest, "2026-12-05", fixture["observedAt"],
+                                previous + [collision])
 
     def test_same_report_preserves_older_predecessor_and_rejects_cycles_and_duplicates(self):
         previous = json.loads(PREVIOUS_SHARD.read_text())["records"]

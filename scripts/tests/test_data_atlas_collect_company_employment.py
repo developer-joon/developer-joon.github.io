@@ -95,7 +95,10 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
             self.assertEqual(collector.main(self.cli("fixture", accept=True)), 0)
         self.assertTrue(self.receipt.is_file())
         receipt = json.loads(self.receipt.read_text())
-        self.assertEqual((receipt["pageCount"], receipt["rowCount"]), (1, 1))
+        self.assertEqual((receipt["pageCount"], receipt["rowCount"]), (1, 2))
+        self.assertEqual(receipt["sources"][0]["declaredTotal"], 2)
+        self.assertEqual(receipt["sources"][0]["rowCount"], 2)
+        self.assertEqual(receipt["rawFiles"][0]["rowCount"], 2)
         self.assertEqual(receipt["sourceIds"], ["opendart-employees"])
         self.assertEqual({item["path"] for item in receipt["candidateFiles"]}, {
             "compilation/lineage-receipt.json", "schemas/company-employment-v1.schema.json",
@@ -119,6 +122,9 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
                                             format_checker=jsonschema.FormatChecker()).validate(
                                                 json.loads((self.candidate / relative).read_text()))
         shard = json.loads((self.candidate / "shards/0000.json").read_text())
+        shard_inventory = next(item for item in receipt["candidateFiles"]
+                               if item["path"] == "shards/0000.json")
+        self.assertEqual(shard_inventory["recordCount"], 1)
         employment_schema = json.loads((schemas / "company-employment-v1.schema.json").read_text())
         for record in shard["records"]:
             jsonschema.Draft202012Validator(employment_schema, format_checker=jsonschema.FormatChecker()).validate(record)

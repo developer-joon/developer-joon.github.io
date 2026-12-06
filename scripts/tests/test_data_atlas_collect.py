@@ -64,12 +64,14 @@ def source(status: str = "approved", credential: str | None = "DATA_ATLAS_KEY", 
 
 
 class Adapter:
-    def __init__(self, fail=None, page_count=1, row_count=2, source_total=2, closure=True):
+    def __init__(self, fail=None, page_count=1, row_count=2, source_total=2, closure=True,
+                 candidate_record_count=None):
         self.fail = fail
         self.page_count = page_count
         self.row_count = row_count
         self.source_total = source_total
         self.closure = closure
+        self.candidate_record_count = row_count if candidate_record_count is None else candidate_record_count
         self.modes = []
         self.normalized = []
         self.contexts = []
@@ -91,6 +93,7 @@ class Adapter:
             "rawPayloads": [{"content": b'{"rows":[1,2]}', "sourceId": "source-a", "pageIdentity": "1", "rowCount": 2}],
             "pageCount": self.page_count,
             "rowCount": self.row_count,
+            "candidateRecordCount": self.candidate_record_count,
             "sources": [{"sourceId": "source-a", "declaredTotal": self.source_total, "rowCount": self.row_count,
                          "pageCount": self.page_count, "paginationClosure": self.closure,
                          "pageIdentities": ["1"] if self.page_count == 1 else [str(i) for i in range(self.page_count)]}],
@@ -98,7 +101,9 @@ class Adapter:
 
     def normalize(self, raw_result, context):
         self.normalized.append(raw_result)
-        return [{"path": "records.json", "bytes": b'[{"id":1},{"id":2}]\n', "rows": self.row_count}]
+        records = [{"id": index} for index in range(1, self.candidate_record_count + 1)]
+        body = (json.dumps(records, separators=(",", ":")) + "\n").encode()
+        return [{"path": "records.json", "bytes": body, "rows": self.candidate_record_count}]
 
 
 class CollectorTests(unittest.TestCase):
@@ -167,6 +172,55 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(receipt["failedPages"], [])
         self.assertNotIn(SECRET, self.receipt.read_text())
         self.assertFalse(any(".stage-" in p.name for p in self.run.iterdir()))
+
+    def test_raw_rows_and_normalized_candidate_records_are_accounted_separately(self):
+        receipt = collect(self.args(), adapters={SERVICE: Adapter(row_count=2, source_total=2,
+                                                                  candidate_record_count=1)})
+        self.assertEqual(receipt["rowCount"], 2)
+        self.assertEqual(receipt["rawFiles"][0]["rowCount"], 2)
+        self.assertEqual(receipt["sources"][0]["rowCount"], 2)
+        self.assertEqual(receipt["candidateFiles"][0]["recordCount"], 1)
+        self.assertNotIn("candidateRecordCount", receipt)
+
+    def test_candidate_record_count_is_required_bounded_integer_and_matches_staged_rows(self):
+        mutations = (
+            lambda raw: raw.pop("candidateRecordCount"),
+            lambda raw: raw.update(candidateRecordCount="2"),
+            lambda raw: raw.update(candidateRecordCount=True),
+            lambda raw: raw.update(candidateRecordCount=-1),
+            lambda raw: raw.update(candidateRecordCount=3),
+        )
+        for mutate in mutations:
+            adapter = Adapter()
+            original = adapter._raw
+            def malformed(original=original, mutate=mutate):
+                raw = original(); mutate(raw); return raw
+            adapter._raw = malformed
+            with self.subTest(mutate=mutate), self.assertRaises(CollectionError):
+                collect(self.args(), adapters={SERVICE: adapter}, limits={"rows": 2})
+            self.assertFalse(self.receipt.exists())
+            self.assertFalse(self.candidate.exists())
+
+        mismatch = Adapter(candidate_record_count=1)
+        mismatch.normalize = lambda raw, context: [
+            {"path": "records.json", "bytes": b'[{"id":1},{"id":2}]\n', "rows": 2}
+        ]
+        with self.assertRaisesRegex(CollectionError, "^candidate row count mismatch$"):
+            collect(self.args(), adapters={SERVICE: mismatch})
+
+    def test_candidate_record_count_cli_failure_is_fixed(self):
+        adapter = Adapter()
+        original = adapter._raw
+        adapter._raw = lambda: {key: value for key, value in original().items()
+                                if key != "candidateRecordCount"}
+        cli = ["--service", SERVICE, "--mode", "fixture", "--source-registry", str(self.registry),
+               "--dataset-version", VERSION, "--raw-root", str(self.raw),
+               "--candidate", str(self.candidate), "--receipt", str(self.receipt)]
+        stderr = io.StringIO()
+        with mock.patch.dict("scripts.data_atlas.collect.ADAPTERS", {SERVICE: adapter}, clear=True), \
+                contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(cli), 1)
+        self.assertEqual(stderr.getvalue(), "data-atlas-collector: collection-failed\n")
 
     def test_fixture_never_reads_credential_and_uses_same_normalizer(self):
         adapter = Adapter()
@@ -317,7 +371,7 @@ class CollectorTests(unittest.TestCase):
         adapter = Adapter()
         adapter._raw = lambda: {
             "rawPayloads": [{"content": SECRET.encode(), "sourceId": "source-a", "pageIdentity": "1", "rowCount": 2}],
-            "pageCount": 1, "rowCount": 2,
+            "pageCount": 1, "rowCount": 2, "candidateRecordCount": 2,
             "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2, "pageCount": 1,
                          "paginationClosure": True, "pageIdentities": ["1"]}],
         }
@@ -382,6 +436,7 @@ class CollectorTests(unittest.TestCase):
                     ],
                     "pageCount": self.raw_files,
                     "rowCount": 0,
+                    "candidateRecordCount": 0,
                     "sources": [{"sourceId": "source-a", "declaredTotal": 0, "rowCount": 0,
                                  "pageCount": self.raw_files, "paginationClosure": True,
                                  "pageIdentities": identities}],
@@ -555,14 +610,14 @@ class CollectorTests(unittest.TestCase):
         duplicate = Adapter(); duplicate._raw = lambda: {"rawPayloads": [
             {"content": b"[]", "sourceId": "source-a", "pageIdentity": "1", "rowCount": 1},
             {"content": b"[]", "sourceId": "source-a", "pageIdentity": "1", "rowCount": 1}],
-            "pageCount": 2, "rowCount": 2, "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2,
+            "pageCount": 2, "rowCount": 2, "candidateRecordCount": 2, "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2,
             "pageCount": 2, "paginationClosure": True, "pageIdentities": ["1", "2"]}]}; mutations.append(duplicate)
-        missing = Adapter(); missing._raw = lambda: {"rawPayloads": [], "pageCount": 1, "rowCount": 2,
+        missing = Adapter(); missing._raw = lambda: {"rawPayloads": [], "pageCount": 1, "rowCount": 2, "candidateRecordCount": 2,
             "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2, "pageCount": 1,
             "paginationClosure": True, "pageIdentities": ["1"]}]}; mutations.append(missing)
         extra = Adapter(); extra._raw = lambda: {"rawPayloads": [
             {"content": b"[]", "sourceId": "source-a", "pageIdentity": "2", "rowCount": 2}],
-            "pageCount": 1, "rowCount": 2, "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2,
+            "pageCount": 1, "rowCount": 2, "candidateRecordCount": 2, "sources": [{"sourceId": "source-a", "declaredTotal": 2, "rowCount": 2,
             "pageCount": 1, "paginationClosure": True, "pageIdentities": ["1"]}]}; mutations.append(extra)
         for adapter in mutations:
             with self.subTest(adapter=adapter), self.assertRaises(CollectionError):

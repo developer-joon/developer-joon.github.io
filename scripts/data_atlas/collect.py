@@ -996,8 +996,11 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         secret_bytes = tuple(value.encode("utf-8") for value in credentials.values())
         _reject_credentials(raw_result, secret_bytes)
 
-        _exact(raw_result, {"rawPayloads", "pageCount", "rowCount", "sources"}, "adapter result")
-        for key in ("pageCount", "rowCount"):
+        if not isinstance(raw_result, dict):
+            raise CollectionError("invalid adapter result")
+        _exact(raw_result, {"rawPayloads", "pageCount", "rowCount", "candidateRecordCount", "sources"},
+               "adapter result")
+        for key in ("pageCount", "rowCount", "candidateRecordCount"):
             _integer(raw_result[key], 0, validated_limits["pages" if key == "pageCount" else "rows"], "adapter count")
         payloads = raw_result["rawPayloads"]
         summaries = raw_result["sources"]
@@ -1080,7 +1083,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
                                                                           stage_hook=(lambda: mutation_hook("during_candidate_staging")) if mutation_hook else None)
         if mutation_hook:
             mutation_hook("after_candidate_staging")
-        if actual_rows != raw_result["rowCount"]:
+        if actual_rows != raw_result["candidateRecordCount"]:
             raise CollectionError("candidate row count mismatch")
 
         source_receipts = [dict(summary_by_id[source_id]) for source_id in sorted(known_sources)]
@@ -1097,7 +1100,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
             "datasetVersion": args.dataset_version, "sourceIds": sorted(known_sources), "sources": source_receipts,
             "endpointOrigins": sorted(endpoint_origins),
             "startedAt": started, "finishedAt": _timestamp(), "pageCount": len(actual_pages),
-            "rowCount": actual_rows, "rawFiles": raw_inventory, "candidateFiles": candidate_inventory,
+            "rowCount": raw_result["rowCount"], "rawFiles": raw_inventory, "candidateFiles": candidate_inventory,
             "failedPages": [], "generatorCommit": _generator_commit(repo),
         }
         _reject_credentials(receipt, secret_bytes)
