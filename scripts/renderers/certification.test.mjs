@@ -143,6 +143,82 @@ test('nanosecond precision is byte-preserved and changes record and HTML hashes'
   assert.notEqual(hashes[0][0],hashes[1][0]);assert.notEqual(hashes[0][1],hashes[1][1])
 })
 
+test('compilation receipt descriptor schemaVersion is part of the exact handoff contract',()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,receipt=>{
+  receipt.files[0].schemaVersion='wrong-schema-v9'
+})))
+
+const receiptSources=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-ntq-qualification-metadata','hrdkorea-ntq-qualification-statistics']
+const receiptBlockers=['credential unavailable','HTTPS transport unvalidated','provider response schemas unvalidated','fee stage mapping unvalidated','statistics stable qualification binding unavailable']
+const receiptTopKeys=['schemaVersion','mode','scopeText','generatedAt','datasetVersion','generatorVersion','generatorCommit','authorizedSources','sourceCounts','candidateRecordCount','operationalBlockers','receiptExclusion','files','inventoryTotals']
+
+test('complete compilation receipt wire shape rejects every top-level leaf and key-class mutation',async t=>{
+  const leafCases=[
+    ['schemaVersion',r=>{r.schemaVersion='certification-compilation-receipt-v2'}],
+    ['mode',r=>{r.mode='live'}],
+    ['scopeText',r=>{r.scopeText='Synthetic mechanism fixture only'}],
+    ['generatedAt',r=>{r.generatedAt='2026-12-06T00:00:00Z'}],
+    ['datasetVersion',r=>{r.datasetVersion='other-version'}],
+    ['generatorVersion',r=>{r.generatorVersion='certifications-v2'}],
+    ['generatorCommit',r=>{r.generatorCommit='g'.repeat(40)}],
+    ['authorizedSources',r=>{r.authorizedSources=[...r.authorizedSources].reverse()}],
+    ['sourceCounts',r=>{r.sourceCounts=[]}],
+    ['candidateRecordCount',r=>{r.candidateRecordCount=2}],
+    ['operationalBlockers',r=>{r.operationalBlockers=[...receiptBlockers].reverse()}],
+    ['receiptExclusion',r=>{r.receiptExclusion='compilation/other.json'}],
+    ['files',r=>{r.files={}}],
+    ['inventoryTotals',r=>{r.inventoryTotals=[]}],
+  ]
+  for(const [name,mutate] of leafCases)await t.test(`leaf ${name}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,mutate)))
+  for(const [name,mutate] of [
+    ['schemaVersion number',r=>{r.schemaVersion=1}],['mode boolean',r=>{r.mode=true}],['scopeText array',r=>{r.scopeText=[]}],
+    ['generatedAt number',r=>{r.generatedAt=1}],['datasetVersion object',r=>{r.datasetVersion={}}],['generatorVersion null',r=>{r.generatorVersion=null}],
+    ['generatorCommit array',r=>{r.generatorCommit=[]}],['authorizedSources object',r=>{r.authorizedSources={}}],['candidateRecordCount string',r=>{r.candidateRecordCount='1'}],
+    ['operationalBlockers object',r=>{r.operationalBlockers={}}],['receiptExclusion null',r=>{r.receiptExclusion=null}],
+  ])await t.test(`wrong primitive ${name}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,mutate)))
+  for(const [name,mutate] of [
+    ['scopeText max plus one',r=>{r.scopeText=`not real ${'x'.repeat(3992)}`}],['candidateRecordCount negative',r=>{r.candidateRecordCount=-1}],['candidateRecordCount max plus one',r=>{r.candidateRecordCount=10_001}],
+  ])await t.test(`bound ${name}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,mutate)))
+  for(const key of receiptTopKeys)await t.test(`missing top-level ${key}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{delete r[key]})))
+  await t.test('extra top-level key',()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.unknown=true})))
+})
+
+test('complete compilation receipt validates exact source authority, summaries, contributors, and counts',async t=>{
+  for(const [name,mutate] of [
+    ['authorized missing',r=>{r.authorizedSources.pop()}],
+    ['authorized duplicate',r=>{r.authorizedSources[3]=r.authorizedSources[2]}],
+    ['authorized extra',r=>{r.authorizedSources.push('unknown-source')}],
+    ['authorized wrong primitive',r=>{r.authorizedSources[0]=1}],
+    ['sourceCounts missing authority',r=>{delete r.sourceCounts[receiptSources[0]]}],
+    ['sourceCounts extra authority',r=>{r.sourceCounts['unknown-source']=structuredClone(r.sourceCounts[receiptSources[0]])}],
+  ])await t.test(name,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,mutate)))
+  for(const source of receiptSources)for(const [field,mutate] of [
+    ['providerRowCount',v=>v+1],['candidateRecordCount',v=>v+1],['partitionCount',v=>v+1],['quarantinedCount',()=>1],['payloadSha256',()=> '0'.repeat(64)],
+  ])await t.test(`${source} ${field}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.sourceCounts[source][field]=mutate(r.sourceCounts[source][field])})))
+  for(const field of ['providerRowCount','candidateRecordCount','payloadSha256','partitionCount','quarantinedCount'])await t.test(`source summary missing ${field}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{delete r.sourceCounts[receiptSources[0]][field]})))
+  await t.test('source summary extra key',()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.sourceCounts[receiptSources[0]].unknown=0})))
+  await t.test('source summary wrong primitive before arithmetic',()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.sourceCounts[receiptSources[0]].partitionCount='1'})))
+  await t.test('top-level contributor missing while carried partitions remain',()=>assertNoWriteFailure(f=>rewriteCandidate(f,async shard=>{shard.records[0].sourceRefs=shard.records[0].sourceRefs.slice(1)})))
+  await t.test('partition contributor does not match its authority',()=>assertNoWriteFailure(f=>rewriteCandidate(f,async shard=>{shard.records[0].fees[0].sourceRefs=[receiptSources[1]]})))
+  await t.test('payload lineage is bound to authorized source digests',()=>assertNoWriteFailure(f=>rewriteCandidate(f,async shard=>{shard.records[0].sourcePayloadSha256='0'.repeat(64)})))
+})
+
+test('complete compilation receipt validates exact descriptors and inventory semantics',async t=>{
+  const descriptorVersions=['json-schema-v1','search-index-v1','shard-v1']
+  for(let i=0;i<3;i++)for(const [field,mutate] of [
+    ['path',()=>`wrong-${i}.json`],['schemaVersion',()=>`${descriptorVersions[i]}-wrong`],['sha256',()=> '0'.repeat(64)],['byteCount',v=>v+1],['recordCount',v=>v+1],
+  ])await t.test(`files[${i}].${field}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.files[i][field]=mutate(r.files[i][field])})))
+  for(const field of ['path','schemaVersion','sha256','byteCount','recordCount'])await t.test(`descriptor missing ${field}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{delete r.files[0][field]})))
+  await t.test('descriptor extra key',()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.files[0].unknown=true})))
+  await t.test('descriptor wrong primitive before digest lookup',()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.files[0].path=1})))
+  for(const [name,mutate] of [
+    ['duplicate',r=>{r.files[2]=structuredClone(r.files[1])}],['missing',r=>{r.files.pop()}],['extra',r=>{r.files.push(structuredClone(r.files[0]))}],['reordered',r=>{r.files.reverse()}],
+  ])await t.test(`descriptor set ${name}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,mutate)))
+  for(const [field,value] of [['files',4],['candidateRecords',2],['searchRecords',2],['schemas',2]])await t.test(`inventory ${field}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.inventoryTotals[field]=value})))
+  for(const field of ['files','candidateRecords','searchRecords','schemas'])await t.test(`inventory missing ${field}`,()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{delete r.inventoryTotals[field]})))
+  await t.test('inventory extra key',()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.inventoryTotals.unknown=0})))
+  await t.test('inventory wrong primitive before count comparison',()=>assertNoWriteFailure(f=>rewriteCompilationReceipt(f,r=>{r.inventoryTotals.files='3'})))
+})
+
 test('special files and rebound receipt, schema, and inventory mismatches reach production guards',async t=>{
   await t.test('FIFO handoff leaf is rejected without hang or write',()=>assertNoWriteFailure(async f=>{const p=path.join(f.input,'search-index.json');await rm(p);assert.equal(spawnSync('mkfifo',[p]).status,0)},{inputTreeState:true}))
   await t.test('receipt count mismatch after valid pinned inputs',()=>assertNoWriteFailure(async f=>{const p=path.join(f.input,'compilation/certification-receipt.json');const v=JSON.parse(await readFile(p));v.candidateRecordCount++;v.inventoryTotals.candidateRecords++;await writeFile(p,Buffer.concat([canonicalJsonBytes(v),Buffer.from('\n')]))}))
@@ -178,7 +254,7 @@ test('renders exact pre-final tree, truthful content, and a bounded page receipt
     const files=await treeFiles(f.output)
     assert.deepEqual(files,['compilation/certification-receipt.json','pages/certifications/T100/index.html','schemas/certification-v1.schema.json','search-index.json','shards/0000.json','verification/page-receipt.json'])
     for(const name of prohibited)assert.equal(files.includes(name),false,name)
-    for(const [p,b] of inputBefore)assert.equal((await readFile(path.join(f.input,p))).equals(b),true,p)
+    for(const [p,b] of inputBefore){assert.equal((await readFile(path.join(f.input,p))).equals(b),true,p);if(p==='compilation/certification-receipt.json')assert.equal((await readFile(path.join(f.output,p))).equals(b),true,'validated compilation receipt bytes')}
     const htmlBytes=await readFile(path.join(f.output,'pages/certifications/T100/index.html')), html=htmlBytes.toString()
     for(const text of ['Synthetic Data Technician','technical','Synthetic IT','생성 시각','2026-12-07T00:00:00Z','자료 관찰 시각','신선도','필기','실기','면접','2026년 1회','접수 시작','시험 시작','결과 발표','20,000원','응시자 수','합격자 수','합격률','분모가 0','공식 출처','T100','국가전문자격','과정평가형','일학습병행','지원자 수가 아닌 응시자 수','합성 테스트 데이터'])assert.ok(html.includes(text),text)
     assert.ok(html.includes('https://example.go.kr/qualification/T100'))
@@ -193,7 +269,8 @@ test('renders exact pre-final tree, truthful content, and a bounded page receipt
 
 test('escapes text, encodes URL context, and distinguishes zero from unavailable values',async()=>{
   const f=await fixture();try{
-    await rewriteCandidate(f,async(shard,index)=>{const r=shard.records[0];r.name='<script>alert(1)</script>';index.records[0].label=r.name;r.grade='" onmouseover="x';r.officialUrl='https://example.go.kr/cert/T100?a=%22%26b%3Dx';r.fees=[{...r.fees[0],amount:{status:'reported_zero',value:0,unit:'KRW',sourceRefs:r.fees[0].amount.sourceRefs}},{stage:'practical',amount:{status:'missing',value:null,unit:null,sourceRefs:[]},sourceRefs:r.fees[0].sourceRefs,sourceObservedAt:r.fees[0].sourceObservedAt},{stage:'interview',amount:{status:'withheld',value:null,unit:null,sourceRefs:[]},sourceRefs:r.fees[0].sourceRefs,sourceObservedAt:r.fees[0].sourceObservedAt}]})
+    await rewriteCandidate(f,async(shard,index)=>{const r=shard.records[0];r.name='<script>alert(1)</script>';index.records[0].label=r.name;r.grade='" onmouseover="x';r.officialUrl='https://example.go.kr/cert/T100?a=%22%26b%3Dx';r.fees=[{...r.fees[0],amount:{status:'reported_zero',value:0,unit:'KRW',sourceRefs:r.fees[0].amount.sourceRefs}},{stage:'practical',amount:{status:'missing',value:null,unit:null,sourceRefs:r.fees[0].amount.sourceRefs},sourceRefs:r.fees[0].sourceRefs,sourceObservedAt:r.fees[0].sourceObservedAt},{stage:'interview',amount:{status:'withheld',value:null,unit:null,sourceRefs:r.fees[0].amount.sourceRefs},sourceRefs:r.fees[0].sourceRefs,sourceObservedAt:r.fees[0].sourceObservedAt}]})
+    await rewriteCompilationReceipt(f,receipt=>{receipt.sourceCounts[receiptSources[0]].providerRowCount=3;receipt.sourceCounts[receiptSources[0]].partitionCount=3})
     const result=render(f.input,f.output);assert.equal(result.status,0,result.stderr);const html=await readFile(path.join(f.output,'pages/certifications/T100/index.html'),'utf8')
     assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));assert.doesNotMatch(html,/<script| onmouseover="/i)
     for(const x of ['0원','미공시','비공개'])assert.ok(html.includes(x),x)

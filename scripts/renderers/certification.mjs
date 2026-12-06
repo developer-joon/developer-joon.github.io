@@ -15,6 +15,13 @@ export { resolveRepositoryHead, walkBoundedInventory }
 const SERVICE='certifications', VERSION='certification-renderer-v1'
 const EXPECTED=['compilation/certification-receipt.json','schemas/certification-v1.schema.json','search-index.json','shards/0000.json']
 const EXPECTED_DIRS=['compilation','schemas','shards']
+const SOURCE_IDS=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-ntq-qualification-metadata','hrdkorea-ntq-qualification-statistics']
+const [FEES,SCHEDULES,METADATA,STATISTICS]=SOURCE_IDS
+const OPERATIONAL_BLOCKERS=['credential unavailable','HTTPS transport unvalidated','provider response schemas unvalidated','fee stage mapping unvalidated','statistics stable qualification binding unavailable']
+const RECEIPT_KEYS=['schemaVersion','mode','scopeText','generatedAt','datasetVersion','generatorVersion','generatorCommit','authorizedSources','sourceCounts','candidateRecordCount','operationalBlockers','receiptExclusion','files','inventoryTotals']
+const SOURCE_COUNT_KEYS=['providerRowCount','candidateRecordCount','payloadSha256','partitionCount','quarantinedCount']
+const FILE_DESCRIPTOR_KEYS=['path','schemaVersion','sha256','byteCount','recordCount']
+const INVENTORY_KEYS=['files','candidateRecords','searchRecords','schemas']
 const SAFE_COMPONENT=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const MAX_FILE=32*1024*1024, MAX_INPUT_TOTAL=64*1024*1024, MAX_HTML=4*1024*1024, MAX_TOTAL=256*1024*1024, MAX_PAGES=10_000
 const REPO=path.resolve(import.meta.dirname,'../..'), CHECKED_SCHEMA=path.join(REPO,'data/data-atlas/schemas/certification-v1.schema.json')
@@ -60,11 +67,74 @@ function renderHtml(record,generatedAt,synthetic){
   const official=renderOfficialHref(record.officialUrl)
   return Buffer.from(`<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(record.name)} 국가기술자격</title><link rel="canonical" href="https://www.breadlab.ai/certifications/${encodeURIComponent(record.qualificationId)}/"></head><body><main>\n<h1>${esc(record.name)}</h1>${synthetic?'<p><strong>합성 테스트 데이터</strong> — 운영·실데이터가 아닙니다.</p>':''}\n<section><h2>자격 정보</h2><dl><dt>자격 ID</dt><dd>${esc(record.qualificationId)}</dd><dt>자격 유형</dt><dd>${esc(record.grade)}</dd><dt>직무 분야</dt><dd>${esc(record.jobField)}</dd><dt>생성 시각</dt><dd>${esc(generatedAt)}</dd><dt>자료 관찰 시각</dt><dd>${esc(record.sourceObservedAt??'미수집')}</dd><dt>신선도</dt><dd>일정·통계 행별 표시</dd></dl><p>공식 출처: <a href="${official}">${esc(record.officialUrl)}</a> (식별자 ${esc(record.qualificationId)})</p></section>\n<section><h2>시험 일정</h2><table><thead><tr><th>연도·회차</th><th>단계</th><th>접수 시작</th><th>접수 종료</th><th>시험 시작</th><th>시험 종료</th><th>결과 발표</th><th>관찰 시각</th><th>신선도</th></tr></thead><tbody>${schedules}</tbody></table></section>\n<section><h2>수수료</h2><ul>${fees}</ul><p>0원은 실제 공시된 숫자 0이며, 미공시·비공개 상태와 다릅니다.</p></section>\n<section><h2>시험 통계</h2><table><thead><tr><th>연도·회차</th><th>단계</th><th>응시자 수</th><th>합격자 수</th><th>합격률</th><th>관찰 시각</th><th>신선도</th></tr></thead><tbody>${stats}</tbody></table><p>응시자 수는 지원자 수가 아닌 응시자 수입니다. 분모가 0인 경우 합격률을 계산하거나 추정하지 않습니다.</p></section>\n<section><h2>범위와 한계</h2><p>국가기술자격만 다루며 국가전문자격·과정평가형·일학습병행은 제외합니다. 누락 값을 추정하지 않으며 원문 인용이나 공식 로고를 제공하지 않습니다.</p></section>\n</main></body></html>`,'utf8')
 }
-function validateReceipt(receipt,bytesByPath,datasetVersion,count,generatedAt){
-  safeScalars(receipt);if(!receipt||receipt.schemaVersion!=='certification-compilation-receipt-v1'||receipt.mode!=='synthetic'||receipt.datasetVersion!==datasetVersion||receipt.generatedAt!==generatedAt||receipt.candidateRecordCount!==count||receipt.receiptExclusion!==EXPECTED[0])fail()
-  if(!Array.isArray(receipt.files)||receipt.files.length!==3||JSON.stringify(receipt.files.map(x=>x.path))!==JSON.stringify(EXPECTED.slice(1)))fail()
-  for(const pin of receipt.files){const b=bytesByPath.get(pin.path);if(!b||pin.sha256!==digest(b)||pin.byteCount!==b.length||pin.recordCount!==(pin.path==='schemas/certification-v1.schema.json'?0:count))fail()}
-  const totals=receipt.inventoryTotals;if(!totals||Object.keys(totals).length!==4||totals.files!==3||totals.candidateRecords!==count||totals.searchRecords!==count||totals.schemas!==1)fail()
+function exactObject(value,keys){if(!value||typeof value!=='object'||Array.isArray(value))fail();const actual=Object.keys(value);if(actual.length!==keys.length||keys.some(k=>!Object.hasOwn(value,k)))fail();return value}
+function exactStringArray(value,expected){if(!Array.isArray(value)||value.length!==expected.length||value.some(x=>typeof x!=='string'))fail();for(let i=0;i<expected.length;i++)if(value[i]!==expected[i])fail()}
+function boundedInteger(value,low,high){if(!Number.isSafeInteger(value)||value<low||value>high)fail();return value}
+function boundedText(value,max){if(typeof value!=='string'||value.length<1||value.length>max||value.trim()!==value)fail();return value}
+function sha256(value){if(typeof value!=='string'||!/^[a-f0-9]{64}$/.test(value))fail();return value}
+function validateCompilationReceipt(receiptBytes,bytesByPath,datasetVersion,records,generatedAt){
+  const receipt=parseJson(receiptBytes)
+  safeScalars(receipt);exactObject(receipt,RECEIPT_KEYS)
+  if(typeof receipt.schemaVersion!=='string'||receipt.schemaVersion!=='certification-compilation-receipt-v1'||typeof receipt.mode!=='string'||receipt.mode!=='synthetic')fail()
+  const scope=boundedText(receipt.scopeText,4000);if(!scope.toLowerCase().includes('not real'))fail()
+  if(typeof receipt.generatedAt!=='string'||receipt.generatedAt!==generatedAt)fail();timestampNs(receipt.generatedAt)
+  if(typeof receipt.datasetVersion!=='string'||!SAFE_COMPONENT.test(receipt.datasetVersion)||receipt.datasetVersion!==datasetVersion)fail()
+  if(typeof receipt.generatorVersion!=='string'||receipt.generatorVersion!=='certifications-v1')fail()
+  if(receipt.generatorCommit!==null&&(typeof receipt.generatorCommit!=='string'||!/^[a-f0-9]{40}$/.test(receipt.generatorCommit)))fail()
+  exactStringArray(receipt.authorizedSources,SOURCE_IDS);exactStringArray(receipt.operationalBlockers,OPERATIONAL_BLOCKERS)
+  const candidateCount=boundedInteger(receipt.candidateRecordCount,1,MAX_PAGES);if(candidateCount!==records.length)fail()
+  if(typeof receipt.receiptExclusion!=='string'||receipt.receiptExclusion!==EXPECTED[0])fail()
+
+  exactObject(receipt.sourceCounts,SOURCE_IDS)
+  const counts=new Map()
+  for(const source of SOURCE_IDS){
+    const summary=exactObject(receipt.sourceCounts[source],SOURCE_COUNT_KEYS)
+    const providerRowCount=boundedInteger(summary.providerRowCount,0,1_000_000)
+    const sourceCandidateCount=boundedInteger(summary.candidateRecordCount,0,candidateCount)
+    const partitionCount=boundedInteger(summary.partitionCount,0,1_000_000)
+    const quarantinedCount=boundedInteger(summary.quarantinedCount,0,1_000_000)
+    const payloadSha256=sha256(summary.payloadSha256)
+    if(providerRowCount!==partitionCount||quarantinedCount!==0)fail()
+    counts.set(source,{providerRowCount,candidateRecordCount:sourceCandidateCount,partitionCount,payloadSha256})
+  }
+  const derived=new Map(SOURCE_IDS.map(source=>[source,{candidateRecordCount:0,partitionCount:0}]))
+  for(const record of records){
+    const expected=[METADATA]
+    if(record.fees.length)expected.push(FEES)
+    if(record.schedulePartitions.length)expected.push(SCHEDULES)
+    if(record.statisticsPartitions.length)expected.push(STATISTICS)
+    expected.sort(compareCodeUnits);exactStringArray(record.sourceRefs,expected)
+    exactStringArray(record.schedulePartitions.flatMap(x=>x.sourceRefs),Array(record.schedulePartitions.length).fill(SCHEDULES))
+    exactStringArray(record.fees.flatMap(x=>x.sourceRefs),Array(record.fees.length).fill(FEES))
+    exactStringArray(record.statisticsPartitions.flatMap(x=>x.sourceRefs),Array(record.statisticsPartitions.length).fill(STATISTICS))
+    for(const x of record.fees)exactStringArray(x.amount.sourceRefs,[FEES])
+    for(const x of record.statisticsPartitions)for(const field of ['examinees','passed','passRate'])exactStringArray(x[field].sourceRefs,[STATISTICS])
+    for(const source of expected)derived.get(source).candidateRecordCount++
+    derived.get(METADATA).partitionCount++
+    derived.get(FEES).partitionCount+=record.fees.length
+    derived.get(SCHEDULES).partitionCount+=record.schedulePartitions.length
+    derived.get(STATISTICS).partitionCount+=record.statisticsPartitions.length
+    const payloadHashes=Object.fromEntries(expected.map(source=>[source,counts.get(source).payloadSha256]))
+    if(record.sourcePayloadSha256!==digest(Buffer.concat([canonicalJsonBytes(payloadHashes),Buffer.from('\n')])))fail()
+  }
+  for(const source of SOURCE_IDS){const actual=counts.get(source),expected=derived.get(source);if(actual.candidateRecordCount!==expected.candidateRecordCount||actual.partitionCount!==expected.partitionCount)fail()}
+
+  if(!Array.isArray(receipt.files)||receipt.files.length!==3)fail()
+  const expectedDescriptors=new Map([
+    [EXPECTED[1],['json-schema-v1',0]],[EXPECTED[2],['search-index-v1',candidateCount]],[EXPECTED[3],['shard-v1',candidateCount]],
+  ])
+  for(let i=0;i<receipt.files.length;i++){
+    const descriptor=exactObject(receipt.files[i],FILE_DESCRIPTOR_KEYS)
+    if(typeof descriptor.path!=='string'||descriptor.path!==EXPECTED[i+1]||typeof descriptor.schemaVersion!=='string')fail()
+    const expected=expectedDescriptors.get(descriptor.path);if(!expected||descriptor.schemaVersion!==expected[0])fail()
+    const descriptorSha=sha256(descriptor.sha256),byteCount=boundedInteger(descriptor.byteCount,1,MAX_FILE),recordCount=boundedInteger(descriptor.recordCount,0,MAX_PAGES)
+    const bytes=bytesByPath.get(descriptor.path);if(!Buffer.isBuffer(bytes)||descriptorSha!==digest(bytes)||byteCount!==bytes.length||recordCount!==expected[1])fail()
+  }
+  const totals=exactObject(receipt.inventoryTotals,INVENTORY_KEYS)
+  const files=boundedInteger(totals.files,0,3),candidateRecords=boundedInteger(totals.candidateRecords,0,MAX_PAGES),searchRecords=boundedInteger(totals.searchRecords,0,MAX_PAGES),schemas=boundedInteger(totals.schemas,0,1)
+  if(files!==3||candidateRecords!==candidateCount||searchRecords!==candidateCount||schemas!==1)fail()
+  if(!Buffer.concat([canonicalJsonBytes(receipt),Buffer.from('\n')]).equals(receiptBytes))fail()
+  return Object.freeze({synthetic:true,receiptBytes})
 }
 function validateRecordRuntime(record,generatedNs){
   if(!SAFE_COMPONENT.test(record.qualificationId)||record.id!==record.qualificationId)fail()
@@ -90,9 +160,9 @@ export async function renderCertification({input,output,generatedAt}){
   if(shard.service!==SERVICE||index.service!==SERVICE||shard.datasetVersion!==version||index.datasetVersion!==version||shard.shard!=='0000'||shard.records.length<1||shard.records.length>MAX_PAGES||index.records.length!==shard.records.length)fail()
   const records=shard.records.map(v=>{safeScalars(v);const p=certificationSchema.safeParse(v);if(!p.success)fail();validateRecordRuntime(p.data,generatedNs);const {qualificationId,name,grade,jobField,schedulePartitions,statisticsPartitions,fees,officialUrl}=p.data;const projection={qualificationId,name,grade,jobField,schedulePartitions,statisticsPartitions,fees,officialUrl};if(p.data.projectionSha256!==digest(Buffer.concat([canonicalJsonBytes(projection),Buffer.from('\n')])) )fail();return p.data})
   for(let i=0;i<records.length;i++){const row=index.records[i],r=records[i];safeScalars(row);if(row.id!==r.id||row.label!==r.name||row.shard!=='shards/0000.json')fail()}
-  const compilation=parseJson(bytesByPath.get(EXPECTED[0]));if(!Buffer.concat([canonicalJsonBytes(compilation),Buffer.from('\n')]).equals(bytesByPath.get(EXPECTED[0])))fail();validateReceipt(compilation,bytesByPath,version,records.length,generatedAt)
-  const revision=resolveRepositoryHead(REPO), generatorCommit=digest(Buffer.from(revision,'ascii')), synthetic=compilation.mode==='synthetic'
-  const payloads=new Map(EXPECTED.map(p=>[p,bytesByPath.get(p)])),pages=[];let htmlTotal=0
+  const compilation=validateCompilationReceipt(bytesByPath.get(EXPECTED[0]),bytesByPath,version,records,generatedAt)
+  const revision=resolveRepositoryHead(REPO), generatorCommit=digest(Buffer.from(revision,'ascii')), synthetic=compilation.synthetic
+  const payloads=new Map(EXPECTED.map(p=>[p,p===EXPECTED[0]?compilation.receiptBytes:bytesByPath.get(p)])),pages=[];let htmlTotal=0
   for(const r of records){const route=`pages/certifications/${r.qualificationId}/index.html`;if(!SAFE_COMPONENT.test(r.qualificationId))fail();const html=renderHtml(r,generatedAt,synthetic);if(html.length>MAX_HTML||(htmlTotal+=html.length)>MAX_TOTAL)fail();payloads.set(route,html);pages.push({recordId:r.id,qualificationId:r.qualificationId,route,recordSha256:digest(canonicalJsonBytes(r)),htmlSha256:digest(html),htmlBytes:html.length})}
   pages.sort((a,b)=>compareCodeUnits(a.route,b.route));const inputs=EXPECTED.map(p=>({path:p,sha256:digest(bytesByPath.get(p)),byteCount:bytesByPath.get(p).length}))
   const receipt={schemaVersion:'certification-page-receipt-v1',service:SERVICE,datasetVersion:version,generatedAt,generatorVersion:VERSION,generatorCommit,synthetic,inputs,pages,totals:{inputFiles:4,records:records.length,pages:pages.length,htmlBytes:htmlTotal,outputFiles:EXPECTED.length+pages.length+1}}
