@@ -905,17 +905,18 @@
 .company-employment-panel__state--error { border-left-color: #9a513c; background: #fff1e9; color: #683c30; }
 .company-employment-panel__state p { margin: 0 0 12px; }
 .company-employment-panel__state button { min-height: 44px; padding: 8px 14px; border: 1px solid #526b5b; background: #fffefa; color: #18302c; cursor: pointer; }
-.company-employment-panel__provenance { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding-bottom: 18px; border-bottom: 1px solid #d7d1bd; }
+.company-employment-panel__provenance { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 20px; padding-bottom: 18px; border-bottom: 1px solid #d7d1bd; }
+.company-employment-panel__provenance > div:first-child { flex: 1 1 auto; min-width: 0; }
 .company-employment-panel__eyebrow { margin: 0; color: #315b70; font-size: 13px; font-weight: 900; letter-spacing: .02em; overflow-wrap: anywhere; }
-.company-employment-panel__period { margin: 7px 0 0; color: #40554c; font-weight: 750; }
-.company-employment-panel__badges { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
-.company-employment-panel__badges span { padding: 5px 8px; border: 1px solid #8ca093; background: #f1f5f0; color: #294d41; font-size: 12px; font-weight: 850; }
+.company-employment-panel__period { margin: 7px 0 0; color: #40554c; font-weight: 750; overflow-wrap: anywhere; word-break: break-word; }
+.company-employment-panel__badges { display: flex; flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; justify-content: flex-end; gap: 7px; }
+.company-employment-panel__badges span { min-width: 0; padding: 5px 8px; border: 1px solid #8ca093; background: #f1f5f0; color: #294d41; font-size: 12px; font-weight: 850; overflow-wrap: anywhere; }
 .company-employment-panel__facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 18px 0; }
 .company-employment-panel__facts dt { color: #53675f; font-weight: 800; }
 .company-employment-panel__facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .company-employment-panel__facts a { display: inline-flex; min-height: 44px; align-items: center; color: #125545 !important; font-weight: 800; text-underline-offset: 3px; }
+.company-employment-panel__table-cue { display: none; margin: 0; padding: 7px 10px; background: #f1efe7; color: #53675f; font-size: 12px; }
 .company-employment-panel__table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid #c9c3b2; background: #fff; scrollbar-color: #65796e #eeeae0; }
-.company-employment-panel__table-wrap::after { display: none; content: '표를 좌우로 이동해 전체 항목을 볼 수 있습니다.'; padding: 7px 10px; background: #f1efe7; color: #53675f; font-size: 12px; }
 .company-employment-panel table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 14px; }
 .company-employment-panel th, .company-employment-panel td { padding: 11px 12px; border-bottom: 1px solid #ddd8c8; text-align: left; overflow-wrap: anywhere; }
 .company-employment-panel thead th { background: #e9ece7; color: #29463d; font-size: 12px; letter-spacing: .01em; }
@@ -937,7 +938,7 @@
   .company-employment-panel__badges { justify-content: flex-start; }
   .company-employment-panel__facts { grid-template-columns: 1fr; gap: 3px; }
   .company-employment-panel__facts dd + dt { margin-top: 8px; }
-  .company-employment-panel__table-wrap::after { display: block; }
+  .company-employment-panel__table-cue { display: block; }
 }
 
 /* Blog editorial parity: keep every post-hero surface light. */

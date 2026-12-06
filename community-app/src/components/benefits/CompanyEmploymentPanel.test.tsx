@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { StrictMode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { companyEmploymentSchema } from '../../dataAtlas/contracts'
@@ -24,6 +25,19 @@ const ready = (overrides: Partial<Extract<CompanyEmploymentResult, { status: 're
 const client = (load: CompanyEmploymentClient['load']): CompanyEmploymentClient => ({ load })
 const deferred = <T,>() => { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 
+function cssRule(css: string, selector: string) {
+  const start = css.indexOf(`${selector} {`)
+  if (start < 0) return ''
+  const open = css.indexOf('{', start)
+  let depth = 0
+  for (let index = open; index < css.length; index += 1) {
+    if (css[index] === '{') depth += 1
+    if (css[index] === '}') depth -= 1
+    if (depth === 0) return css.slice(start, index + 1)
+  }
+  return ''
+}
+
 describe('CompanyEmploymentPanel', () => {
   it('renders loading, verified provenance, every row, deterministic values and disclaimers', async () => {
     const pending = deferred<CompanyEmploymentResult>()
@@ -45,6 +59,31 @@ describe('CompanyEmploymentPanel', () => {
     expect(panel).toHaveTextContent('1인 평균 급여액은 공시된 평균값이며 개인 연봉이나 입사 초봉이 아닙니다.')
     expect(panel).toHaveTextContent('제출 자료의 정확성과 완전성에 대한 책임은 제출인에게 있습니다.')
     expect(panel).toHaveTextContent('이 화면에서 제공하지 않는 공시 항목이 1개 있습니다.')
+  })
+
+  it('exposes the horizontally scrollable table as one named focusable region with its caption and cue', async () => {
+    render(<CompanyEmploymentPanel companyId={A} client={client(vi.fn(async () => ready()))} />)
+
+    const panel = await screen.findByRole('region', { name: '공시 기반 근무 현황' })
+    const tableRegion = await within(panel).findByRole('region', { name: '근무 현황 표 스크롤 영역' })
+    expect(within(tableRegion).getByRole('table', { name: 'OpenDART 공시 직원 현황' })).toBeVisible()
+    expect(tableRegion).toHaveAttribute('aria-describedby', 'company-employment-table-cue')
+    expect(within(panel).getByText('작은 화면에서는 표를 좌우로 이동해 확인할 수 있습니다.')).toHaveAttribute('id', 'company-employment-table-cue')
+    expect(panel.querySelectorAll('[tabindex="0"]')).toHaveLength(1)
+    expect(tableRegion).toHaveAttribute('tabindex', '0')
+  })
+
+  it('renders a schema-valid 64-character unbroken report type without an unsafe provenance CSS contract', async () => {
+    const reportType = '가'.repeat(64)
+    const productionRecord = record({ reportType })
+    render(<CompanyEmploymentPanel companyId={A} client={client(vi.fn(async () => ready({ record: productionRecord })))} />)
+
+    expect(await screen.findByText(new RegExp(`^${reportType}`))).toBeVisible()
+    const css = readFileSync('src/styles/benefits.css', 'utf8')
+    expect(cssRule(css, '.company-employment-panel__provenance > div:first-child')).toContain('min-width: 0')
+    expect(cssRule(css, '.company-employment-panel__period')).toContain('overflow-wrap: anywhere')
+    expect(cssRule(css, '.company-employment-panel__badges')).toContain('min-width: 0')
+    expect(cssRule(css, '.company-employment-panel__badges')).toContain('flex-wrap: wrap')
   })
 
   it.each([

@@ -57,7 +57,8 @@ function ReadyPanel({ result }: { result: Extract<CompanyEmploymentResult, { sta
       <dt>공시 자료</dt><dd><a href={`https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${record.reportId}`} target="_blank" rel="noreferrer">공시 원문 보기</a></dd>
       {record.correctedReportId && <><dt>정정 이력</dt><dd>정정 전 접수번호 {record.correctedReportId}</dd></>}
     </dl>
-    <div className="company-employment-panel__table-wrap" tabIndex={0} aria-label="직원 현황 표, 좌우로 스크롤할 수 있습니다">
+    <p className="company-employment-panel__table-cue" id="company-employment-table-cue">작은 화면에서는 표를 좌우로 이동해 확인할 수 있습니다.</p>
+    <div className="company-employment-panel__table-wrap" role="region" tabIndex={0} aria-label="근무 현황 표 스크롤 영역" aria-describedby="company-employment-table-cue">
       <table>
         <caption className="visually-hidden">OpenDART 공시 직원 현황</caption>
         <thead><tr><th scope="col">사업부문</th><th scope="col">성별</th><th scope="col">고용형태</th><th scope="col">직원 수</th><th scope="col">평균 근속연수</th><th scope="col">1인 평균 급여액</th></tr></thead>
