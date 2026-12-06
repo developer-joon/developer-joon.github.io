@@ -22,67 +22,39 @@ function sortJson(value) {
 }
 const canonicalJson = value => Buffer.from(JSON.stringify(sortJson(value)))
 
-async function put(root, relative, bytes) {
+async function put(root, relative, bytes, mode = 0o600) {
   const target = path.join(root, relative)
   await mkdir(path.dirname(target), { recursive: true })
-  await writeFile(target, bytes)
+  await writeFile(target, bytes, { mode })
 }
 
 async function buildFixture() {
   const parent = await mkdtemp(path.join(os.tmpdir(), 'data-atlas-artifact-test-'))
   const root = path.join(parent, 'synthetic-2026.1')
   await mkdir(root)
+  const sources=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-ntq-qualification-metadata','hrdkorea-ntq-qualification-statistics']
+  const entries=[],registry={schemaVersion:'source-registry-v1',sources:[]}
+  for(const sourceId of sources){const decision={schemaVersion:'source-review-decision-v1',sourceId,requestSha256:'a'.repeat(64),snapshotSha256:'b'.repeat(64),reviewerActor:'reviewer',decidedAt:generatedAt,reviewRuleVersion:'v1',status:'approved',permissions:{storeRaw:false,quote:false,summarize:true,normalize:true,derive:false,redistribute:true},terms:{url:'https://example.com/terms',observedAt:generatedAt,bodySha256:'c'.repeat(64)},attribution:'fixture',notes:null},bytes=json(decision),decisionPath=path.join(parent,`decisions/${sourceId}.json`),decisionSha256=sha(bytes);await put(parent,`decisions/${sourceId}.json`,bytes);entries.push({sourceId,decisionPath,decisionSha256});registry.sources.push({sourceId,service:'certifications',officialDatasetId:sourceId,provider:'Fixture',canonicalDocumentUrl:`https://example.com/${sourceId}`,endpoints:[{url:`https://example.com/api/${sourceId}`,credentialEnv:null,maxRequestsPerMinute:1,maxPageSize:1}],collection:{pagination:'page',closure:'total-count',retryableStatuses:[429]},license:{type:'fixture',termsUrl:'https://example.com/terms',attribution:'fixture',rawRetentionDays:0,correctionUrl:null},status:'approved',reviewSeal:{requestPath:`data/data-atlas/source-reviews/${sourceId}.request.json`,requestSha256:decision.requestSha256,snapshotSha256:decision.snapshotSha256,decisionSha256,reviewerActor:decision.reviewerActor,decidedAt:decision.decidedAt,reviewRuleVersion:decision.reviewRuleVersion,permissions:decision.permissions,terms:decision.terms,attribution:decision.attribution,notes:decision.notes}})}
+  const registryBytes=json(registry);await put(parent,'source-registry.json',registryBytes)
+  const decisionSet=json({schemaVersion:'source-decision-set-v1',service:'certifications',generatedAt,entries});await put(parent,'source-decision-set.json',decisionSet)
   const payloads = new Map()
-  for (const relative of ['shards/a.json', 'search-index.json', 'pages/a.html']) {
-    payloads.set(relative, await readFile(path.join(fixtureRoot, relative)))
-  }
+  for (const relative of ['shards/a.json', 'search-index.json', 'pages/a.html']) payloads.set(relative, await readFile(path.join(fixtureRoot, relative)))
   payloads.set('schemas/certification-v1.schema.json', await readFile(path.join(fixtureRoot, 'certification-v1.schema.json')))
+  const publicInventory=[...payloads].map(([relative,bytes])=>({path:relative,sha256:sha(bytes),byteCount:bytes.length})).sort((a,b)=>compareCodeUnits(a.path,b.path))
+  const labels=['compilation-receipt','page-0000','page-receipt','schema','search-index','shard-0000']
+  const projection={schemaVersion:'certification-verification-projection-v1',service:'certifications',datasetVersion:'synthetic-2026.1',generatedAt,sources,decisions:entries.map(({sourceId,decisionSha256})=>({sourceId,decisionSha256})),sourceDecisionSetSha256:sha(decisionSet),sourceRegistrySha256:sha(registryBytes),compilationReceiptSha256:'d'.repeat(64),pageReceiptSha256:'e'.repeat(64),records:1,pages:1,inputInventory:labels.map((path,index)=>({path,sha256:String(index+1).repeat(64),byteCount:index+1})),publicInventory}
+  payloads.set('verification/certification.json',json(projection))
   for (const [relative, bytes] of payloads) await put(root, relative, bytes)
-  const shard = JSON.parse(payloads.get('shards/a.json'))
-  const recordBytes = canonicalJson(shard.records[0])
-  const files = [...payloads].map(([relative, bytes]) => ({
-    path: relative,
-    sha256: sha(bytes),
-    byteCount: bytes.length,
-    recordCount: relative === 'shards/a.json' || relative === 'search-index.json' ? 1 : 0,
-    schemaVersion: relative === 'shards/a.json' ? 'shard-v1' : relative === 'search-index.json' ? 'search-index-v1' : relative.endsWith('.html') ? 'page-html-v1' : 'json-schema-v1',
-  })).sort((a, b) => compareCodeUnits(a.path, b.path))
-  const manifest = {
-    schemaVersion: 'manifest-v1', service: 'certifications', datasetVersion: 'synthetic-2026.1', generatedAt,
-    sourceObservedAt: null, sources: ['synthetic-source'], scopeText: 'Synthetic contract fixture only', coverage: ['synthetic'], exclusions: [],
-    freshnessPolicy: { staleAfterDays: 30, expireAfterDays: 90 }, releaseState: 'available', freshnessState: 'fresh', recordCount: 1,
-    schemaSha256: sha(payloads.get('schemas/certification-v1.schema.json')), generatorVersion: 'test-1', generatorCommit: 'a'.repeat(64), previousDatasetVersion: null,
-    files, pages: [{ path: 'pages/a.html', datasetVersion: 'synthetic-2026.1', recordId: 'synthetic-record-a', recordSha256: sha(recordBytes), htmlSha256: sha(payloads.get('pages/a.html')) }],
-  }
-  const manifestBytes = json(manifest)
-  await put(root, 'manifest.json', manifestBytes)
-  const receipt = {
-    schemaVersion: 'verifier-receipt-v1', service: 'certifications', datasetVersion: 'synthetic-2026.1', manifestSha256: sha(manifestBytes),
-    verifiedAt: generatedAt, verifierVersion: 'data-atlas-artifact-verifier-v1', status: 'verified',
-    totals: { files: files.length, pages: 1, records: 1, bytes: [...payloads.values()].reduce((sum, bytes) => sum + bytes.length, 0) },
-    performance: { durationMs: 0, peakMemoryBytes: 0 },
-  }
-  const receiptBytes = json(receipt)
-  await put(root, 'verification/receipt.json', receiptBytes)
-  const decisionSet = json({ schemaVersion: 'source-decision-set-v1', service: 'certifications', generatedAt, entries: [{ sourceId: 'synthetic-source', decisionPath: path.join(parent, 'decisions/synthetic.json'), decisionSha256: 'b'.repeat(64) }] })
-  await put(parent, 'source-decision-set.json', decisionSet)
-  const inventory = []
-  async function walk(relative = '') {
-    for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) {
-      const child = relative ? `${relative}/${entry.name}` : entry.name
-      if (entry.isDirectory()) await walk(child)
-      else inventory.push({ path: child, sha256: sha(await readFile(path.join(root, child))) })
-    }
-  }
-  await walk()
-  inventory.sort((a, b) => compareCodeUnits(a.path, b.path))
-  const candidate = {
-    schemaVersion: 'candidate-v1', service: 'certifications', datasetVersion: 'synthetic-2026.1', generatedAt, sources: ['synthetic-source'],
-    sourceDecisionSetSha256: sha(decisionSet), manifestPath: 'manifest.json', manifestSha256: sha(manifestBytes),
-    verifierReceiptPath: 'verification/receipt.json', verifierReceiptSha256: sha(receiptBytes), files: inventory,
-  }
-  await put(parent, 'candidate-v1.json', json(candidate))
-  return { parent, root, manifest, receipt, candidate }
+  const shard = JSON.parse(payloads.get('shards/a.json')), recordBytes = canonicalJson(shard.records[0])
+  const files = [...payloads].map(([relative, bytes]) => ({path:relative,sha256:sha(bytes),byteCount:bytes.length,recordCount:relative==='shards/a.json'||relative==='search-index.json'?1:0,schemaVersion:relative==='shards/a.json'?'shard-v1':relative==='search-index.json'?'search-index-v1':relative==='verification/certification.json'?'certification-verification-projection-v1':relative.endsWith('.html')?'page-html-v1':'json-schema-v1'})).sort((a,b)=>compareCodeUnits(a.path,b.path))
+  const manifest={schemaVersion:'manifest-v1',service:'certifications',datasetVersion:'synthetic-2026.1',generatedAt,sourceObservedAt:null,sources,scopeText:'Synthetic contract fixture only',coverage:['synthetic'],exclusions:[],freshnessPolicy:{staleAfterDays:30,expireAfterDays:90},releaseState:'available',freshnessState:'fresh',recordCount:1,schemaSha256:sha(payloads.get('schemas/certification-v1.schema.json')),generatorVersion:'test-1',generatorCommit:'a'.repeat(64),previousDatasetVersion:null,files,pages:[{path:'pages/a.html',datasetVersion:'synthetic-2026.1',recordId:'synthetic-record-a',recordSha256:sha(recordBytes),htmlSha256:sha(payloads.get('pages/a.html'))}]}
+  const manifestBytes=json(manifest);await put(root,'manifest.json',manifestBytes)
+  const receipt={schemaVersion:'verifier-receipt-v1',service:'certifications',datasetVersion:'synthetic-2026.1',manifestSha256:sha(manifestBytes),verifiedAt:generatedAt,verifierVersion:'data-atlas-artifact-verifier-v1',status:'verified',totals:{files:files.length,pages:1,records:1,bytes:[...payloads.values()].reduce((sum,bytes)=>sum+bytes.length,0)},performance:{durationMs:0,peakMemoryBytes:0}}
+  const receiptBytes=json(receipt);await put(root,'verification/receipt.json',receiptBytes)
+  const inventory=[];async function walk(relative=''){for(const entry of await readdir(path.join(root,relative),{withFileTypes:true})){const child=relative?`${relative}/${entry.name}`:entry.name;if(entry.isDirectory())await walk(child);else inventory.push({path:child,sha256:sha(await readFile(path.join(root,child)))})}}await walk();inventory.sort((a,b)=>compareCodeUnits(a.path,b.path))
+  const candidate={schemaVersion:'candidate-v1',service:'certifications',datasetVersion:'synthetic-2026.1',generatedAt,sources,sourceDecisionSetSha256:sha(decisionSet),manifestPath:'manifest.json',manifestSha256:sha(manifestBytes),verifierReceiptPath:'verification/receipt.json',verifierReceiptSha256:sha(receiptBytes),files:inventory}
+  await put(parent,'candidate-v1.json',json(candidate))
+  return {parent,root,manifest,receipt,candidate}
 }
 
 async function loadVerifier() { return import('./verify-data-atlas-artifacts.mjs') }
@@ -124,14 +96,19 @@ async function repinArtifact(parent, root) {
 
 async function repinPublicFile(parent, root, relative, { serviceSchema = false } = {}) {
   const bytes = await readFile(path.join(root, relative))
+  const projectionPath=path.join(root,'verification/certification.json')
+  if(relative!=='verification/certification.json')await mutateJson(projectionPath,projection=>{const pin=projection.publicInventory.find(file=>file.path===relative);if(pin){pin.sha256=sha(bytes);pin.byteCount=bytes.length}})
+  const projectionBytes=await readFile(projectionPath)
   await mutateJson(path.join(root, 'manifest.json'), manifest => {
     const descriptor = manifest.files.find(file => file.path === relative)
     descriptor.sha256 = sha(bytes)
     descriptor.byteCount = bytes.length
+    const projectionDescriptor=manifest.files.find(file=>file.path==='verification/certification.json');projectionDescriptor.sha256=sha(projectionBytes);projectionDescriptor.byteCount=projectionBytes.length
     if (serviceSchema) manifest.schemaSha256 = sha(bytes)
   })
   await mutateJson(path.join(parent, 'candidate-v1.json'), candidate => {
     candidate.files.find(file => file.path === relative).sha256 = sha(bytes)
+    candidate.files.find(file=>file.path==='verification/certification.json').sha256=sha(projectionBytes)
   })
   await repinArtifact(parent, root)
 }

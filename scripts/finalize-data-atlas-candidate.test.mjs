@@ -11,7 +11,8 @@ import { canonicalJsonBytes, verifyDataAtlasArtifact } from './verify-data-atlas
 const cli = path.join(import.meta.dirname, 'finalize-data-atlas-candidate.mjs')
 const fixed = result => assert.deepEqual([result.status, result.stdout, result.stderr], [1, '', 'data-atlas-finalizer: finalization-failed\n'])
 function run(candidate, decisionSet, output, env = {}) {
-  return spawnSync(process.execPath, [cli, '--candidate', candidate, '--decision-set', decisionSet, '--output', output], {
+  const registry=path.resolve(candidate,'../../..','registry.json')
+  return spawnSync(process.execPath, [cli, '--candidate', candidate, '--decision-set', decisionSet, '--source-registry',registry,'--output', output], {
     encoding: 'utf8', env: { ...process.env, ...env }, timeout: 15_000,
   })
 }
@@ -35,11 +36,11 @@ await test('creates the canonical sibling descriptor and immediately verifies it
   assert.equal(descriptor.sourceDecisionSetSha256, sha(await readFile(c.decisionSetPath)))
   assert.deepEqual(descriptor.sources, manifest.sources)
   assert.deepEqual(descriptor.files.map(file => file.path), [
-    'manifest.json', 'pages/a.html', 'schemas/certification-v1.schema.json', 'search-index.json', 'shards/a.json', 'verification/receipt.json',
+    'manifest.json', 'pages/a.html', 'schemas/certification-v1.schema.json', 'search-index.json', 'shards/a.json', 'verification/certification.json', 'verification/receipt.json',
   ])
   assert.deepEqual(bytes, Buffer.concat([canonicalJsonBytes(descriptor), Buffer.from('\n')]))
   assert.equal((await lstat(output)).mode & 0o777, 0o600)
-  await verifyDataAtlasArtifact(c.candidate, { candidatePath: output, sourceDecisionSetPath: c.decisionSetPath })
+  await verifyDataAtlasArtifact(c.candidate, { candidatePath: output, sourceDecisionSetPath: c.decisionSetPath, sourceRegistryPath:path.resolve(c.candidate,'../../..','registry.json') })
   await noResidue(c.parent)
 }))
 
@@ -80,7 +81,7 @@ await test('post-link verifier fault removes only the descriptor inode owned by 
 }))
 
 await test('exactly one of two concurrent finalizers succeeds and the loser preserves the winner', async () => withFixture(async ({ c, output }) => {
-  const argv = [cli, '--candidate', c.candidate, '--decision-set', c.decisionSetPath, '--output', output]
+  const argv = [cli, '--candidate', c.candidate, '--decision-set', c.decisionSetPath, '--source-registry',path.resolve(c.candidate,'../../..','registry.json'),'--output', output]
   const launch = () => new Promise(resolve => {
     const child = spawn(process.execPath, argv, { stdio: ['ignore', 'pipe', 'pipe'] }); let stdout = '', stderr = ''
     child.stdout.on('data', chunk => { stdout += chunk }); child.stderr.on('data', chunk => { stderr += chunk })
@@ -88,7 +89,7 @@ await test('exactly one of two concurrent finalizers succeeds and the loser pres
   })
   const results = (await Promise.all([launch(), launch()])).sort((a, b) => a[0] - b[0])
   assert.deepEqual(results, [[0, '', ''], [1, '', 'data-atlas-finalizer: finalization-failed\n']])
-  await verifyDataAtlasArtifact(c.candidate, { candidatePath: output, sourceDecisionSetPath: c.decisionSetPath })
+  await verifyDataAtlasArtifact(c.candidate, { candidatePath: output, sourceDecisionSetPath: c.decisionSetPath, sourceRegistryPath:path.resolve(c.candidate,'../../..','registry.json') })
   await noResidue(c.parent)
 }))
 

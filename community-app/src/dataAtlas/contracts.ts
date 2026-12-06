@@ -116,14 +116,17 @@ export const candidateSchema = z.strictObject({
 })
 export type Candidate = z.infer<typeof candidateSchema>
 
-const certificationDecisionPin=z.strictObject({sourceId:id,decisionSha256:sha256})
-const certificationInventoryPin=z.strictObject({path,sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
+const certificationSources=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-ntq-qualification-metadata','hrdkorea-ntq-qualification-statistics'] as const
+const certificationInputLabels=['compilation-receipt','page-0000','page-receipt','schema','search-index','shard-0000'] as const
+const certificationDecisionPin=z.strictObject({sourceId:z.enum(certificationSources),decisionSha256:sha256})
+const certificationInputInventoryPin=z.strictObject({path:z.enum(certificationInputLabels),sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
+const certificationPublicInventoryPin=z.strictObject({path,sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
 type CertificationProjectionWire={sources:string[],decisions:{sourceId:string,decisionSha256:string}[],inputInventory:{path:string,sha256:string,byteCount:number}[],publicInventory:{path:string,sha256:string,byteCount:number}[]}
 export const certificationVerificationProjectionSchema=z.strictObject({
   schemaVersion:z.literal('certification-verification-projection-v1'),service:z.literal('certifications'),datasetVersion,generatedAt:timestamp,
   sources:sortedUnique(id,4,4),decisions:z.array(certificationDecisionPin).length(4),sourceDecisionSetSha256:sha256,sourceRegistrySha256:sha256,
   compilationReceiptSha256:sha256,pageReceiptSha256:sha256,records:z.number().int().positive().max(MAX_RECORDS),pages:z.number().int().positive().max(10_000),
-  inputInventory:z.array(certificationInventoryPin).min(4).max(10_000),publicInventory:z.array(certificationInventoryPin).min(4).max(10_000),
+  inputInventory:z.array(certificationInputInventoryPin).length(6),publicInventory:z.array(certificationPublicInventoryPin).min(4).max(10_000),
 }).superRefine((v:CertificationProjectionWire,ctx:z.RefinementCtx)=>{
   const keyOf=(entry:{sourceId:string}|{path:string}):string=>'sourceId' in entry?entry.sourceId:entry.path
   for(const field of ['decisions','inputInventory','publicInventory'] as const)for(let i=1;i<v[field].length;i++){
@@ -306,6 +309,7 @@ export const schemaDocuments=Object.fromEntries(Object.entries(schemaMap).map(([
     exactUnit(properties.fees.items?.properties?.amount??{},'KRW')
     document.$comment='Runtime verifier required for: schedule-date-order; partition-key-sorted-unique when payloads differ; passed-lte-examinees; zero-denominator-pass-rate; pass-rate-tolerance.'
   }
+  if(name==='certification-verification-projection-v1') document.$comment='Runtime verifier required for: exact-source-order; exact-individual-decision-authority; exact-input-label-set; exact-public-inventory; external-digest-bindings; recursive-in-memory-sentinel-scan.'
   // Cross-field sorting, uniqueness, hash/path equality, and bindings are runtime-only.
   // Single-field path, dataset, key, depth, and size safety is represented in JSON Schema.
   document.$schema='https://json-schema.org/draft/2020-12/schema';document.$id=`https://breadlab.dev/data-atlas/schemas/${name}.schema.json`;document.title=name

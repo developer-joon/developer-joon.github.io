@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
-  activePointerSchema, apartmentCostSchema, candidateSchema, certificationSchema,
+  activePointerSchema, apartmentCostSchema, candidateSchema, certificationSchema, certificationVerificationProjectionSchema,
   companyEmploymentSchema, manifestSchema, medicalCostSchema, pageReceiptSchema,
   freshnessStateSchema, httpsUrlSchema, recordStateSchema, releaseStateSchema,
   safeRelativePathSchema, schemaDocuments, searchIndexSchema, serviceSchema, shardSchema, sourceDecisionSetSchema,
@@ -20,7 +20,7 @@ const datasetVersion = '2026-12-05.1'
 const sourceRefs = ['source-a']
 const services = ['company-employment', 'certifications', 'apartments', 'support-programs', 'medical-costs'] as const
 const serviceSchemas = { 'company-employment': companyEmploymentSchema, certifications: certificationSchema, apartments: apartmentCostSchema, 'support-programs': supportProgramSchema, 'medical-costs': medicalCostSchema } as const
-const schemaFiles = ['manifest-v1','candidate-v1','search-index-v1','shard-v1','page-receipt-v1','active-pointer-v1','verifier-receipt-v1','source-review-request-v1','source-review-decision-v1','source-decision-set-v1','company-employment-v1','certification-v1','apartment-cost-v1','support-program-v1','medical-cost-v1'] as const
+const schemaFiles = ['manifest-v1','candidate-v1','certification-verification-projection-v1','search-index-v1','shard-v1','page-receipt-v1','active-pointer-v1','verifier-receipt-v1','source-review-request-v1','source-review-decision-v1','source-decision-set-v1','company-employment-v1','certification-v1','apartment-cost-v1','support-program-v1','medical-cost-v1'] as const
 const fixture = (service: typeof services[number], kind: 'valid'|'invalid') => JSON.parse(readFileSync(resolve(root, `scripts/fixtures/data-atlas/contracts/${service}/${kind}.json`), 'utf8'))
 const clone = <T>(value: T): T => structuredClone(value)
 const fails = (schema: { safeParse(v: unknown): { success: boolean } }, value: unknown) => expect(schema.safeParse(value).success).toBe(false)
@@ -387,6 +387,19 @@ describe('checked-in Draft 2020-12 schemas', () => {
     const checked = JSON.parse(readFileSync(resolve(root,`data/data-atlas/schemas/${name}.schema.json`),'utf8'))
     return z.fromJSONSchema(checked)
   }
+
+  it('keeps the certification projection runtime and checked corpora equivalent for representable safety', () => {
+    const sources=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-ntq-qualification-metadata','hrdkorea-ntq-qualification-statistics']
+    const labels=['compilation-receipt','page-0000','page-receipt','schema','search-index','shard-0000']
+    const valid={schemaVersion:'certification-verification-projection-v1',service:'certifications',datasetVersion,generatedAt,sources,decisions:sources.map((sourceId,index)=>({sourceId,decisionSha256:String(index+1).repeat(64)})),sourceDecisionSetSha256:sha,sourceRegistrySha256:sha2,compilationReceiptSha256:'c'.repeat(64),pageReceiptSha256:'d'.repeat(64),records:1,pages:1,inputInventory:labels.map((path,index)=>({path,sha256:String(index+1).repeat(64),byteCount:index+1})),publicInventory:[{path:'pages/a.html',sha256:sha,byteCount:1},{path:'schemas/certification-v1.schema.json',sha256:sha,byteCount:1},{path:'search-index.json',sha256:sha,byteCount:1},{path:'shards/0000.json',sha256:sha,byteCount:1}]}
+    const checked=compileChecked('certification-verification-projection-v1')
+    expect(certificationVerificationProjectionSchema.safeParse(valid).success).toBe(true);expect(checked.safeParse(valid).success).toBe(true)
+    const mutations=[{...valid,inputInventory:valid.inputInventory.slice(1)},{...valid,inputInventory:valid.inputInventory.map((entry,index)=>index?entry:{...entry,path:'credential'})},{...valid,decisions:valid.decisions.map((entry,index)=>index?entry:{...entry,decisionPath:'/private/decision.json'})}]
+    for(const mutation of mutations){fails(certificationVerificationProjectionSchema,mutation);fails(checked,mutation)}
+    const document=schemaDocuments['certification-verification-projection-v1'] as {$comment?:string,additionalProperties?:boolean}
+    expect(document.additionalProperties).toBe(false)
+    for(const refinement of ['exact-individual-decision-authority','exact-input-label-set','recursive-in-memory-sentinel-scan'])expect(document.$comment).toContain(refinement)
+  })
 
   it('checked source-review request requires a credential-free external dotted HTTPS URL', () => {
     const checked = JSON.parse(readFileSync(resolve(root,'data/data-atlas/schemas/source-review-request-v1.schema.json'),'utf8'))

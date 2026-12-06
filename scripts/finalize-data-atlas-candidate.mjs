@@ -8,8 +8,10 @@ import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import { candidateSchema, compareCodeUnits, manifestSchema, sourceDecisionSetSchema, verifierReceiptSchema } from '../community-app/src/dataAtlas/contracts.ts'
+import { candidateSchema, certificationVerificationProjectionSchema, compareCodeUnits, manifestSchema, sourceDecisionSetSchema, verifierReceiptSchema } from '../community-app/src/dataAtlas/contracts.ts'
 import { canonicalJsonBytes, verifyDataAtlasArtifact } from './verify-data-atlas-artifacts.mjs'
+import { validatePublicationAuthority } from './data-atlas-publication-authority.mjs'
+import { validateCertificationProjection } from './certification-verification-projection.mjs'
 
 const MAX_JSON = 2 * 1024 * 1024
 const MAX_FILE = 32 * 1024 * 1024
@@ -121,15 +123,16 @@ function exactDirectories(paths) {
 function equal(left, right) { return left.length === right.length && left.every((value, index) => value === right[index]) }
 
 function parseArgs(argv) {
-  if (argv.length !== 6) fail()
+  if (argv.length !== 6 && argv.length !== 8) fail()
   const values = {}
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index], value = argv[index + 1]
-    if (!['--candidate', '--decision-set', '--output'].includes(flag) || Object.hasOwn(values, flag) || typeof value !== 'string') fail()
+    if (!['--candidate', '--decision-set', '--source-registry', '--output'].includes(flag) || Object.hasOwn(values, flag) || typeof value !== 'string') fail()
     values[flag] = canonicalAbsolute(value)
   }
   if (values['--output'] !== path.join(path.dirname(values['--candidate']), 'candidate-v1.json')) fail()
-  return { candidate: values['--candidate'], decisionSet: values['--decision-set'], output: values['--output'] }
+  if (!values['--candidate'] || !values['--decision-set'] || !values['--output']) fail()
+  return { candidate: values['--candidate'], decisionSet: values['--decision-set'], registry: values['--source-registry'], output: values['--output'] }
 }
 
 function fault(name) { if (process.env.DATA_ATLAS_FINALIZER_FAULT === name) fail() }
@@ -176,7 +179,7 @@ function buildDescriptor(candidate, decisionSet) {
     verifierReceiptPath: 'verification/receipt.json', verifierReceiptSha256: digest(receiptBytes), files,
   }
   if (!candidateSchema.safeParse(descriptor).success) fail()
-  return { descriptor, decisionBytes }
+  return { descriptor, decisionBytes, manifest }
 }
 
 export async function finalizeDataAtlasCandidate(argv = process.argv.slice(2)) {
@@ -184,7 +187,13 @@ export async function finalizeDataAtlasCandidate(argv = process.argv.slice(2)) {
   const args = parseArgs(argv)
   realDirectory(args.candidate); realDirectory(path.dirname(args.output), { privateDirectory: true }); realDirectory(path.dirname(args.decisionSet), { privateDirectory: true })
   try { lstatSync(args.output); fail() } catch (error) { if (error?.message === 'finalization-failed' || error?.code !== 'ENOENT') throw error }
-  const { descriptor } = buildDescriptor(args.candidate, args.decisionSet)
+  const { descriptor, manifest } = buildDescriptor(args.candidate, args.decisionSet)
+  if (descriptor.service === 'certifications' && !args.registry) fail()
+  let projection=null,authority=null
+  if(descriptor.service==='certifications'){
+    try{authority=validatePublicationAuthority({candidate:descriptor,decisionSetPath:args.decisionSet,sourceRegistryPath:args.registry});projection=parseSchema(certificationVerificationProjectionSchema,readRegular(path.join(args.candidate,'verification/certification.json'),MAX_JSON))}catch{fail()}
+  }
+  try{validateCertificationProjection({candidate:descriptor,manifest,projection,projectionPaths:descriptor.files.map(file=>file.path),authority,records:manifest.recordCount,pages:manifest.pages.length,sentinels:authority?[args.decisionSet,args.registry,...authority.decisionSet.entries.map(entry=>entry.decisionPath)]:[],graph:{descriptor,manifest,payloads:descriptor.files.map(file=>readRegular(path.join(args.candidate,...file.path.split('/'))).toString('utf8'))}})}catch{fail()}
   const bytes = Buffer.concat([canonicalJsonBytes(descriptor), Buffer.from('\n')])
   const temp = path.join(path.dirname(args.output), `.candidate-finalizer-${randomBytes(16).toString('hex')}.tmp`)
   let fd, id, linked = false
@@ -192,11 +201,11 @@ export async function finalizeDataAtlasCandidate(argv = process.argv.slice(2)) {
     fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); id = identity(fd)
     writeAll(fd, bytes); fault('file-fsync'); fsyncSync(fd); closeSync(fd); fd = undefined
     fault('verifier-precommit')
-    await verifyDataAtlasArtifact(args.candidate, { candidatePath: temp, sourceDecisionSetPath: args.decisionSet })
+    await verifyDataAtlasArtifact(args.candidate, { candidatePath: temp, sourceDecisionSetPath: args.decisionSet, sourceRegistryPath: args.registry })
     fault('link'); linkSync(temp, args.output); linked = true
     fault('parent-fsync'); syncDirectory(path.dirname(args.output))
     fault('verifier-postcommit')
-    await verifyDataAtlasArtifact(args.candidate, { candidatePath: args.output, sourceDecisionSetPath: args.decisionSet })
+    await verifyDataAtlasArtifact(args.candidate, { candidatePath: args.output, sourceDecisionSetPath: args.decisionSet, sourceRegistryPath: args.registry })
     unlinkOwned(temp, id); syncDirectory(path.dirname(args.output))
     return descriptor
   } catch (error) {
