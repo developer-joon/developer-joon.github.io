@@ -16,7 +16,7 @@ import jsonschema
 from scripts.data_atlas import collect as collector
 from scripts.data_atlas.certifications import (
     CertificationError, build_candidate_files, compile_fixture, main,
-    parse_fee_rows, parse_metadata_rows, parse_schedule_rows, parse_statistics_rows,
+    load_fixture, parse_fee_rows, parse_metadata_rows, parse_schedule_rows, parse_statistics_rows,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +30,15 @@ SOURCE_IDS = ["hrdkorea-ntq-exam-fees", "hrdkorea-ntq-exam-schedules", "hrdkorea
 class CertificationCompilerTests(unittest.TestCase):
     def compile(self, fixture=FIXTURE, registry=REGISTRY, pin=REGISTRY_SHA256):
         return compile_fixture(fixture, "2026-12-07", "2026-12-07T00:00:00Z", registry, pin, accept_synthetic=True)
+
+    def fixture_file(self, value):
+        path=Path(tempfile.mkstemp(prefix="cert-fixture-",suffix=".json",dir=os.environ.get("TMPDIR"))[1])
+        path.write_text(json.dumps(value,ensure_ascii=False))
+        self.addCleanup(path.unlink, missing_ok=True)
+        return path
+
+    def compile_value(self, value, generated_at="2026-12-07T00:00:00Z"):
+        return compile_fixture(self.fixture_file(value),"2026-12-07",generated_at,REGISTRY,REGISTRY_SHA256,accept_synthetic=True)
 
     def test_synthetic_golden_compiles_partitioned_record_and_private_receipt(self):
         records, receipt, payloads = self.compile()
@@ -138,7 +147,9 @@ class CertificationCompilerTests(unittest.TestCase):
             candidate={"schemaVersion":"source-registry-v1","sources":changed}
             path=Path(tempfile.mkstemp(prefix=f"registry-{index}-",suffix=".json",dir=os.environ.get("TMPDIR"))[1]); path.write_text(json.dumps(candidate))
             try:
-                with self.assertRaises(CertificationError): compile_fixture(Path("/fixture-must-not-be-read"),"v","2026-12-07T00:00:00Z",path,REGISTRY_SHA256,accept_synthetic=True)
+                repin=hashlib.sha256(path.read_bytes()).hexdigest()
+                with self.assertRaisesRegex(CertificationError,"certification source authority rejected"):
+                    compile_fixture(Path("/fixture-must-not-be-read"),"v","2026-12-07T00:00:00Z",path,repin,accept_synthetic=True)
             finally:path.unlink()
 
         changed=copy.deepcopy(registry); target=next(s for s in changed["sources"] if s["service"]=="certifications"); target["license"]["rawRetentionDays"]=31
@@ -157,6 +168,131 @@ class CertificationCompilerTests(unittest.TestCase):
             self.assertEqual(main(args),1)
             self.assertFalse((parent/"rejected").exists())
         shutil.rmtree(scratch,ignore_errors=True)
+
+    def test_repinned_registry_rejects_every_previously_unbound_seal_field(self):
+        registry=json.loads(REGISTRY.read_text())
+        mutations={"requestPath":"data/data-atlas/source-reviews/other.request.json","requestSha256":"0"*64,
+                   "snapshotSha256":"0"*64,"decisionSha256":"0"*64,"notes":"changed but structurally valid notes"}
+        for source_id in SOURCE_IDS:
+            for field,replacement in mutations.items():
+                with self.subTest(source=source_id,field=field):
+                    changed=copy.deepcopy(registry)
+                    next(s for s in changed["sources"] if s["sourceId"]==source_id)["reviewSeal"][field]=replacement
+                    path=self.fixture_file(changed);repin=hashlib.sha256(path.read_bytes()).hexdigest()
+                    with self.assertRaisesRegex(CertificationError,"certification source authority rejected"):
+                        compile_fixture(Path("/fixture-must-not-be-read"),"v","2026-12-07T00:00:00Z",path,repin,accept_synthetic=True)
+
+    def test_observation_equal_to_generation_is_accepted(self):
+        value=json.loads(FIXTURE.read_text())
+        for rows in value["sources"].values():
+            for row in rows: row["sourceObservedAt"]="2026-12-07T00:00:00Z"
+        records,_,_=self.compile_value(value)
+        self.assertEqual(records[0]["sourceObservedAt"],"2026-12-07T00:00:00Z")
+
+    def test_smallest_supported_future_observation_is_rejected_without_output(self):
+        value=json.loads(FIXTURE.read_text());value["sources"][SOURCE_IDS[2]][0]["sourceObservedAt"]="2026-12-07T00:00:00.000000001Z"
+        fixture=self.fixture_file(value);parent=Path(tempfile.mkdtemp(prefix="cert-future-",dir=os.environ.get("TMPDIR")));os.chmod(parent,0o700)
+        self.addCleanup(shutil.rmtree,parent,True)
+        args=["--fixture",str(fixture),"--source-registry",str(REGISTRY),"--source-registry-sha256",REGISTRY_SHA256,"--dataset-version","future","--generated-at","2026-12-07T00:00:00Z","--output-parent",str(parent),"--accept-synthetic"]
+        stderr=io.StringIO()
+        with contextlib.redirect_stderr(stderr): self.assertEqual(main(args),1)
+        self.assertEqual(stderr.getvalue(),"certifications: compilation-failed\n");self.assertEqual(list(parent.iterdir()),[])
+
+    def test_record_lineage_and_receipt_counts_only_actual_contributors(self):
+        value=json.loads(FIXTURE.read_text())
+        cases=[
+            ({SOURCE_IDS[0]:[],SOURCE_IDS[1]:[],SOURCE_IDS[3]:[]},[SOURCE_IDS[2]],{SOURCE_IDS[0]:(0,0),SOURCE_IDS[1]:(0,0),SOURCE_IDS[2]:(1,1),SOURCE_IDS[3]:(0,0)}),
+            ({SOURCE_IDS[0]:[],SOURCE_IDS[3]:[]},[SOURCE_IDS[1],SOURCE_IDS[2]],{SOURCE_IDS[0]:(0,0),SOURCE_IDS[1]:(1,3),SOURCE_IDS[2]:(1,1),SOURCE_IDS[3]:(0,0)}),
+            ({},SOURCE_IDS,{SOURCE_IDS[0]:(1,1),SOURCE_IDS[1]:(1,3),SOURCE_IDS[2]:(1,1),SOURCE_IDS[3]:(1,2)}),
+        ]
+        for emptied,refs,counts in cases:
+            with self.subTest(refs=refs):
+                changed=copy.deepcopy(value)
+                for source,rows in emptied.items(): changed["sources"][source]=rows
+                records,receipt,_=self.compile_value(changed)
+                self.assertEqual(records[0]["sourceRefs"],refs)
+                for source,(candidate_count,partition_count) in counts.items():
+                    self.assertEqual(receipt["sourceCounts"][source]["candidateRecordCount"],candidate_count)
+                    self.assertEqual(receipt["sourceCounts"][source]["partitionCount"],partition_count)
+                self.assertEqual(receipt["authorizedSources"],SOURCE_IDS);self.assertEqual(records,self.compile_value(changed)[0])
+                index=json.loads(next(f["bytes"] for f in build_candidate_files(records,receipt,"2026-12-07",SCHEMA.read_bytes()) if f["path"]=="search-index.json"))
+                self.assertNotIn("sourceRefs",index["records"][0])
+
+    def test_fixture_rejects_non_object_metadata_row_with_certification_error(self):
+        value=json.loads(FIXTURE.read_text());value["sources"][SOURCE_IDS[2]]=[1]
+        with self.assertRaises(CertificationError): self.compile_value(value)
+
+    def test_fixture_rejects_non_object_rows_in_every_collection(self):
+        value=json.loads(FIXTURE.read_text())
+        for source in SOURCE_IDS:
+            for malformed in (None,[],"row"):
+                with self.subTest(source=source,malformed=type(malformed).__name__):
+                    changed=copy.deepcopy(value);changed["sources"][source]=[malformed]
+                    with self.assertRaises(CertificationError): self.compile_value(changed)
+
+    def test_direct_cli_sanitizes_row_primitives_and_wrong_nested_types(self):
+        base=json.loads(FIXTURE.read_text())
+        cases=[]
+        for source in SOURCE_IDS:
+            for malformed in (None,[],"sentinel-row"):
+                changed=copy.deepcopy(base);changed["sources"][source]=[malformed];cases.append(changed)
+        for source,key,value in ((SOURCE_IDS[0],"amount",[]),(SOURCE_IDS[1],"year","2026"),
+                                 (SOURCE_IDS[2],"name",1),(SOURCE_IDS[3],"passRate",{})):
+            changed=copy.deepcopy(base);changed["sources"][source][0][key]=value;cases.append(changed)
+        parent=Path(tempfile.mkdtemp(prefix="cert-malformed-",dir=os.environ.get("TMPDIR")));os.chmod(parent,0o700);self.addCleanup(shutil.rmtree,parent,True)
+        for index,value in enumerate(cases):
+            with self.subTest(index=index):
+                fixture=self.fixture_file(value)
+                args=["--fixture",str(fixture),"--source-registry",str(REGISTRY),"--source-registry-sha256",REGISTRY_SHA256,
+                      "--dataset-version",f"malformed-{index}","--generated-at","2026-12-07T00:00:00Z","--output-parent",str(parent),"--accept-synthetic"]
+                stderr=io.StringIO()
+                with contextlib.redirect_stderr(stderr):self.assertEqual(main(args),1)
+                self.assertEqual(stderr.getvalue(),"certifications: compilation-failed\n")
+                self.assertNotIn("sentinel",stderr.getvalue());self.assertEqual(list(parent.iterdir()),[])
+
+    def test_cli_sanitizes_deep_json_and_cleans_output(self):
+        fixture=self.fixture_file({"x":0});fixture.write_text("["*1100+"0"+"]"*1100)
+        parent=Path(tempfile.mkdtemp(prefix="cert-deep-",dir=os.environ.get("TMPDIR")));os.chmod(parent,0o700);self.addCleanup(shutil.rmtree,parent,True)
+        args=["--fixture",str(fixture),"--source-registry",str(REGISTRY),"--source-registry-sha256",REGISTRY_SHA256,"--dataset-version","deep","--generated-at","2026-12-07T00:00:00Z","--output-parent",str(parent),"--accept-synthetic"]
+        stderr=io.StringIO()
+        with contextlib.redirect_stderr(stderr): self.assertEqual(main(args),1)
+        self.assertEqual(stderr.getvalue(),"certifications: compilation-failed\n");self.assertNotIn(str(fixture),stderr.getvalue());self.assertEqual(list(parent.iterdir()),[])
+
+    def test_read_json_closes_descriptor_when_regular_file_check_fails(self):
+        opened=[];real_open=os.open
+        def tracking_open(*args,**kwargs):
+            fd=real_open(*args,**kwargs);opened.append(fd);return fd
+        with mock.patch("scripts.data_atlas.certifications.os.open",side_effect=tracking_open), \
+             mock.patch("scripts.data_atlas.certifications.stat.S_ISREG",return_value=False), \
+             mock.patch("scripts.data_atlas.certifications.os.close",wraps=os.close) as close:
+            with self.assertRaises(CertificationError): load_fixture(FIXTURE,accept_synthetic=True)
+        self.assertEqual(close.call_args_list,[mock.call(opened[0])])
+
+    def test_existing_tree_rejects_extra_empty_and_nested_directories_modes_and_symlinks(self):
+        parent=Path(tempfile.mkdtemp(prefix="cert-tree-",dir=os.environ.get("TMPDIR")));os.chmod(parent,0o700);self.addCleanup(shutil.rmtree,parent,True)
+        args=["--fixture",str(FIXTURE),"--source-registry",str(REGISTRY),"--source-registry-sha256",REGISTRY_SHA256,"--dataset-version","tree","--generated-at","2026-12-07T00:00:00Z","--output-parent",str(parent),"--accept-synthetic"]
+        self.assertEqual(main(args),0);output=parent/"tree"
+        pristine={p.relative_to(output).as_posix():p.read_bytes() for p in output.rglob("*") if p.is_file()}
+        def replace_file_with_directory():
+            (output/"search-index.json").unlink();(output/"search-index.json").mkdir()
+        def replace_directory_with_file():
+            shutil.rmtree(output/"shards");(output/"shards").write_bytes(b"replacement")
+        mutations=[
+            lambda:(output/"empty").mkdir(),lambda:(output/"nested/empty").mkdir(parents=True),
+            lambda:os.chmod(output/"shards",0o755),lambda:os.chmod(output/"search-index.json",0o644),
+            lambda:(output/"link").symlink_to("shards"),lambda:os.mkfifo(output/"special"),
+            lambda:(output/"search-index.json").unlink(),lambda:shutil.rmtree(output/"shards"),
+            replace_file_with_directory,replace_directory_with_file,
+        ]
+        for index,mutate in enumerate(mutations):
+            with self.subTest(index=index):
+                if index: shutil.rmtree(output);self.assertEqual(main(args),0)
+                mutate();before={p.relative_to(output).as_posix():p.read_bytes() for p in output.rglob("*") if p.is_file()}
+                self.assertEqual(main(args),1)
+                self.assertEqual({p.relative_to(output).as_posix():p.read_bytes() for p in output.rglob("*") if p.is_file()},before)
+                self.assertEqual(list(parent.glob(".stage-*")),[])
+        shutil.rmtree(output);self.assertEqual(main(args),0);self.assertEqual(main(args),0)
+        self.assertEqual({p.relative_to(output).as_posix():p.read_bytes() for p in output.rglob("*") if p.is_file()},pristine)
 
 
 class CertificationOutputParentPolicyTests(unittest.TestCase):

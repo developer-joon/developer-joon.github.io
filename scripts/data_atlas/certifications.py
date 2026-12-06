@@ -40,12 +40,8 @@ SOURCE_BINDINGS={
     METADATA:("15003024","https://openapi.q-net.or.kr/api/service/rest/InquiryListNationalQualifcationSVC/getList"),
     STATISTICS:("15089380","https://openapi.q-net.or.kr/api/service/rest/InquiryQualPassRateSVC/getList"),
 }
-SOURCE_POLICY_SHA256={
-    FEES:"d7761946b3abbde2896f2d66da8fd75d2c03c43ad8d0e82714545271d7e21b38",
-    SCHEDULES:"aa92d89d764123561195bc6ee603086a8031e3f691d752ac9ccb11a2a8f88901",
-    METADATA:"2a0aa5826377347ae80767ceddff0ca12b8ac256723059c49cf9c18c4c1829f3",
-    STATISTICS:"9517c6ba8b24e93f6de5c1fa0dd799a7ae807f4c7e9edcc8ba2d4c5e296d5a48",
-}
+SOURCE_POLICY_PATH=Path(__file__).resolve().parents[2]/"data/data-atlas/certification-source-policy-v1.json"
+SOURCE_POLICY_SHA256="9cd3e262c4b55d9f118a59f69f5e2564ee7d9cf9db6eba526f2a7d7f2db85fdd"
 LIVE_UNAVAILABLE_REASON="source-readiness-unvalidated"
 STAGES={"written":0,"practical":1,"interview":2}
 MAX_BYTES=16*1024*1024; MAX_ROWS=1_000_000
@@ -55,16 +51,26 @@ DATASET=re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 class CertificationError(ValueError): pass
 
 def _validate_source_authority(sources):
-    if not isinstance(sources,(list,tuple)) or len(sources)!=4 or any(not isinstance(s,dict) for s in sources) or tuple(sorted(s["sourceId"] for s in sources))!=SOURCE_IDS:
+    if (not isinstance(sources,(list,tuple)) or len(sources)!=4
+            or any(not isinstance(s,dict) or not isinstance(s.get("sourceId"),str) for s in sources)
+            or tuple(sorted(s["sourceId"] for s in sources))!=SOURCE_IDS):
+        raise CertificationError("certification source authority rejected")
+    try:policy_bytes=SOURCE_POLICY_PATH.read_bytes()
+    except OSError:raise CertificationError("certification source authority rejected") from None
+    if hashlib.sha256(policy_bytes).hexdigest()!=SOURCE_POLICY_SHA256:
+        raise CertificationError("certification source authority rejected")
+    try: policy=json.loads(policy_bytes)
+    except (UnicodeError,json.JSONDecodeError):raise CertificationError("certification source authority rejected") from None
+    if not isinstance(policy,dict) or set(policy)!={"schemaVersion","sources"} or policy["schemaVersion"]!="certification-source-policy-v1" or not isinstance(policy["sources"],list):
+        raise CertificationError("certification source authority rejected")
+    expected={s["sourceId"]:s for s in policy["sources"] if isinstance(s,dict) and isinstance(s.get("sourceId"),str)}
+    if tuple(sorted(expected))!=SOURCE_IDS or len(expected)!=4:
         raise CertificationError("certification source authority rejected")
     for source in sources:
         seal=source.get("reviewSeal")
         if not isinstance(seal,dict) or any(not seal.get(k) for k in ("requestPath","requestSha256","snapshotSha256","decisionSha256","reviewerActor","decidedAt","reviewRuleVersion","terms","attribution","notes")):
             raise CertificationError("certification source authority rejected")
-        projection=json.loads(json.dumps(source)); projected_seal=projection["reviewSeal"]
-        for key in ("requestPath","requestSha256","snapshotSha256","decisionSha256","notes"):projected_seal.pop(key,None)
-        digest=hashlib.sha256(json.dumps(projection,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()).hexdigest()
-        if digest!=SOURCE_POLICY_SHA256.get(source["sourceId"]):raise CertificationError("certification source authority rejected")
+        if source!=expected.get(source["sourceId"]):raise CertificationError("certification source authority rejected")
     return tuple(sources)
 
 def _load_source_authority(path,sha256):
@@ -87,6 +93,17 @@ def _timestamp(v,label="timestamp"):
     except ValueError: raise CertificationError(f"invalid {label}") from None
     if parsed.utcoffset() is None: raise CertificationError(f"invalid {label}")
     return parsed.astimezone(timezone.utc)
+def _timestamp_key(v,label="timestamp"):
+    parsed=_timestamp(v,label)
+    match=re.fullmatch(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",v)
+    if match is None:raise CertificationError(f"invalid {label}")
+    delta=parsed.replace(microsecond=0)-datetime(1970,1,1,tzinfo=timezone.utc)
+    return (delta.days*86400+delta.seconds)*1_000_000_000+int((match.group(1) or "").ljust(9,"0") or "0")
+def _observed(v,generated_v):
+    observed=_timestamp(v,"source observation")
+    if _timestamp_key(v,"source observation")>_timestamp_key(generated_v,"generated timestamp"):
+        raise CertificationError("future source observation")
+    return observed
 def _calendar(v,label):
     if v is None:return None
     _text(v,label,10)
@@ -108,18 +125,33 @@ def _sourced(n,unit,source):
     value=int(n) if n==n.to_integral() else float(n)
     return {"status":"reported_zero" if value==0 else "reported_value","value":value,"unit":unit,"sourceRefs":[source]}
 def _freshness(observed,generated,stale,expire):
-    age=max(0,(generated-observed).total_seconds()/3600)
+    if observed>generated:raise CertificationError("future source observation")
+    age=(generated-observed).total_seconds()/3600
     state="fresh" if age<=stale else "stale" if age<=expire else "expired"
     return {"state":state,"staleAfterHours":stale,"expireAfterHours":expire}
 def _validate_dates(values):
     actual=[x for x in values if x is not None]
     if actual!=sorted(actual):raise CertificationError("invalid date order")
 def _read_json(path:Path):
+    fd=None
     try:
         fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC); info=os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size>MAX_BYTES:raise CertificationError("invalid fixture")
-        data=os.read(fd,MAX_BYTES+1); os.close(fd)
+        data=os.read(fd,MAX_BYTES+1)
         if len(data)!=info.st_size or data.startswith(b"\xef\xbb\xbf"):raise CertificationError("invalid fixture")
+        depth=0;in_string=False;escaped=False
+        for byte in data:
+            if in_string:
+                if escaped:escaped=False
+                elif byte==0x5c:escaped=True
+                elif byte==0x22:in_string=False
+            elif byte==0x22:in_string=True
+            elif byte in (0x7b,0x5b):
+                depth+=1
+                if depth>128:raise CertificationError("invalid fixture")
+            elif byte in (0x7d,0x5d):depth-=1
+            if depth<0:raise CertificationError("invalid fixture")
+        if depth or in_string:raise CertificationError("invalid fixture")
         def pairs(items):
             out={}
             for k,v in items:
@@ -128,7 +160,9 @@ def _read_json(path:Path):
             return out
         return json.loads(data.decode("utf-8","strict"),object_pairs_hook=pairs)
     except CertificationError:raise
-    except (OSError,UnicodeError,json.JSONDecodeError):raise CertificationError("invalid fixture") from None
+    except (OSError,UnicodeError,json.JSONDecodeError,RecursionError):raise CertificationError("invalid fixture") from None
+    finally:
+        if fd is not None:os.close(fd)
 
 def load_fixture(path:Path,accept_synthetic=False):
     v=_read_json(path); _exact(v,{"schemaVersion","fixtureKind","mode","scopeText","generatedAt","sources"},"fixture")
@@ -195,46 +229,57 @@ def parse_statistics_rows(rows):
 
 def _normalize_fixture(v,dataset_version,generated_at):
     generated=_timestamp(generated_at,"generated timestamp"); sources=v["sources"]
+    row_keys={
+        METADATA:{"qualificationId","name","grade","jobField","officialUrl","sourceObservedAt"},
+        SCHEDULES:{"qualificationId","year","round","stage","registrationStart","registrationEnd","examStart","examEnd","resultDate","sourceObservedAt"},
+        STATISTICS:{"qualificationId","year","round","stage","examinees","passed","passRate","sourceObservedAt"},
+        FEES:{"qualificationId","stage","amount","sourceObservedAt"},
+    }
+    for source in SOURCE_IDS:
+        for row in sources[source]:_exact(row,row_keys[source],f"synthetic {source} row")
+    for row in sources[METADATA]:
+        for key in ("qualificationId","name","grade","jobField","officialUrl"):_text(row[key],key,2048)
+        _observed(row["sourceObservedAt"],generated_at)
     metadata={r["qualificationId"]:r for r in sources[METADATA]}; records=[]
     if len(metadata)!=len(sources[METADATA]):raise CertificationError("duplicate metadata")
     if any(r.get("qualificationId") not in metadata for source in (SCHEDULES,FEES,STATISTICS) for r in sources[source]):
         raise CertificationError("unlinked qualification source row")
     for qid,m in sorted(metadata.items()):
-        _exact(m,{"qualificationId","name","grade","jobField","officialUrl","sourceObservedAt"},"synthetic metadata")
-        for k in ("qualificationId","name","grade","jobField","officialUrl"):_text(m[k],k,2048)
-        _timestamp(m["sourceObservedAt"])
         if not m["officialUrl"].startswith("https://"):raise CertificationError("invalid official URL")
         schedules=[]
         for r in sources[SCHEDULES]:
-            _exact(r,{"qualificationId","year","round","stage","registrationStart","registrationEnd","examStart","examEnd","resultDate","sourceObservedAt"},"synthetic schedule")
             if r["qualificationId"]!=qid:continue
             _integer(r["year"],"year",1900,2200);_integer(r["round"],"round",1,100)
             if r["stage"] not in STAGES:raise CertificationError("invalid stage")
-            ds=[_calendar(r[k],k) for k in ("registrationStart","registrationEnd","examStart","examEnd","resultDate")];_validate_dates(ds); observed=_timestamp(r["sourceObservedAt"])
+            ds=[_calendar(r[k],k) for k in ("registrationStart","registrationEnd","examStart","examEnd","resultDate")];_validate_dates(ds); observed=_observed(r["sourceObservedAt"],generated_at)
             schedules.append({k:r[k] for k in ("year","round","stage","registrationStart","registrationEnd","examStart","examEnd","resultDate")}|{"sourceRefs":[SCHEDULES],"sourceObservedAt":r["sourceObservedAt"],"freshness":_freshness(observed,generated,48,168)})
         statistics=[]
         for r in sources[STATISTICS]:
-            _exact(r,{"qualificationId","year","round","stage","examinees","passed","passRate","sourceObservedAt"},"synthetic statistics")
             if r["qualificationId"]!=qid:continue
             _integer(r["year"],"year",1900,2200);_integer(r["round"],"round",1,100)
             if r["stage"] not in STAGES:raise CertificationError("invalid stage")
             ex=_decimal(r["examinees"],"examinees");pa=_decimal(r["passed"],"passed");rate=None if r["passRate"] is None else _decimal(r["passRate"],"pass rate")
             if ex!=ex.to_integral() or pa!=pa.to_integral() or pa>ex or (ex==0 and rate is not None) or (ex>0 and rate is not None and abs(rate-pa/ex*100)>Decimal("0.1")):raise CertificationError("invalid statistics")
-            observed=_timestamp(r["sourceObservedAt"])
+            observed=_observed(r["sourceObservedAt"],generated_at)
             statistics.append({"year":r["year"],"round":r["round"],"stage":r["stage"],"examinees":_sourced(ex,"people",STATISTICS),"passed":_sourced(pa,"people",STATISTICS),"passRate":_sourced(rate,"percent",STATISTICS),"sourceRefs":[STATISTICS],"sourceObservedAt":r["sourceObservedAt"],"freshness":_freshness(observed,generated,9600,19200)})
         fees=[]
         for r in sources[FEES]:
-            _exact(r,{"qualificationId","stage","amount","sourceObservedAt"},"synthetic fee")
             if r["qualificationId"]!=qid:continue
             if r["stage"] not in STAGES:raise CertificationError("invalid stage")
-            amount=_decimal(r["amount"],"fee");_timestamp(r["sourceObservedAt"])
+            amount=_decimal(r["amount"],"fee");_observed(r["sourceObservedAt"],generated_at)
             fees.append({"stage":r["stage"],"amount":_sourced(amount,"KRW",FEES),"sourceRefs":[FEES],"sourceObservedAt":r["sourceObservedAt"]})
         schedules.sort(key=lambda x:(x["year"],x["round"],STAGES[x["stage"]]));statistics.sort(key=lambda x:(x["year"],x["round"],STAGES[x["stage"]]));fees.sort(key=lambda x:STAGES[x["stage"]])
         if len({(x["year"],x["round"],x["stage"]) for x in schedules})!=len(schedules) or len({(x["year"],x["round"],x["stage"]) for x in statistics})!=len(statistics) or len({x["stage"] for x in fees})!=len(fees):raise CertificationError("duplicate partition")
-        payload_hashes={s:hashlib.sha256(canonical_bytes({"rows":sources[s]})).hexdigest() for s in SOURCE_IDS}
+        source_refs=[METADATA]
+        if fees:source_refs.append(FEES)
+        if schedules:source_refs.append(SCHEDULES)
+        if statistics:source_refs.append(STATISTICS)
+        source_refs=[s for s in SOURCE_IDS if s in source_refs]
+        payload_hashes={s:hashlib.sha256(canonical_bytes({"rows":sources[s]})).hexdigest() for s in source_refs}
         projection={"qualificationId":qid,"name":m["name"],"grade":m["grade"],"jobField":m["jobField"],"schedulePartitions":schedules,"statisticsPartitions":statistics,"fees":fees,"officialUrl":m["officialUrl"]}
-        observed=max((r["sourceObservedAt"] for s in SOURCE_IDS for r in sources[s] if r.get("qualificationId")==qid),default=m["sourceObservedAt"])
-        records.append({"schemaVersion":"certification-v1","id":qid,"recordState":"in_scope","sourceRefs":list(SOURCE_IDS),"sourceObservedAt":observed,"sourcePayloadSha256":hashlib.sha256(canonical_bytes(payload_hashes)).hexdigest(),"projectionSha256":hashlib.sha256(canonical_bytes(projection)).hexdigest(),"licenseRefs":[],**projection})
+        observations=[r["sourceObservedAt"] for s in source_refs for r in sources[s] if r["qualificationId"]==qid]
+        observed=max(observations,key=_timestamp_key)
+        records.append({"schemaVersion":"certification-v1","id":qid,"recordState":"in_scope","sourceRefs":source_refs,"sourceObservedAt":observed,"sourcePayloadSha256":hashlib.sha256(canonical_bytes(payload_hashes)).hexdigest(),"projectionSha256":hashlib.sha256(canonical_bytes(projection)).hexdigest(),"licenseRefs":[],**projection})
     return records
 
 def compile_fixture(path,dataset_version,generated_at,source_registry,source_registry_sha256,accept_synthetic=False):
@@ -243,8 +288,10 @@ def compile_fixture(path,dataset_version,generated_at,source_registry,source_reg
     v=load_fixture(path,accept_synthetic); records=_normalize_fixture(v,dataset_version,generated_at)
     payloads=[]; counts={}
     for s in SOURCE_IDS:
-        body=canonical_bytes({"rows":v["sources"][s]});payloads.append({"content":body,"sourceId":s,"pageIdentity":s+":"+hashlib.sha256(body).hexdigest(),"rowCount":len(v["sources"][s])});counts[s]={"providerRowCount":len(v["sources"][s]),"candidateRecordCount":sum(1 for r in records if s in r["sourceRefs"]),"payloadSha256":hashlib.sha256(body).hexdigest(),"partitionCount":sum(len(r["schedulePartitions"] if s==SCHEDULES else r["statisticsPartitions"] if s==STATISTICS else r["fees"] if s==FEES else [r]) for r in records),"quarantinedCount":0}
-    receipt={"schemaVersion":"certification-compilation-receipt-v1","mode":"synthetic","scopeText":v["scopeText"],"generatedAt":generated_at,"datasetVersion":dataset_version,"generatorVersion":"certifications-v1","generatorCommit":_commit(),"sourceCounts":counts,"candidateRecordCount":len(records),"operationalBlockers":["credential unavailable","HTTPS transport unvalidated","provider response schemas unvalidated","fee stage mapping unvalidated","statistics stable qualification binding unavailable"]}
+        body=canonical_bytes({"rows":v["sources"][s]});payloads.append({"content":body,"sourceId":s,"pageIdentity":s+":"+hashlib.sha256(body).hexdigest(),"rowCount":len(v["sources"][s])})
+        partition_count=sum((len(r["schedulePartitions"]) if s==SCHEDULES else len(r["statisticsPartitions"]) if s==STATISTICS else len(r["fees"]) if s==FEES else 1) for r in records if s in r["sourceRefs"])
+        counts[s]={"providerRowCount":len(v["sources"][s]),"candidateRecordCount":sum(1 for r in records if s in r["sourceRefs"]),"payloadSha256":hashlib.sha256(body).hexdigest(),"partitionCount":partition_count,"quarantinedCount":0}
+    receipt={"schemaVersion":"certification-compilation-receipt-v1","mode":"synthetic","scopeText":v["scopeText"],"generatedAt":generated_at,"datasetVersion":dataset_version,"generatorVersion":"certifications-v1","generatorCommit":_commit(),"authorizedSources":list(SOURCE_IDS),"sourceCounts":counts,"candidateRecordCount":len(records),"operationalBlockers":["credential unavailable","HTTPS transport unvalidated","provider response schemas unvalidated","fee stage mapping unvalidated","statistics stable qualification binding unavailable"]}
     return records,receipt,payloads
 
 def _commit():
@@ -333,17 +380,62 @@ def _read_regular(path):
     finally:
         if fd is not None:os.close(fd)
 
-def _same_tree(path,files):
+def _expected_tree(files):
+    expected={".":("directory",0o700,None)}
+    for item in files:
+        parts=Path(item["path"]).parts
+        for end in range(1,len(parts)):expected["/".join(parts[:end])]=("directory",0o700,None)
+        expected[item["path"]]=("regular",0o600,item["bytes"])
+    return expected
+
+def _tree_inventory(path,max_entries,max_bytes,max_depth=8):
+    inventory={};entries=0;total_bytes=0
+    root_fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
     try:
-        root_info=path.lstat()
-        if not stat.S_ISDIR(root_info.st_mode) or root_info.st_uid!=os.getuid() or root_info.st_mode&0o077:return False
-        actual={}
-        for root,dirs,names in os.walk(path,followlinks=False):
-            if any((Path(root)/name).is_symlink() for name in dirs+names):return False
-            for name in names:
-                if len(actual)>=len(files):return False
-                target=Path(root)/name;actual[target.relative_to(path).as_posix()]=_read_regular(target)
-        return actual=={f["path"]:f["bytes"] for f in files}
+        root_info=os.fstat(root_fd)
+        if root_info.st_uid!=os.getuid():raise CertificationError("invalid candidate tree")
+        def visit(directory_fd,relative,depth):
+            nonlocal entries,total_bytes
+            if depth>max_depth:raise CertificationError("invalid candidate tree")
+            info=os.fstat(directory_fd)
+            if not stat.S_ISDIR(info.st_mode):raise CertificationError("invalid candidate tree")
+            inventory[relative]=("directory",stat.S_IMODE(info.st_mode),None)
+            with os.scandir(directory_fd) as children:
+                for child in children:
+                    entries+=1
+                    if entries>max_entries:raise CertificationError("invalid candidate tree")
+                    child_relative=child.name if relative=="." else f"{relative}/{child.name}"
+                    before=os.stat(child.name,dir_fd=directory_fd,follow_symlinks=False)
+                    if stat.S_ISDIR(before.st_mode):
+                        child_fd=os.open(child.name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=directory_fd)
+                        try:
+                            opened=os.fstat(child_fd)
+                            if (before.st_dev,before.st_ino)!=(opened.st_dev,opened.st_ino):raise CertificationError("invalid candidate tree")
+                            visit(child_fd,child_relative,depth+1)
+                        finally:os.close(child_fd)
+                    elif stat.S_ISREG(before.st_mode):
+                        child_fd=os.open(child.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=directory_fd)
+                        try:
+                            opened=os.fstat(child_fd)
+                            if (before.st_dev,before.st_ino)!=(opened.st_dev,opened.st_ino):raise CertificationError("invalid candidate tree")
+                            chunks=[];size=0
+                            while True:
+                                chunk=os.read(child_fd,min(65536,max_bytes-total_bytes-size+1))
+                                if not chunk:break
+                                size+=len(chunk)
+                                if total_bytes+size>max_bytes:raise CertificationError("invalid candidate tree")
+                                chunks.append(chunk)
+                            if size!=opened.st_size:raise CertificationError("invalid candidate tree")
+                            inventory[child_relative]=("regular",stat.S_IMODE(opened.st_mode),b"".join(chunks));total_bytes+=size
+                        finally:os.close(child_fd)
+                    else:raise CertificationError("invalid candidate tree")
+        visit(root_fd,".",0)
+        return inventory
+    finally:os.close(root_fd)
+
+def _same_tree(path,files):
+    expected=_expected_tree(files)
+    try:return _tree_inventory(path,len(expected)-1,sum(len(f["bytes"]) for f in files))==expected
     except (OSError,CertificationError):return False
 
 def main(argv=None):
@@ -371,6 +463,6 @@ def main(argv=None):
             if not _same_tree(output,files):raise CertificationError("candidate inventory mismatch")
         finally:shutil.rmtree(stage,ignore_errors=True)
         return 0
-    except (CertificationError,CollectionError,OSError,argparse.ArgumentError):
+    except Exception:
         print("certifications: compilation-failed",file=sys.stderr);return 1
 if __name__=="__main__":raise SystemExit(main())
