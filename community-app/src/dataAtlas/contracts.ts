@@ -182,12 +182,15 @@ type CertificationStage='written'|'practical'|'interview'
 type PartitionFreshness={state:z.infer<typeof freshnessState>,staleAfterHours:number,expireAfterHours:number}
 type SchedulePartition={year:number,round:number,stage:CertificationStage,registrationStart:string|null,registrationEnd:string|null,examStart:string|null,examEnd:string|null,resultDate:string|null,sourceRefs:string[],sourceObservedAt:string,freshness:PartitionFreshness}
 type StatisticsPartition={year:number,round:number,stage:CertificationStage,examinees:SourcedNumber,passed:SourcedNumber,passRate:SourcedNumber,sourceRefs:string[],sourceObservedAt:string,freshness:PartitionFreshness}
-const partitionFreshness=z.strictObject({state:freshnessState,staleAfterHours:z.number().int().positive().max(19200),expireAfterHours:z.number().int().positive().max(19200)}).refine((v:PartitionFreshness)=>v.expireAfterHours>=v.staleAfterHours,'expiry precedes staleness')
-const schedulePartition=z.strictObject({year:z.number().int().min(1900).max(2200),round:z.number().int().positive().max(100),stage:certificationStage,registrationStart:date.nullable(),registrationEnd:date.nullable(),examStart:date.nullable(),examEnd:date.nullable(),resultDate:date.nullable(),sourceRefs:sortedUnique(id,1),sourceObservedAt:timestamp,freshness:partitionFreshness}).superRefine((v:SchedulePartition,ctx:z.RefinementCtx)=>{const d=[v.registrationStart,v.registrationEnd,v.examStart,v.examEnd,v.resultDate].filter((x):x is string=>x!==null);for(let i=1;i<d.length;i++)if(d[i-1]>d[i])ctx.addIssue({code:'custom',message:'schedule date order'})})
-const statisticsPartition=z.strictObject({year:z.number().int().min(1900).max(2200),round:z.number().int().positive().max(100),stage:certificationStage,examinees:nonnegativeIntegerSourcedNumberSchema,passed:nonnegativeIntegerSourcedNumberSchema,passRate:percentSourcedNumberSchema,sourceRefs:sortedUnique(id,1),sourceObservedAt:timestamp,freshness:partitionFreshness}).superRefine((v:StatisticsPartition,ctx:z.RefinementCtx)=>{
+const scheduleFreshness=z.strictObject({state:freshnessState,staleAfterHours:z.literal(48),expireAfterHours:z.literal(168)})
+const statisticsFreshness=z.strictObject({state:freshnessState,staleAfterHours:z.literal(9600),expireAfterHours:z.literal(19200)})
+const schedulePartition=z.strictObject({year:z.number().int().min(1900).max(2200),round:z.number().int().positive().max(100),stage:certificationStage,registrationStart:date.nullable(),registrationEnd:date.nullable(),examStart:date.nullable(),examEnd:date.nullable(),resultDate:date.nullable(),sourceRefs:sortedUnique(id,1),sourceObservedAt:timestamp,freshness:scheduleFreshness}).superRefine((v:SchedulePartition,ctx:z.RefinementCtx)=>{const d=[v.registrationStart,v.registrationEnd,v.examStart,v.examEnd,v.resultDate].filter((x):x is string=>x!==null);for(let i=1;i<d.length;i++)if(d[i-1]>d[i])ctx.addIssue({code:'custom',message:'schedule date order'})})
+const statisticsPartition=z.strictObject({year:z.number().int().min(1900).max(2200),round:z.number().int().positive().max(100),stage:certificationStage,examinees:nonnegativeIntegerSourcedNumberSchema,passed:nonnegativeIntegerSourcedNumberSchema,passRate:percentSourcedNumberSchema,sourceRefs:sortedUnique(id,1),sourceObservedAt:timestamp,freshness:statisticsFreshness}).superRefine((v:StatisticsPartition,ctx:z.RefinementCtx)=>{
   requireNonnegative(v.examinees,ctx,['examinees','value'],{label:'examinees',integer:true})
   requireNonnegative(v.passed,ctx,['passed','value'],{label:'passed',integer:true})
   requireNonnegative(v.passRate,ctx,['passRate','value'],{label:'pass rate',max:100})
+  for(const field of ['examinees','passed'] as const)if(v[field].unit!==null&&v[field].unit!=='people')ctx.addIssue({code:'custom',message:`${field} unit must be people`,path:[field,'unit']})
+  if(v.passRate.unit!==null&&v.passRate.unit!=='percent')ctx.addIssue({code:'custom',message:'pass rate unit must be percent',path:['passRate','unit']})
   if(v.examinees.value!==null&&v.passed.value!==null&&v.passed.value>v.examinees.value)ctx.addIssue({code:'custom',message:'passed exceeds examinees'})
   if(v.examinees.value===0&&v.passRate.value!==null)ctx.addIssue({code:'custom',message:'numeric pass rate requires examinees'})
   if(v.examinees.value!==null&&v.examinees.value>0&&v.passed.value!==null&&v.passRate.value!==null){
@@ -197,7 +200,7 @@ const statisticsPartition=z.strictObject({year:z.number().int().min(1900).max(22
 })
 type CertificationFee={stage:CertificationStage,amount:SourcedNumber,sourceRefs:string[],sourceObservedAt:string}
 type CertificationRecord={schedulePartitions:SchedulePartition[],statisticsPartitions:StatisticsPartition[],fees:CertificationFee[]}
-const certificationFee=z.strictObject({stage:certificationStage,amount:nonnegativeSourcedNumberSchema,sourceRefs:sortedUnique(id,1),sourceObservedAt:timestamp}).superRefine((v:CertificationFee,ctx:z.RefinementCtx)=>requireNonnegative(v.amount,ctx,['amount','value'],{label:'fee'}))
+const certificationFee=z.strictObject({stage:certificationStage,amount:nonnegativeSourcedNumberSchema,sourceRefs:sortedUnique(id,1),sourceObservedAt:timestamp}).superRefine((v:CertificationFee,ctx:z.RefinementCtx)=>{requireNonnegative(v.amount,ctx,['amount','value'],{label:'fee'});if(v.amount.unit!==null&&v.amount.unit!=='KRW')ctx.addIssue({code:'custom',message:'fee unit must be KRW',path:['amount','unit']})})
 const certificationTuple=(v:{year:number,round:number,stage:CertificationStage})=>[String(v.year).padStart(4,'0'),String(v.round).padStart(3,'0'),String({written:0,practical:1,interview:2}[v.stage])]
 export const certificationSchema=z.strictObject({schemaVersion:z.literal('certification-v1'),...common,qualificationId:id,name:text(256),grade:text(128),jobField:text(128),schedulePartitions:z.array(schedulePartition).max(10_000),statisticsPartitions:z.array(statisticsPartition).max(10_000),fees:z.array(certificationFee).max(3),officialUrl:httpsUrl}).superRefine((v:CertificationRecord,ctx:z.RefinementCtx)=>{
   const rank={written:0,practical:1,interview:2}
@@ -267,6 +270,23 @@ export const schemaDocuments=Object.fromEntries(Object.entries(schemaMap).map(([
     const properties=document.properties as Record<string,unknown>
     properties.records={type:'array',maxItems:MAX_RECORDS,items:{$ref:'#/$defs/public-object-12'}}
     document.$defs=publicShardDefinitions()
+  }
+  if(name==='certification-v1'){
+    const uniqueNames=new Set(['sourceRefs','licenseRefs','schedulePartitions','statisticsPartitions','fees'])
+    const markUnique=(value:unknown,key=''):void=>{
+      if(!value||typeof value!=='object')return
+      const object=value as Record<string,unknown>
+      if(object.type==='array'&&uniqueNames.has(key))object.uniqueItems=true
+      for(const [childKey,child] of Object.entries(object))markUnique(child,childKey)
+    }
+    markUnique(document)
+    type JsonSchemaNode={oneOf?:JsonSchemaNode[],anyOf?:JsonSchemaNode[],properties?:Record<string,JsonSchemaNode>,items?:JsonSchemaNode,type?:string,const?:unknown}
+    const properties=document.properties as Record<string,JsonSchemaNode>
+    const exactUnit=(numberSchema:JsonSchemaNode,unit:string)=>{for(const branch of numberSchema.oneOf??[]){if(!branch.properties?.unit)continue;const current=branch.properties.unit;branch.properties.unit=current.anyOf?{anyOf:[{type:'string',const:unit},{type:'null'}]}:{type:'string',const:unit}}}
+    const statisticProperties=properties.statisticsPartitions.items?.properties??{}
+    exactUnit(statisticProperties.examinees??{},'people');exactUnit(statisticProperties.passed??{},'people');exactUnit(statisticProperties.passRate??{},'percent')
+    exactUnit(properties.fees.items?.properties?.amount??{},'KRW')
+    document.$comment='Runtime verifier required for: schedule-date-order; partition-key-sorted-unique when payloads differ; passed-lte-examinees; zero-denominator-pass-rate; pass-rate-tolerance.'
   }
   // Cross-field sorting, uniqueness, hash/path equality, and bindings are runtime-only.
   // Single-field path, dataset, key, depth, and size safety is represented in JSON Schema.

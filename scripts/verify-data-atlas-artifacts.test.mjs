@@ -136,6 +136,18 @@ async function repinPublicFile(parent, root, relative, { serviceSchema = false }
   await repinArtifact(parent, root)
 }
 
+async function mutateAndRepinCertificationRecord(fixture, mutate) {
+  let record
+  await mutateJson(path.join(fixture.root, 'shards/a.json'), shard => { mutate(shard.records[0]); record=shard.records[0] })
+  await mutateJson(path.join(fixture.root, 'manifest.json'), manifest => { manifest.pages[0].recordSha256=sha(canonicalJson(record)) })
+  await repinPublicFile(fixture.parent, fixture.root, 'shards/a.json')
+}
+
+function statisticsPartition(examinees, passed, passRate) {
+  const sourced=(value,unit)=>({status:value===0?'reported_zero':'reported_value',value,unit,sourceRefs:['synthetic-source']})
+  return {year:2026,round:1,stage:'written',examinees:sourced(examinees,'people'),passed:sourced(passed,'people'),passRate:sourced(passRate,'percent'),sourceRefs:['synthetic-source'],sourceObservedAt:generatedAt,freshness:{state:'fresh',staleAfterHours:9600,expireAfterHours:19200}}
+}
+
 test('validates the exact company employment lineage runtime contract and record bindings', async () => {
   const { validateCompanyEmploymentLineageReceipt } = await loadVerifier()
   const record = { companyId: 'KR-BIZ-1', reportType: 'annual', reportPeriodStart: '2026-01-01', reportPeriodEnd: '2026-12-31', reportId: '20261231000001', correctedReportId: '20251231000001' }
@@ -216,6 +228,18 @@ test('accepts a production-shaped service record in a shard', async () => withFi
 test('rejects a generic-only shard record after all mutable digests are repinned', async () => withFixture(async fixture => {
   await mutateJson(path.join(fixture.root, 'shards/a.json'), shard => { shard.records[0] = { id: 'synthetic-record-a' } })
   await repinPublicFile(fixture.parent, fixture.root, 'shards/a.json')
+  const { verifyDataAtlasArtifact } = await loadVerifier()
+  await assert.rejects(verifyDataAtlasArtifact(fixture.root), /service record|record.*schema/)
+}))
+
+for (const [name, mutate] of Object.entries({
+  'schedule date ordering': record => { record.schedulePartitions=[{year:2026,round:1,stage:'written',registrationStart:'2026-02-01',registrationEnd:'2026-01-01',examStart:null,examEnd:null,resultDate:null,sourceRefs:['synthetic-source'],sourceObservedAt:generatedAt,freshness:{state:'fresh',staleAfterHours:48,expireAfterHours:168}}] },
+  'schedule partition key uniqueness with different payload': record => { const base={year:2026,round:1,stage:'written',registrationStart:null,registrationEnd:null,examStart:null,examEnd:null,resultDate:null,sourceRefs:['synthetic-source'],sourceObservedAt:generatedAt,freshness:{state:'fresh',staleAfterHours:48,expireAfterHours:168}}; record.schedulePartitions=[base,{...base,resultDate:'2026-03-01'}] },
+  'passed less than or equal to examinees': record => { record.statisticsPartitions=[statisticsPartition(10,11,100)] },
+  'zero denominator conditional': record => { record.statisticsPartitions=[statisticsPartition(0,0,0)] },
+  'pass rate tolerance': record => { record.statisticsPartitions=[statisticsPartition(10,5,50.11)] },
+})) test(`production verifier rejects runtime-only certification invariant: ${name}`, async () => withFixture(async fixture => {
+  await mutateAndRepinCertificationRecord(fixture, mutate)
   const { verifyDataAtlasArtifact } = await loadVerifier()
   await assert.rejects(verifyDataAtlasArtifact(fixture.root), /service record|record.*schema/)
 }))

@@ -30,7 +30,8 @@
         "minLength": 1,
         "maxLength": 128,
         "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-      }
+      },
+      "uniqueItems": true
     },
     "sourceObservedAt": {
       "anyOf": [
@@ -62,7 +63,8 @@
         "minLength": 1,
         "maxLength": 128,
         "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-      }
+      },
+      "uniqueItems": true
     },
     "qualificationId": {
       "type": "string",
@@ -89,8 +91,8 @@
       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
     },
     "schedulePartitions": {
-      "type": "array",
       "maxItems": 10000,
+      "type": "array",
       "items": {
         "type": "object",
         "properties": {
@@ -181,7 +183,8 @@
               "minLength": 1,
               "maxLength": 128,
               "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-            }
+            },
+            "uniqueItems": true
           },
           "sourceObservedAt": {
             "type": "string",
@@ -201,14 +204,12 @@
                 ]
               },
               "staleAfterHours": {
-                "type": "integer",
-                "exclusiveMinimum": 0,
-                "maximum": 19200
+                "type": "number",
+                "const": 48
               },
               "expireAfterHours": {
-                "type": "integer",
-                "exclusiveMinimum": 0,
-                "maximum": 19200
+                "type": "number",
+                "const": 168
               }
             },
             "required": [
@@ -233,11 +234,12 @@
           "freshness"
         ],
         "additionalProperties": false
-      }
+      },
+      "uniqueItems": true
     },
     "statisticsPartitions": {
-      "type": "array",
       "maxItems": 10000,
+      "type": "array",
       "items": {
         "type": "object",
         "properties": {
@@ -275,9 +277,7 @@
                   },
                   "unit": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    "const": "people"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -288,7 +288,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -312,9 +313,7 @@
                   },
                   "unit": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    "const": "people"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -325,7 +324,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -354,9 +354,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "minLength": 1,
-                        "maxLength": 64,
-                        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                        "const": "people"
                       },
                       {
                         "type": "null"
@@ -372,7 +370,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -401,9 +400,7 @@
                   },
                   "unit": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    "const": "people"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -414,7 +411,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -438,9 +436,7 @@
                   },
                   "unit": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    "const": "people"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -451,7 +447,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -480,9 +477,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "minLength": 1,
-                        "maxLength": 64,
-                        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                        "const": "people"
                       },
                       {
                         "type": "null"
@@ -498,7 +493,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -527,9 +523,7 @@
                   },
                   "unit": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    "const": "percent"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -540,7 +534,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -564,9 +559,7 @@
                   },
                   "unit": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    "const": "percent"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -577,7 +570,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -606,9 +600,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "minLength": 1,
-                        "maxLength": 64,
-                        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                        "const": "percent"
                       },
                       {
                         "type": "null"
@@ -624,7 +616,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -646,7 +639,8 @@
               "minLength": 1,
               "maxLength": 128,
               "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-            }
+            },
+            "uniqueItems": true
           },
           "sourceObservedAt": {
             "type": "string",
@@ -666,14 +660,12 @@
                 ]
               },
               "staleAfterHours": {
-                "type": "integer",
-                "exclusiveMinimum": 0,
-                "maximum": 19200
+                "type": "number",
+                "const": 9600
               },
               "expireAfterHours": {
-                "type": "integer",
-                "exclusiveMinimum": 0,
-                "maximum": 19200
+                "type": "number",
+                "const": 19200
               }
             },
             "required": [
@@ -696,11 +688,12 @@
           "freshness"
         ],
         "additionalProperties": false
-      }
+      },
+      "uniqueItems": true
     },
     "fees": {
-      "type": "array",
       "maxItems": 3,
+      "type": "array",
       "items": {
         "type": "object",
         "properties": {
@@ -727,9 +720,7 @@
                   },
                   "unit": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    "const": "KRW"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -740,7 +731,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -764,9 +756,7 @@
                   },
                   "unit": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    "const": "KRW"
                   },
                   "sourceRefs": {
                     "minItems": 1,
@@ -777,7 +767,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -806,9 +797,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "minLength": 1,
-                        "maxLength": 64,
-                        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                        "const": "KRW"
                       },
                       {
                         "type": "null"
@@ -824,7 +813,8 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-                    }
+                    },
+                    "uniqueItems": true
                   }
                 },
                 "required": [
@@ -846,7 +836,8 @@
               "minLength": 1,
               "maxLength": 128,
               "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
-            }
+            },
+            "uniqueItems": true
           },
           "sourceObservedAt": {
             "type": "string",
@@ -862,7 +853,8 @@
           "sourceObservedAt"
         ],
         "additionalProperties": false
-      }
+      },
+      "uniqueItems": true
     },
     "officialUrl": {
       "allOf": [
@@ -897,6 +889,7 @@
     "officialUrl"
   ],
   "additionalProperties": false,
+  "$comment": "Runtime verifier required for: schedule-date-order; partition-key-sorted-unique when payloads differ; passed-lte-examinees; zero-denominator-pass-rate; pass-rate-tolerance.",
   "$id": "https://breadlab.dev/data-atlas/schemas/certification-v1.schema.json",
   "title": "certification-v1"
 }

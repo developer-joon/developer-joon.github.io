@@ -187,7 +187,9 @@ def _validate_source(value: Any) -> None:
     _validate_seal(value["reviewSeal"])
 
 
-def _load_registry(path: str) -> dict[str, Any]:
+def _load_registry(path: str, expected_sha256: str | None = None) -> dict[str, Any]:
+    if expected_sha256 is not None and (not isinstance(expected_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256)):
+        raise CollectionError("invalid source registry pin")
     supplied = Path(path)
     try:
         lexical = supplied if supplied.is_absolute() else Path.cwd() / supplied
@@ -200,6 +202,8 @@ def _load_registry(path: str) -> dict[str, Any]:
         data = registry_path.read_bytes()
         if len(data) > _REGISTRY_BYTES or data.startswith(b"\xef\xbb\xbf"):
             raise CollectionError("invalid source registry")
+        if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+            raise CollectionError("source registry pin mismatch")
         value = json.loads(data.decode("utf-8", "strict"), object_pairs_hook=_reject_duplicate_keys)
     except CollectionError:
         raise
@@ -254,6 +258,8 @@ class AdapterContext:
     source_observed_at: str | None = None
     decoded_bytes_limit: int | None = field(default=None, repr=False)
     generated_at: str | None = None
+    source_registry: str | None = None
+    source_registry_sha256: str | None = None
 
     def credential_for(self, source_id: str, endpoint: str) -> str | None:
         if not isinstance(source_id, str):
@@ -323,7 +329,12 @@ def _prepare_paths(args) -> tuple[Path, Path, Path, Path, Path]:
     receipt = Path(args.receipt)
     if not candidate.is_absolute() or not receipt.is_absolute():
         raise CollectionError("output paths must be absolute")
-    expected = Path(os.path.realpath(os.environ.get("TMPDIR", "/tmp"))) / "data-atlas-candidates" / args.service / args.dataset_version
+    output_parent = getattr(args, "output_parent", None)
+    expected_parent = (Path(output_parent) if output_parent is not None
+                       else Path(os.path.realpath(os.environ.get("TMPDIR", "/tmp"))) / "data-atlas-candidates" / args.service)
+    if output_parent is not None:
+        _canonical_private_directory(expected_parent, "candidate parent")
+    expected = expected_parent / args.dataset_version
     if candidate != expected or candidate != Path(os.path.realpath(candidate.parent)) / candidate.name:
         raise CollectionError("invalid candidate namespace")
     _canonical_private_directory(candidate.parent, "candidate parent")
@@ -927,17 +938,16 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         validated_limits = validate_limits(**dict(limits or {}))
     except TransportError as exc:
         raise CollectionError("invalid collection limits") from None
-    registry = _load_registry(args.source_registry)
+    registry_pin = getattr(args, "source_registry_sha256", None)
+    if args.service == "certifications":
+        if registry_pin is None:
+            raise CollectionError("source registry pin required")
+        if getattr(args, "output_parent", None) is None:
+            raise CollectionError("candidate output parent required")
+    registry = _load_registry(args.source_registry, registry_pin)
     service_sources = [item for item in registry["sources"] if item["service"] == args.service]
     if not service_sources or any(item["status"] != "approved" for item in service_sources):
         raise CollectionError("service sources are not fully approved")
-    raw_root, raw_target, candidate, receipt_path, repo = _prepare_paths(args)
-
-    # Prove the actual target filesystems support atomic no-replace before the
-    # adapter can collect data or any canonical/staging output can be written.
-    _preflight_noreplace(raw_target.parent, rename_noreplace)
-    _preflight_noreplace(candidate.parent, rename_noreplace)
-
     context = AdapterContext(
         args.service, args.mode, args.dataset_version, tuple(service_sources),
         identity_ledger=getattr(args, "identity_ledger", None),
@@ -951,6 +961,8 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         _read_timeout=validated_limits["read_timeout"],
         decoded_bytes_limit=validated_limits["decoded_bytes"],
         generated_at=getattr(args, "generated_at", None),
+        source_registry=args.source_registry,
+        source_registry_sha256=registry_pin,
     )
     try:
         preflight = getattr(adapter, "preflight", None)
@@ -962,6 +974,13 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         raise
     except BaseException:
         raise CollectionError("adapter collection failed") from None
+
+    raw_root, raw_target, candidate, receipt_path, repo = _prepare_paths(args)
+
+    # Prove the actual target filesystems support atomic no-replace only after
+    # adapter policy/readiness preflight has rejected unavailable live routes.
+    _preflight_noreplace(raw_target.parent, rename_noreplace)
+    _preflight_noreplace(candidate.parent, rename_noreplace)
 
     credentials: dict[tuple[str, str], str] = {}
     if args.mode == "live":
@@ -1085,6 +1104,16 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         candidate_stage, candidate_inventory, actual_rows = _write_stage(candidate.parent, candidates, candidate=True,
                                                                           max_bytes=validated_limits["decoded_bytes"], max_rows=validated_limits["rows"],
                                                                           stage_hook=(lambda: mutation_hook("during_candidate_staging")) if mutation_hook else None)
+        staged_verifier = getattr(adapter, "verify_staged_candidate", None)
+        if staged_verifier is not None:
+            if not callable(staged_verifier):
+                raise CollectionError("invalid service adapter")
+            try:
+                staged_verifier(candidate_stage)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException:
+                raise CollectionError("adapter collection failed") from None
         if mutation_hook:
             mutation_hook("after_candidate_staging")
         if actual_rows != raw_result["candidateRecordCount"]:
@@ -1187,9 +1216,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--service", required=True, choices=sorted(SERVICES))
     parser.add_argument("--mode", required=True, choices=("fixture", "live"))
     parser.add_argument("--source-registry", required=True)
+    parser.add_argument("--source-registry-sha256")
     parser.add_argument("--dataset-version", required=True)
     parser.add_argument("--raw-root", required=True)
     parser.add_argument("--candidate", required=True)
+    parser.add_argument("--output-parent")
     parser.add_argument("--receipt", required=True)
     parser.add_argument("--identity-ledger")
     parser.add_argument("--identity-ledger-sha256")
@@ -1213,7 +1244,7 @@ def main(argv: list[str] | None = None) -> int:
     import sys
     supplied = list(sys.argv[1:] if argv is None else argv)
     if supplied == ["--help"]:
-        sys.stdout.write("data-atlas-collector: --service SERVICE --mode MODE --source-registry PATH --dataset-version VERSION --raw-root PATH --candidate PATH --receipt PATH\n")
+        sys.stdout.write("data-atlas-collector: --service SERVICE --mode MODE --source-registry PATH [--source-registry-sha256 SHA256] --dataset-version VERSION --raw-root PATH --candidate PATH [--output-parent PATH] --receipt PATH\n")
         return 0
     try:
         _reject_duplicate_options(supplied)

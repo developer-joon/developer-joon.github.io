@@ -27,9 +27,9 @@ from jsonschema import Draft202012Validator, FormatChecker
 if __package__ in {None, ""}:
     ROOT=Path(__file__).resolve().parents[2]
     if str(ROOT) not in sys.path: sys.path.insert(0,str(ROOT))
-    from scripts.data_atlas.collect import ADAPTERS, CollectionError, _canonical_private_directory, _rename_noreplace
+    from scripts.data_atlas.collect import ADAPTERS, CollectionError, _canonical_private_directory, _load_registry, _rename_noreplace, _within
 else:
-    from .collect import ADAPTERS, CollectionError, _canonical_private_directory, _rename_noreplace
+    from .collect import ADAPTERS, CollectionError, _canonical_private_directory, _load_registry, _rename_noreplace, _within
 
 SERVICE="certifications"
 SOURCE_IDS=("hrdkorea-ntq-exam-fees","hrdkorea-ntq-exam-schedules","hrdkorea-ntq-qualification-metadata","hrdkorea-ntq-qualification-statistics")
@@ -40,12 +40,37 @@ SOURCE_BINDINGS={
     METADATA:("15003024","https://openapi.q-net.or.kr/api/service/rest/InquiryListNationalQualifcationSVC/getList"),
     STATISTICS:("15089380","https://openapi.q-net.or.kr/api/service/rest/InquiryQualPassRateSVC/getList"),
 }
+SOURCE_POLICY_SHA256={
+    FEES:"d7761946b3abbde2896f2d66da8fd75d2c03c43ad8d0e82714545271d7e21b38",
+    SCHEDULES:"aa92d89d764123561195bc6ee603086a8031e3f691d752ac9ccb11a2a8f88901",
+    METADATA:"2a0aa5826377347ae80767ceddff0ca12b8ac256723059c49cf9c18c4c1829f3",
+    STATISTICS:"9517c6ba8b24e93f6de5c1fa0dd799a7ae807f4c7e9edcc8ba2d4c5e296d5a48",
+}
+LIVE_UNAVAILABLE_REASON="source-readiness-unvalidated"
 STAGES={"written":0,"practical":1,"interview":2}
 MAX_BYTES=16*1024*1024; MAX_ROWS=1_000_000
 RFC3339=re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)\Z")
 DATASET=re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 class CertificationError(ValueError): pass
+
+def _validate_source_authority(sources):
+    if not isinstance(sources,(list,tuple)) or len(sources)!=4 or any(not isinstance(s,dict) for s in sources) or tuple(sorted(s["sourceId"] for s in sources))!=SOURCE_IDS:
+        raise CertificationError("certification source authority rejected")
+    for source in sources:
+        seal=source.get("reviewSeal")
+        if not isinstance(seal,dict) or any(not seal.get(k) for k in ("requestPath","requestSha256","snapshotSha256","decisionSha256","reviewerActor","decidedAt","reviewRuleVersion","terms","attribution","notes")):
+            raise CertificationError("certification source authority rejected")
+        projection=json.loads(json.dumps(source)); projected_seal=projection["reviewSeal"]
+        for key in ("requestPath","requestSha256","snapshotSha256","decisionSha256","notes"):projected_seal.pop(key,None)
+        digest=hashlib.sha256(json.dumps(projection,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        if digest!=SOURCE_POLICY_SHA256.get(source["sourceId"]):raise CertificationError("certification source authority rejected")
+    return tuple(sources)
+
+def _load_source_authority(path,sha256):
+    try:value=_load_registry(str(path),sha256)
+    except CollectionError:raise CertificationError("certification source authority rejected") from None
+    return _validate_source_authority([s for s in value["sources"] if s["service"]==SERVICE])
 
 def canonical_bytes(value:Any)->bytes:
     return (json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode()
@@ -212,8 +237,9 @@ def _normalize_fixture(v,dataset_version,generated_at):
         records.append({"schemaVersion":"certification-v1","id":qid,"recordState":"in_scope","sourceRefs":list(SOURCE_IDS),"sourceObservedAt":observed,"sourcePayloadSha256":hashlib.sha256(canonical_bytes(payload_hashes)).hexdigest(),"projectionSha256":hashlib.sha256(canonical_bytes(projection)).hexdigest(),"licenseRefs":[],**projection})
     return records
 
-def compile_fixture(path,dataset_version,generated_at,accept_synthetic=False):
+def compile_fixture(path,dataset_version,generated_at,source_registry,source_registry_sha256,accept_synthetic=False):
     if not isinstance(dataset_version,str) or not DATASET.fullmatch(dataset_version):raise CertificationError("invalid dataset version")
+    _load_source_authority(source_registry,source_registry_sha256)
     v=load_fixture(path,accept_synthetic); records=_normalize_fixture(v,dataset_version,generated_at)
     payloads=[]; counts={}
     for s in SOURCE_IDS:
@@ -237,22 +263,27 @@ def build_candidate_files(records,receipt,dataset_version,schema_bytes):
     except Exception:raise CertificationError("invalid certification schema") from None
     shard={"schemaVersion":"shard-v1","service":SERVICE,"datasetVersion":dataset_version,"shard":"0000","records":records}
     index={"schemaVersion":"search-index-v1","service":SERVICE,"datasetVersion":dataset_version,"records":[{"id":r["id"],"shard":"shards/0000.json","label":r["name"],"searchTokens":sorted(set([r["name"],r["qualificationId"]]))} for r in records]}
-    values={"compilation/certification-receipt.json":(receipt,0),"schemas/certification-v1.schema.json":(None,0),"search-index.json":(index,0),"shards/0000.json":(shard,len(records))}
-    return [{"path":p,"bytes":schema_bytes if v is None else canonical_bytes(v),"rows":n} for p,(v,n) in sorted(values.items())]
+    payloads={
+        "schemas/certification-v1.schema.json":(schema_bytes,"json-schema-v1",0,0),
+        "search-index.json":(canonical_bytes(index),"search-index-v1",0,len(records)),
+        "shards/0000.json":(canonical_bytes(shard),"shard-v1",len(records),len(records)),
+    }
+    private=dict(receipt)
+    private["receiptExclusion"]="compilation/certification-receipt.json"
+    private["files"]=[{"path":path,"schemaVersion":version,"sha256":hashlib.sha256(body).hexdigest(),"byteCount":len(body),"recordCount":inventory_rows} for path,(body,version,_descriptor_rows,inventory_rows) in sorted(payloads.items())]
+    private["inventoryTotals"]={"files":len(payloads),"candidateRecords":len(records),"searchRecords":len(index["records"]),"schemas":1}
+    payloads["compilation/certification-receipt.json"]=(canonical_bytes(private),"certification-compilation-receipt-v1",0,0)
+    return [{"path":path,"bytes":body,"rows":descriptor_rows} for path,(body,_version,descriptor_rows,_inventory_rows) in sorted(payloads.items())]
 
 class CertificationAdapter:
+    def source_status(self,source_id):
+        if source_id not in SOURCE_IDS:raise CertificationError("unknown certification source")
+        return {"sourceId":source_id,"registered":True,"operational":False,"reason":LIVE_UNAVAILABLE_REASON}
     def preflight(self,context):
-        if tuple(sorted(s["sourceId"] for s in context.sources))!=SOURCE_IDS:raise CertificationError("invalid certification source coverage")
-        for s in context.sources:
-            dataset,endpoint=SOURCE_BINDINGS[s["sourceId"]]
-            if (s.get("service")!=SERVICE or s.get("officialDatasetId")!=dataset
-                    or [item.get("url") for item in s.get("endpoints",[])]!=[endpoint]):
-                raise CertificationError("certification source binding rejected")
-            permissions=s["reviewSeal"]["permissions"]
-            if not all(permissions.get(k) is True for k in ("normalize","derive","redistribute")):raise CertificationError("certification permission rejected")
+        _validate_source_authority(context.sources)
         if context.mode=="live":raise CertificationError("certification live collection unavailable")
     def fixture(self,context):
-        records,receipt,payloads=compile_fixture(Path(context.fixture_input),context.dataset_version,context.generated_at,context.accept_synthetic_input)
+        records,receipt,payloads=compile_fixture(Path(context.fixture_input),context.dataset_version,context.generated_at,context.source_registry,context.source_registry_sha256,context.accept_synthetic_input)
         context._certification_records=records;context._certification_receipt=receipt
         summaries=[]
         for s in SOURCE_IDS:
@@ -263,31 +294,87 @@ class CertificationAdapter:
     def normalize(self,raw_result,context):
         schema=(Path(__file__).resolve().parents[2]/"data/data-atlas/schemas/certification-v1.schema.json").read_bytes()
         return build_candidate_files(context._certification_records,context._certification_receipt,context.dataset_version,schema)
+    def verify_staged_candidate(self,stage):
+        receipt=json.loads(_read_regular(stage/"compilation/certification-receipt.json"))
+        if receipt.get("receiptExclusion")!="compilation/certification-receipt.json" or not isinstance(receipt.get("files"),list):raise CertificationError("candidate inventory mismatch")
+        expected={"schemas/certification-v1.schema.json":("json-schema-v1",0),"search-index.json":("search-index-v1",receipt["candidateRecordCount"]),"shards/0000.json":("shard-v1",receipt["candidateRecordCount"])}
+        if [item.get("path") for item in receipt["files"]]!=sorted(expected):raise CertificationError("candidate inventory mismatch")
+        for item in receipt["files"]:
+            path=item["path"];body=_read_regular(stage/path);version,count=expected[path]
+            if item!={"path":path,"schemaVersion":version,"sha256":hashlib.sha256(body).hexdigest(),"byteCount":len(body),"recordCount":count}:raise CertificationError("candidate inventory mismatch")
+        if receipt.get("inventoryTotals")!={"files":3,"candidateRecords":receipt["candidateRecordCount"],"searchRecords":receipt["candidateRecordCount"],"schemas":1}:raise CertificationError("candidate inventory mismatch")
 ADAPTER=CertificationAdapter();ADAPTERS[SERVICE]=ADAPTER
 
 class _Parser(argparse.ArgumentParser):
     def error(self,message):raise CertificationError("invalid arguments")
 def _parser():
-    p=_Parser(add_help=False,allow_abbrev=False,exit_on_error=False);p.add_argument("--fixture",type=Path,required=True);p.add_argument("--dataset-version",required=True);p.add_argument("--generated-at",required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--accept-synthetic",action="store_true");return p
+    p=_Parser(add_help=False,allow_abbrev=False,exit_on_error=False)
+    p.add_argument("--fixture",type=Path,required=True)
+    p.add_argument("--source-registry",type=Path,required=True)
+    p.add_argument("--source-registry-sha256",required=True)
+    p.add_argument("--dataset-version",required=True)
+    p.add_argument("--generated-at",required=True)
+    p.add_argument("--output-parent",type=Path,required=True)
+    p.add_argument("--accept-synthetic",action="store_true")
+    return p
+
+def _read_regular(path):
+    fd=None
+    try:
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC);info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size>MAX_BYTES:raise CertificationError("invalid candidate file")
+        chunks=[];remaining=info.st_size
+        while remaining:
+            chunk=os.read(fd,min(65536,remaining));
+            if not chunk:raise CertificationError("invalid candidate file")
+            chunks.append(chunk);remaining-=len(chunk)
+        return b"".join(chunks)
+    except OSError:raise CertificationError("invalid candidate file") from None
+    finally:
+        if fd is not None:os.close(fd)
+
 def _same_tree(path,files):
-    actual={p.relative_to(path).as_posix():p.read_bytes() for p in path.rglob("*") if p.is_file()}; expected={f["path"]:f["bytes"] for f in files};return actual==expected
+    try:
+        root_info=path.lstat()
+        if not stat.S_ISDIR(root_info.st_mode) or root_info.st_uid!=os.getuid() or root_info.st_mode&0o077:return False
+        actual={}
+        for root,dirs,names in os.walk(path,followlinks=False):
+            if any((Path(root)/name).is_symlink() for name in dirs+names):return False
+            for name in names:
+                if len(actual)>=len(files):return False
+                target=Path(root)/name;actual[target.relative_to(path).as_posix()]=_read_regular(target)
+        return actual=={f["path"]:f["bytes"] for f in files}
+    except (OSError,CertificationError):return False
+
+def _safe_output_parent(parent):
+    parent=_canonical_private_directory(parent,"candidate parent")
+    repo=Path(__file__).resolve().parents[2]
+    if _within(parent,repo) or any(part.lower() in {"raw","custody","public"} for part in parent.parts):raise CertificationError("invalid candidate parent")
+    return parent
+
 def main(argv=None):
     supplied=list(sys.argv[1:] if argv is None else argv)
     try:
         opts=[x.split("=",1)[0] for x in supplied if x.startswith("--")]
         if len(opts)!=len(set(opts)):raise CertificationError("invalid arguments")
-        a=_parser().parse_args(supplied); records,receipt,_=compile_fixture(a.fixture,a.dataset_version,a.generated_at,a.accept_synthetic)
-        expected=Path(os.path.realpath(os.environ.get("TMPDIR","/tmp")))/"data-atlas-candidates"/SERVICE/a.dataset_version
-        if a.output!=expected:raise CertificationError("invalid candidate path")
-        _canonical_private_directory(a.output.parent,"candidate parent"); schema=(Path(__file__).resolve().parents[2]/"data/data-atlas/schemas/certification-v1.schema.json").read_bytes();files=build_candidate_files(records,receipt,a.dataset_version,schema)
-        if a.output.exists():
-            if _same_tree(a.output,files):return 0
+        a=_parser().parse_args(supplied)
+        if not isinstance(a.dataset_version,str) or not DATASET.fullmatch(a.dataset_version):raise CertificationError("invalid dataset version")
+        parent=_safe_output_parent(a.output_parent);output=parent/a.dataset_version
+        records,receipt,_=compile_fixture(a.fixture,a.dataset_version,a.generated_at,a.source_registry,a.source_registry_sha256,a.accept_synthetic)
+        schema=(Path(__file__).resolve().parents[2]/"data/data-atlas/schemas/certification-v1.schema.json").read_bytes();files=build_candidate_files(records,receipt,a.dataset_version,schema)
+        if output.exists():
+            if _same_tree(output,files):return 0
             raise CertificationError("output collision")
-        stage=a.output.parent/f".stage-{uuid.uuid4().hex}";stage.mkdir(mode=0o700)
+        stage=parent/f".stage-{uuid.uuid4().hex}";stage.mkdir(mode=0o700)
         try:
             for f in files:
-                target=stage/f["path"];target.parent.mkdir(parents=True,exist_ok=True,mode=0o700);target.write_bytes(f["bytes"]);target.chmod(0o600)
-            _rename_noreplace(stage,a.output)
+                target=stage/f["path"];target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+                with target.open("xb") as handle:
+                    os.chmod(handle.fileno(),0o600);handle.write(f["bytes"]);handle.flush();os.fsync(handle.fileno())
+                if _read_regular(target)!=f["bytes"]:raise CertificationError("candidate write verification failed")
+            if not _same_tree(stage,files):raise CertificationError("candidate inventory mismatch")
+            _rename_noreplace(stage,output)
+            if not _same_tree(output,files):raise CertificationError("candidate inventory mismatch")
         finally:shutil.rmtree(stage,ignore_errors=True)
         return 0
     except (CertificationError,CollectionError,OSError,argparse.ArgumentError):

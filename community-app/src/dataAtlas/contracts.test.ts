@@ -472,6 +472,31 @@ describe('checked-in Draft 2020-12 schemas', () => {
     const missing=clone(certification); missing.fees[0].amount={status:'missing',value:null,unit:null,sourceRefs:[]}; expect(certificationSchema.safeParse(missing).success).toBe(true)
   })
 
+  it('checked certification schema encodes every representable invariant and declares runtime-only refinements', () => {
+    const schema = compileChecked('certification-v1')
+    const base = fixture('certifications','valid')
+    const mutations: unknown[]=[]
+    let changed=clone(base);changed.schedulePartitions[0].freshness.staleAfterHours=47;mutations.push(changed)
+    changed=clone(base);changed.schedulePartitions[0].freshness.expireAfterHours=169;mutations.push(changed)
+    changed=clone(base);changed.statisticsPartitions[0].freshness.staleAfterHours=9599;mutations.push(changed)
+    changed=clone(base);changed.statisticsPartitions[0].freshness.expireAfterHours=19201;mutations.push(changed)
+    changed=clone(base);changed.schedulePartitions[0].stage='oral';mutations.push(changed)
+    changed=clone(base);changed.schedulePartitions[0].extra=true;mutations.push(changed)
+    changed=clone(base);changed.statisticsPartitions[0].examinees={status:'reported_value',value:0,unit:'people',sourceRefs};mutations.push(changed)
+    changed=clone(base);changed.statisticsPartitions[0].passRate={status:'missing',value:1,unit:'percent',sourceRefs};mutations.push(changed)
+    changed=clone(base);changed.statisticsPartitions[0].examinees.unit='persons';mutations.push(changed)
+    changed=clone(base);changed.statisticsPartitions[0].passRate.unit='ratio';mutations.push(changed)
+    changed=clone(base);changed.fees[0].amount.unit='won';mutations.push(changed)
+    expect(schema.safeParse(base).success).toBe(true)
+    for(const mutation of mutations)fails(schema,mutation)
+    const document=schemaDocuments['certification-v1'] as {$comment?:string,properties?:Record<string,{uniqueItems?:boolean,items?:{properties?:Record<string,{uniqueItems?:boolean}>}}>}
+    expect(document.properties?.schedulePartitions.uniqueItems).toBe(true)
+    expect(document.properties?.statisticsPartitions.uniqueItems).toBe(true)
+    expect(document.properties?.fees.uniqueItems).toBe(true)
+    expect(document.properties?.sourceRefs.uniqueItems).toBe(true)
+    for(const invariant of ['schedule-date-order','partition-key-sorted-unique','passed-lte-examinees','zero-denominator-pass-rate','pass-rate-tolerance']) expect(document.$comment).toContain(invariant)
+  })
+
   it('compiles every checked schema with Zod and independently enforces single-field safety', () => {
     const compiled = Object.fromEntries(schemaFiles.map(name => [name,compileChecked(name)])) as Record<typeof schemaFiles[number], z.ZodType>
     const candidate = { schemaVersion:'candidate-v1', service:'company-employment', datasetVersion, generatedAt, sources:sourceRefs,
