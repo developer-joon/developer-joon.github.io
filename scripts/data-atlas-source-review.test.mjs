@@ -401,6 +401,56 @@ function spawnPausedSeal(f) {
   return { child, exit: childExit(child) }
 }
 
+function spawnAcquisitionSignalSeal(f, signal) {
+  const script = `
+    const { seal } = await import(${JSON.stringify(pathToFileURL(f.cli).href)});
+    const args = JSON.parse(process.argv[1]);
+    const signal = process.argv[2];
+    await seal(args, { onLockAcquired: () => {
+      if (process.listenerCount(signal) === 0) throw new Error('signal handler missing at lock acquisition');
+      process.kill(process.pid, signal);
+      return new Promise(() => setInterval(() => {}, 1_000));
+    }});
+  `
+  const args = {
+    command: 'seal',
+    request: requestRelative(f.id),
+    decision: f.decision,
+    'decision-sha256': hash(readFileSync(f.decision)),
+    registry: registryRelative,
+  }
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', script, JSON.stringify(args), signal], {
+    cwd: f.dir,
+    env: f.env,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  return { child, exit: childExit(child) }
+}
+
+test('signal handlers cover the instant after exclusive lock acquisition', async () => {
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    const f = fixture(`acquisition-signal-${signal.toLowerCase()}`)
+    let running
+    try {
+      initialize(f)
+      writeFileSync(f.decision, JSON.stringify(decisionValue(f)))
+      const before = readFileSync(f.registry)
+      running = spawnAcquisitionSignalSeal(f, signal)
+      const result = await boundedExit(running.child, running.exit)
+      assert.equal(result.signal, null)
+      assert.equal(result.code, signal === 'SIGINT' ? 130 : 143)
+      assert.deepEqual(readFileSync(f.registry), before)
+      assert.deepEqual(residue(f), [])
+    } finally {
+      if (running && running.child.exitCode === null && running.child.signalCode === null) {
+        running.child.kill('SIGKILL')
+        await running.exit
+      }
+      clean(f)
+    }
+  }
+})
+
 test('SIGINT and SIGTERM clean only owned precommit state and the next seal succeeds', async () => {
   for (const signal of ['SIGINT', 'SIGTERM']) {
     const f = fixture(`signal-${signal.toLowerCase()}`)

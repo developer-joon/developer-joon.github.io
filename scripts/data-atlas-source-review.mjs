@@ -344,10 +344,11 @@ function ownership(state) {
     removeOwnedTemp(path) { return state.tempPath === path ? cleanupTemp(state) : false },
   }
 }
-function acquireLock(state) {
+function acquireLock(state, onLockAcquired = () => undefined) {
   try {
     state.lockFd = openSync(state.lockPath, C.O_WRONLY | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW, 0o600)
     state.lockOwned = true; state.lockIdentity = fileIdentity(state.lockFd)
+    return onLockAcquired()
   } catch (error) { if (error.code === 'EEXIST') throw Error('lock-unavailable'); throw error }
 }
 function validateSealArguments(a) {
@@ -395,6 +396,7 @@ export async function seal(
   a,
   {
     publishRegistry = (path, bytes, owned) => atomicReplace(path, bytes, {}, owned),
+    onLockAcquired = () => undefined,
     afterLock = () => undefined,
     afterCommit = () => undefined,
   } = {},
@@ -412,7 +414,7 @@ export async function seal(
   try {
     // Cover the lock-acquisition boundary so an arriving signal cannot leave a
     // lock behind before the cleanup handlers exist.
-    acquireLock(state)
+    await acquireLock(state, onLockAcquired)
     await afterLock()
     const inputs = loadInputs(a, root, sourceId, requestPath, decisionPath, registryPath)
     validateBindings(root, sourceId, inputs)

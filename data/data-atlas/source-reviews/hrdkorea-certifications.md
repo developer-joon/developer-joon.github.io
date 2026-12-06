@@ -6,7 +6,7 @@ Implementer: `conan-certification-source-preparer`
 
 Rule: `source-review-v1`
 
-Review state: **research only** in the tracked registry. Independent repository-external decisions record bounded rights approval, but no decision bytes are copied into the repository and no review seal or approved source status is created here.
+Review state: **rights approved and sealed** for all four tracked sources. The completed seal transactions changed each registry entry to `approved` and stored only the independently reviewed decision projection and exact request/snapshot/decision pins in `reviewSeal`; decision bytes remain repository-external. This state authorizes only the bounded rights scope below. It does **not** establish collection readiness: credentials are absent, the HTTPS candidates and live schemas are unverified, and the source-specific semantic blockers remain in force.
 
 ## Scope and population boundary
 
@@ -98,4 +98,4 @@ The metadata API includes both technical and professional qualifications, so nor
 
 ## Restricted evidence
 
-Repository-external snapshots and independent decisions remain under the owner-private HRDKorea review custody root. Each source snapshot is deterministic UTF-8 transformed research content, not raw HTTP bytes. Shared policy text is separately pinned as `hrdkorea-public-data-terms.bin` and may serve all four decisions because the exact retained bytes are shared. Requests pin source-specific snapshot digests. The external decisions are read-only inputs; tracked `reviewSeal` values remain null and tracked statuses remain `research` until a separate seal transaction.
+Repository-external snapshots and independent decisions remain under the owner-private HRDKorea review custody root. Each source snapshot is deterministic UTF-8 transformed research content, not raw HTTP bytes. Shared policy text is separately pinned as `hrdkorea-public-data-terms.bin` and may serve all four decisions because the exact retained bytes are shared. Requests pin source-specific snapshot digests. The external decisions remain read-only authority inputs; the tracked non-null `reviewSeal` values bind their exact digests and projections, and all four tracked statuses are `approved`. Full registry verification therefore requires both the existing OpenDART custody root and this HRDKorea custody root. None of these seals removes the operational no-call blockers documented above.
