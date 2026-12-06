@@ -27,9 +27,9 @@ from jsonschema import Draft202012Validator, FormatChecker
 if __package__ in {None, ""}:
     ROOT=Path(__file__).resolve().parents[2]
     if str(ROOT) not in sys.path: sys.path.insert(0,str(ROOT))
-    from scripts.data_atlas.collect import ADAPTERS, CollectionError, _canonical_private_directory, _load_registry, _rename_noreplace, _within
+    from scripts.data_atlas.collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent
 else:
-    from .collect import ADAPTERS, CollectionError, _canonical_private_directory, _load_registry, _rename_noreplace, _within
+    from .collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent
 
 SERVICE="certifications"
 SOURCE_IDS=("hrdkorea-ntq-exam-fees","hrdkorea-ntq-exam-schedules","hrdkorea-ntq-qualification-metadata","hrdkorea-ntq-qualification-statistics")
@@ -345,12 +345,6 @@ def _same_tree(path,files):
                 target=Path(root)/name;actual[target.relative_to(path).as_posix()]=_read_regular(target)
         return actual=={f["path"]:f["bytes"] for f in files}
     except (OSError,CertificationError):return False
-
-def _safe_output_parent(parent):
-    parent=_canonical_private_directory(parent,"candidate parent")
-    repo=Path(__file__).resolve().parents[2]
-    if _within(parent,repo) or any(part.lower() in {"raw","custody","public"} for part in parent.parts):raise CertificationError("invalid candidate parent")
-    return parent
 
 def main(argv=None):
     supplied=list(sys.argv[1:] if argv is None else argv)

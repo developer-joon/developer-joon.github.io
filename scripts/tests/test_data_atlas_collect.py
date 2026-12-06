@@ -514,7 +514,7 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaises(CollectionError):
             collect(self.args(raw_root=str(self.run)), adapters={SERVICE: Adapter()})
 
-    def test_valid_layout_reaches_explicit_overlap_guard(self):
+    def test_candidate_parent_cannot_overlap_raw_capture_root(self):
         raw_target = self.raw / SERVICE / VERSION
         nested_parent = raw_target / "data-atlas-candidates" / SERVICE
         nested_parent.mkdir(parents=True)
@@ -523,7 +523,7 @@ class CollectorTests(unittest.TestCase):
         os.chmod(nested_parent, 0o700)
         nested_candidate = nested_parent / VERSION
         with mock.patch.dict(os.environ, {"TMPDIR": str(raw_target)}):
-            with self.assertRaisesRegex(CollectionError, "^overlapping outputs$"):
+            with self.assertRaisesRegex(CollectionError, "^invalid candidate parent$"):
                 collect(self.args(candidate=str(nested_candidate)), adapters={SERVICE: Adapter()})
 
     def test_retry_matrix_is_three_total_attempts(self):

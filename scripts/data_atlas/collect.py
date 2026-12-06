@@ -45,6 +45,7 @@ _RULE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _REQUEST_PATH = re.compile(r"^data/data-atlas/source-reviews/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.request\.json$")
 _REGISTRY_BYTES = 1024 * 1024
 _RFC3339 = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$")
+_RESERVED_OUTPUT_COMPONENTS = frozenset({"public", "custody", "raw"})
 
 
 class CollectionError(RuntimeError):
@@ -311,6 +312,42 @@ def _within(path: Path, root: Path) -> bool:
         return False
 
 
+def _safe_output_parent(path: Path, *, protected_roots: tuple[Path, ...] = ()) -> Path:
+    """Validate one caller-owned private candidate parent without disclosing it."""
+    parent = Path(path)
+    if not parent.is_absolute() or parent != Path(os.path.realpath(parent)):
+        raise CollectionError("invalid candidate parent")
+    current = Path(parent.anchor)
+    caller_owned = False
+    try:
+        for component in parent.parts[1:]:
+            current /= component
+            info = current.lstat()
+            mode = stat.S_IMODE(info.st_mode)
+            if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+                raise CollectionError("invalid candidate parent")
+            if info.st_uid == os.getuid() and mode == 0o700:
+                caller_owned = True
+            if caller_owned and component in _RESERVED_OUTPUT_COMPONENTS:
+                raise CollectionError("invalid candidate parent")
+        info = parent.lstat()
+    except CollectionError:
+        raise
+    except OSError:
+        raise CollectionError("invalid candidate parent") from None
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o700):
+        raise CollectionError("invalid candidate parent")
+
+    repo = Path(__file__).resolve().parents[2]
+    roots = (repo, repo / "public", repo / "data/data-atlas/source-reviews", *protected_roots)
+    for root in roots:
+        resolved_root = Path(os.path.realpath(root))
+        if _within(parent, resolved_root) or _within(resolved_root, parent):
+            raise CollectionError("invalid candidate parent")
+    return parent
+
+
 def _safe_relative(value: Any) -> str:
     if not isinstance(value, str) or not value or "\\" in value:
         raise CollectionError("invalid output path")
@@ -331,13 +368,12 @@ def _prepare_paths(args) -> tuple[Path, Path, Path, Path, Path]:
         raise CollectionError("output paths must be absolute")
     output_parent = getattr(args, "output_parent", None)
     expected_parent = (Path(output_parent) if output_parent is not None
-                       else Path(os.path.realpath(os.environ.get("TMPDIR", "/tmp"))) / "data-atlas-candidates" / args.service)
-    if output_parent is not None:
-        _canonical_private_directory(expected_parent, "candidate parent")
+                       else Path(os.environ.get("TMPDIR", "/tmp")) / "data-atlas-candidates" / args.service)
+    expected_parent = _safe_output_parent(
+        expected_parent, protected_roots=(raw_root, raw_root.parent))
     expected = expected_parent / args.dataset_version
     if candidate != expected or candidate != Path(os.path.realpath(candidate.parent)) / candidate.name:
         raise CollectionError("invalid candidate namespace")
-    _canonical_private_directory(candidate.parent, "candidate parent")
     if receipt != Path(os.path.realpath(receipt.parent)) / receipt.name:
         raise CollectionError("invalid receipt path")
     _canonical_private_directory(receipt.parent, "receipt parent")
@@ -944,6 +980,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
             raise CollectionError("source registry pin required")
         if getattr(args, "output_parent", None) is None:
             raise CollectionError("candidate output parent required")
+    raw_root, raw_target, candidate, receipt_path, repo = _prepare_paths(args)
     registry = _load_registry(args.source_registry, registry_pin)
     service_sources = [item for item in registry["sources"] if item["service"] == args.service]
     if not service_sources or any(item["status"] != "approved" for item in service_sources):
@@ -974,8 +1011,6 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         raise
     except BaseException:
         raise CollectionError("adapter collection failed") from None
-
-    raw_root, raw_target, candidate, receipt_path, repo = _prepare_paths(args)
 
     # Prove the actual target filesystems support atomic no-replace only after
     # adapter policy/readiness preflight has rejected unavailable live routes.

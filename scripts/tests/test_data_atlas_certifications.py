@@ -1,14 +1,19 @@
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import tempfile
 import unittest
+from unittest import mock
 
 import jsonschema
 
+from scripts.data_atlas import collect as collector
 from scripts.data_atlas.certifications import (
     CertificationError, build_candidate_files, compile_fixture, main,
     parse_fee_rows, parse_metadata_rows, parse_schedule_rows, parse_statistics_rows,
@@ -152,5 +157,106 @@ class CertificationCompilerTests(unittest.TestCase):
             self.assertEqual(main(args),1)
             self.assertFalse((parent/"rejected").exists())
         shutil.rmtree(scratch,ignore_errors=True)
+
+
+class CertificationOutputParentPolicyTests(unittest.TestCase):
+    def setUp(self):
+        scratch = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+        self.root = Path(tempfile.mkdtemp(prefix="output-policy-", dir=scratch))
+        os.chmod(self.root, 0o700)
+        (self.root / "foreign.bin").write_bytes(b"foreign bytes must survive")
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def snapshot(self):
+        result = []
+        for path in [self.root, *sorted(self.root.rglob("*"))]:
+            info = path.lstat()
+            kind = "link" if path.is_symlink() else "dir" if path.is_dir() else "file"
+            body = os.readlink(path) if kind == "link" else path.read_bytes() if kind == "file" else None
+            result.append((path.relative_to(self.root).as_posix(), kind, stat.S_IMODE(info.st_mode), body))
+        return result
+
+    def make_private(self, relative):
+        path = self.root / relative
+        path.mkdir(parents=True)
+        os.chmod(path, 0o700)
+        return path
+
+    def direct_args(self, parent, version):
+        return ["--fixture", str(FIXTURE), "--source-registry", str(REGISTRY),
+                "--source-registry-sha256", REGISTRY_SHA256, "--dataset-version", version,
+                "--generated-at", "2026-12-07T00:00:00Z", "--output-parent", str(parent),
+                "--accept-synthetic"]
+
+    def collector_args(self, parent, version, invocation):
+        run = self.make_private(f"runs/{invocation}")
+        raw = self.make_private(f"runs/{invocation}/raw")
+        self.make_private(f"runs/{invocation}/raw/certifications")
+        return ["--service", "certifications", "--mode", "fixture",
+                "--source-registry", str(REGISTRY), "--source-registry-sha256", REGISTRY_SHA256,
+                "--dataset-version", version, "--raw-root", str(raw),
+                "--candidate", str(parent / version), "--output-parent", str(parent),
+                "--receipt", str(run / "collection-receipt.json"), "--fixture-input", str(FIXTURE),
+                "--generated-at", "2026-12-07T00:00:00Z", "--accept-synthetic"]
+
+    def test_shared_output_parent_policy_matrix_through_both_entry_points(self):
+        safe = self.make_private("arbitrary/isolated")
+        publication = self.make_private("publication")
+        draw = self.make_private("draw")
+        custodial = self.make_private("custodial")
+        case_distinct = self.make_private("Public")
+        reserved = {}
+        for name in ("public", "custody", "raw"):
+            reserved[f"{name}-root"] = self.make_private(name)
+            reserved[f"{name}-nested"] = self.make_private(f"nested/{name}/isolated")
+        permissive = self.make_private("permissive")
+        os.chmod(permissive, 0o755)
+        wrong_private_mode = self.make_private("wrong-private-mode")
+        os.chmod(wrong_private_mode, 0o500)
+        real_parent = self.make_private("real-parent")
+        parent_link = self.root / "parent-link"
+        parent_link.symlink_to(real_parent, target_is_directory=True)
+        real_intermediate = self.make_private("real-intermediate/output")
+        intermediate_link = self.root / "intermediate-link"
+        intermediate_link.symlink_to(real_intermediate.parent, target_is_directory=True)
+        cases = [
+            ("safe", safe, True),
+            ("publication", publication, True),
+            ("draw", draw, True),
+            ("custodial", custodial, True),
+            ("case-distinct", case_distinct, True),
+            *((name, path, False) for name, path in reserved.items()),
+            ("repository-public", ROOT / "public", False),
+            ("symlink-parent", parent_link, False),
+            ("symlink-intermediate", intermediate_link / "output", False),
+            ("permissive", permissive, False),
+            ("wrong-private-mode", wrong_private_mode, False),
+            ("nonexistent", self.root / "missing", False),
+            ("noncanonical", safe / ".." / "isolated", False),
+        ]
+        for entry, invoke in (("direct", main), ("collector", collector.main)):
+            for index, (name, parent, accepted) in enumerate(cases):
+                with self.subTest(entry=entry, case=name):
+                    version = f"policy-{entry}-{index}"
+                    args = (self.direct_args(parent, version) if entry == "direct" else
+                            self.collector_args(parent, version, f"{entry}-{index}"))
+                    before = self.snapshot()
+                    if accepted:
+                        self.assertEqual(invoke(args), 0)
+                        self.assertTrue((parent / version).is_dir())
+                    else:
+                        guarded = ("scripts.data_atlas.certifications.compile_fixture" if entry == "direct"
+                                   else "scripts.data_atlas.collect._load_registry")
+                        stderr = io.StringIO()
+                        with mock.patch(guarded, side_effect=AssertionError("input read before output validation")), \
+                                contextlib.redirect_stderr(stderr):
+                            self.assertEqual(invoke(args), 1)
+                        expected_error = ("certifications: compilation-failed\n" if entry == "direct"
+                                          else "data-atlas-collector: collection-failed\n")
+                        self.assertEqual(stderr.getvalue(), expected_error)
+                        self.assertNotIn(str(parent), stderr.getvalue())
+                        self.assertEqual(self.snapshot(), before)
 
 if __name__ == "__main__": unittest.main()
