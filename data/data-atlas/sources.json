@@ -2,6 +2,146 @@
   "schemaVersion": "source-registry-v1",
   "sources": [
     {
+      "sourceId": "hrdkorea-ntq-exam-fees",
+      "service": "certifications",
+      "officialDatasetId": "data.go.kr-15003029-getFeeList",
+      "provider": "한국산업인력공단 Q-Net via 공공데이터포털",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15003029/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://openapi.q-net.or.kr/api/service/rest/InquiryTestInformationNTQSVC/getFeeList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "research only; dataset-specific redistribution review pending",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "한국산업인력공단 Q-Net 국가기술자격 종목별 응시수수료",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15003029/openapi.do"
+      },
+      "status": "research",
+      "reviewSeal": null
+    },
+    {
+      "sourceId": "hrdkorea-ntq-exam-schedules",
+      "service": "certifications",
+      "officialDatasetId": "data.go.kr-15003029-getJMList",
+      "provider": "한국산업인력공단 Q-Net via 공공데이터포털",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15003029/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://openapi.q-net.or.kr/api/service/rest/InquiryTestInformationNTQSVC/getJMList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 100
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "research only; dataset-specific redistribution review pending",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "한국산업인력공단 Q-Net 국가기술자격 종목별 시험일정",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15003029/openapi.do"
+      },
+      "status": "research",
+      "reviewSeal": null
+    },
+    {
+      "sourceId": "hrdkorea-ntq-qualification-metadata",
+      "service": "certifications",
+      "officialDatasetId": "data.go.kr-15003024-getList",
+      "provider": "한국산업인력공단 Q-Net via 공공데이터포털",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15003024/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://openapi.q-net.or.kr/api/service/rest/InquiryListNationalQualifcationSVC/getList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 2,
+          "maxPageSize": 10000
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "research only; dataset-specific redistribution review pending",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "한국산업인력공단 Q-Net 국가기술자격 종목 목록",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15003024/openapi.do"
+      },
+      "status": "research",
+      "reviewSeal": null
+    },
+    {
+      "sourceId": "hrdkorea-ntq-qualification-statistics",
+      "service": "certifications",
+      "officialDatasetId": "data.go.kr-15089380-getList",
+      "provider": "한국산업인력공단 Q-Net via 공공데이터포털",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15089380/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://openapi.q-net.or.kr/api/service/rest/InquiryQualPassRateSVC/getList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 100
+        }
+      ],
+      "collection": {
+        "pagination": "page",
+        "closure": "total-count",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "research only; dataset-specific redistribution review pending",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "한국산업인력공단 Q-Net 연도별 회별 국가기술자격 합격률",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15089380/openapi.do"
+      },
+      "status": "research",
+      "reviewSeal": null
+    },
+    {
       "sourceId": "opendart-employees",
       "service": "company-employment",
       "officialDatasetId": "opendart-empSttus",

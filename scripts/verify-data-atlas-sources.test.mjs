@@ -98,7 +98,7 @@ test('tracked OpenDART approved source pins the bounded decision and requires ex
       notes: 'BOUNDARY: Approval is limited to this product’s normalized/derived OpenDART employee metrics and records. It relies on the official service description permitting anyone to freely extract and use desired report materials and on the user’s attestation that public redistribution of normalized employee data presents no issue and that this intended use was declared in the accepted API application. Raw API responses may be retained only in restricted repository-external custody for no more than the registry’s 30 days. Do not publish or share the API key, full raw API-response downloads, or filing originals; quote permission is false because quotation is not needed. Public output must carry the stated attribution, preserve rcept_no and source-report links plus correction lineage, and disclose that submitters are responsible and FSS does not guarantee accuracy or completeness. jan_salary_am is per-employee average salary, not an individual salary or starting salary. Re-review if terms, declared intended use, output scope, or registry retention changes. This decision does not validate the credential.',
     },
   }
-  assert.deepEqual(registry.sources, [expected])
+  assert.deepEqual(registry.sources.find(source => source.sourceId === 'opendart-employees'), expected)
   assert.doesNotThrow(() => validateRegistry(registry))
   const result = spawnSync(process.execPath, [join(original, 'scripts/verify-data-atlas-sources.mjs'), REG], {
     cwd: original,

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "hrdkorea-ntq-qualification-statistics",
+  "locator": "https://www.data.go.kr/data/15089380/openapi.do",
+  "snapshotSha256": "fc16af2c06806f9bfc1c8d763155f1f3a5e60b59bb7dee06ecfe23620590de7d",
+  "observedAt": "2026-12-06T17:39:59+09:00",
+  "implementerActor": "conan-certification-source-preparer",
+  "reviewRuleVersion": "source-review-v1",
+  "status": "draft"
+}
