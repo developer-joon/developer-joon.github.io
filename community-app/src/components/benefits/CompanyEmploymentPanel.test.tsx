@@ -7,7 +7,8 @@ import { CompanyEmploymentPanel } from './CompanyEmploymentPanel'
 
 const A = 'KR-CRN-1101111111111'
 const B = 'KR-CRN-2202222222222'
-const record = (overrides: Record<string, unknown> = {}) => companyEmploymentSchema.parse({
+const record = (overrides: Record<string, unknown> = {}): Extract<CompanyEmploymentResult, { status: 'ready' }>['record'] => {
+  const parsed = companyEmploymentSchema.parse({
   schemaVersion: 'company-employment-v1', id: A, recordState: 'in_scope', sourceRefs: ['dart'], sourceObservedAt: '2026-03-31T00:00:00Z', sourcePayloadSha256: '1'.repeat(64), projectionSha256: '2'.repeat(64), licenseRefs: [], companyId: A,
   reportId: '20260331000001', reportType: '사업보고서', reportPeriodStart: '2025-01-01', reportPeriodEnd: '2025-12-31', correctedReportId: '20260330000002',
   employees: [{ businessSegment: '전체 사업', gender: '남', employmentType: '정규직',
@@ -15,7 +16,10 @@ const record = (overrides: Record<string, unknown> = {}) => companyEmploymentSch
     averageTenureYears: { status: 'reported_value', value: 4.125000, unit: '년', sourceRefs: ['dart'] },
     annualPayroll: { status: 'reported_value', value: 1, unit: '원', sourceRefs: ['dart'] },
     averageAnnualPay: { status: 'reported_value', value: 65000000, unit: '원', sourceRefs: ['dart'] } }], unsupportedFields: ['executive-pay'], ...overrides,
-})
+  })
+  if (parsed.recordState !== 'in_scope') throw new Error('in-scope fixture required')
+  return { ...parsed, recordState: 'in_scope' }
+}
 const ready = (overrides: Partial<Extract<CompanyEmploymentResult, { status: 'ready' }>> = {}): CompanyEmploymentResult => ({ status: 'ready', record: record(), datasetVersion: 'v1', freshnessState: 'fresh', sourceObservedAt: '2026-03-31T00:00:00Z', artifactFallback: false, ...overrides })
 const client = (load: CompanyEmploymentClient['load']): CompanyEmploymentClient => ({ load })
 const deferred = <T,>() => { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
@@ -46,9 +50,9 @@ describe('CompanyEmploymentPanel', () => {
   it.each([
     ['unavailable', 'status', '공시 기반 근무 데이터가 아직 제공되지 않습니다.'],
     ['corrupt', 'alert', '검증된 공시 근무 데이터를 안전하게 표시할 수 없습니다.'],
-    ['out_of_scope', 'status', '이 기업은 현재 OpenDART 근무 현황 연결 범위에 포함되지 않습니다.'],
+    ['out_of_scope', 'status', '이 기업의 공시 직원 현황은 현재 수집 범위 밖입니다.'],
   ] as const)('renders honest %s state', async (status, role, copy) => {
-    const result: CompanyEmploymentResult = status === 'out_of_scope' ? { status, datasetVersion: 'v1', freshnessState: 'fresh', sourceObservedAt: null, artifactFallback: false } : { status }
+    const result: CompanyEmploymentResult = status === 'out_of_scope' ? { status, recordState: 'out_of_scope', datasetVersion: 'v1', freshnessState: 'fresh', sourceObservedAt: null, artifactFallback: false } : { status }
     render(<CompanyEmploymentPanel companyId={A} client={client(vi.fn(async () => result))} />)
     await screen.findByText(copy)
     expect(screen.getByRole(role)).toHaveTextContent(copy)
@@ -60,8 +64,9 @@ describe('CompanyEmploymentPanel', () => {
     ['not_collected', '공시 직원 현황을 아직 수집하지 못했습니다.'],
     ['not_reported', '해당 공시에서 직원 현황이 보고되지 않았습니다.'],
     ['out_of_scope', '이 기업의 공시 직원 현황은 현재 수집 범위 밖입니다.'],
-  ] as const)('does not render metrics for record state %s', async (recordState, copy) => {
-    render(<CompanyEmploymentPanel companyId={A} client={client(vi.fn(async () => ready({ record: record({ recordState }) })))} />)
+  ] as const)('does not render metrics for explicit out_of_scope record state %s', async (recordState, copy) => {
+    const result: CompanyEmploymentResult = { status: 'out_of_scope', recordState, datasetVersion: 'v1', freshnessState: 'fresh', sourceObservedAt: null, artifactFallback: false }
+    render(<CompanyEmploymentPanel companyId={A} client={client(vi.fn(async () => result))} />)
     await screen.findByText(copy)
     expect(screen.getByRole('status')).toHaveTextContent(copy)
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
@@ -83,16 +88,25 @@ describe('CompanyEmploymentPanel', () => {
     for (const text of ['0명', '0년', '0원', '미공개', '비공개', '확인 불가']) expect(panel).toHaveTextContent(text)
   })
 
+  it('labels stale data exactly and separately from the fallback badge', async () => {
+    render(<CompanyEmploymentPanel companyId={A} client={client(vi.fn(async () => ready({ freshnessState: 'stale', artifactFallback: false })))} />)
+    const badges = await screen.findByLabelText('자료 검증 상태')
+    expect(badges).toHaveTextContent('갱신 주기 경과 · 참고용')
+    expect(badges).not.toHaveTextContent('이전 검증 버전 사용 중')
+    expect(badges).not.toHaveTextContent('최신 검증본')
+    expect(badges).not.toHaveTextContent('검증 유효기간 경과 · 과거 공시 참고')
+  })
+
   it('keys asynchronous state to company and client identity, ignoring late old failures', async () => {
     const old = deferred<CompanyEmploymentResult>()
     const loadA = vi.fn(() => old.promise)
-    const loadB = vi.fn(async () => ({ status: 'out_of_scope', datasetVersion: 'v1', freshnessState: 'fresh', sourceObservedAt: null, artifactFallback: false } as CompanyEmploymentResult))
+    const loadB = vi.fn(async () => ({ status: 'out_of_scope', recordState: 'out_of_scope', datasetVersion: 'v1', freshnessState: 'fresh', sourceObservedAt: null, artifactFallback: false } as CompanyEmploymentResult))
     const view = render(<CompanyEmploymentPanel companyId={A} client={client(loadA)} />)
     view.rerender(<CompanyEmploymentPanel companyId={B} client={client(loadB)} />)
-    await screen.findByText('이 기업은 현재 OpenDART 근무 현황 연결 범위에 포함되지 않습니다.')
-    expect(screen.getByRole('status')).toHaveTextContent('이 기업은 현재 OpenDART')
+    await screen.findByText('이 기업의 공시 직원 현황은 현재 수집 범위 밖입니다.')
+    expect(screen.getByRole('status')).toHaveTextContent('이 기업의 공시 직원 현황은 현재 수집 범위 밖입니다.')
     await act(async () => old.reject(new Error('late private error')))
-    expect(screen.getByRole('status')).toHaveTextContent('이 기업은 현재 OpenDART')
+    expect(screen.getByRole('status')).toHaveTextContent('이 기업의 공시 직원 현황은 현재 수집 범위 밖입니다.')
     expect(loadB).toHaveBeenCalledWith(B, expect.any(AbortSignal))
   })
 

@@ -425,9 +425,9 @@ describe('BenefitDirectoryCompanyPage', () => {
   })
 
   it('loads employment only after benefit identity is ready and places it between header and benefit groups', async () => {
-    const employmentLoad = vi.fn<CompanyEmploymentClient['load']>(async () => ({ status: 'out_of_scope', datasetVersion: 'v1', freshnessState: 'fresh', sourceObservedAt: null, artifactFallback: false }))
+    const employmentLoad = vi.fn<CompanyEmploymentClient['load']>(async () => ({ status: 'out_of_scope', recordState: 'out_of_scope', datasetVersion: 'v1', freshnessState: 'fresh', sourceObservedAt: null, artifactFallback: false }))
     const { container } = render(<BenefitDirectoryCompanyPage search={`?id=${CRN_A}`} repository={repository(vi.fn(async () => ok(detail())))} employmentClient={{ load: employmentLoad }} />)
-    await screen.findByText('이 기업은 현재 OpenDART 근무 현황 연결 범위에 포함되지 않습니다.')
+    await screen.findByText('이 기업의 공시 직원 현황은 현재 수집 범위 밖입니다.')
     expect(employmentLoad).toHaveBeenCalledWith(CRN_A, expect.any(AbortSignal))
     const header = container.querySelector('.benefit-company-page__header')
     const panel = container.querySelector('.company-employment-panel')

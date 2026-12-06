@@ -1,13 +1,13 @@
 import { loadDataAtlasArtifact, type ArtifactClientOptions, type ArtifactDigest, type ArtifactFetch, type ArtifactLoadResult } from './artifactClient'
-import { companyEmploymentSchema, searchIndexSchema, shardSchema, type CompanyEmployment, type FreshnessState, type Manifest } from './contracts'
+import { companyEmploymentSchema, searchIndexSchema, shardSchema, type CompanyEmployment, type FreshnessState, type Manifest, type RecordState } from './contracts'
 
 const INDEX_LIMIT = 2 * 1024 * 1024
 const SHARD_LIMIT = 32 * 1024 * 1024
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
 export type CompanyEmploymentResult =
-  | { status: 'ready'; record: CompanyEmployment; datasetVersion: string; freshnessState: FreshnessState; sourceObservedAt: string | null; artifactFallback: boolean }
-  | { status: 'out_of_scope'; datasetVersion: string; freshnessState: FreshnessState; sourceObservedAt: string | null; artifactFallback: boolean }
+  | { status: 'ready'; record: CompanyEmployment & { recordState: 'in_scope' }; datasetVersion: string; freshnessState: FreshnessState; sourceObservedAt: string | null; artifactFallback: boolean }
+  | { status: 'out_of_scope'; recordState: Exclude<RecordState, 'in_scope'>; datasetVersion: string; freshnessState: FreshnessState; sourceObservedAt: string | null; artifactFallback: boolean }
   | { status: 'unavailable' | 'corrupt' | 'aborted' }
 
 export interface CompanyEmploymentClient {
@@ -68,7 +68,7 @@ async function defaultDigest(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
 }
 
-async function readDescriptor(
+export async function readEmploymentDescriptor(
   fetcher: ArtifactFetch,
   digest: ArtifactDigest,
   base: string,
@@ -87,9 +87,11 @@ async function readDescriptor(
   if (signal.aborted) return await reject()
   if (!response.ok || response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') return await reject()
   const declared = response.headers.get('content-length')
-  if (descriptor.byteCount > limit || declared === null || !/^\d+$/.test(declared) || Number(declared) !== descriptor.byteCount) return await reject()
+  if (descriptor.byteCount > limit || (declared !== null && (!/^\d+$/.test(declared) || Number(declared) !== descriptor.byteCount))) return await reject()
   if (!response.body) throw new ClientFailure('corrupt')
   const reader = response.body.getReader()
+  const abortRead = () => { void reader.cancel().catch(() => undefined) }
+  signal.addEventListener('abort', abortRead, { once: true })
   const chunks: Uint8Array[] = []
   let length = 0
   let failed = true
@@ -97,6 +99,7 @@ async function readDescriptor(
     while (true) {
       if (signal.aborted) throw new ClientFailure('aborted')
       const part = await reader.read()
+      if (signal.aborted) throw new ClientFailure('aborted')
       if (part.done) break
       length += part.value.byteLength
       if (length > descriptor.byteCount || length > limit) throw new ClientFailure('corrupt')
@@ -108,6 +111,7 @@ async function readDescriptor(
     if (error instanceof ClientFailure) throw error
     throw new ClientFailure(signal.aborted ? 'aborted' : 'unavailable')
   } finally {
+    signal.removeEventListener('abort', abortRead)
     if (failed) { try { await reader.cancel() } catch { /* retain primary failure */ } }
     try { reader.releaseLock() } catch { /* retain primary failure */ }
   }
@@ -153,7 +157,7 @@ export function createCompanyEmploymentClient(options: CompanyEmploymentClientOp
         return fetcher(input, { ...init, signal })
       }
       try {
-        const artifact = await artifactLoader('company-employment', { fetcher: signalledFetcher, digest })
+        const artifact = await artifactLoader('company-employment', { fetcher: signalledFetcher, digest, signal })
         if (signal.aborted) return { status: 'aborted' }
         if (artifact.status !== 'current' && artifact.status !== 'fallback') return { status: artifact.status }
         const { manifest, datasetVersion } = artifact
@@ -162,20 +166,26 @@ export function createCompanyEmploymentClient(options: CompanyEmploymentClientOp
         const metadata = { datasetVersion, freshnessState: manifest.freshnessState, sourceObservedAt: manifest.sourceObservedAt, artifactFallback: artifact.status === 'fallback' }
         const base = `/data-artifacts/company-employment/${datasetVersion}`
         const indexDescriptor = exactDescriptor(manifest, 'search-index.json', 'search-index-v1')
-        const indexResult = searchIndexSchema.safeParse(parseJson(await readDescriptor(fetcher, digest, base, indexDescriptor, INDEX_LIMIT, signal)))
-        if (!indexResult.success || indexResult.data.service !== 'company-employment' || indexResult.data.datasetVersion !== datasetVersion || indexResult.data.records.length !== indexDescriptor.recordCount) throw new ClientFailure('corrupt')
+        const indexResult = searchIndexSchema.safeParse(parseJson(await readEmploymentDescriptor(fetcher, digest, base, indexDescriptor, INDEX_LIMIT, signal)))
+        if (signal.aborted) return { status: 'aborted' }
+        if (!indexResult.success || indexResult.data.service !== 'company-employment' || indexResult.data.datasetVersion !== datasetVersion || manifest.recordCount !== indexDescriptor.recordCount || indexResult.data.records.length !== indexDescriptor.recordCount) throw new ClientFailure('corrupt')
         const indexed = binarySearch(indexResult.data.records, companyId, record => record.id)
-        if (!indexed) return { status: 'out_of_scope', ...metadata }
+        if (!indexed) return { status: 'out_of_scope', recordState: 'out_of_scope', ...metadata }
         if (!/^shards\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/.test(indexed.shard)) throw new ClientFailure('corrupt')
         const shardDescriptor = exactDescriptor(manifest, indexed.shard, 'shard-v1')
-        const shardResult = shardSchema.safeParse(parseJson(await readDescriptor(fetcher, digest, base, shardDescriptor, SHARD_LIMIT, signal)))
+        const shardResult = shardSchema.safeParse(parseJson(await readEmploymentDescriptor(fetcher, digest, base, shardDescriptor, SHARD_LIMIT, signal)))
+        if (signal.aborted) return { status: 'aborted' }
         const expectedShard = indexed.shard.slice('shards/'.length, -'.json'.length)
         if (!shardResult.success || shardResult.data.service !== 'company-employment' || shardResult.data.datasetVersion !== datasetVersion || shardResult.data.shard !== expectedShard || shardResult.data.records.length !== shardDescriptor.recordCount) throw new ClientFailure('corrupt')
+        const indexedShardIds = indexResult.data.records.filter(record => record.shard === indexed.shard).map(record => record.id)
+        const shardIds = shardResult.data.records.map(record => String(record.id))
+        if (indexedShardIds.length !== shardIds.length || indexedShardIds.some((recordId, index) => recordId !== shardIds[index])) throw new ClientFailure('corrupt')
         const generic = binarySearch(shardResult.data.records, companyId, record => String(record.id))
         if (!generic) throw new ClientFailure('corrupt')
         const parsed = companyEmploymentSchema.safeParse(generic)
         if (!parsed.success || parsed.data.id !== companyId || parsed.data.companyId !== companyId) throw new ClientFailure('corrupt')
-        return { status: 'ready', record: parsed.data, ...metadata }
+        if (parsed.data.recordState !== 'in_scope') return { status: 'out_of_scope', recordState: parsed.data.recordState, ...metadata }
+        return { status: 'ready', record: { ...parsed.data, recordState: 'in_scope' }, ...metadata }
       } catch (error) {
         if (signal.aborted) return { status: 'aborted' }
         return { status: error instanceof ClientFailure ? error.status : 'corrupt' }

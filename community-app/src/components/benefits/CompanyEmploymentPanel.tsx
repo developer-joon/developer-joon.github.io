@@ -41,7 +41,6 @@ function RetryState({ corrupt, retry }: { corrupt: boolean; retry: () => void })
 
 function ReadyPanel({ result }: { result: Extract<CompanyEmploymentResult, { status: 'ready' }> }) {
   const { record } = result
-  if (record.recordState !== 'in_scope') return <p className="company-employment-panel__state" role="status">{recordStateCopy[record.recordState]}</p>
   return <>
     <div className="company-employment-panel__provenance">
       <div>
@@ -105,7 +104,7 @@ export function CompanyEmploymentPanel({ companyId, client = companyEmploymentCl
     {!active && <p className="company-employment-panel__state" role="status" aria-live="polite">공시 근무 데이터를 확인하고 있습니다.</p>}
     {active?.status === 'unavailable' && <RetryState corrupt={false} retry={() => setRetry(value => value + 1)} />}
     {active?.status === 'corrupt' && <RetryState corrupt retry={() => setRetry(value => value + 1)} />}
-    {active?.status === 'out_of_scope' && <p className="company-employment-panel__state" role="status">이 기업은 현재 OpenDART 근무 현황 연결 범위에 포함되지 않습니다.</p>}
+    {active?.status === 'out_of_scope' && <p className="company-employment-panel__state" role="status">{recordStateCopy[active.recordState]}</p>}
     {active?.status === 'ready' && <ReadyPanel result={active} />}
   </section>
 }

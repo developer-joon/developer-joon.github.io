@@ -14,6 +14,7 @@ export type ArtifactLoadResult =
 export interface ArtifactClientOptions {
   fetcher?: ArtifactFetch
   digest?: ArtifactDigest
+  signal?: AbortSignal
 }
 
 class ReadFailure extends Error {
@@ -52,7 +53,7 @@ function duplicateKeyPreflight(text: string): void {
   }
 }
 
-async function readBounded(response: Response, limit: number): Promise<Uint8Array> {
+async function readBounded(response: Response, limit: number, signal?: AbortSignal): Promise<Uint8Array> {
   const rejectBeforeRead = async (): Promise<never> => {
     try { await response.body?.cancel() } catch { /* preserve the framing failure */ }
     throw new ReadFailure('corrupt')
@@ -65,12 +66,16 @@ async function readBounded(response: Response, limit: number): Promise<Uint8Arra
   const declaredLength = declared === null ? null : Number(declared)
   if (!response.body) throw new ReadFailure('corrupt')
   const reader = response.body.getReader()
+  const abortRead = () => { void reader.cancel().catch(() => undefined) }
+  signal?.addEventListener('abort', abortRead, { once: true })
   const chunks: Uint8Array[] = []
   let length = 0
   let failed = true
   try {
     while (true) {
+      if (signal?.aborted) throw new ReadFailure('unavailable')
       const result = await reader.read()
+      if (signal?.aborted) throw new ReadFailure('unavailable')
       if (result.done) break
       length += result.value.byteLength
       if (length > limit || (declaredLength !== null && length > declaredLength)) throw new ReadFailure('corrupt')
@@ -82,6 +87,7 @@ async function readBounded(response: Response, limit: number): Promise<Uint8Arra
     if (error instanceof ReadFailure) throw error
     throw new ReadFailure('unavailable')
   } finally {
+    signal?.removeEventListener('abort', abortRead)
     if (failed) {
       try { await reader.cancel() } catch { /* preserve the primary read failure */ }
     }
@@ -109,19 +115,19 @@ async function fetchResponse(fetcher: ArtifactFetch, url: string, init: RequestI
   try { return await fetcher(url, init) } catch { throw new ReadFailure('unavailable') }
 }
 
-async function readPointer(service: Service, fetcher: ArtifactFetch, cache: RequestCache): Promise<ActivePointer> {
-  const response = await fetchResponse(fetcher, `/data-artifacts/${service}/active.json`, { cache })
-  const bytes = await readBounded(response, POINTER_LIMIT)
+async function readPointer(service: Service, fetcher: ArtifactFetch, cache: RequestCache, signal?: AbortSignal): Promise<ActivePointer> {
+  const response = await fetchResponse(fetcher, `/data-artifacts/${service}/active.json`, { cache, ...(signal ? { signal } : {}) })
+  const bytes = await readBounded(response, POINTER_LIMIT, signal)
   const result = activePointerSchema.safeParse(parseJson(bytes))
   if (!result.success || result.data.service !== service) throw new ReadFailure('corrupt')
   return result.data
 }
 
-async function readManifest(service: Service, pointer: ActivePointer, binding: ActivePointer['current'], fetcher: ArtifactFetch, hash: ArtifactDigest): Promise<Manifest> {
+async function readManifest(service: Service, pointer: ActivePointer, binding: ActivePointer['current'], fetcher: ArtifactFetch, hash: ArtifactDigest, signal?: AbortSignal): Promise<Manifest> {
   const expectedUrl = `/data-artifacts/${service}/${binding.datasetVersion}/manifest.json`
   if (binding.manifestUrl !== expectedUrl || pointer.service !== service) throw new ReadFailure('corrupt')
-  const response = await fetchResponse(fetcher, binding.manifestUrl, { cache: 'force-cache' })
-  const bytes = await readBounded(response, MANIFEST_LIMIT)
+  const response = await fetchResponse(fetcher, binding.manifestUrl, { cache: 'force-cache', ...(signal ? { signal } : {}) })
+  const bytes = await readBounded(response, MANIFEST_LIMIT, signal)
   let actualHash: string
   try { actualHash = await hash(bytes) } catch { throw new ReadFailure('corrupt') }
   if (actualHash !== binding.manifestSha256) throw new ReadFailure('corrupt')
@@ -132,40 +138,46 @@ async function readManifest(service: Service, pointer: ActivePointer, binding: A
   return manifest
 }
 
-async function attemptPointer(service: Service, fetcher: ArtifactFetch, cache: RequestCache): Promise<{ pointer?: ActivePointer, failure?: ReadFailure }> {
-  try { return { pointer: await readPointer(service, fetcher, cache) } }
+async function attemptPointer(service: Service, fetcher: ArtifactFetch, cache: RequestCache, signal?: AbortSignal): Promise<{ pointer?: ActivePointer, failure?: ReadFailure }> {
+  try { return { pointer: await readPointer(service, fetcher, cache, signal) } }
   catch (error) { return { failure: error instanceof ReadFailure ? error : new ReadFailure('corrupt') } }
 }
 
-async function attemptManifest(service: Service, pointer: ActivePointer, binding: ActivePointer['current'], fetcher: ArtifactFetch, hash: ArtifactDigest): Promise<{ manifest?: Manifest, failure?: ReadFailure }> {
-  try { return { manifest: await readManifest(service, pointer, binding, fetcher, hash) } }
+async function attemptManifest(service: Service, pointer: ActivePointer, binding: ActivePointer['current'], fetcher: ArtifactFetch, hash: ArtifactDigest, signal?: AbortSignal): Promise<{ manifest?: Manifest, failure?: ReadFailure }> {
+  try { return { manifest: await readManifest(service, pointer, binding, fetcher, hash, signal) } }
   catch (error) { return { failure: error instanceof ReadFailure ? error : new ReadFailure('corrupt') } }
 }
 
 export async function loadDataAtlasArtifact(service: Service, options: ArtifactClientOptions = {}): Promise<ArtifactLoadResult> {
   const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis)
   const hash = options.digest ?? defaultDigest
+  const signal = options.signal
   const failures: ReadFailure[] = []
   const recordFailure = (failure: ReadFailure | undefined) => { if (failure) failures.push(failure) }
   const failedStatus = (): 'unavailable' | 'corrupt' => failures.length > 0 && failures.every(failure => failure.kind === 'unavailable') ? 'unavailable' : 'corrupt'
-  const first = await attemptPointer(service, fetcher, 'no-cache')
+  const first = await attemptPointer(service, fetcher, 'no-cache', signal)
+  if (signal?.aborted) return { status: 'unavailable', service }
   recordFailure(first.failure)
   if (first.pointer) {
-    const current = await attemptManifest(service, first.pointer, first.pointer.current, fetcher, hash)
+    const current = await attemptManifest(service, first.pointer, first.pointer.current, fetcher, hash, signal)
+    if (signal?.aborted) return { status: 'unavailable', service }
     if (current.manifest) return { status: 'current', service, datasetVersion: current.manifest.datasetVersion, manifest: current.manifest, stale: false }
     recordFailure(current.failure)
   }
 
-  const reread = await attemptPointer(service, fetcher, 'no-store')
+  const reread = await attemptPointer(service, fetcher, 'no-store', signal)
+  if (signal?.aborted) return { status: 'unavailable', service }
   recordFailure(reread.failure)
   if (!reread.pointer) {
     return { status: failedStatus(), service }
   }
-  const current = await attemptManifest(service, reread.pointer, reread.pointer.current, fetcher, hash)
+  const current = await attemptManifest(service, reread.pointer, reread.pointer.current, fetcher, hash, signal)
+  if (signal?.aborted) return { status: 'unavailable', service }
   if (current.manifest) return { status: 'current', service, datasetVersion: current.manifest.datasetVersion, manifest: current.manifest, stale: false }
   recordFailure(current.failure)
   if (reread.pointer.previous) {
-    const previous = await attemptManifest(service, reread.pointer, reread.pointer.previous, fetcher, hash)
+    const previous = await attemptManifest(service, reread.pointer, reread.pointer.previous, fetcher, hash, signal)
+    if (signal?.aborted) return { status: 'unavailable', service }
     if (previous.manifest) return { status: 'fallback', service, datasetVersion: previous.manifest.datasetVersion, manifest: previous.manifest, stale: true }
     recordFailure(previous.failure)
   }
