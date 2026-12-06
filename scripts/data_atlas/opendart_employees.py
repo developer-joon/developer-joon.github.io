@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
 import hmac
@@ -14,15 +14,27 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import unicodedata
 import urllib.parse
 import uuid
 from typing import Any
 
-from .company_identity import _validate_prior, IdentityError
-from .collect import ADAPTERS, HTTPStatusError, _canonical_private_directory, _load_registry, _rename_noreplace
+from jsonschema import Draft202012Validator, FormatChecker
+
+if __package__ in {None, ""}:
+    # Direct execution gets only this file's directory on sys.path. Bootstrap
+    # the repository package from this file's location, never from cwd.
+    _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+    if str(_REPOSITORY_ROOT) not in sys.path:
+        sys.path.insert(0, str(_REPOSITORY_ROOT))
+    from scripts.data_atlas.company_identity import _validate_prior, IdentityError
+    from scripts.data_atlas.collect import (ADAPTERS, CollectionError, HTTPStatusError,
+                                            _canonical_private_directory, _rename_noreplace)
+else:
+    from .company_identity import _validate_prior, IdentityError
+    from .collect import (ADAPTERS, CollectionError, HTTPStatusError,
+                          _canonical_private_directory, _rename_noreplace)
 
 SOURCE_ID = "opendart-employees"
 SERVICE = "company-employment"
@@ -34,6 +46,8 @@ MAX_DEPTH = 32
 SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 CORP_CODE = re.compile(r"[0-9]{8}\Z")
 DATASET_VERSION = re.compile(r"([0-9]{4})-[0-9]{2}-[0-9]{2}(?:[._-][A-Za-z0-9._-]+)?\Z")
+RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)\Z")
+YEAR = re.compile(r"[0-9]{4}\Z")
 REPORT_ID = re.compile(r"[0-9]{14}\Z")
 INTEGER = re.compile(r"(?:0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:,[0-9]{3})+)\Z")
 DECIMAL = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\Z")
@@ -142,6 +156,15 @@ def _string(value, label, *, pattern=None, allow_empty=False):
     return value
 
 
+def _timestamp(value, label):
+    value = _string(value, label, pattern=RFC3339)
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise EmployeesError(f"invalid {label}") from None
+    return value
+
+
 def parse_response(data: bytes) -> dict[str, Any]:
     value = _decode(data)
     _exact(value, {"status", "message", "list"}, "response")
@@ -161,12 +184,16 @@ def parse_response(data: bytes) -> dict[str, Any]:
 def load_fixture(path: Path, accept_synthetic=False) -> dict[str, Any]:
     value = _decode(_read_regular(path, "fixture"), "fixture")
     _exact(value, FIXTURE_KEYS, "fixture")
-    if (value["schemaVersion"] != "opendart-employees-fixture-v1" or value["fixtureKind"] != "synthetic"
-            or value["mode"] != "synthetic" or value["sourceId"] != SOURCE_ID):
+    schema_version = _string(value["schemaVersion"], "fixture")
+    fixture_kind = _string(value["fixtureKind"], "fixture")
+    mode = _string(value["mode"], "fixture")
+    source_id = _string(value["sourceId"], "fixture")
+    if (schema_version != "opendart-employees-fixture-v1" or fixture_kind != "synthetic"
+            or mode != "synthetic" or source_id != SOURCE_ID):
         raise EmployeesError("invalid fixture")
     if not accept_synthetic:
         raise EmployeesError("synthetic input requires explicit acceptance")
-    _string(value["observedAt"], "fixture")
+    _timestamp(value["observedAt"], "fixture")
     requests = value["requests"]
     if not isinstance(requests, list) or not 1 <= len(requests) <= 10_000:
         raise EmployeesError("invalid fixture")
@@ -174,9 +201,13 @@ def load_fixture(path: Path, accept_synthetic=False) -> dict[str, Any]:
     for request in requests:
         _exact(request, REQUEST_KEYS, "fixture")
         code = _string(request["corpCode"], "fixture", pattern=CORP_CODE)
-        if code <= previous or not re.fullmatch(r"[0-9]{4}", request["businessYear"] or "") or request["reprtCode"] != REPORT_CODE:
+        _string(request["businessYear"], "fixture", pattern=YEAR)
+        report_code = _string(request["reprtCode"], "fixture")
+        if code <= previous or report_code != REPORT_CODE:
             raise EmployeesError("invalid fixture")
         previous = code
+        if not isinstance(request["response"], dict):
+            raise EmployeesError("invalid fixture")
         parsed = parse_response(canonical_bytes(request["response"]))
         if any(row["corp_code"] != code for row in parsed["list"]):
             raise EmployeesError("invalid fixture")
@@ -271,8 +302,15 @@ def _canonical_response_digest(value):
 
 def normalize_responses(payloads: list[bytes], identities: dict[str, str], ledger_digest: str,
                         dataset_version: str, observed_at: str | None) -> list[dict[str, Any]]:
-    if not isinstance(payloads, list) or not 1 <= len(payloads) <= 10_000 or SHA256.fullmatch(ledger_digest or "") is None:
+    if (not isinstance(payloads, list) or not 1 <= len(payloads) <= 10_000
+            or any(not isinstance(item, bytes) for item in payloads)
+            or not isinstance(identities, dict)
+            or any(not isinstance(key, str) or CORP_CODE.fullmatch(key) is None
+                   or not isinstance(value, str) or not value for key, value in identities.items())
+            or not isinstance(ledger_digest, str) or SHA256.fullmatch(ledger_digest) is None):
         raise EmployeesError("invalid normalization input")
+    if observed_at is not None:
+        _timestamp(observed_at, "observed timestamp")
     year = _year(dataset_version)
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     reports_by_company: dict[str, set[str]] = {}
@@ -338,64 +376,40 @@ def _descriptor(path, body, rows):
 
 
 def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, observed_at: str | None,
-                          schema_bytes: bytes, source_decision_sha256: str, generator_commit: str):
+                          schema_bytes: bytes):
     _year(dataset_version)
-    if (not records or SHA256.fullmatch(source_decision_sha256 or "") is None
-            or SHA256.fullmatch(generator_commit or "") is None):
+    if not isinstance(records, list) or not records or not isinstance(schema_bytes, bytes):
         raise EmployeesError("invalid candidate input")
-    generated_at = f"{dataset_version[:10]}T00:00:00Z"
+    if observed_at is not None:
+        _timestamp(observed_at, "observed timestamp")
+    try:
+        schema = _decode(schema_bytes, "service schema")
+        if (not isinstance(schema, dict) or schema.get("title") != "company-employment-v1"
+                or schema.get("type") != "object" or schema.get("additionalProperties") is not False):
+            raise EmployeesError("invalid service schema")
+        Draft202012Validator.check_schema(schema)
+        validator = Draft202012Validator(schema, format_checker=FormatChecker())
+        for record in records:
+            if list(validator.iter_errors(record)):
+                raise EmployeesError("invalid service record")
+    except EmployeesError:
+        raise
+    except Exception:
+        raise EmployeesError("invalid service schema") from None
+
     shard_path = "shards/0000.json"
     shard = {"schemaVersion": "shard-v1", "service": SERVICE, "datasetVersion": dataset_version,
              "shard": "0000", "records": records}
     index = {"schemaVersion": "search-index-v1", "service": SERVICE, "datasetVersion": dataset_version,
              "records": [{"id": record["id"], "shard": shard_path, "label": record["companyId"],
                           "searchTokens": [record["companyId"]]} for record in records]}
-    public = {
+    compiled = {
         shard_path: (canonical_bytes(shard), len(records), "shard-v1"),
         "search-index.json": (canonical_bytes(index), len(records), "search-index-v1"),
         "schemas/company-employment-v1.schema.json": (schema_bytes, 0, "json-schema-v1"),
     }
-    manifest_files = [{"path": path, "sha256": hashlib.sha256(body).hexdigest(), "byteCount": len(body),
-                       "recordCount": count, "schemaVersion": version}
-                      for path, (body, count, version) in public.items()]
-    manifest_files.sort(key=lambda item: _utf16(item["path"]))
-    manifest = {
-        "schemaVersion": "manifest-v1", "service": SERVICE, "datasetVersion": dataset_version,
-        "generatedAt": generated_at, "sourceObservedAt": observed_at, "sources": [SOURCE_ID],
-        "scopeText": "Latest complete annual OpenDART employee report for strongly linked companies.",
-        "coverage": ["annual employee headcount, tenure, payroll, and per-employee average annual pay"],
-        "exclusions": ["employment-type subtotals are not projected because report-level pay and tenure cannot be allocated safely"],
-        "freshnessPolicy": {"staleAfterDays": 400, "expireAfterDays": 800},
-        "releaseState": "available", "freshnessState": "fresh", "recordCount": len(records),
-        "schemaSha256": hashlib.sha256(schema_bytes).hexdigest(), "generatorVersion": "opendart-employees-v1",
-        "generatorCommit": generator_commit, "previousDatasetVersion": None, "files": manifest_files, "pages": [],
-    }
-    manifest_bytes = canonical_bytes(manifest)
-    total_bytes = sum(len(body) for body, _, _ in public.values())
-    receipt = {
-        "schemaVersion": "verifier-receipt-v1", "service": SERVICE, "datasetVersion": dataset_version,
-        "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(), "verifiedAt": generated_at,
-        "verifierVersion": "data-atlas-artifact-verifier-v1", "status": "verified",
-        "totals": {"files": len(public), "pages": 0, "records": len(records), "bytes": total_bytes},
-        "performance": {"durationMs": 0, "peakMemoryBytes": 0},
-    }
-    receipt_bytes = canonical_bytes(receipt)
-    installed = dict(public)
-    installed["manifest.json"] = (manifest_bytes, 0, "manifest-v1")
-    installed["verification/receipt.json"] = (receipt_bytes, 0, "verifier-receipt-v1")
-    inventory = [{"path": path, "sha256": hashlib.sha256(body).hexdigest()}
-                 for path, (body, _, _) in installed.items()]
-    inventory.sort(key=lambda item: _utf16(item["path"]))
-    candidate = {
-        "schemaVersion": "candidate-v1", "service": SERVICE, "datasetVersion": dataset_version,
-        "generatedAt": generated_at, "sources": [SOURCE_ID], "sourceDecisionSetSha256": source_decision_sha256,
-        "manifestPath": "manifest.json", "manifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
-        "verifierReceiptPath": "verification/receipt.json", "verifierReceiptSha256": hashlib.sha256(receipt_bytes).hexdigest(),
-        "files": inventory,
-    }
-    installed["verification/candidate-v1.json"] = (canonical_bytes(candidate), 0, "candidate-v1")
     return [_descriptor(path, body, len(records) if path == shard_path else 0)
-            for path, (body, _, _) in sorted(installed.items(), key=lambda item: _utf16(item[0]))]
+            for path, (body, _, _) in sorted(compiled.items(), key=lambda item: _utf16(item[0]))]
 
 
 class OpenDartEmployeesAdapter:
@@ -452,14 +466,7 @@ class OpenDartEmployeesAdapter:
                                       context.dataset_version, context.source_observed_at)
         repo = Path(__file__).resolve().parents[2]
         schema = (repo / "data/data-atlas/schemas/company-employment-v1.schema.json").read_bytes()
-        decision = next(source["reviewSeal"]["decisionSha256"] for source in context.sources if source["sourceId"] == SOURCE_ID)
-        try:
-            commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True,
-                                    capture_output=True, text=True, timeout=5).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            commit = ""
-        generator = hashlib.sha256(commit.encode()).hexdigest()
-        return build_candidate_files(records, context.dataset_version, context.source_observed_at, schema, decision, generator)
+        return build_candidate_files(records, context.dataset_version, context.source_observed_at, schema)
 
 
 def _page_identity(code, year):
@@ -478,53 +485,62 @@ ADAPTER = OpenDartEmployeesAdapter()
 ADAPTERS[SERVICE] = ADAPTER
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python3 -m scripts.data_atlas.opendart_employees")
-    parser.add_argument("--input", type=Path, required=True)
+class _SanitizedParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise EmployeesError("invalid arguments")
+
+
+def _parser():
+    parser = _SanitizedParser(prog="opendart-employees", add_help=False, allow_abbrev=False,
+                              exit_on_error=False)
+    parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--identity-ledger", type=Path, required=True)
     parser.add_argument("--identity-ledger-sha256", required=True)
-    parser.add_argument("--source-registry", type=Path, required=True)
-    parser.add_argument("--dataset-version", required=True)
-    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--accept-synthetic-input", action="store_true")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def _reject_duplicate_options(argv):
+    options = [item for item in argv if isinstance(item, str) and item.startswith("--")]
+    if len(options) != len(set(options)):
+        raise EmployeesError("invalid arguments")
+
+
+def main(argv=None):
+    supplied = list(sys.argv[1:] if argv is None else argv)
+    if supplied == ["--help"]:
+        print("opendart-employees: --fixture PATH --identity-ledger PATH --identity-ledger-sha256 SHA256 --output PATH --accept-synthetic-input")
+        return 0
     try:
-        fixture = load_fixture(args.input, accept_synthetic=args.accept_synthetic_input)
+        _reject_duplicate_options(supplied)
+        args = _parser().parse_args(supplied)
+        fixture = load_fixture(args.fixture, accept_synthetic=args.accept_synthetic_input)
+        dataset_version = fixture["observedAt"][:10]
         identities, digest = load_identity_ledger(args.identity_ledger, args.identity_ledger_sha256,
                                                   accept_synthetic=args.accept_synthetic_input, required_mode="synthetic")
         if {item["corpCode"] for item in fixture["requests"]} != set(identities):
             raise EmployeesError("fixture identity coverage mismatch")
-        registry = _load_registry(str(args.source_registry))
-        sources = [item for item in registry["sources"] if item["service"] == SERVICE]
-        if len(sources) != 1 or sources[0]["sourceId"] != SOURCE_ID:
-            raise EmployeesError("invalid source registry")
-        decision = sources[0]["reviewSeal"]["decisionSha256"]
-        expected = Path(os.path.realpath(os.environ.get("TMPDIR", "/tmp"))) / "data-atlas-candidates" / SERVICE / args.dataset_version
-        if args.candidate != expected or args.candidate.exists():
+        expected = Path(os.path.realpath(os.environ.get("TMPDIR", "/tmp"))) / "data-atlas-candidates" / SERVICE / dataset_version
+        if args.output != expected or args.output.exists():
             raise EmployeesError("invalid candidate path")
-        _canonical_private_directory(args.candidate.parent, "candidate parent")
+        _canonical_private_directory(args.output.parent, "candidate parent")
         records = normalize_responses([canonical_bytes(item["response"]) for item in fixture["requests"]], identities,
-                                      digest, args.dataset_version, fixture["observedAt"])
+                                      digest, dataset_version, fixture["observedAt"])
         schema = (Path(__file__).resolve().parents[2] / "data/data-atlas/schemas/company-employment-v1.schema.json").read_bytes()
-        try:
-            commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[2],
-                                    check=True, capture_output=True, text=True, timeout=5).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            commit = ""
-        files = build_candidate_files(records, args.dataset_version, fixture["observedAt"], schema,
-                                      decision, hashlib.sha256(commit.encode()).hexdigest())
-        stage = args.candidate.parent / f".stage-{uuid.uuid4().hex}"
+        files = build_candidate_files(records, dataset_version, fixture["observedAt"], schema)
+        stage = args.output.parent / f".stage-{uuid.uuid4().hex}"
         stage.mkdir(mode=0o700)
         try:
             for item in files:
                 target = stage / item["path"]
                 target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 target.write_bytes(item["bytes"])
-            _rename_noreplace(stage, args.candidate)
+            _rename_noreplace(stage, args.output)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
         return 0
-    except (EmployeesError, OSError):
+    except (EmployeesError, CollectionError, OSError, argparse.ArgumentError):
         print("opendart-employees: compilation-failed", file=sys.stderr)
         return 1
 

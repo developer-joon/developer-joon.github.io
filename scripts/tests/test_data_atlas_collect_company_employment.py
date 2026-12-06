@@ -80,7 +80,7 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         if self.candidate.exists(): paths.extend(path for path in self.candidate.rglob("*") if path.is_file())
         return b"".join(path.read_bytes() for path in paths)
 
-    def test_fixture_cli_compiles_complete_candidate_without_credentials(self):
+    def test_fixture_cli_compiles_exact_pre_render_candidate_without_credentials(self):
         real_get = os.environ.get
         def guarded(name, default=None):
             if name == "OPENDART_API_KEY": raise AssertionError("credential read")
@@ -92,17 +92,20 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         self.assertEqual((receipt["pageCount"], receipt["rowCount"]), (1, 1))
         self.assertEqual(receipt["sourceIds"], ["opendart-employees"])
         self.assertEqual({item["path"] for item in receipt["candidateFiles"]}, {
-            "manifest.json", "schemas/company-employment-v1.schema.json", "search-index.json",
-            "shards/0000.json", "verification/candidate-v1.json", "verification/receipt.json",
+            "schemas/company-employment-v1.schema.json", "search-index.json", "shards/0000.json",
         })
+        actual = {path.relative_to(self.candidate).as_posix() for path in self.candidate.rglob("*") if path.is_file()}
+        self.assertEqual(actual, {"schemas/company-employment-v1.schema.json", "search-index.json", "shards/0000.json"})
+        self.assertFalse(any(path == "manifest.json" or path.startswith("verification/")
+                             or path.endswith("candidate-v1.json") or path.endswith("source-decision-set.json")
+                             for path in actual))
+        self.assertFalse((self.candidate.parent / "candidate-v1.json").exists())
+        self.assertFalse((self.candidate.parent / "source-decision-set.json").exists())
         self.assertNotIn(b"crtfc_key", self.all_bytes())
         schemas = ROOT / "data/data-atlas/schemas"
         for relative, schema_name in (
-            ("manifest.json", "manifest-v1.schema.json"),
             ("search-index.json", "search-index-v1.schema.json"),
             ("shards/0000.json", "shard-v1.schema.json"),
-            ("verification/receipt.json", "verifier-receipt-v1.schema.json"),
-            ("verification/candidate-v1.json", "candidate-v1.schema.json"),
         ):
             jsonschema.Draft202012Validator(json.loads((schemas / schema_name).read_text()),
                                             format_checker=jsonschema.FormatChecker()).validate(
@@ -111,6 +114,10 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         employment_schema = json.loads((schemas / "company-employment-v1.schema.json").read_text())
         for record in shard["records"]:
             jsonschema.Draft202012Validator(employment_schema, format_checker=jsonschema.FormatChecker()).validate(record)
+            self.assertIn("opendart-employees", record["sourceRefs"])
+        index = json.loads((self.candidate / "search-index.json").read_text())
+        self.assertEqual([(item["id"], item["shard"]) for item in index["records"]],
+                         [(item["id"], "shards/0000.json") for item in shard["records"]])
 
     def test_live_cli_validates_production_ledger_before_credential_and_makes_exact_request(self):
         self.write_ledger(clean_ledger(ledger(mode="production")))

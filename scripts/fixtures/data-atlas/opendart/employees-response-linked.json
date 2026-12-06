@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "opendart-employees-fixture-v1",
+  "fixtureKind": "synthetic",
+  "mode": "synthetic",
+  "sourceId": "opendart-employees",
+  "observedAt": "2026-12-05T00:00:00Z",
+  "requests": [
+    {
+      "corpCode": "90000001",
+      "businessYear": "2025",
+      "reprtCode": "11011",
+      "response": {
+        "status": "000",
+        "message": "synthetic success",
+        "list": [
+          {
+            "rcept_no": "20991231000001",
+            "corp_cls": "E",
+            "corp_code": "90000001",
+            "corp_name": "가상새벽",
+            "sexdstn": "남",
+            "fo_bbm": "Synthetic Cloud",
+            "reform_bfe_emp_co_rgllbr": "-",
+            "reform_bfe_emp_co_cnttk": "-",
+            "reform_bfe_emp_co_etc": "-",
+            "rgllbr_co": "7",
+            "rgllbr_abacpt_labrr_co": "0",
+            "cnttk_co": "3",
+            "cnttk_abacpt_labrr_co": "0",
+            "sm": "10",
+            "avrg_cnwk_sdytrn": "4.25",
+            "fyer_salary_totamt": "1,000,000,000",
+            "jan_salary_am": "100,000,000",
+            "rm": "synthetic row"
+          },
+          {
+            "rcept_no": "20991231000001",
+            "corp_cls": "E",
+            "corp_code": "90000001",
+            "corp_name": "가상새벽",
+            "sexdstn": "여",
+            "fo_bbm": "Synthetic Cloud",
+            "reform_bfe_emp_co_rgllbr": "-",
+            "reform_bfe_emp_co_cnttk": "-",
+            "reform_bfe_emp_co_etc": "-",
+            "rgllbr_co": "0",
+            "rgllbr_abacpt_labrr_co": "0",
+            "cnttk_co": "0",
+            "cnttk_abacpt_labrr_co": "0",
+            "sm": "0",
+            "avrg_cnwk_sdytrn": "-",
+            "fyer_salary_totamt": "-",
+            "jan_salary_am": "-",
+            "rm": "synthetic missing values"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -22,6 +24,9 @@ from scripts.data_atlas.opendart_employees import (
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "scripts/fixtures/data-atlas/opendart/employees-response.json"
 SCHEMA = ROOT / "data/data-atlas/schemas/company-employment-v1.schema.json"
+LINKED_FIXTURE = ROOT / "scripts/fixtures/data-atlas/opendart/employees-response-linked.json"
+TRACKED_LEDGER = ROOT / "scripts/fixtures/data-atlas/opendart/synthetic-previous-ledger.json"
+PLAN = ROOT / "docs/superpowers/plans/2026-12-05-data-atlas-implementation.md"
 CORP_CODE = "00000000"
 COMPANY_ID = "KR-BIZ-0000000000"
 PIN = "identity-ledger-sha256:"
@@ -188,20 +193,67 @@ class OpenDartEmployeesTests(unittest.TestCase):
         with self.assertRaisesRegex(EmployeesError, "ambiguous report lineage"):
             normalize_responses([canonical(self.response), canonical(correction)], {CORP_CODE: COMPANY_ID}, self.digest, "2026-12-05", None)
 
-    def test_reordered_rows_produce_deterministic_complete_candidate(self):
+    def test_reordered_rows_produce_deterministic_pre_render_candidate(self):
         reversed_response = copy.deepcopy(self.response); reversed_response["list"].reverse()
         left = normalize_responses([canonical(self.response)], {CORP_CODE: COMPANY_ID}, self.digest, "2026-12-05", "2026-12-05T00:00:00Z")
         right = normalize_responses([canonical(reversed_response)], {CORP_CODE: COMPANY_ID}, self.digest, "2026-12-05", "2026-12-05T00:00:00Z")
         self.assertEqual(canonical(left), canonical(right))
-        files = build_candidate_files(left, "2026-12-05", "2026-12-05T00:00:00Z", SCHEMA.read_bytes(), "f" * 64, "e" * 64)
+        files = build_candidate_files(left, "2026-12-05", "2026-12-05T00:00:00Z", SCHEMA.read_bytes())
         paths = {item["path"] for item in files}
-        self.assertEqual(paths, {"manifest.json", "schemas/company-employment-v1.schema.json", "search-index.json", "shards/0000.json", "verification/receipt.json", "verification/candidate-v1.json"})
-        candidate = json.loads(next(item["bytes"] for item in files if item["path"] == "verification/candidate-v1.json"))
-        self.assertNotIn("verification/candidate-v1.json", {item["path"] for item in candidate["files"]})
+        self.assertEqual(paths, {"schemas/company-employment-v1.schema.json", "search-index.json", "shards/0000.json"})
+        self.assertFalse(any(path == "manifest.json" or path.startswith("verification/")
+                             or path.endswith("candidate-v1.json") or path.endswith("source-decision-set.json")
+                             for path in paths))
+        index = json.loads(next(item["bytes"] for item in files if item["path"] == "search-index.json"))
+        shard = json.loads(next(item["bytes"] for item in files if item["path"] == "shards/0000.json"))
+        self.assertEqual(index["records"], [{"id": shard["records"][0]["id"], "shard": "shards/0000.json",
+                                              "label": COMPANY_ID, "searchTokens": [COMPANY_ID]}])
+        self.assertIn("opendart-employees", shard["records"][0]["sourceRefs"])
         joined = b"".join(item["bytes"] for item in files)
         self.assertNotIn(b"crtfc_key", joined)
 
-    def test_standalone_cli_writes_only_absent_synthetic_candidate(self):
+    def test_fixture_validates_primitive_types_before_operations(self):
+        cases = []
+        for key in ("fixtureKind", "sourceId", "observedAt", "requests"):
+            for invalid in (1, [], {}, None):
+                value = copy.deepcopy(self.fixture); value[key] = invalid; cases.append(value)
+        for key in ("corpCode", "businessYear", "reprtCode", "response"):
+            for invalid in (1, [], {}, None):
+                value = copy.deepcopy(self.fixture); value["requests"][0][key] = invalid; cases.append(value)
+        for value in cases:
+            with self.subTest(value=value), self.assertRaises(EmployeesError):
+                load_fixture(self.write_json(value), accept_synthetic=True)
+
+    def test_observed_at_uses_strict_task5_date_time_semantics(self):
+        for observed in ("2026-12-05T00:00:00Z", "2026-12-05T23:59:59.123456789+09:00",
+                         "2026-02-28T00:00:00-23:59"):
+            value = copy.deepcopy(self.fixture); value["observedAt"] = observed
+            self.assertEqual(load_fixture(self.write_json(value), accept_synthetic=True)["observedAt"], observed)
+        for observed in ("2026-02-29T00:00:00Z", "2026-13-01T00:00:00Z",
+                         "2026-12-05T24:00:00Z", "2026-12-05T00:60:00Z",
+                         "2026-12-05T00:00:60Z", "2026-12-05T00:00:00+24:00",
+                         "2026-12-05", 1, [], {}, None):
+            value = copy.deepcopy(self.fixture); value["observedAt"] = observed
+            with self.subTest(observed=observed), self.assertRaises(EmployeesError):
+                load_fixture(self.write_json(value), accept_synthetic=True)
+
+    def test_normalizer_rejects_wrong_primitive_types_without_traceback(self):
+        for payloads, identities, digest, observed in (
+            ({}, {CORP_CODE: COMPANY_ID}, self.digest, None),
+            ([canonical(self.response)], [], self.digest, None),
+            ([canonical(self.response)], {CORP_CODE: COMPANY_ID}, [], None),
+            ([canonical(self.response)], {CORP_CODE: COMPANY_ID}, self.digest, []),
+            ([1], {CORP_CODE: COMPANY_ID}, self.digest, None),
+        ):
+            with self.subTest(payloads=payloads, identities=identities, observed=observed), self.assertRaises(EmployeesError):
+                normalize_responses(payloads, identities, digest, "2026-12-05", observed)
+
+    def cli_args(self, path, candidate):
+        return ["--fixture", str(FIXTURE), "--identity-ledger", str(path),
+                "--identity-ledger-sha256", self.digest, "--output", str(candidate),
+                "--accept-synthetic-input"]
+
+    def test_standalone_cli_writes_only_absent_synthetic_pre_render_candidate(self):
         path = self.write_ledger()
         scratch = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
         parent = scratch / "data-atlas-candidates/company-employment"
@@ -210,15 +262,84 @@ class OpenDartEmployeesTests(unittest.TestCase):
         if candidate.exists():
             shutil.rmtree(candidate)
         self.addCleanup(shutil.rmtree, candidate, ignore_errors=True)
-        args = ["--input", str(FIXTURE), "--identity-ledger", str(path),
-                "--identity-ledger-sha256", self.digest,
-                "--source-registry", str(ROOT / "data/data-atlas/sources.json"),
-                "--dataset-version", "2026-12-05", "--candidate", str(candidate),
-                "--accept-synthetic-input"]
+        args = self.cli_args(path, candidate)
         self.assertEqual(normalizer_main(args), 0)
-        self.assertTrue((candidate / "verification/candidate-v1.json").is_file())
+        self.assertEqual({item.relative_to(candidate).as_posix() for item in candidate.rglob("*") if item.is_file()},
+                         {"schemas/company-employment-v1.schema.json", "search-index.json", "shards/0000.json"})
         with open(os.devnull, "w") as sink, mock.patch("sys.stderr", sink):
             self.assertEqual(normalizer_main(args), 1)
+
+    def test_direct_and_module_subprocess_invocations_match(self):
+        path = self.write_ledger()
+        scratch = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+        candidate = scratch / "data-atlas-candidates/company-employment/2026-12-05"
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        for prefix in ([sys.executable, "scripts/data_atlas/opendart_employees.py"],
+                       [sys.executable, "-m", "scripts.data_atlas.opendart_employees"]):
+            shutil.rmtree(candidate, ignore_errors=True)
+            completed = subprocess.run(prefix + self.cli_args(path, candidate), cwd=ROOT,
+                                       capture_output=True, text=True, timeout=20)
+            self.assertEqual((completed.returncode, completed.stdout, completed.stderr), (0, "", ""))
+            self.assertTrue((candidate / "search-index.json").is_file())
+        shutil.rmtree(candidate, ignore_errors=True)
+
+    def test_documented_direct_invocation_uses_tracked_pinned_ledger(self):
+        scratch = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+        candidate = scratch / "data-atlas-candidates/company-employment/2026-12-05"
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(candidate, ignore_errors=True)
+        pin = hashlib.sha256(TRACKED_LEDGER.read_bytes()).hexdigest()
+        completed = subprocess.run([
+            sys.executable, "scripts/data_atlas/opendart_employees.py",
+            "--fixture", str(LINKED_FIXTURE),
+            "--identity-ledger", str(TRACKED_LEDGER),
+            "--identity-ledger-sha256", pin,
+            "--output", str(candidate), "--accept-synthetic-input",
+        ], cwd=ROOT, capture_output=True, text=True, timeout=20)
+        self.addCleanup(shutil.rmtree, candidate, ignore_errors=True)
+        self.assertEqual((completed.returncode, completed.stdout, completed.stderr), (0, "", ""))
+        self.assertTrue((candidate / "shards/0000.json").is_file())
+
+    def test_plan_freezes_acyclic_13a_13b_13c_contract(self):
+        plan = PLAN.read_text()
+        task13 = plan[plan.index("### Task 13a"):plan.index("### Task 14")]
+        for phrase in ("compiled/pre-render candidate", "artifact verifier receipt", "Task 8 verifier",
+                       "external `source-decision-set.json`", "sibling `<candidate-parent>/candidate-v1.json`",
+                       "Individual decision digest"):
+            self.assertIn(phrase, task13)
+        self.assertIn("synthetic-previous-ledger.json", task13)
+        self.assertIn("--accept-synthetic-input", task13)
+
+    def test_malformed_fixture_cli_is_fixed_and_does_not_echo_path(self):
+        path = self.write_ledger()
+        malformed = copy.deepcopy(self.fixture)
+        malformed["requests"][0]["businessYear"] = []
+        fixture_path = self.write_json(malformed)
+        scratch = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+        candidate = scratch / "data-atlas-candidates/company-employment/2026-12-05"
+        shutil.rmtree(candidate, ignore_errors=True)
+        arguments = self.cli_args(path, candidate)
+        arguments[arguments.index("--fixture") + 1] = str(fixture_path)
+        for prefix in ([sys.executable, "scripts/data_atlas/opendart_employees.py"],
+                       [sys.executable, "-m", "scripts.data_atlas.opendart_employees"]):
+            completed = subprocess.run(prefix + arguments, cwd=ROOT, capture_output=True, text=True, timeout=20)
+            self.assertEqual((completed.returncode, completed.stdout, completed.stderr),
+                             (1, "", "opendart-employees: compilation-failed\n"))
+            self.assertNotIn(str(fixture_path), completed.stderr)
+
+    def test_cli_sanitizes_unknown_missing_and_duplicate_flags_with_entrypoint_parity(self):
+        cases = (["--unknown", "secret/path"], ["--fixture"], ["--fixture", "a", "--fixture", "b"])
+        entrypoints = ([sys.executable, "scripts/data_atlas/opendart_employees.py"],
+                       [sys.executable, "-m", "scripts.data_atlas.opendart_employees"])
+        for prefix in entrypoints:
+            for arguments in cases:
+                with self.subTest(prefix=prefix, arguments=arguments):
+                    completed = subprocess.run(prefix + list(arguments), cwd=ROOT, capture_output=True,
+                                               text=True, timeout=20)
+                    self.assertEqual(completed.returncode, 1)
+                    self.assertEqual(completed.stdout, "")
+                    self.assertEqual(completed.stderr, "opendart-employees: compilation-failed\n")
+                    self.assertNotIn("Traceback", completed.stderr)
 
 
 if __name__ == "__main__":
