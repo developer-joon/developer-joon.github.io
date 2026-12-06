@@ -11,13 +11,33 @@ import unittest
 from unittest import mock
 
 from scripts.data_atlas import company_identity
-from scripts.data_atlas.company_identity import IdentityError, build_ledger, load_json
+from scripts.data_atlas.company_identity import IdentityError, build_ledger as compile_ledger, load_json
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "data_atlas" / "company_identity.py"
 FIXTURES = ROOT / "scripts" / "fixtures" / "data-atlas" / "opendart"
 PRODUCTION = ROOT / "data" / "data-atlas" / "company-identity-ledger.json"
+
+
+def canonical_json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, separators=(",", ": ")) + "\n").encode("utf-8")
+
+
+def prior_pin(value):
+    return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
+
+
+def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, opendart_bytes, accept_production=False):
+    """Call the production API with an independently computed prior pin."""
+    return compile_ledger(
+        benefit_value, opendart_value, previous_value, benefit_bytes,
+        opendart_bytes, prior_pin(previous_value), accept_production,
+    )
+
+
+def add_previous_pin(command, path):
+    return [*command, "--previous-ledger-sha256", hashlib.sha256(path.read_bytes()).hexdigest()]
 
 
 def benefit(*companies, mode="synthetic"):
@@ -64,7 +84,7 @@ class CompanyIdentityTests(unittest.TestCase):
         )
         result = build_ledger(b, d, empty_previous(), b"benefit", b"dart")
         self.assertEqual(["KR-BIZ-9000000001", "KR-CRN-9000000000002"], [x["canonicalCompanyId"] for x in result["linked"]])
-        self.assertEqual(["가상새벽 주식회사", "가상새벽", "(주)가상새벽"], result["linked"][0]["aliases"])
+        self.assertEqual(sorted(["가상새벽 주식회사", "가상새벽", "(주)가상새벽"], key=lambda text: text.encode("utf-16-be")), result["linked"][0]["aliases"])
         self.assertEqual([], result["quarantined"])
 
     def test_name_only_is_review_candidate_never_link(self):
@@ -110,7 +130,7 @@ class CompanyIdentityTests(unittest.TestCase):
         prior["linked"] = [{"canonicalCompanyId": "KR-BIZ-9000000001", "legalName": "가상새벽 주식회사", "aliases": ["옛가상명"], "identifiers": {"businessRegistrationNumber": "9000000001"}, "corpCode": "90000001", "corpName": "가상새벽", "modifyDate": "20250101", "sourceReceipt": {"fixtureKind": "synthetic", "sourceId": "opendart-employees", "mode": "synthetic"}}]
         result = build_ledger(benefit(company(aliases=["새가상명"])), opendart(dart(businessRegistrationNumber="9000000001")), prior, b"b", b"d")
         self.assertEqual("KR-BIZ-9000000001", result["linked"][0]["canonicalCompanyId"])
-        self.assertEqual(["옛가상명", "가상새벽 주식회사", "새가상명", "(주)가상새벽"], result["linked"][0]["aliases"])
+        self.assertEqual(sorted(["옛가상명", "가상새벽 주식회사", "새가상명", "(주)가상새벽"], key=lambda text: text.encode("utf-16-be")), result["linked"][0]["aliases"])
         changed = opendart(dart("90000002", businessRegistrationNumber="9000000001"))
         moved = build_ledger(benefit(company()), changed, prior, b"b", b"d")
         self.assertEqual([], moved["linked"])
@@ -289,12 +309,64 @@ class CompanyIdentityTests(unittest.TestCase):
             {key: list(reversed(value)) if isinstance(value, list) else value for key, value in item.items()}
             for item in reversed(prior_one["quarantined"])
         ]
-        one = build_ledger(benefit(), opendart(), prior_one, b"same-b", b"same-d")
-        two = build_ledger(benefit(), opendart(), prior_two, b"same-b", b"same-d")
+        one = compile_ledger(benefit(), opendart(), prior_one, b"same-b", b"same-d", "4" * 64)
+        two = compile_ledger(benefit(), opendart(), prior_two, b"same-b", b"same-d", "4" * 64)
         one_bytes = (json.dumps(one, ensure_ascii=False, indent=2, separators=(",", ": ")) + "\n").encode()
         two_bytes = (json.dumps(two, ensure_ascii=False, indent=2, separators=(",", ": ")) + "\n").encode()
         self.assertEqual(hashlib.sha256(one_bytes).hexdigest(), hashlib.sha256(two_bytes).hexdigest())
         self.assertEqual(one_bytes, two_bytes)
+
+    def test_recursive_object_key_and_set_array_reordering_is_byte_identical(self):
+        benefits = benefit(company(aliases=["Zeta", "가상", "Alpha"], identifiers={"stockCode": "900001", "businessRegistrationNumber": "9000000001"}))
+        darts = opendart(dart(stockCode="900001", businessRegistrationNumber="9000000001"))
+        prior = generated_previous()
+        prior["quarantined"] = [{
+            "canonicalCompanyIds": ["KR-BIZ-9000000003", "KR-BIZ-9000000002"],
+            "corpCodes": ["90000003", "90000002"],
+            "reason": "history",
+            "evidence": ["stockCode:900003", "stockCode:900002"],
+        }]
+
+        def reverse_objects(value):
+            if isinstance(value, dict):
+                return {key: reverse_objects(item) for key, item in reversed(list(value.items()))}
+            if isinstance(value, list):
+                return [reverse_objects(item) for item in value]
+            return value
+
+        reordered_benefits = reverse_objects(benefits)
+        reordered_benefits["companies"][0]["aliases"].reverse()
+        reordered_darts = reverse_objects(darts)  # Includes sourceReceipt key order.
+        reordered_prior = reverse_objects(prior)
+        for key in ("canonicalCompanyIds", "corpCodes", "evidence"):
+            reordered_prior["quarantined"][0][key].reverse()
+
+        pin = "0" * 64
+        one = compile_ledger(benefits, darts, prior, b"ignored-one", b"ignored-two", pin)
+        two = compile_ledger(reordered_benefits, reordered_darts, reordered_prior, b"different-object-order", b"different-receipt-order", pin)
+        one_bytes = company_identity.serialize_ledger(one)
+        two_bytes = company_identity.serialize_ledger(two)
+        self.assertEqual(one_bytes, two_bytes)
+        self.assertEqual(hashlib.sha256(one_bytes).digest(), hashlib.sha256(two_bytes).digest())
+
+    def test_distinct_alias_content_changes_canonical_digest(self):
+        first = benefit(company(aliases=["same"]))
+        second = benefit(company(aliases=["different"]))
+        darts = opendart(dart(businessRegistrationNumber="9000000001"))
+        one = compile_ledger(first, darts, empty_previous(), b"first", b"dart", "1" * 64)
+        two = compile_ledger(second, darts, empty_previous(), b"second", b"dart", "1" * 64)
+        self.assertNotEqual(hashlib.sha256(company_identity.serialize_ledger(one)).digest(), hashlib.sha256(company_identity.serialize_ledger(two)).digest())
+
+    def test_generated_candidate_records_exact_previous_ledger_pin(self):
+        pin = "2" * 64
+        result = compile_ledger(benefit(), opendart(), empty_previous(), b"b", b"d", pin)
+        self.assertEqual({"sha256": pin}, result["generatedFrom"]["previousLedger"])
+
+    def test_generated_previous_requires_parent_pin_schema(self):
+        prior = generated_previous()
+        del prior["generatedFrom"]["previousLedger"]
+        with self.assertRaises(IdentityError):
+            compile_ledger(benefit(), opendart(), prior, b"b", b"d", "3" * 64)
 
     def test_rejects_duplicate_json_keys_and_oversize(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
@@ -465,14 +537,14 @@ class CompanyIdentityTests(unittest.TestCase):
         self.assertEqual(
             {
                 "sourceId": "domestic-search-index-v1", "fixtureKind": "production", "mode": "production",
-                "sha256": hashlib.sha256(b"benefit-production").hexdigest(), "count": 0,
+                "sha256": hashlib.sha256(company_identity.canonical_source_bytes(benefits)).hexdigest(), "count": 0,
             },
             result["generatedFrom"]["benefit"],
         )
         self.assertEqual(
             {
                 "sourceId": "opendart-employees", "fixtureKind": "production", "mode": "production",
-                "sha256": hashlib.sha256(b"dart-production").hexdigest(), "count": 1,
+                "sha256": hashlib.sha256(company_identity.canonical_source_bytes(darts)).hexdigest(), "count": 1,
             },
             result["generatedFrom"]["opendart"],
         )
@@ -481,11 +553,11 @@ class CompanyIdentityTests(unittest.TestCase):
         result = build_ledger(benefit(), opendart(), empty_previous(), b"benefit-synthetic", b"dart-synthetic")
         self.assertEqual("synthetic", result["generatedFrom"]["compilationMode"])
         self.assertEqual(
-            {"sourceId": "synthetic-benefit-identities-golden-v1", "fixtureKind": "synthetic", "mode": "synthetic", "sha256": hashlib.sha256(b"benefit-synthetic").hexdigest(), "count": 0},
+            {"sourceId": "synthetic-benefit-identities-golden-v1", "fixtureKind": "synthetic", "mode": "synthetic", "sha256": hashlib.sha256(company_identity.canonical_source_bytes(benefit())).hexdigest(), "count": 0},
             result["generatedFrom"]["benefit"],
         )
         self.assertEqual(
-            {"sourceId": "opendart-employees", "fixtureKind": "synthetic", "mode": "synthetic", "sha256": hashlib.sha256(b"dart-synthetic").hexdigest(), "count": 0},
+            {"sourceId": "opendart-employees", "fixtureKind": "synthetic", "mode": "synthetic", "sha256": hashlib.sha256(company_identity.canonical_source_bytes(opendart())).hexdigest(), "count": 0},
             result["generatedFrom"]["opendart"],
         )
 
@@ -673,7 +745,7 @@ class CompanyIdentityTests(unittest.TestCase):
             for name, path in paths.items():
                 path.write_text(json.dumps(values[name], ensure_ascii=False), encoding="utf-8")
             output = base / "ledger-candidate.json"
-            command = ["python3", str(SCRIPT), "--benefit-companies", str(paths["benefit"]), "--opendart-companies", str(paths["opendart"]), "--previous-ledger", str(paths["previous"]), "--output", str(output)]
+            command = add_previous_pin(["python3", str(SCRIPT), "--benefit-companies", str(paths["benefit"]), "--opendart-companies", str(paths["opendart"]), "--previous-ledger", str(paths["previous"]), "--output", str(output)], paths["previous"])
             completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
             self.assertEqual(0, completed.returncode, completed.stderr)
             raw = output.read_bytes()
@@ -691,7 +763,7 @@ class CompanyIdentityTests(unittest.TestCase):
             for name, path in paths.items():
                 path.write_text(json.dumps(values[name], ensure_ascii=False), encoding="utf-8")
             output = base / "ledger-candidate.json"
-            command = ["python3", str(SCRIPT), "--benefit-companies", str(paths["benefit"]), "--opendart-companies", str(paths["opendart"]), "--previous-ledger", str(paths["previous"]), "--output", str(output)]
+            command = add_previous_pin(["python3", str(SCRIPT), "--benefit-companies", str(paths["benefit"]), "--opendart-companies", str(paths["opendart"]), "--previous-ledger", str(paths["previous"]), "--output", str(output)], paths["previous"])
             writers = [subprocess.Popen(command, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
             results = [writer.communicate(timeout=15) + (writer.returncode,) for writer in writers]
             self.assertEqual([0, 1], sorted(result[2] for result in results))
@@ -699,7 +771,7 @@ class CompanyIdentityTests(unittest.TestCase):
 
     def test_cli_errors_are_fixed_and_never_leak_private_paths_or_residue_names(self):
         private = "/private/DO_NOT_LEAK/company-benefit.json"
-        completed = subprocess.run(["python3", str(SCRIPT), "--benefit-companies", private, "--opendart-companies", private, "--previous-ledger", private, "--output", private], cwd=ROOT, text=True, capture_output=True)
+        completed = subprocess.run(["python3", str(SCRIPT), "--benefit-companies", private, "--opendart-companies", private, "--previous-ledger", private, "--previous-ledger-sha256", "0" * 64, "--output", private], cwd=ROOT, text=True, capture_output=True)
         self.assertEqual(1, completed.returncode)
         self.assertEqual("company-identity: compilation-failed\n", completed.stderr)
         self.assertEqual("", completed.stdout)
@@ -713,7 +785,7 @@ class CompanyIdentityTests(unittest.TestCase):
             paths = [base / name for name in ("benefit.json", "dart.json", "prior.json")]
             for path, value in zip(paths, (malformed, opendart(), empty_previous())):
                 path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
-            sanitized = subprocess.run(["python3", str(SCRIPT), "--benefit-companies", str(paths[0]), "--opendart-companies", str(paths[1]), "--previous-ledger", str(paths[2]), "--output", str(base / "candidate.json")], cwd=ROOT, text=True, capture_output=True)
+            sanitized = subprocess.run(add_previous_pin(["python3", str(SCRIPT), "--benefit-companies", str(paths[0]), "--opendart-companies", str(paths[1]), "--previous-ledger", str(paths[2]), "--output", str(base / "candidate.json")], paths[2]), cwd=ROOT, text=True, capture_output=True)
             self.assertEqual(1, sanitized.returncode)
             self.assertEqual("company-identity: compilation-failed\n", sanitized.stderr)
             self.assertEqual("", sanitized.stdout)
@@ -748,11 +820,11 @@ class CompanyIdentityTests(unittest.TestCase):
                     for name, value in (("benefit", benefits), ("opendart", darts), ("previous", empty_previous())):
                         paths[name].write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
                     output = base / f"{case}-{index}-candidate.json"
-                    completed = subprocess.run([
+                    completed = subprocess.run(add_previous_pin([
                         "python3", str(SCRIPT), "--benefit-companies", str(paths["benefit"]),
                         "--opendart-companies", str(paths["opendart"]), "--previous-ledger", str(paths["previous"]),
                         "--output", str(output),
-                    ], cwd=ROOT, text=True, capture_output=True)
+                    ], paths["previous"]), cwd=ROOT, text=True, capture_output=True)
                     with self.subTest(case=case, bad=bad):
                         self.assertEqual(1, completed.returncode)
                         self.assertEqual("company-identity: compilation-failed\n", completed.stderr)
@@ -764,8 +836,60 @@ class CompanyIdentityTests(unittest.TestCase):
 
     def test_generated_hashes_and_counts_are_exact(self):
         result = build_ledger(benefit(), opendart(), empty_previous(), b"benefit-bytes", b"dart-bytes")
-        self.assertEqual(hashlib.sha256(b"benefit-bytes").hexdigest(), result["generatedFrom"]["benefit"]["sha256"])
+        self.assertEqual(hashlib.sha256(company_identity.canonical_source_bytes(benefit())).hexdigest(), result["generatedFrom"]["benefit"]["sha256"])
         self.assertEqual(0, result["generatedFrom"]["opendart"]["count"])
+
+    def test_cli_pin_is_required_strict_and_verified_before_prior_json_parse(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
+            base = Path(td)
+            paths = {name: base / f"{name}.json" for name in ("benefit", "opendart", "previous")}
+            for name, value in (("benefit", benefit()), ("opendart", opendart()), ("previous", empty_previous())):
+                paths[name].write_bytes(canonical_json_bytes(value))
+            output = base / "candidate.json"
+            common = ["python3", str(SCRIPT), "--benefit-companies", str(paths["benefit"]), "--opendart-companies", str(paths["opendart"]), "--previous-ledger", str(paths["previous"]), "--output", str(output)]
+            for pin_args in ([], ["--previous-ledger-sha256", "A" * 64], ["--previous-ledger-sha256", "g" * 64], ["--previous-ledger-sha256", "0" * 63]):
+                completed = subprocess.run([*common, *pin_args], cwd=ROOT, text=True, capture_output=True)
+                with self.subTest(pin_args=pin_args):
+                    self.assertEqual(1, completed.returncode)
+                    self.assertEqual("company-identity: compilation-failed\n", completed.stderr)
+                    self.assertFalse(output.exists())
+
+            paths["previous"].write_bytes(b"not-json-secret")
+            completed = subprocess.run([*common, "--previous-ledger-sha256", "0" * 64], cwd=ROOT, text=True, capture_output=True)
+            self.assertEqual("company-identity: compilation-failed\n", completed.stderr)
+            self.assertFalse(output.exists())
+
+    def test_cli_replacement_requires_new_pin_and_changes_parent_provenance(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
+            base = Path(td)
+            benefit_path, dart_path, prior_path = (base / name for name in ("benefit.json", "dart.json", "prior.json"))
+            benefit_path.write_bytes(canonical_json_bytes(benefit()))
+            dart_path.write_bytes(canonical_json_bytes(opendart()))
+            old_bytes = canonical_json_bytes(empty_previous())
+            prior_path.write_bytes(old_bytes)
+            old_pin = hashlib.sha256(old_bytes).hexdigest()
+            common = ["python3", str(SCRIPT), "--benefit-companies", str(benefit_path), "--opendart-companies", str(dart_path), "--previous-ledger", str(prior_path)]
+            old_output = base / "old.json"
+            old_completed = subprocess.run([*common, "--previous-ledger-sha256", old_pin, "--output", str(old_output)], cwd=ROOT, text=True, capture_output=True)
+            self.assertEqual(0, old_completed.returncode, old_completed.stderr)
+
+            replacement = generated_previous()
+            replacement_bytes = canonical_json_bytes(replacement)
+            prior_path.write_bytes(replacement_bytes)
+            rejected = base / "rejected.json"
+            failed = subprocess.run([*common, "--previous-ledger-sha256", old_pin, "--output", str(rejected)], cwd=ROOT, text=True, capture_output=True)
+            self.assertEqual(1, failed.returncode)
+            self.assertFalse(rejected.exists())
+            accepted = base / "accepted.json"
+            new_pin = hashlib.sha256(replacement_bytes).hexdigest()
+            completed = subprocess.run([*common, "--previous-ledger-sha256", new_pin, "--output", str(accepted)], cwd=ROOT, text=True, capture_output=True)
+            self.assertEqual(0, completed.returncode, completed.stderr)
+            old_candidate = json.loads(old_output.read_bytes())
+            new_candidate = json.loads(accepted.read_bytes())
+            self.assertEqual({"sha256": new_pin}, new_candidate["generatedFrom"]["previousLedger"])
+            self.assertNotEqual(old_candidate["generatedFrom"], new_candidate["generatedFrom"])
+            self.assertNotEqual(old_output.read_bytes(), accepted.read_bytes())
+            self.assertNotEqual(old_pin, new_pin)
 
 
 if __name__ == "__main__":

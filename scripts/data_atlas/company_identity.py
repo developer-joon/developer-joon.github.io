@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import errno
+import hmac
 import hashlib
 import json
 import os
@@ -76,6 +77,22 @@ def _check_json_depth(value):
             stack.extend((child, depth + 1) for child in children)
 
 
+def _decode_json(data: bytes, label: str):
+    if len(data) > MAX_BYTES or data.startswith(b"\xef\xbb\xbf"):
+        raise IdentityError(f"{label}: size limit or BOM violation")
+    try:
+        value = json.loads(data.decode("utf-8", "strict"), object_pairs_hook=_pairs)
+    except IdentityError as error:
+        raise IdentityError(f"{label}: {error}") from None
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        raise IdentityError(f"{label}: invalid JSON") from None
+    try:
+        _check_json_depth(value)
+    except IdentityError as error:
+        raise IdentityError(f"{label}: {error}") from None
+    return value
+
+
 def load_json(path: Path, label: str):
     try:
         info = os.lstat(path)
@@ -84,23 +101,47 @@ def load_json(path: Path, label: str):
         if info.st_size > MAX_BYTES:
             raise IdentityError(f"{label}: size limit exceeded")
         data = path.read_bytes()
-        if len(data) > MAX_BYTES or data.startswith(b"\xef\xbb\xbf"):
-            raise IdentityError(f"{label}: size limit or BOM violation")
-        try:
-            value = json.loads(data.decode("utf-8", "strict"), object_pairs_hook=_pairs)
-        except IdentityError as error:
-            raise IdentityError(f"{label}: {error}") from None
-        except (UnicodeError, json.JSONDecodeError, RecursionError):
-            raise IdentityError(f"{label}: invalid JSON") from None
-        try:
-            _check_json_depth(value)
-        except IdentityError as error:
-            raise IdentityError(f"{label}: {error}") from None
-        return value, data
+        return _decode_json(data, label), data
     except IdentityError:
         raise
     except OSError:
         raise IdentityError(f"{label}: invalid JSON") from None
+
+
+def load_verified_previous(path: Path, expected_sha256: str):
+    """Read bounded prior bytes once and authenticate before parsing them."""
+    if not isinstance(expected_sha256, str) or SHA256.fullmatch(expected_sha256) is None:
+        raise IdentityError("previous: malformed sha256 pin")
+    descriptor = None
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+            raise IdentityError("previous: invalid JSON")
+        chunks, remaining = [], MAX_BYTES + 1
+        while remaining:
+            chunk = os.read(descriptor, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) > MAX_BYTES:
+            raise IdentityError("previous: invalid JSON")
+    except IdentityError:
+        raise
+    except OSError:
+        raise IdentityError("previous: invalid JSON") from None
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+    actual = hashlib.sha256(data).hexdigest()
+    if not hmac.compare_digest(actual, expected_sha256):
+        raise IdentityError("previous: sha256 mismatch")
+    return _decode_json(data, "previous"), data
 
 
 def _object(value, keys, label):
@@ -254,7 +295,9 @@ def _validate_prior(value):
         if any(value[key] != [] for key in ("linked", "reviewCandidates", "quarantined", "unmatched")):
             raise IdentityError("previous.generatedFrom: not_acquired requires empty ledger state")
     elif status == "generated":
-        _object(generated, ("status", "compilationMode", "benefit", "opendart"), "previous.generatedFrom")
+        _object(generated, ("status", "compilationMode", "previousLedger", "benefit", "opendart"), "previous.generatedFrom")
+        _object(generated["previousLedger"], ("sha256",), "previous.generatedFrom.previousLedger")
+        _string(generated["previousLedger"]["sha256"], "previous.generatedFrom.previousLedger.sha256", SHA256)
         compilation_mode = _string(generated["compilationMode"], "previous.generatedFrom.compilationMode")
         if compilation_mode not in {"synthetic", "production"}:
             raise IdentityError("previous.generatedFrom: invalid compilationMode")
@@ -366,28 +409,64 @@ def _normalize_name(name):
     return value or None
 
 
+def _utf16_key(value):
+    """Match ECMAScript string ordering by UTF-16 code units."""
+    return value.encode("utf-16-be")
+
+
+def _sorted_unique_strings(values):
+    return sorted(set(values), key=_utf16_key)
+
+
 def _ordered_union(*sequences):
-    result, seen = [], set()
-    for sequence in sequences:
-        for value in sequence:
-            if value not in seen:
-                result.append(value); seen.add(value)
-    return result
+    return _sorted_unique_strings(value for sequence in sequences for value in sequence)
 
 
 def _quarantine(cids, codes, reason, evidence):
-    bounded = sorted(set(evidence))
+    bounded = _sorted_unique_strings(evidence)
     if len(bounded) > MAX_QUARANTINE_EVIDENCE:
         raise IdentityError("quarantine evidence limit exceeded")
-    return {"canonicalCompanyIds": sorted(cids), "corpCodes": sorted(codes), "reason": reason, "evidence": bounded}
+    return {
+        "canonicalCompanyIds": _sorted_unique_strings(cids),
+        "corpCodes": _sorted_unique_strings(codes),
+        "reason": reason,
+        "evidence": bounded,
+    }
 
 
 def _canonical_record_key(value):
-    """Provide a total deterministic ordering over a validated record."""
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    """Provide a total canonical JSON byte ordering over a validated record."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, opendart_bytes, accept_production=False):
+def canonical_source_bytes(value):
+    """Canonicalize semantic source sets before provenance hashing.
+
+    Output schemas use fixed ASCII keys, for which Python's key ordering is the
+    same as ECMAScript UTF-16 ordering. String sets use explicit UTF-16 keys.
+    """
+    normalized = dict(value)
+    companies = []
+    for item in value["companies"]:
+        company = dict(item)
+        if value["schemaVersion"] == "benefit-company-identities-v1":
+            company["aliases"] = _sorted_unique_strings(item["aliases"])
+            company["identifiers"] = dict(item["identifiers"])
+        else:
+            company["sourceReceipt"] = dict(item["sourceReceipt"])
+        companies.append(company)
+    normalized["companies"] = sorted(companies, key=_canonical_record_key)
+    return (json.dumps(normalized, ensure_ascii=False, sort_keys=True, indent=2, separators=(",", ": ")) + "\n").encode("utf-8")
+
+
+def serialize_ledger(value):
+    """Return the one canonical candidate byte representation."""
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, separators=(",", ": ")) + "\n").encode("utf-8")
+
+
+def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, opendart_bytes, previous_ledger_sha256, accept_production=False):
+    if not isinstance(previous_ledger_sha256, str) or SHA256.fullmatch(previous_ledger_sha256) is None:
+        raise IdentityError("previous: malformed sha256 pin")
     benefit_value = _validate_benefit(benefit_value)
     opendart_value = _validate_opendart(opendart_value)
     compilation_mode = benefit_value["mode"]
@@ -626,18 +705,19 @@ def build_ledger(benefit_value, opendart_value, previous_value, benefit_bytes, o
     generated = {
         "status": "generated",
         "compilationMode": compilation_mode,
+        "previousLedger": {"sha256": previous_ledger_sha256},
         "benefit": {
             "sourceId": benefit_value["sourceId"],
             "fixtureKind": benefit_value["fixtureKind"],
             "mode": benefit_value["mode"],
-            "sha256": hashlib.sha256(benefit_bytes).hexdigest(),
+            "sha256": hashlib.sha256(canonical_source_bytes(benefit_value)).hexdigest(),
             "count": len(benefits),
         },
         "opendart": {
             "sourceId": opendart_value["sourceId"],
             "fixtureKind": opendart_value["fixtureKind"],
             "mode": opendart_value["mode"],
-            "sha256": hashlib.sha256(opendart_bytes).hexdigest(),
+            "sha256": hashlib.sha256(canonical_source_bytes(opendart_value)).hexdigest(),
             "count": len(darts),
         },
     }
@@ -753,6 +833,7 @@ def main(argv=None):
     parser.add_argument("--benefit-companies", type=Path, required=True)
     parser.add_argument("--opendart-companies", type=Path, required=True)
     parser.add_argument("--previous-ledger", type=Path, required=True)
+    parser.add_argument("--previous-ledger-sha256")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--accept-production-input", action="store_true", help="explicitly accept matching validated production benefit and OpenDART envelopes")
     args = parser.parse_args(argv)
@@ -760,11 +841,14 @@ def main(argv=None):
         paths = [args.benefit_companies, args.opendart_companies, args.previous_ledger]
         for path in paths:
             os.lstat(path)
+        prior_value, _ = load_verified_previous(args.previous_ledger, args.previous_ledger_sha256)
         benefit_value, benefit_bytes = load_json(args.benefit_companies, "benefit")
         dart_value, dart_bytes = load_json(args.opendart_companies, "opendart")
-        prior_value, _ = load_json(args.previous_ledger, "previous")
-        ledger = build_ledger(benefit_value, dart_value, prior_value, benefit_bytes, dart_bytes, args.accept_production_input)
-        payload = (json.dumps(ledger, ensure_ascii=False, indent=2, separators=(",", ": ")) + "\n").encode("utf-8")
+        ledger = build_ledger(
+            benefit_value, dart_value, prior_value, benefit_bytes, dart_bytes,
+            args.previous_ledger_sha256, args.accept_production_input,
+        )
+        payload = serialize_ledger(ledger)
         _write_candidate(args.output, payload)
         return 0
     except (OSError, RecursionError, UnicodeError, IdentityError):

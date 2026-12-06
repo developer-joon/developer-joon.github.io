@@ -394,10 +394,13 @@ node scripts/verify-data-atlas-artifacts.mjs \
 ```bash
 python3 -m unittest scripts.tests.test_data_atlas_company_identity -v
 candidate_dir=$(mktemp -d "$TMPDIR/data-atlas-identity.XXXXXX")
+previous_ledger=data/data-atlas/company-identity-ledger.json
+previous_ledger_sha256=$(sha256sum "$previous_ledger" | cut -d ' ' -f1)
 python3 scripts/data_atlas/company_identity.py \
   --benefit-companies scripts/fixtures/data-atlas/opendart/synthetic-benefit-companies.json \
   --opendart-companies scripts/fixtures/data-atlas/opendart/synthetic-opendart-companies.json \
-  --previous-ledger data/data-atlas/company-identity-ledger.json \
+  --previous-ledger "$previous_ledger" \
+  --previous-ledger-sha256 "$previous_ledger_sha256" \
   --output "$candidate_dir/company-identity-ledger.candidate.json"
 ```
 

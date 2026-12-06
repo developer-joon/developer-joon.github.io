@@ -4,6 +4,9 @@
   "generatedFrom": {
     "status": "generated",
     "compilationMode": "synthetic",
+    "previousLedger": {
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
     "benefit": {
       "sourceId": "synthetic-benefit-identities-golden-v1",
       "fixtureKind": "synthetic",
