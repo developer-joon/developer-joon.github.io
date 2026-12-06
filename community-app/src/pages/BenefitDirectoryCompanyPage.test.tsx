@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BenefitsApp } from '../BenefitsApp'
+import type { CompanyEmploymentClient } from '../dataAtlas/companyEmploymentClient'
 import { decodeBenefitCompanyDetailV3, type BenefitDirectoryRepository } from '../data/benefitDirectoryRepository'
 import type { BenefitCompanyDetail, BenefitDirectoryErrorCode, Result } from '../types/benefitDirectory'
 import { BenefitDirectoryCompanyPage } from './BenefitDirectoryCompanyPage'
@@ -129,7 +130,7 @@ describe('BenefitDirectoryCompanyPage', () => {
     expect(screen.queryByText('공개 기업 소개입니다.')).not.toBeInTheDocument()
 
     const headings = screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)
-    expect(headings).toEqual(['공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
+    expect(headings).toEqual(['공시 기반 근무 현황', '공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
     const official = screen.getByRole('region', { name: '공식 확인 혜택' })
     expect(within(official).getAllByRole('article').map(node => node.querySelector('h3')?.textContent)).toEqual(['재충전 휴가', '추가 휴가'])
     expect(within(official).getByText('대상')).toBeVisible()
@@ -171,7 +172,7 @@ describe('BenefitDirectoryCompanyPage', () => {
 
     expect(screen.getByText('확인 상태 · 공개 명단에서 확인된 사업체입니다.')).toBeVisible()
     expect(screen.getByRole('link', { name: '이 기업의 혜택 제보' })).toHaveAttribute('href', `/community/benefits/claim/?company=${CRN_A}`)
-    expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual(['공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
+    expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual(['공시 기반 근무 현황', '공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
     const community = screen.getByRole('region', { name: '커뮤니티 확인 혜택' })
     expect(within(community).getAllByRole('article')).toHaveLength(1)
     expect(within(community).getByRole('article')).toHaveAttribute('id', `claim-${linkedId}`)
@@ -215,7 +216,7 @@ describe('BenefitDirectoryCompanyPage', () => {
   it('renders every detail group when all authority groups are empty without inferring no benefits', async () => {
     render(<BenefitDirectoryCompanyPage search={`?id=${CRN_A}`} repository={repository(vi.fn(async () => ok(detail(CRN_A, [], []))))} />)
     await screen.findByRole('heading', { name: '가 기업' })
-    expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual(['공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
+    expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual(['공시 기반 근무 현황', '공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요'])
     expect(screen.getByRole('region', { name: '공식 확인 혜택' })).toHaveTextContent('게시된 공식 확인 혜택이 아직 없습니다.')
     expect(screen.getByRole('region', { name: '커뮤니티 확인 혜택' })).toHaveTextContent('게시된 커뮤니티 확인 혜택이나 확인 이력이 아직 없습니다.')
     expect(screen.getByRole('region', { name: '제보된 혜택' })).toHaveTextContent('검토 중인 공개 제보가 없습니다.')
@@ -227,7 +228,7 @@ describe('BenefitDirectoryCompanyPage', () => {
     const { container } = render(<BenefitDirectoryCompanyPage search={`?id=${CRN_A}`} repository={repository(vi.fn(async () => ok(decodedOperatorDetail())))} />)
     await screen.findByRole('heading', { name: '가 기업' })
     expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual([
-      '공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요',
+      '공시 기반 근무 현황', '공식 확인 혜택', '공식 출처 확인', '운영자 검토 정보', '커뮤니티 확인 혜택', '제보된 혜택', '재확인 필요',
     ])
     const officialSource = screen.getByRole('region', { name: '공식 출처 확인' })
     expect(within(officialSource).getByRole('article')).toHaveTextContent('휴가·근무시간')
@@ -421,6 +422,35 @@ describe('BenefitDirectoryCompanyPage', () => {
     expect(signals.slice(0, -1).every(signal => signal.aborted)).toBe(true)
     view.unmount()
     expect(signals.at(-1)?.aborted).toBe(true)
+  })
+
+  it('loads employment only after benefit identity is ready and places it between header and benefit groups', async () => {
+    const employmentLoad = vi.fn<CompanyEmploymentClient['load']>(async () => ({ status: 'out_of_scope', datasetVersion: 'v1', freshnessState: 'fresh', sourceObservedAt: null, artifactFallback: false }))
+    const { container } = render(<BenefitDirectoryCompanyPage search={`?id=${CRN_A}`} repository={repository(vi.fn(async () => ok(detail())))} employmentClient={{ load: employmentLoad }} />)
+    await screen.findByText('이 기업은 현재 OpenDART 근무 현황 연결 범위에 포함되지 않습니다.')
+    expect(employmentLoad).toHaveBeenCalledWith(CRN_A, expect.any(AbortSignal))
+    const header = container.querySelector('.benefit-company-page__header')
+    const panel = container.querySelector('.company-employment-panel')
+    const groups = container.querySelector('.benefit-company-page__groups')
+    expect(header?.compareDocumentPosition(panel!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(panel?.compareDocumentPosition(groups!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 2, name: '공시 기반 근무 현황' })).toBeVisible()
+  })
+
+  it('does not load employment when benefit detail fails', async () => {
+    const employmentLoad = vi.fn<CompanyEmploymentClient['load']>()
+    render(<BenefitDirectoryCompanyPage search={`?id=${CRN_A}`} repository={repository(vi.fn(async () => failure('network')))} employmentClient={{ load: employmentLoad }} />)
+    await screen.findByRole('alert')
+    expect(employmentLoad).not.toHaveBeenCalled()
+  })
+
+  it.each(['unavailable', 'corrupt'] as const)('keeps all benefit content intact when employment is %s', async status => {
+    const employmentLoad = vi.fn<CompanyEmploymentClient['load']>(async () => ({ status }))
+    render(<BenefitDirectoryCompanyPage search={`?id=${CRN_A}`} repository={repository(vi.fn(async () => ok(detail())))} employmentClient={{ load: employmentLoad }} />)
+    await screen.findByRole(status === 'corrupt' ? 'alert' : 'status', { name: '' }).catch(() => undefined)
+    expect(await screen.findByRole('heading', { name: '재충전 휴가' })).toBeVisible()
+    expect(screen.getByRole('region', { name: '공식 확인 혜택' })).toHaveTextContent('연차 외 휴가를 지원합니다.')
   })
 })
 

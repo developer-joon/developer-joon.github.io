@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AppFooter } from '../components/AppFooter'
 import { AppHeader } from '../components/AppHeader'
+import { CompanyEmploymentPanel } from '../components/benefits/CompanyEmploymentPanel'
+import type { CompanyEmploymentClient } from '../dataAtlas/companyEmploymentClient'
 import { getBenefitDirectoryRepository, type BenefitDirectoryRepository } from '../data/benefitDirectoryRepository'
 import { benefitClaimHref, benefitClaimReactionHref } from '../benefitsRoutes'
 import { isBenefitCompanyId } from '../lib/benefitCompanyId'
@@ -192,9 +194,11 @@ type LoadState =
 export function BenefitDirectoryCompanyPage({
   search,
   repository = getBenefitDirectoryRepository(),
+  employmentClient,
 }: {
   search: string
   repository?: BenefitDirectoryRepository
+  employmentClient?: CompanyEmploymentClient
 }) {
   const parsed = parseCompanyQuery(search)
   const [state, setState] = useState<LoadState>()
@@ -298,6 +302,7 @@ export function BenefitDirectoryCompanyPage({
       {facts.length > 0 && <p className="benefit-company-page__facts">{facts.join(' · ')}</p>}
       <a className="benefit-company-page__submit" href={benefitClaimHref(company.companyId)}>이 기업의 혜택 제보</a>
     </header>
+    <CompanyEmploymentPanel companyId={company.companyId} client={employmentClient} />
     <div className="benefit-company-page__groups">
       <section className="benefit-company-page__group benefit-company-page__group--official" aria-labelledby="official-benefits-heading">
         <h2 id="official-benefits-heading">공식 확인 혜택</h2>

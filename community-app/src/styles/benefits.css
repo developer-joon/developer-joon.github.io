@@ -899,6 +899,32 @@
 .benefit-company-page__reaction { display: inline-flex; min-height: 44px; align-items: center; margin-top: 8px; color: #125545 !important; font-weight: 800; text-underline-offset: 3px; }
 .benefit-company-page__group-empty { min-height: 44px; margin: 0; padding: 14px 16px; border-left: 3px solid #a8afa7; background: #eeece3; color: #4f5c55; overflow-wrap: anywhere; }
 .benefit-company-page__submit { display: inline-flex; min-height: 44px; align-items: center; margin-top: 8px; padding: 5px 14px; border: 1px solid #1c493c; background: #1c493c; color: #fffefa !important; font-weight: 800; text-decoration: none; }
+.company-employment-panel { min-width: 0; margin-top: 36px; padding: clamp(20px, 4vw, 32px); border: 1px solid #c9c3b2; border-top: 5px solid #315b70; background: #fffefa; }
+.company-employment-panel h2 { margin: 0 0 20px; color: #17372e; font-size: clamp(22px, 3vw, 30px); }
+.company-employment-panel__state { margin: 0; padding: 18px; border-left: 3px solid #87998e; background: #f1efe7; color: #40554c; overflow-wrap: anywhere; }
+.company-employment-panel__state--error { border-left-color: #9a513c; background: #fff1e9; color: #683c30; }
+.company-employment-panel__state p { margin: 0 0 12px; }
+.company-employment-panel__state button { min-height: 44px; padding: 8px 14px; border: 1px solid #526b5b; background: #fffefa; color: #18302c; cursor: pointer; }
+.company-employment-panel__provenance { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding-bottom: 18px; border-bottom: 1px solid #d7d1bd; }
+.company-employment-panel__eyebrow { margin: 0; color: #315b70; font-size: 13px; font-weight: 900; letter-spacing: .02em; overflow-wrap: anywhere; }
+.company-employment-panel__period { margin: 7px 0 0; color: #40554c; font-weight: 750; }
+.company-employment-panel__badges { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.company-employment-panel__badges span { padding: 5px 8px; border: 1px solid #8ca093; background: #f1f5f0; color: #294d41; font-size: 12px; font-weight: 850; }
+.company-employment-panel__facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 18px 0; }
+.company-employment-panel__facts dt { color: #53675f; font-weight: 800; }
+.company-employment-panel__facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.company-employment-panel__facts a { display: inline-flex; min-height: 44px; align-items: center; color: #125545 !important; font-weight: 800; text-underline-offset: 3px; }
+.company-employment-panel__table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid #c9c3b2; background: #fff; scrollbar-color: #65796e #eeeae0; }
+.company-employment-panel__table-wrap::after { display: none; content: '표를 좌우로 이동해 전체 항목을 볼 수 있습니다.'; padding: 7px 10px; background: #f1efe7; color: #53675f; font-size: 12px; }
+.company-employment-panel table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 14px; }
+.company-employment-panel th, .company-employment-panel td { padding: 11px 12px; border-bottom: 1px solid #ddd8c8; text-align: left; overflow-wrap: anywhere; }
+.company-employment-panel thead th { background: #e9ece7; color: #29463d; font-size: 12px; letter-spacing: .01em; }
+.company-employment-panel tbody th { background: #f8f6f0; color: #29463d; font-weight: 800; }
+.company-employment-panel tbody tr:last-child > * { border-bottom: 0; }
+.company-employment-panel__number { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right !important; }
+.company-employment-panel__notes { margin-top: 18px; padding: 14px 16px; border-left: 3px solid #79572b; background: #f4f0e6; color: #4f5c55; font-size: 13px; }
+.company-employment-panel__notes p { margin: 0; }
+.company-employment-panel__notes p + p { margin-top: 8px; }
 .benefit-company-page :focus-visible { outline: 3px solid #9a641c; outline-offset: 3px; }
 @media (max-width: 700px) {
   .benefit-company-page__cards { grid-template-columns: 1fr; }
@@ -906,6 +932,12 @@
   .benefit-company-page h1,
   .benefit-company-page__card,
   .benefit-company-page__authority { max-width: 100%; overflow-wrap: anywhere; }
+  .company-employment-panel { padding: 20px 14px; }
+  .company-employment-panel__provenance { display: grid; }
+  .company-employment-panel__badges { justify-content: flex-start; }
+  .company-employment-panel__facts { grid-template-columns: 1fr; gap: 3px; }
+  .company-employment-panel__facts dd + dt { margin-top: 8px; }
+  .company-employment-panel__table-wrap::after { display: block; }
 }
 
 /* Blog editorial parity: keep every post-hero surface light. */
