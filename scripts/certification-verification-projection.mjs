@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { certificationVerificationProjectionSchema } from '../community-app/src/dataAtlas/contracts.ts'
+import { assertCertificationPublicContent } from './certification-public-content-policy.mjs'
 
 export const CERTIFICATION_PROJECTION_PATH = 'verification/certification.json'
 export const CERTIFICATION_SOURCES = Object.freeze([
@@ -17,13 +18,6 @@ export class CertificationProjectionError extends Error {
 }
 const fail = message => { throw new CertificationProjectionError(message) }
 const equal = (left, right) => left.length === right.length && left.every((value, index) => value === right[index])
-
-function scan(value, sentinels) {
-  if (typeof value === 'string') {
-    for (const sentinel of sentinels) if (typeof sentinel === 'string' && sentinel.length >= 4 && value.includes(sentinel)) fail('certification projection contains private sentinel')
-  } else if (Array.isArray(value)) for (const item of value) scan(item, sentinels)
-  else if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) { scan(key, sentinels); scan(item, sentinels) }
-}
 
 export function validateCertificationProjection({ candidate, manifest, projection, projectionPaths, authority, records, pages, sentinels = [], graph }) {
   const occurrences = projectionPaths.filter(path => path === CERTIFICATION_PROJECTION_PATH).length
@@ -46,7 +40,6 @@ export function validateCertificationProjection({ candidate, manifest, projectio
   if (!equal(value.inputInventory.map(entry => entry.path), CERTIFICATION_INPUT_LABELS)) fail('certification projection input inventory mismatch')
   const expectedPublic = manifest.files.filter(file => file.path !== CERTIFICATION_PROJECTION_PATH).map(file => ({ path:file.path, sha256:file.sha256, byteCount:file.byteCount }))
   if (!isDeepStrictEqual(value.publicInventory, expectedPublic)) fail('certification projection public inventory mismatch')
-  scan(value, sentinels)
-  if (graph !== undefined) scan(graph, sentinels)
+  assertCertificationPublicContent({ candidate, graph:{ projection:value, manifest, graph }, sentinels })
   return value
 }

@@ -13,6 +13,7 @@ import {
 } from '../community-app/src/dataAtlas/contracts.ts'
 import { validatePublicationAuthority } from './data-atlas-publication-authority.mjs'
 import { validateCertificationProjection } from './certification-verification-projection.mjs'
+import { assertCertificationPublicContent } from './certification-public-content-policy.mjs'
 
 const MAX_FILES = 10_000
 const MAX_ENTRIES = 10_000
@@ -269,6 +270,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     readRegular(candidatePath, 'candidate descriptor', 2 * 1024 * 1024), inventoryTree(root, options.inventoryLimits),
   ])
   const candidate = parseWith(candidateSchema, parseJson(candidateBytes, 'candidate descriptor'), 'candidate descriptor')
+  assertCertificationPublicContent({ candidate, files:new Map([['verification/candidate-v1.json', candidateBytes]]) })
   let decisionSet = null, authority = null
   if (!retained || candidate.service === 'certifications') {
     for (const [target,label] of [[decisionPath,'source decision set'],...(candidate.service==='certifications'?[[registryPath,'source registry']]:[])]) { assertCanonicalAbsolute(target); await assertRealPath(path.dirname(target), `${label} parent`, true) }
@@ -299,6 +301,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     if (digest(bytes) !== pin.sha256) fail('candidate inventory hash mismatch')
     bytesByPath.set(pin.path, bytes)
   }
+  assertCertificationPublicContent({ candidate, files:bytesByPath })
 
   if (candidate.manifestPath !== 'manifest.json') fail('candidate manifest path must be manifest.json')
   const manifestBytes = bytesByPath.get('manifest.json')

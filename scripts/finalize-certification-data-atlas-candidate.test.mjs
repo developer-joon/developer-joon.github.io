@@ -8,6 +8,9 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { canonicalJsonBytes, verifyDataAtlasArtifact, verifyDataAtlasService } from './verify-data-atlas-artifacts.mjs'
+import { validatePublicationAuthority } from './data-atlas-publication-authority.mjs'
+import { validateCertificationProjection } from './certification-verification-projection.mjs'
+import { assertCertificationPublicContent } from './certification-public-content-policy.mjs'
 import { decision } from './fixtures/data-atlas-publisher/fixture.mjs'
 
 const repo=path.resolve(import.meta.dirname,'..')
@@ -46,14 +49,72 @@ async function files(root){const out=[];async function walk(rel=''){for(const e 
 
 async function coherentlyMutateCandidate(f,c,mutate){
   const parent=path.join(f.root,`mutation-${Math.random().toString(16).slice(2)}`),output=path.join(parent,c.version);await mkdir(parent,{mode:0o700});await cp(c.output,output,{recursive:true});const candidatePath=path.join(parent,'candidate-v1.json');await cp(c.candidatePath,candidatePath)
-  const projectionPath=path.join(output,'verification/certification.json'),projection=JSON.parse(await readFile(projectionPath));await mutate({projection,output})
+  const projectionPath=path.join(output,'verification/certification.json'),projection=JSON.parse(await readFile(projectionPath)),manifestPath=path.join(output,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath));await mutate({projection,manifest,output})
   let projectionBytes=null;try{await lstat(projectionPath);projectionBytes=canon(projection);await writeFile(projectionPath,projectionBytes)}catch(error){if(error.code!=='ENOENT')throw error}
-  const manifestPath=path.join(output,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath));if(projectionBytes){const pin=manifest.files.find(x=>x.path==='verification/certification.json');pin.sha256=sha(projectionBytes);pin.byteCount=projectionBytes.length}else manifest.files=manifest.files.filter(x=>x.path!=='verification/certification.json')
+  if(projectionBytes){const pin=manifest.files.find(x=>x.path==='verification/certification.json');pin.sha256=sha(projectionBytes);pin.byteCount=projectionBytes.length}else manifest.files=manifest.files.filter(x=>x.path!=='verification/certification.json')
   const manifestBytes=canon(manifest);await writeFile(manifestPath,manifestBytes)
   const receiptPath=path.join(output,'verification/receipt.json'),receipt=JSON.parse(await readFile(receiptPath));receipt.manifestSha256=sha(manifestBytes);receipt.totals.files=manifest.files.length;receipt.totals.bytes=manifest.files.reduce((n,x)=>n+x.byteCount,0);const receiptBytes=canon(receipt);await writeFile(receiptPath,receiptBytes)
   const descriptor=JSON.parse(await readFile(candidatePath));descriptor.manifestSha256=sha(manifestBytes);descriptor.verifierReceiptSha256=sha(receiptBytes);descriptor.files=descriptor.files.filter(x=>x.path!=='verification/certification.json');if(projectionBytes)descriptor.files.push({path:'verification/certification.json',sha256:sha(projectionBytes)});descriptor.files.find(x=>x.path==='manifest.json').sha256=sha(manifestBytes);descriptor.files.find(x=>x.path==='verification/receipt.json').sha256=sha(receiptBytes);descriptor.files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);await writeFile(candidatePath,canon(descriptor))
   return{...c,output,candidatePath}
 }
+
+async function mutatePublicSurface(f,c,target,mutate){
+  const parent=path.join(f.root,`surface-${Math.random().toString(16).slice(2)}`),output=path.join(parent,c.version);await mkdir(parent,{mode:0o700});await cp(c.output,output,{recursive:true});const candidatePath=path.join(parent,'candidate-v1.json');await cp(c.candidatePath,candidatePath)
+  const paths=await files(output),bytes=new Map(await Promise.all(paths.map(async relative=>[relative,await readFile(path.join(output,relative))])))
+  const docs={candidate:JSON.parse(await readFile(candidatePath)),manifest:JSON.parse(bytes.get('manifest.json')),receipt:JSON.parse(bytes.get('verification/receipt.json')),projection:JSON.parse(bytes.get('verification/certification.json')),schema:JSON.parse(bytes.get('schemas/certification-v1.schema.json')),index:JSON.parse(bytes.get('search-index.json')),shard:JSON.parse(bytes.get('shards/0000.json')),html:bytes.get('pages/certifications/T100/index.html').toString('utf8')}
+  await mutate(docs)
+  const targetPath={schema:'schemas/certification-v1.schema.json',index:'search-index.json',shard:'shards/0000.json',html:'pages/certifications/T100/index.html'}[target]
+  if(targetPath){const content=target==='html'?Buffer.from(docs.html):canon(docs[target]);bytes.set(targetPath,content);await writeFile(path.join(output,targetPath),content);const projectionPin=docs.projection.publicInventory.find(pin=>pin.path===targetPath);projectionPin.sha256=sha(content);projectionPin.byteCount=content.length}
+  const projectionBytes=canon(docs.projection);bytes.set('verification/certification.json',projectionBytes);await writeFile(path.join(output,'verification/certification.json'),projectionBytes)
+  for(const [relative,content] of bytes){const pin=docs.manifest.files.find(file=>file.path===relative);if(pin){pin.sha256=sha(content);pin.byteCount=content.length}}
+  const manifestBytes=canon(docs.manifest);bytes.set('manifest.json',manifestBytes);await writeFile(path.join(output,'manifest.json'),manifestBytes)
+  docs.receipt.manifestSha256=sha(manifestBytes);docs.receipt.totals.bytes=docs.manifest.files.reduce((sum,file)=>sum+file.byteCount,0);const receiptBytes=canon(docs.receipt);bytes.set('verification/receipt.json',receiptBytes);await writeFile(path.join(output,'verification/receipt.json'),receiptBytes)
+  docs.candidate.manifestSha256=sha(manifestBytes);docs.candidate.verifierReceiptSha256=sha(receiptBytes);for(const pin of docs.candidate.files)pin.sha256=sha(bytes.get(pin.path));await writeFile(candidatePath,canon(docs.candidate))
+  return{...c,output,candidatePath}
+}
+
+await test('manifest scope leak is rejected without caller sentinels at helper, artifact, publisher, and active service ingress',async()=>{const f=await fixture();try{
+  const original=await build(f,'2026-12-15'),leak='AWS_SECRET_ACCESS_KEY=PRIVATE-CUSTODY-RAW-SOURCE-SENTINEL'
+  const changed=await coherentlyMutateCandidate(f,original,async({manifest})=>{manifest.scopeText=leak})
+  const candidate=JSON.parse(await readFile(changed.candidatePath)),manifest=JSON.parse(await readFile(path.join(changed.output,'manifest.json'))),projection=JSON.parse(await readFile(path.join(changed.output,'verification/certification.json')))
+  const authority=validatePublicationAuthority({candidate,decisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath})
+  assert.throws(()=>validateCertificationProjection({candidate,manifest,projection,projectionPaths:manifest.files.map(file=>file.path),authority,records:manifest.recordCount,pages:manifest.pages.length,graph:{candidate,manifest,projection}}),/certification|public|private|credential|leak/)
+  await assert.rejects(verifyDataAtlasArtifact(changed.output,{candidatePath:changed.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath}),/certification|public|private|credential|leak/)
+  const poisonedReceipt=path.join(f.receipts,'scope-poison.json'),poisonedPublish=run([process.execPath,publishCli,'--candidate',changed.output,'--public-root',f.publicRoot,'--source-registry',f.registryPath,'--decision-set',f.decisionSet,'--receipt-out',poisonedReceipt]);assert.notEqual(poisonedPublish.status,0);assert.deepEqual(await files(f.serviceRoot),[]);await assert.rejects(readFile(poisonedReceipt))
+  const receipt=path.join(f.receipts,'scope-clean.json');assert.equal(run([process.execPath,publishCli,'--candidate',original.output,'--public-root',f.publicRoot,'--source-registry',f.registryPath,'--decision-set',f.decisionSet,'--receipt-out',receipt]).status,0)
+  const installed=path.join(f.serviceRoot,original.version);for(const relative of ['manifest.json','verification/receipt.json'])await cp(path.join(changed.output,relative),path.join(installed,relative),{force:true});await cp(changed.candidatePath,path.join(installed,'verification/candidate-v1.json'),{force:true})
+  const pointerPath=path.join(f.serviceRoot,'active.json'),pointer=JSON.parse(await readFile(pointerPath));pointer.current.manifestSha256=sha(await readFile(path.join(installed,'manifest.json')));await writeFile(pointerPath,canon(pointer))
+  await assert.rejects(verifyDataAtlasService(f.serviceRoot,{decisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath}),/certification|public|private|credential|leak/)
+}finally{await f.cleanup()}})
+
+await test('caller-independent recursive grammar rejects recognizable leaks and accepts bounded benign public text',async()=>{const f=await fixture();try{
+  const c=await build(f,'2026-12-16'),candidate=JSON.parse(await readFile(c.candidatePath)),manifest=JSON.parse(await readFile(path.join(c.output,'manifest.json'))),projection=JSON.parse(await readFile(path.join(c.output,'verification/certification.json'))),authority=validatePublicationAuthority({candidate,decisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath})
+  const check=value=>validateCertificationProjection({candidate,manifest,projection,projectionPaths:manifest.files.map(file=>file.path),authority,records:manifest.recordCount,pages:manifest.pages.length,graph:{value}})
+  for(const leak of [
+    'api_key = abc123','API_KEY','SERVICE-ACCESS-KEY: abc123','AWS_ACCESS_KEY_ID=AKIAEXAMPLE','aws.secret.access.key = example','Authorization','Authorization: Bearer abc.def','bearer abcdef123456','password','password=hunter2','PASSWD: hunter2','refresh-token','refresh_token=refresh123','client.secret','client-secret: client123','-----BEGIN PRIVATE KEY-----',
+    '/home/runner/.hermes/profiles/conan/private.json','C:\\Users\\runner\\AppData\\Local\\Temp\\private.json','file:///tmp/raw.json','~/private/evidence.json','custody/evidence.json','raw-response-capture.json','raw source capture','decisionPath','source-decision-set.json','private evidence receipt',
+    'https://www.q-net.or.kr/path?access_token=secret','https://www.q-net.or.kr/path#client_secret=secret','https://www.q-net.or.kr/path?X-Amz-Signature=deadbeef',
+  ])assert.throws(()=>check(leak),/certification|public|private|credential|leak/,leak)
+  for(const benign of ['국가기술자격 종목·일정·수수료·통계 안내','https://www.q-net.or.kr/crf005.do?id=crf00503&gSite=Q&gId=','tokenization passwordless secretariat accesskeynote','a'.repeat(64),...sources,'Synthetic fixture marker only'])assert.doesNotThrow(()=>check(benign),benign)
+}finally{await f.cleanup()}})
+
+await test('every public JSON class, HTML, URL, and descriptor surface is rejected at verifier, publisher, and service ingress',async()=>{const f=await fixture();try{
+  const original=await build(f,'2026-12-17'),cases=[
+    ['candidate',d=>{d.candidate.sources[0]='api_key=secret'}],
+    ['manifest',d=>{d.manifest.scopeText='AWS_SECRET_ACCESS_KEY=secret'}],
+    ['receipt',d=>{d.receipt.verifierVersion='Authorization: Bearer abcdef'}],
+    ['projection',d=>{d.projection.publicInventory[0].path='custody/evidence.json'}],
+    ['schema',d=>{d.schema.$comment='-----BEGIN PRIVATE KEY-----'}],
+    ['index',d=>{d.index.records[0].label='C:\\Users\\runner\\private.json'}],
+    ['shard',d=>{d.shard.records[0].name='raw-response-capture'}],
+    ['html',d=>{d.html+='\nhttps://www.q-net.or.kr/path?X-Amz-Signature=deadbeef'}],
+    ['url',d=>{d.shard.records[0].officialUrl='https://www.q-net.or.kr/path?access_token=secret'}],
+  ],mutations=[]
+  for(const [name,mutate] of cases){const target=name==='url'?'shard':name,changed=await mutatePublicSurface(f,original,target,mutate);mutations.push([name,changed]);await assert.rejects(verifyDataAtlasArtifact(changed.output,{candidatePath:changed.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath}),/certification|public|policy/);const receipt=path.join(f.receipts,`surface-${name}.json`),result=run([process.execPath,publishCli,'--candidate',changed.output,'--public-root',f.publicRoot,'--source-registry',f.registryPath,'--decision-set',f.decisionSet,'--receipt-out',receipt]);assert.notEqual(result.status,0,name);assert.deepEqual(await files(f.serviceRoot),[],name);await assert.rejects(readFile(receipt))}
+  const cleanReceipt=path.join(f.receipts,'surface-clean.json');assert.equal(run([process.execPath,publishCli,'--candidate',original.output,'--public-root',f.publicRoot,'--source-registry',f.registryPath,'--decision-set',f.decisionSet,'--receipt-out',cleanReceipt]).status,0)
+  const installed=path.join(f.serviceRoot,original.version),pointerPath=path.join(f.serviceRoot,'active.json')
+  for(const [name,changed] of mutations){for(const relative of await files(changed.output))await cp(path.join(changed.output,relative),path.join(installed,relative),{force:true});await cp(changed.candidatePath,path.join(installed,'verification/candidate-v1.json'),{force:true});const pointer=JSON.parse(await readFile(pointerPath));pointer.current.manifestSha256=sha(await readFile(path.join(installed,'manifest.json')));await writeFile(pointerPath,canon(pointer));await assert.rejects(verifyDataAtlasService(f.serviceRoot,{decisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath}),/certification|public|policy/,name);for(const relative of await files(original.output))await cp(path.join(original.output,relative),path.join(installed,relative),{force:true});await cp(original.candidatePath,path.join(installed,'verification/candidate-v1.json'),{force:true});pointer.current.manifestSha256=sha(await readFile(path.join(installed,'manifest.json')));await writeFile(pointerPath,canon(pointer))}
+}finally{await f.cleanup()}})
 
 await test('certification finalizer produces only public-safe final bytes and binds four independent decisions',async()=>{const f=await fixture();try{
   const c=await build(f,'2026-12-07')
@@ -74,7 +135,7 @@ await test('certification operator V1 retry and V2/V3 lineage use the real publi
   const versions=[]
   for(const [version,previous] of [['2026-12-05','none'],['2026-12-06','2026-12-05'],['2026-12-07','2026-12-06']]){const c=await build(f,version,previous),receipt=path.join(f.receipts,`${version}.json`);const publish=(extra={})=>run([process.execPath,publishCli,'--candidate',c.output,'--public-root',f.publicRoot,'--source-registry',f.registryPath,'--decision-set',f.decisionSet,'--receipt-out',receipt],{DATA_ATLAS_NOW:`${version}T01:00:00Z`,...extra});if(version==='2026-12-07'){assert.notEqual(publish({DATA_ATLAS_FAULT:'pointer-rename'}).status,0);assert.equal(JSON.parse(await readFile(path.join(f.serviceRoot,'active.json'))).current.datasetVersion,'2026-12-06')}assert.equal(publish().status,0);if(!versions.length){const snapshot=await files(f.serviceRoot);assert.equal(publish().status,0);assert.deepEqual(await files(f.serviceRoot),snapshot)}versions.push(c)}
   const pointer=JSON.parse(await readFile(path.join(f.serviceRoot,'active.json')));assert.equal(pointer.current.datasetVersion,'2026-12-07');assert.equal(pointer.previous.datasetVersion,'2026-12-06')
-  for(const c of versions)await verifyDataAtlasArtifact(path.join(f.serviceRoot,c.version),{retainedCandidate:true,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath})
+  for(const c of versions){const installed=path.join(f.serviceRoot,c.version);await verifyDataAtlasArtifact(installed,{retainedCandidate:true,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath});const installedPaths=await files(installed),installedBytes=new Map(await Promise.all(installedPaths.map(async relative=>[relative,await readFile(path.join(installed,relative))]))),candidate=JSON.parse(installedBytes.get('verification/candidate-v1.json'));assert.doesNotThrow(()=>assertCertificationPublicContent({candidate,files:installedBytes}))}
   assert.deepEqual(await files(repoPublic),before)
 }finally{await f.cleanup()}})
 
