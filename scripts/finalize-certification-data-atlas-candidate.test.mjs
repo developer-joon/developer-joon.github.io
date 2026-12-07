@@ -73,6 +73,18 @@ async function assertNoFinalizerResidue(parent){
   assert.deepEqual((await readdir(parent)).filter(name=>name.startsWith('.certification-final-')||name.startsWith('.certification-descriptor-')),[])
 }
 
+async function snapshotPair(prepared){
+  const paths=[prepared.candidatePath,prepared.output]
+  async function walk(root){for(const entry of await readdir(root,{withFileTypes:true})){const target=path.join(root,entry.name);paths.push(target);if(entry.isDirectory())await walk(target)}}
+  await walk(prepared.output);const entries=[]
+  for(const target of paths){const stat=await lstat(target);entries.push([target,stat.dev,stat.ino,stat.mode,stat.isFile()?await readFile(target):null])}
+  return entries
+}
+
+async function assertPairUnchanged(before){
+  for(const [target,dev,ino,mode,bytes] of before){const after=await lstat(target);assert.deepEqual([after.dev,after.ino,after.mode],[dev,ino,mode],target);if(bytes)assert.equal((await readFile(target)).equals(bytes),true,target)}
+}
+
 async function coherentlyMutateCandidate(f,c,mutate){
   const parent=path.join(f.root,`mutation-${Math.random().toString(16).slice(2)}`),output=path.join(parent,c.version);await mkdir(parent,{mode:0o700});await cp(c.output,output,{recursive:true});const candidatePath=path.join(parent,'candidate-v1.json');await cp(c.candidatePath,candidatePath)
   const projectionPath=path.join(output,'verification/certification.json'),projection=JSON.parse(await readFile(projectionPath)),manifestPath=path.join(output,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath));await mutate({projection,manifest,output})
@@ -136,12 +148,34 @@ await test('descriptor commit fault rolls back the exact artifact and immediate 
   const retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath})
 }finally{await f.cleanup()}})
 
+await test('descriptor parent fsync failure is indeterminate and exact retry converges without rewriting',async()=>{const f=await fixture();try{
+  const prepared=await prepare(f,'2027-01-01'),failed=run(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT:'descriptor-parent-fsync'});assert.deepEqual([failed.status,failed.stdout,failed.stderr],[1,'','certification-finalizer: finalization-failed\n'])
+  await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath});await assertNoFinalizerResidue(prepared.outputParent)
+  const before=await snapshotPair(prepared),failedAgain=run(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT:'descriptor-parent-fsync'});assert.deepEqual([failedAgain.status,failedAgain.stdout,failedAgain.stderr],[1,'','certification-finalizer: finalization-failed\n']);await assertPairUnchanged(before)
+  const retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);await assertPairUnchanged(before);await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath});await assertNoFinalizerResidue(prepared.outputParent)
+}finally{await f.cleanup()}})
+
+await test('read-back-only failure after durable descriptor fsync retains committed success',async()=>{const f=await fixture();try{
+  const prepared=await prepare(f,'2027-01-02'),result=run(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT:'post-durable-readback'});assert.deepEqual([result.status,result.stdout,result.stderr],[0,'','']);await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath});await assertNoFinalizerResidue(prepared.outputParent)
+}finally{await f.cleanup()}})
+
+await test('exact-pair resume rejects and preserves mismatches, partial pairs, and foreign modes or types',async t=>{
+  await t.test('descriptor generated-at mismatch',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2027-01-03');assert.equal(run(prepared.argv).status,0);const descriptor=JSON.parse(await readFile(prepared.candidatePath));descriptor.generatedAt='2026-12-08T00:00:00Z';await writeFile(prepared.candidatePath,canon(descriptor));const before=await snapshotPair(prepared),result=run(prepared.argv);assert.equal(result.status,1);await assertPairUnchanged(before);await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
+  await t.test('artifact mismatch',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2027-01-04');assert.equal(run(prepared.argv).status,0);await writeFile(path.join(prepared.output,'manifest.json'),Buffer.from('{}\n'));const before=await snapshotPair(prepared),result=run(prepared.argv);assert.equal(result.status,1);await assertPairUnchanged(before);await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
+  await t.test('external authority mismatch',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2027-01-05');assert.equal(run(prepared.argv).status,0);const registry=JSON.parse(await readFile(f.registryPath));registry.sources[0].provider='foreign authority';await writeFile(f.registryPath,Buffer.from(`${JSON.stringify(registry)}\n`));const before=await snapshotPair(prepared),result=run(prepared.argv);assert.equal(result.status,1);await assertPairUnchanged(before);await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
+  await t.test('artifact only',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2027-01-06');assert.equal(run(prepared.argv).status,0);await rm(prepared.candidatePath);const before=await files(prepared.output),result=run(prepared.argv);assert.equal(result.status,1);assert.deepEqual(await files(prepared.output),before);await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
+  await t.test('descriptor only',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2027-01-07');assert.equal(run(prepared.argv).status,0);const descriptor=await readFile(prepared.candidatePath),stat=await lstat(prepared.candidatePath);await rm(prepared.output,{recursive:true});const result=run(prepared.argv),after=await lstat(prepared.candidatePath);assert.equal(result.status,1);assert.deepEqual([after.dev,after.ino],[stat.dev,stat.ino]);assert.equal((await readFile(prepared.candidatePath)).equals(descriptor),true);await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
+  await t.test('foreign mode',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2027-01-08');assert.equal(run(prepared.argv).status,0);await chmod(path.join(prepared.output,'manifest.json'),0o644);const before=await snapshotPair(prepared),result=run(prepared.argv);assert.equal(result.status,1);await assertPairUnchanged(before);await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
+  await t.test('special output type',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2027-01-09');assert.equal(run(prepared.argv).status,0);await rm(prepared.output,{recursive:true});assert.equal(spawnSync('mkfifo',[prepared.output]).status,0);const before=await lstat(prepared.output),result=run(prepared.argv),after=await lstat(prepared.output);assert.equal(result.status,1);assert.equal(after.isFIFO(),true);assert.deepEqual([after.dev,after.ino],[before.dev,before.ino]);await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
+})
+
 await test('rollback preserves an installed artifact whose exact owned inventory changed',async()=>{const f=await fixture();try{
   const prepared=await prepare(f,'2026-12-29'),failed=run(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT:'rollback-identity-mismatch'});assert.deepEqual([failed.status,failed.stdout,failed.stderr],[1,'','certification-finalizer: finalization-failed\n']);assert.equal((await readFile(path.join(prepared.output,'.rollback-identity-mismatch'))).toString(),'foreign-change');await assert.rejects(lstat(prepared.candidatePath));await assertNoFinalizerResidue(prepared.outputParent)
 }finally{await f.cleanup()}})
 
-await test('signals before and after the durable descriptor marker respect the commit boundary',async t=>{
+await test('signals before, during, and after the durable descriptor marker respect the commit boundary',async t=>{
   await t.test('before descriptor marker rolls back owned state and permits retry',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2026-12-30'),running=runAsync(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_PAUSE:'before-descriptor'});await waitForPath(prepared.output);running.child.kill('SIGINT');const result=await running.result;assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[130,null,'','']);await assert.rejects(lstat(prepared.output));await assert.rejects(lstat(prepared.candidatePath));await assertNoFinalizerResidue(prepared.outputParent);assert.equal(run(prepared.argv).status,0)}finally{await f.cleanup()}})
+  await t.test('at marker-linked boundary preserves the indeterminate pair for exact retry',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2027-01-10'),running=runAsync(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_PAUSE:'marker-linked'});await waitForPath(prepared.candidatePath);running.child.kill('SIGTERM');const result=await running.result;assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[143,null,'','']);const before=await snapshotPair(prepared);assert.equal(run(prepared.argv).status,0);await assertPairUnchanged(before);await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
   await t.test('after durable descriptor marker preserves committed state',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2026-12-31'),running=runAsync(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_PAUSE:'after-descriptor'});await waitForPath(prepared.candidatePath);running.child.kill('SIGTERM');const result=await running.result;assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[143,null,'','']);await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath});await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
 })
 
