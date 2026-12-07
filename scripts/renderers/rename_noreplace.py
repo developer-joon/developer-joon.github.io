@@ -39,8 +39,13 @@ def main() -> int:
         and os.path.dirname(os.path.dirname(source)) == os.path.dirname(destination)
         and source_name == destination_name
     )
+    certification_descriptor = (
+        re.fullmatch(r"\.certification-descriptor-[a-f0-9]{32}", source_name)
+        and os.path.dirname(source) == os.path.dirname(destination)
+        and destination_name == "candidate-v1.json"
+    )
     probe = re.fullmatch(r"\.(company-employment|certification)-probe-source-([a-f0-9]{32})", source_name)
-    if not stage and not certification_final and not probe:
+    if not stage and not certification_final and not certification_descriptor and not probe:
         return EXIT_FAILURE
     if not certification_final and os.path.dirname(source) != os.path.dirname(destination):
         return EXIT_FAILURE
@@ -52,7 +57,12 @@ def main() -> int:
         source_stat = os.lstat(source)
     except OSError:
         return EXIT_FAILURE
-    if not stat.S_ISDIR(source_stat.st_mode) or stat.S_ISLNK(source_stat.st_mode):
+    if stat.S_ISLNK(source_stat.st_mode):
+        return EXIT_FAILURE
+    if certification_descriptor:
+        if not stat.S_ISREG(source_stat.st_mode):
+            return EXIT_FAILURE
+    elif not stat.S_ISDIR(source_stat.st_mode):
         return EXIT_FAILURE
     try:
         source_bytes = os.fsencode(source)
