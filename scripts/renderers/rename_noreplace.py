@@ -29,17 +29,24 @@ def main() -> int:
     if len(sys.argv) != 3 or not all(valid_path(value) for value in sys.argv[1:]):
         return EXIT_FAILURE
     source, destination = sys.argv[1:]
-    if os.path.dirname(source) != os.path.dirname(destination) or source == destination:
+    if source == destination:
         return EXIT_FAILURE
     source_name = os.path.basename(source)
     destination_name = os.path.basename(destination)
     stage = re.fullmatch(r"\.(?:company-employment|certification)-stage-[a-f0-9]{32}", source_name)
+    certification_final = (
+        re.fullmatch(r"\.certification-final-[a-f0-9]{32}", os.path.basename(os.path.dirname(source)))
+        and os.path.dirname(os.path.dirname(source)) == os.path.dirname(destination)
+        and source_name == destination_name
+    )
     probe = re.fullmatch(r"\.(company-employment|certification)-probe-source-([a-f0-9]{32})", source_name)
-    if not stage and not probe:
+    if not stage and not certification_final and not probe:
+        return EXIT_FAILURE
+    if not certification_final and os.path.dirname(source) != os.path.dirname(destination):
         return EXIT_FAILURE
     if probe and destination_name != f".{probe.group(1)}-probe-target-{probe.group(2)}":
         return EXIT_FAILURE
-    if stage and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,136}", destination_name) is None:
+    if (stage or certification_final) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,136}", destination_name) is None:
         return EXIT_FAILURE
     try:
         source_stat = os.lstat(source)

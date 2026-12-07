@@ -2,10 +2,10 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { canonicalJsonBytes, verifyDataAtlasArtifact, verifyDataAtlasService } from './verify-data-atlas-artifacts.mjs'
 import { validatePublicationAuthority } from './data-atlas-publication-authority.mjs'
@@ -35,17 +35,38 @@ async function fixture(){
   return{root,custody,decisionSet,registryPath,compiledParent,renderedParent,finalParent,publicRoot,serviceRoot,receipts,async cleanup(){await rm(root,{recursive:true,force:true})}}
 }
 
-async function build(f,version,previous='none'){
+async function prepare(f,version,previous='none'){
   const generatedAt='2026-12-07T00:00:00Z'
   const compile=run(['python3','scripts/data_atlas/certifications.py','--fixture','scripts/fixtures/data-atlas/certifications/synthetic-certifications.json','--source-registry','data/data-atlas/sources.json','--source-registry-sha256','be9f002f1211984f9ca92345464446c13ff1cb3fbff00266128be19cb7bdc393','--dataset-version',version,'--generated-at',generatedAt,'--output-parent',f.compiledParent,'--accept-synthetic'],{TMPDIR:f.root});assert.equal(compile.status,0,compile.stderr)
   const rendered=path.join(f.renderedParent,`${version}-rendered`),render=run([process.execPath,'scripts/renderers/certification.mjs','--input',path.join(f.compiledParent,version),'--output',rendered,'--generated-at',generatedAt,'--accept-synthetic-input']);assert.equal(render.status,0,render.stderr)
   const outputParent=path.join(f.finalParent,`${version}-package`);await mkdir(outputParent,{mode:0o700})
-  const output=path.join(outputParent,version),result=run([process.execPath,cli,'--rendered',rendered,'--decision-set',f.decisionSet,'--source-registry',f.registryPath,'--output',output,'--previous-dataset-version',previous]);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
-  const candidatePath=path.join(outputParent,'candidate-v1.json');await verifyDataAtlasArtifact(output,{candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath})
+  const output=path.join(outputParent,version),argv=[process.execPath,cli,'--rendered',rendered,'--decision-set',f.decisionSet,'--source-registry',f.registryPath,'--output',output,'--previous-dataset-version',previous]
+  return{version,rendered,outputParent,output,candidatePath:path.join(outputParent,'candidate-v1.json'),argv}
+}
+
+async function build(f,version,previous='none'){
+  const prepared=await prepare(f,version,previous),result=run(prepared.argv);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
+  const {output,candidatePath}=prepared
+  await verifyDataAtlasArtifact(output,{candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath})
   return{version,output,candidatePath}
 }
 
 async function files(root){const out=[];async function walk(rel=''){for(const e of await readdir(path.join(root,rel),{withFileTypes:true})){const p=rel?`${rel}/${e.name}`:e.name;if(e.isDirectory())await walk(p);else out.push(p)}}await walk();return out.sort()}
+
+function runAsync(argv){
+  const child=spawn(argv[0],argv.slice(1),{cwd:repo,env:process.env,stdio:['ignore','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',b=>{stdout+=b});child.stderr.on('data',b=>{stderr+=b})
+  const result=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(status,signal)=>resolve({status,signal,stdout,stderr}))})
+  return{child,result}
+}
+
+async function waitForFinalStage(parent,count=1){
+  const deadline=Date.now()+10_000
+  for(;;){const found=(await readdir(parent)).filter(name=>name.startsWith('.certification-final-'));if(found.length>=count)return found;if(Date.now()>=deadline)throw Error('finalizer stage readiness timeout');await new Promise(resolve=>setTimeout(resolve,2))}
+}
+
+async function assertNoFinalizerResidue(parent){
+  assert.deepEqual((await readdir(parent)).filter(name=>name.startsWith('.certification-final-')||name.startsWith('.certification-descriptor-')),[])
+}
 
 async function coherentlyMutateCandidate(f,c,mutate){
   const parent=path.join(f.root,`mutation-${Math.random().toString(16).slice(2)}`),output=path.join(parent,c.version);await mkdir(parent,{mode:0o700});await cp(c.output,output,{recursive:true});const candidatePath=path.join(parent,'candidate-v1.json');await cp(c.candidatePath,candidatePath)
@@ -73,8 +94,33 @@ async function mutatePublicSurface(f,c,target,mutate){
   return{...c,output,candidatePath}
 }
 
-await test('manifest scope leak is rejected without caller sentinels at helper, artifact, publisher, and active service ingress',async()=>{const f=await fixture();try{
-  const original=await build(f,'2026-12-15'),leak='AWS_SECRET_ACCESS_KEY=PRIVATE-CUSTODY-RAW-SOURCE-SENTINEL'
+await test('commit-window collisions preserve every foreign destination inode and bytes',async t=>{
+  for(const kind of ['empty-directory','nonempty-directory','file','symlink'])await t.test(kind,async()=>{const f=await fixture();try{
+    const prepared=await prepare(f,`2026-12-${kind==='empty-directory'?'18':kind==='nonempty-directory'?'19':kind==='file'?'20':'21'}`),running=runAsync(prepared.argv);await waitForFinalStage(prepared.outputParent)
+    const marker=Buffer.from(`foreign-${kind}`),linkTarget=path.join(prepared.outputParent,`foreign-target-${kind}`)
+    if(kind.endsWith('directory')){await mkdir(prepared.output,{mode:0o711});if(kind==='nonempty-directory')await writeFile(path.join(prepared.output,'marker'),marker)}
+    else if(kind==='file')await writeFile(prepared.output,marker,{mode:0o600})
+    else{await writeFile(linkTarget,marker,{mode:0o600});await symlink(linkTarget,prepared.output)}
+    const before=await lstat(prepared.output),result=await running.result
+    assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[1,null,'','certification-finalizer: finalization-failed\n'])
+    const after=await lstat(prepared.output);assert.deepEqual([after.dev,after.ino],[before.dev,before.ino])
+    if(kind==='empty-directory')assert.deepEqual(await readdir(prepared.output),[])
+    else if(kind==='nonempty-directory')assert.equal((await readFile(path.join(prepared.output,'marker'))).equals(marker),true)
+    else if(kind==='file')assert.equal((await readFile(prepared.output)).equals(marker),true)
+    else assert.equal((await readFile(linkTarget)).equals(marker),true)
+    await assert.rejects(lstat(prepared.candidatePath));await assertNoFinalizerResidue(prepared.outputParent)
+    await rm(prepared.output,{recursive:true,force:true});const retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath});await assertNoFinalizerResidue(prepared.outputParent)
+  }finally{await f.cleanup()}})
+})
+
+await test('two cooperating finalizers have exactly one success and leave one exact residue-free tree',async()=>{const f=await fixture();try{
+  const prepared=await prepare(f,'2026-12-22'),first=runAsync(prepared.argv),second=runAsync(prepared.argv),results=await Promise.all([first.result,second.result])
+  assert.deepEqual(results.map(result=>result.status).sort(),[0,1]);for(const result of results)assert.equal(result.stdout,'');assert.deepEqual(results.map(result=>result.stderr).sort(),['','certification-finalizer: finalization-failed\n'])
+  await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath});assert.deepEqual(await files(prepared.output),['manifest.json','pages/certifications/T100/index.html','schemas/certification-v1.schema.json','search-index.json','shards/0000.json','verification/certification.json','verification/receipt.json']);await assertNoFinalizerResidue(prepared.outputParent)
+}finally{await f.cleanup()}})
+
+await test('NFKC credential assignment is rejected at helper, artifact, publisher, and active service ingress',async()=>{const f=await fixture();try{
+  const original=await build(f,'2026-12-15'),leak='API＿KEY=secret'
   const changed=await coherentlyMutateCandidate(f,original,async({manifest})=>{manifest.scopeText=leak})
   const candidate=JSON.parse(await readFile(changed.candidatePath)),manifest=JSON.parse(await readFile(path.join(changed.output,'manifest.json'))),projection=JSON.parse(await readFile(path.join(changed.output,'verification/certification.json')))
   const authority=validatePublicationAuthority({candidate,decisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath})
@@ -92,10 +138,12 @@ await test('caller-independent recursive grammar rejects recognizable leaks and 
   const check=value=>validateCertificationProjection({candidate,manifest,projection,projectionPaths:manifest.files.map(file=>file.path),authority,records:manifest.recordCount,pages:manifest.pages.length,graph:{value}})
   for(const leak of [
     'api_key = abc123','API_KEY','SERVICE-ACCESS-KEY: abc123','AWS_ACCESS_KEY_ID=AKIAEXAMPLE','aws.secret.access.key = example','Authorization','Authorization: Bearer abc.def','bearer abcdef123456','password','password=hunter2','PASSWD: hunter2','refresh-token','refresh_token=refresh123','client.secret','client-secret: client123','-----BEGIN PRIVATE KEY-----',
+    'API＿KEY=secret','ＡＰＩ＿ＫＥＹ＝secret','Ａｐｉ－Ｋｅｙ：secret','aＰi＿KeY＝secret','SERVICE－ACCESS－KEY：secret',
     '/home/runner/.hermes/profiles/conan/private.json','C:\\Users\\runner\\AppData\\Local\\Temp\\private.json','file:///tmp/raw.json','~/private/evidence.json','custody/evidence.json','raw-response-capture.json','raw source capture','decisionPath','source-decision-set.json','private evidence receipt',
     'https://www.q-net.or.kr/path?access_token=secret','https://www.q-net.or.kr/path#client_secret=secret','https://www.q-net.or.kr/path?X-Amz-Signature=deadbeef',
+    'https://www.q-net.or.kr/path?ＡＰＩ＿ＫＥＹ＝secret','https://www.q-net.or.kr/path#ＣＬＩＥＮＴ＿ＳＥＣＲＥＴ＝secret',
   ])assert.throws(()=>check(leak),/certification|public|private|credential|leak/,leak)
-  for(const benign of ['국가기술자격 종목·일정·수수료·통계 안내','https://www.q-net.or.kr/crf005.do?id=crf00503&gSite=Q&gId=','tokenization passwordless secretariat accesskeynote','a'.repeat(64),...sources,'Synthetic fixture marker only'])assert.doesNotThrow(()=>check(benign),benign)
+  for(const benign of ['국가기술자격 종목·일정·수수료·통계 안내','https://www.q-net.or.kr/crf005.do?id=crf00503&gSite=Q&gId=','tokenization passwordless secretariat accesskeynote','ＡＰＩ 키 안내와 전각 문장：자격 정보','자격－종목＿설명＝공개',`sha256:${'a'.repeat(64)}`,...sources,'Synthetic fixture marker only'])assert.doesNotThrow(()=>check(benign),benign)
 }finally{await f.cleanup()}})
 
 await test('every public JSON class, HTML, URL, and descriptor surface is rejected at verifier, publisher, and service ingress',async()=>{const f=await fixture();try{

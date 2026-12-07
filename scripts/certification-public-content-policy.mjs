@@ -1,4 +1,5 @@
 const MAX_SCAN_VALUES = 1_000_000
+const MAX_SCAN_STRING_LENGTH = 32 * 1024 * 1024
 const MAX_SENTINELS = 256
 const MAX_SENTINEL_LENGTH = 4096
 
@@ -49,10 +50,12 @@ function scanUrl(value) {
 }
 
 function scanString(value, sentinels) {
-  if (CREDENTIAL_NAMES.has(normalizedName(value.trim())) || UNSAFE_UNICODE.test(value) || LOCAL_PATH.test(value) || PRIVATE_EVIDENCE.test(value) || PRIVATE_KEY_BLOCK.test(value) || BEARER.test(value) || AWS_NAME.test(value)) fail()
+  if (value.length > MAX_SCAN_STRING_LENGTH) fail()
+  const scanView = value.normalize('NFKC')
+  if (UNSAFE_UNICODE.test(value) || UNSAFE_UNICODE.test(scanView) || CREDENTIAL_NAMES.has(normalizedName(scanView.trim())) || LOCAL_PATH.test(scanView) || PRIVATE_EVIDENCE.test(scanView) || PRIVATE_KEY_BLOCK.test(scanView) || BEARER.test(scanView) || AWS_NAME.test(scanView)) fail()
   ASSIGNMENT.lastIndex = 0
-  for (const match of value.matchAll(ASSIGNMENT)) if (CREDENTIAL_NAMES.has(normalizedName(match[1]))) fail()
-  scanUrl(value)
+  for (const match of scanView.matchAll(ASSIGNMENT)) if (CREDENTIAL_NAMES.has(normalizedName(match[1]))) fail()
+  scanUrl(scanView)
   for (const sentinel of sentinels) if (value.includes(sentinel)) fail()
 }
 
@@ -101,6 +104,7 @@ function assertPublicInventory(candidate, files) {
 
 /**
  * Certification-only bounded public artifact policy.
+ * NFKC compatibility normalization is scan-only; original public bytes are unchanged.
  * Recognizes credential transport, private pipeline evidence and local paths;
  * it does not claim to detect arbitrary secrets.
  */
