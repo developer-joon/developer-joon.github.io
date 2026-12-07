@@ -8,7 +8,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { buildCandidate, createPublisherFixture, json, sha } from './fixtures/data-atlas-publisher/fixture.mjs'
+import { buildCandidate, canonical, createPublisherFixture, json, sha } from './fixtures/data-atlas-publisher/fixture.mjs'
 import { publish } from './publish-data-atlas-artifact.mjs'
 import { canonicalJsonBytes, verifyDataAtlasActivePointer } from './verify-data-atlas-artifacts.mjs'
 import * as installerModule from './install-data-atlas-pages.mjs'
@@ -23,7 +23,7 @@ test('maps company employment canonical pages to the public benefits route', () 
 
 const sitemapBase = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd" xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>https://www.breadlab.ai/</loc><lastmod>2026-12-01T21:25:05+00:00</lastmod></url>\n</urlset>\n'
 
-async function rebuildCandidate(candidate, {
+async function rebuildCandidate(f, candidate, {
   pagePath = 'pages/certifications/alpha/index.html', releaseState = 'available', recordState = 'in_scope',
   html = null, secondPagePath = null,
 } = {}) {
@@ -66,6 +66,7 @@ async function rebuildCandidate(candidate, {
     manifest.pages.push({ path: secondPagePath, datasetVersion: manifest.datasetVersion, recordId: shard.records[1].id, recordSha256: digest(canonicalJsonBytes(shard.records[1])), htmlSha256: sha(bytes) })
   }
   for (const descriptor of manifest.files) {
+    if (descriptor.path === 'verification/certification.json') continue
     const bytes = await readFile(path.join(candidate.candidate, ...descriptor.path.split('/')))
     descriptor.sha256 = sha(bytes)
     descriptor.byteCount = bytes.length
@@ -74,7 +75,22 @@ async function rebuildCandidate(candidate, {
   manifest.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   manifest.pages.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   for (const page of manifest.pages) page.htmlSha256 = manifest.files.find(file => file.path === page.path).sha256
-  const manifestBytes = json(manifest)
+  const projectionPath = path.join(candidate.candidate, 'verification/certification.json')
+  const projection = JSON.parse(await readFile(projectionPath, 'utf8'))
+  projection.records = shard.records.length
+  projection.pages = manifest.pages.length
+  projection.sourceDecisionSetSha256 = sha(await readFile(candidate.decisionSetPath))
+  projection.sourceRegistrySha256 = sha(await readFile(f.registryPath))
+  projection.publicInventory = manifest.files
+    .filter(file => file.path !== 'verification/certification.json')
+    .map(({ path: filePath, sha256, byteCount }) => ({ path: filePath, sha256, byteCount }))
+  const projectionBytes = canonical(projection)
+  await writeFile(projectionPath, projectionBytes)
+  const projectionDescriptor = manifest.files.find(file => file.path === 'verification/certification.json')
+  projectionDescriptor.sha256 = sha(projectionBytes)
+  projectionDescriptor.byteCount = projectionBytes.length
+  projectionDescriptor.recordCount = 0
+  const manifestBytes = canonical(manifest)
   await writeFile(manifestPath, manifestBytes)
   const receiptPath = path.join(candidate.candidate, 'verification/receipt.json')
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
@@ -82,60 +98,94 @@ async function rebuildCandidate(candidate, {
   receipt.totals.files = manifest.files.length
   receipt.totals.pages = manifest.pages.length
   receipt.totals.records = shard.records.length
-  receipt.totals.bytes = (await Promise.all(manifest.files.map(async file => (await stat(path.join(candidate.candidate, ...file.path.split('/')))).size))).reduce((a, b) => a + b, 0)
-  const receiptBytes = json(receipt)
+  receipt.totals.bytes = manifest.files.reduce((total, file) => total + file.byteCount, 0)
+  const receiptBytes = canonical(receipt)
   await writeFile(receiptPath, receiptBytes)
   const descriptor = JSON.parse(await readFile(candidate.candidatePath, 'utf8'))
+  descriptor.sources = manifest.sources
+  descriptor.sourceDecisionSetSha256 = projection.sourceDecisionSetSha256
   descriptor.manifestSha256 = sha(manifestBytes)
   descriptor.verifierReceiptSha256 = sha(receiptBytes)
   descriptor.files = []
   for (const file of manifest.files) descriptor.files.push({ path: file.path, sha256: file.sha256 })
   descriptor.files.push({ path: 'manifest.json', sha256: sha(manifestBytes) }, { path: 'verification/receipt.json', sha256: sha(receiptBytes) })
   descriptor.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
-  await writeFile(candidate.candidatePath, json(descriptor))
+  await writeFile(candidate.candidatePath, canonical(descriptor))
+}
+
+async function candidateFixture(options = {}) {
+  const f = await createPublisherFixture()
+  const candidate = await buildCandidate(f, 'v1')
+  await rebuildCandidate(f, candidate, options)
+  return { f, candidate }
 }
 
 async function fixture(options = {}) {
-  const f = await createPublisherFixture()
-  const candidate = await buildCandidate(f, 'v1')
-  await rebuildCandidate(candidate, options)
+  const { f, candidate } = await candidateFixture(options)
   const receiptOut = path.join(f.receipts, 'v1.json')
   await publish(['--candidate', candidate.candidate, '--public-root', f.publicRoot, '--source-registry', f.registryPath, '--decision-set', candidate.decisionSetPath, '--receipt-out', receiptOut])
   const site = path.join(f.root, 'site')
   await mkdir(site)
   await rename(f.publicRoot, path.join(site, 'data-artifacts'))
+  const publishedServiceRoot = path.join(site, 'data-artifacts/certifications')
+  await cp(candidate.decisionSetPath, path.join(publishedServiceRoot, 'source-decision-set.json'))
+  await cp(f.registryPath, path.join(publishedServiceRoot, 'source-registry.json'))
   await writeFile(path.join(site, 'sitemap.xml'), sitemapBase)
   return { ...f, site, candidate, run(env = {}) {
     return spawnSync(process.execPath, [installer, '--site-root', site, '--source-registry', f.registryPath], { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, ...env } })
   } }
 }
 
-async function repinPublished(f, mutate) {
+async function repinPublished(f, mutate, { rebindProjection = true } = {}) {
   const root = path.join(f.site, 'data-artifacts/certifications/v1')
   const manifestPath = path.join(root, 'manifest.json')
   const candidatePath = path.join(root, 'verification/candidate-v1.json')
   const receiptPath = path.join(root, 'verification/receipt.json')
+  const projectionPath = path.join(root, 'verification/certification.json')
   const activePath = path.join(f.site, 'data-artifacts/certifications/active.json')
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
   const candidate = JSON.parse(await readFile(candidatePath, 'utf8'))
-  await mutate({ root, manifest, candidate })
-  const manifestBytes = json(manifest); await writeFile(manifestPath, manifestBytes)
+  const projection = JSON.parse(await readFile(projectionPath, 'utf8'))
+  await mutate({ root, manifest, candidate, projection })
+  const projectionDescriptor = manifest.files.find(file => file.path === 'verification/certification.json')
+  if (rebindProjection && projectionDescriptor) {
+    projection.records = manifest.recordCount
+    projection.pages = manifest.pages.length
+    projection.publicInventory = manifest.files
+      .filter(file => file.path !== 'verification/certification.json')
+      .map(({ path: filePath, sha256, byteCount }) => ({ path: filePath, sha256, byteCount }))
+    const projectionBytes = canonical(projection)
+    await writeFile(projectionPath, projectionBytes)
+    projectionDescriptor.sha256 = sha(projectionBytes)
+    projectionDescriptor.byteCount = projectionBytes.length
+    projectionDescriptor.recordCount = 0
+  }
+  manifest.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+  const manifestBytes = canonical(manifest); await writeFile(manifestPath, manifestBytes)
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
   receipt.manifestSha256 = sha(manifestBytes)
+  receipt.totals.files = manifest.files.length
   receipt.totals.pages = manifest.pages.length
-  const receiptBytes = json(receipt); await writeFile(receiptPath, receiptBytes)
+  receipt.totals.records = manifest.recordCount
+  receipt.totals.bytes = manifest.files.reduce((total, file) => total + file.byteCount, 0)
+  const receiptBytes = canonical(receipt); await writeFile(receiptPath, receiptBytes)
   candidate.manifestSha256 = sha(manifestBytes)
   candidate.verifierReceiptSha256 = sha(receiptBytes)
-  for (const pin of candidate.files) pin.sha256 = sha(await readFile(path.join(root, ...pin.path.split('/'))))
-  await writeFile(candidatePath, json(candidate))
+  candidate.files = manifest.files.map(file => ({ path: file.path, sha256: file.sha256 }))
+  candidate.files.push({ path: 'manifest.json', sha256: sha(manifestBytes) }, { path: 'verification/receipt.json', sha256: sha(receiptBytes) })
+  candidate.files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+  await writeFile(candidatePath, canonical(candidate))
   const active = JSON.parse(await readFile(activePath, 'utf8'))
   active.current.manifestSha256 = sha(manifestBytes)
-  await writeFile(activePath, json(active))
+  await writeFile(activePath, canonical(active))
 }
 
 async function verifiedServiceInput(f) {
   const serviceRoot = path.join(f.site, 'data-artifacts/certifications')
-  const verified = await verifyDataAtlasActivePointer(serviceRoot)
+  const verified = await verifyDataAtlasActivePointer(serviceRoot, {
+    decisionSetPath: f.candidate.decisionSetPath,
+    sourceRegistryPath: f.registryPath,
+  })
   const context = verified.current
   context.root = path.join(serviceRoot, verified.pointer.current.datasetVersion)
   return {
@@ -157,8 +207,22 @@ function sitemapSizedForMergedOutput(targetBytes) {
   return Buffer.from(`${root}<!--${'a'.repeat(initialSize - fixed)}--></urlset>`)
 }
 
-test('installs the active current detail page and appends its eligible canonical URL', async t => {
+test('verified certification projection is metadata and cannot contribute record-like IDs or routes', async t => {
   const f = await fixture(); t.after(() => f.cleanup())
+  const input = await verifiedServiceInput(f)
+  const projectionPath = path.join(input.context.root, 'verification/certification.json')
+  const projectionBytes = await readFile(projectionPath)
+  const verifiedPlans = installerModule.buildInstallPlan(input)
+  assert.deepEqual(verifiedPlans.map(plan => [plan.record.id, plan.routeText]), [['synthetic-record-a', 'certifications/alpha']])
+  const nonCertificationInput = structuredClone(input)
+  nonCertificationInput.service = 'apartments'
+  nonCertificationInput.context.manifest.service = 'apartments'
+  assert.throws(() => installerModule.buildInstallPlan(nonCertificationInput), /installation-failed/)
+  await writeFile(projectionPath, canonical({ id: 'projection-must-not-be-a-record', path: 'pages/certifications/injected/index.html' }))
+  try {
+    const plans = installerModule.buildInstallPlan(input)
+    assert.deepEqual(plans.map(plan => [plan.record.id, plan.routeText]), [['synthetic-record-a', 'certifications/alpha']])
+  } finally { await writeFile(projectionPath, projectionBytes) }
   const result = f.run()
   assert.equal(result.status, 0, result.stderr)
   assert.equal(await readFile(path.join(f.site, 'data/certifications/alpha/index.html'), 'utf8'), await readFile(path.join(f.site, 'data-artifacts/certifications/v1/pages/certifications/alpha/index.html'), 'utf8'))
@@ -203,13 +267,14 @@ for (const pagePath of [
   'pages/other/alpha/index.html',
   'pages/certifications/alpha/page.html',
 ]) {
-  test(`rejects unsafe page route ${JSON.stringify(pagePath)} without partial output`, async t => {
-    const f = await fixture({ pagePath }); t.after(() => f.cleanup())
-    const before = await readFile(path.join(f.site, 'sitemap.xml'))
-    const result = f.run()
-    assert.notEqual(result.status, 0)
-    assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before)
-    await assert.rejects(stat(path.join(f.site, 'data/certifications/alpha/index.html')))
+  test(`certification public-content preflight rejects unsafe route ${JSON.stringify(pagePath)} before publication or install`, async t => {
+    const { f, candidate } = await candidateFixture({ pagePath }); t.after(() => f.cleanup())
+    await assert.rejects(
+      publish(['--candidate', candidate.candidate, '--public-root', f.publicRoot, '--source-registry', f.registryPath, '--decision-set', candidate.decisionSetPath, '--receipt-out', path.join(f.receipts, 'rejected.json')]),
+      error => error?.name === 'CertificationPublicContentError',
+    )
+    assert.deepEqual(await readdir(f.serviceRoot), [])
+    await assert.rejects(stat(path.join(f.root, 'site')))
   })
 }
 
@@ -491,7 +556,7 @@ test('rejects component-aware planned destination ancestor overlap before materi
   ]))
 })
 
-test('rejects traversal, percent, backslash, wrong-service, and non-index route shapes', () => {
+test('installer route guard independently rejects traversal, percent, backslash, wrong-service, and non-index shapes', () => {
   for (const pagePath of [
     'pages/certifications/../index.html',
     'pages/certifications/%2e%2e/index.html',
@@ -566,7 +631,7 @@ test('rejects registry paths with an ancestor symlink or proc cwd alias', async 
   }
 })
 
-test('direct CLI mutations reach dataset, record, HTML, missing-page, and exact-source guards', async t => {
+test('direct CLI mutations reach installer bindings while projection inventory mutations fail verifier-closed', async t => {
   const cases = [
     ['dataset-version', ({ manifest }) => { manifest.pages[0].datasetVersion = 'v2' }],
     ['record-hash', ({ manifest }) => { manifest.pages[0].recordSha256 = '0'.repeat(64) }],
@@ -581,11 +646,39 @@ test('direct CLI mutations reach dataset, record, HTML, missing-page, and exact-
     await repinPublished(f, mutate)
     const before = await readFile(path.join(f.site, 'sitemap.xml'))
     const result = f.run()
-    if (label === 'source-exact-mismatch') {
-      assert.equal(result.status, 0, `${label}: ${result.stderr}`)
-      assert.equal(await readFile(path.join(f.site, 'sitemap.xml'), 'utf8'), sitemapBase)
-    } else assert.notEqual(result.status, 0, label)
+    assert.notEqual(result.status, 0, label)
     assert.deepEqual(await readFile(path.join(f.site, 'sitemap.xml')), before, label)
+  }
+
+  const projectionCases = [
+    ['missing', async ({ root, manifest }) => {
+      manifest.files = manifest.files.filter(file => file.path !== 'verification/certification.json')
+      await rm(path.join(root, 'verification/certification.json'))
+    }, false],
+    ['renamed', async ({ root, manifest }) => {
+      const descriptor = manifest.files.find(file => file.path === 'verification/certification.json')
+      descriptor.path = 'verification/certification-renamed.json'
+      await rename(path.join(root, 'verification/certification.json'), path.join(root, descriptor.path))
+    }, false],
+    ['wrong-schema', async ({ manifest }) => {
+      manifest.files.find(file => file.path === 'verification/certification.json').schemaVersion = 'json-schema-v1'
+    }, false],
+    ['unknown-verification-metadata', async ({ root, manifest }) => {
+      const bytes = canonical({ schemaVersion: 'unknown-verification-v1', id: 'must-not-be-ignored' })
+      await writeFile(path.join(root, 'verification/unknown.json'), bytes)
+      manifest.files.push({ path: 'verification/unknown.json', sha256: sha(bytes), byteCount: bytes.length, recordCount: 0, schemaVersion: 'unknown-verification-v1' })
+    }, true],
+  ]
+  for (const [label, mutate, rebindProjection] of projectionCases) {
+    const f = await fixture(); t.after(() => f.cleanup())
+    await repinPublished(f, mutate, { rebindProjection })
+    const serviceRoot = path.join(f.site, 'data-artifacts/certifications')
+    await assert.rejects(verifyDataAtlasActivePointer(serviceRoot, {
+      decisionSetPath: f.candidate.decisionSetPath,
+      sourceRegistryPath: f.registryPath,
+    }), undefined, label)
+    assert.notEqual(f.run().status, 0, label)
+    await assert.rejects(stat(path.join(f.site, 'data')), undefined, label)
   }
 })
 

@@ -263,9 +263,11 @@ export function routeFor(pagePath, service) {
   return route
 }
 
-function recordsFor(context) {
+function recordsFor(context, service) {
   const records = new Map()
   for (const descriptor of context.manifest.files) {
+    if (service === 'certifications' && descriptor.path === 'verification/certification.json' &&
+        descriptor.schemaVersion === 'certification-verification-projection-v1') continue
     if (descriptor.schemaVersion !== 'shard-v1' && !descriptor.schemaVersion.endsWith('-v1')) continue
     if (['search-index-v1', 'page-html-v1', 'json-schema-v1'].includes(descriptor.schemaVersion)) continue
     const bytes = readRegular(path.join(context.root, ...descriptor.path.split('/')), 32 * 1024 * 1024)
@@ -386,7 +388,7 @@ export function buildInstallPlan({ siteRoot, service, context }) {
     pageDescriptors.set(descriptor.path, descriptor)
   }
   if (pageDescriptors.size !== manifest.pages.length) fail()
-  const records = recordsFor(context)
+  const records = recordsFor(context, service)
   const plans = [], destinations = new Set(), routes = new Set(), recordIds = new Set()
   let aggregate = 0
   for (const page of manifest.pages) {
