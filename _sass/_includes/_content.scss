@@ -253,6 +253,12 @@
 	}
 }
 
+// Long source URLs are plain text in post paragraphs; keep them within the mobile viewport.
+.single-post p {
+	overflow-wrap: break-word;
+	overflow-wrap: anywhere;
+}
+
 .image-wrap,
 .video-wrap {
 	position: relative;

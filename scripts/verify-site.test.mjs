@@ -18,6 +18,14 @@ const snapshotPath = `community/content/${snapshotId}/index.html`
 const snapshotUrl = `https://www.breadlab.ai/community/content/${snapshotId}/`
 const privateEmail = `${['developer', 'joon'].join('.')}@${['gmail', 'com'].join('.')}`
 
+test('post paragraphs wrap unbroken source URLs within the mobile viewport', async () => {
+  const styles = await readFile(path.join(repoRoot, '_sass/_includes/_content.scss'), 'utf8')
+  assert.match(
+    styles,
+    /\.single-post\s+p\s*\{[^}]*overflow-wrap:\s*anywhere;/s,
+  )
+})
+
 test('recursive benefits release assertion rejects nested fixture, ranking, and evaluation leaks', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'benefits-leak-test-'))
   try {
