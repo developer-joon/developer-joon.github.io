@@ -31,6 +31,7 @@ export default defineConfig({
       input: {
         home: page('./index.html'),
         dataRoot: page('./data-root/index.html'),
+        dataCertifications: page('./data-root/certifications/index.html'),
         benefitsRoot: page('./benefits-root/index.html'),
         benefitsRootCompany: page('./benefits-root/company/index.html'),
         benefits: page('./benefits/index.html'),
