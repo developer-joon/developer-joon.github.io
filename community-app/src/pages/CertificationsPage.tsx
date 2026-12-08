@@ -4,6 +4,7 @@ import type { CertificationsClient, CertificationsResult } from '../dataAtlas/ce
 
 interface CertificationsPageProps {
   client: CertificationsClient
+  today?: string
 }
 
 type ViewState = { kind: 'idle' | 'loading' } | { kind: 'result'; value: CertificationsResult }
@@ -24,12 +25,50 @@ function safeDetailHref(id: string): string | null {
 }
 
 function numberFact(label: string, value: SourcedNumber, suffix: string): string {
-  if (value.status === 'reported_value' || value.status === 'reported_zero') return `${label} ${value.value.toLocaleString('ko-KR')}${suffix}`
-  return `${label} 미공개`
+  if (value.status === 'reported_value') return typeof value.value === 'number' && Number.isFinite(value.value) && value.value > 0
+    ? `${label} ${value.value.toLocaleString('ko-KR')}${suffix}`
+    : `${label} 확인 불가`
+  if (value.status === 'reported_zero') return value.value === 0 ? `${label} 0${suffix}` : `${label} 확인 불가`
+  if (value.value !== null) return `${label} 확인 불가`
+  if (value.status === 'missing') return `${label} 미공개`
+  if (value.status === 'withheld') return `${label} 비공개`
+  return `${label} 확인 불가`
 }
 
-function CertificationCard({ record }: { record: Certification }) {
-  const schedule = record.schedulePartitions.at(-1)
+type SchedulePartition = Certification['schedulePartitions'][number]
+type SelectedSchedule = { partition: SchedulePartition; state: 'upcoming' | 'past' | 'undated' }
+const scheduleDateFields = ['registrationStart', 'registrationEnd', 'examStart', 'examEnd', 'resultDate'] as const
+const stageRank = { written: 0, practical: 1, interview: 2 } as const
+
+function compareScheduleTuple(left: SchedulePartition, right: SchedulePartition): number {
+  return left.year - right.year || left.round - right.round || stageRank[left.stage] - stageRank[right.stage]
+}
+
+export function selectRelevantSchedule(partitions: SchedulePartition[], today: string): SelectedSchedule | null {
+  const dated = partitions.map(partition => {
+    const dates = scheduleDateFields.map(field => partition[field]).filter((date): date is string => date !== null)
+    const upcomingDates = dates.filter(date => date >= today)
+    return { partition, dates, actionDate: upcomingDates.sort()[0] ?? null, latestDate: dates.sort().at(-1) ?? null }
+  })
+  const upcoming = dated.filter((item): item is typeof item & { actionDate: string } => item.actionDate !== null)
+    .sort((left, right) => left.actionDate.localeCompare(right.actionDate) || compareScheduleTuple(left.partition, right.partition))[0]
+  if (upcoming) return { partition: upcoming.partition, state: 'upcoming' }
+  const past = dated.filter((item): item is typeof item & { latestDate: string } => item.latestDate !== null)
+    .sort((left, right) => right.latestDate.localeCompare(left.latestDate) || compareScheduleTuple(right.partition, left.partition))[0]
+  if (past) return { partition: past.partition, state: 'past' }
+  const undated = [...partitions].sort((left, right) => compareScheduleTuple(right, left))[0]
+  return undated ? { partition: undated, state: 'undated' } : null
+}
+
+const scheduleHeading = {
+  upcoming: '다가오는 시험 일정',
+  past: '지난 시험 일정',
+  undated: '등록된 시험 일정 · 날짜 미공개',
+} as const
+
+function CertificationCard({ record, today }: { record: Certification; today: string }) {
+  const selectedSchedule = selectRelevantSchedule(record.schedulePartitions, today)
+  const schedule = selectedSchedule?.partition
   const statistics = record.statisticsPartitions.at(-1)
   const detailHref = safeDetailHref(record.qualificationId)
   return (
@@ -44,10 +83,10 @@ function CertificationCard({ record }: { record: Certification }) {
         <a href={record.officialUrl} target="_blank" rel="noopener noreferrer">공식 안내 확인</a>
       </div>
       <section aria-label="시험 일정">
-        <h3>최근 시험 일정</h3>
+        <h3>{selectedSchedule ? scheduleHeading[selectedSchedule.state] : '시험 일정'}</h3>
         {schedule ? (
           <>
-            <p>{schedule.year}년 {schedule.round}회 {stageLabel[schedule.stage]} · 접수 {schedule.registrationStart ?? '미공개'}–{schedule.registrationEnd ?? '미공개'} · 시험 {schedule.examStart ?? '미공개'}</p>
+            <p>{schedule.year}년 {schedule.round}회 {stageLabel[schedule.stage]} · 접수 {schedule.registrationStart ?? '미공개'}–{schedule.registrationEnd ?? '미공개'} · 시험 {schedule.examStart ?? '미공개'}–{schedule.examEnd ?? '미공개'} · 결과 {schedule.resultDate ?? '미공개'}</p>
             <p>일정 신선도: {freshnessLabel[schedule.freshness.state]}</p>
             {schedule.freshness.state !== 'fresh' && <p className="certification-warning">일정이 변경되었을 수 있습니다. 공식 안내를 확인해 주세요.</p>}
           </>
@@ -67,7 +106,8 @@ function CertificationCard({ record }: { record: Certification }) {
   )
 }
 
-export function CertificationsPage({ client }: CertificationsPageProps) {
+export function CertificationsPage({ client, today: todayOverride }: CertificationsPageProps) {
+  const [today] = useState(() => todayOverride ?? new Date().toISOString().slice(0, 10))
   const [draft, setDraft] = useState('')
   const [applied, setApplied] = useState('')
   const [state, setState] = useState<ViewState>({ kind: 'idle' })
@@ -127,7 +167,7 @@ export function CertificationsPage({ client }: CertificationsPageProps) {
           <>
             {result.artifactFallback && <p className="certifications-fallback">이전 보관본 · 오래된 버전</p>}
             {result.truncated && <p className="certifications-state">상위 {result.records.length}건만 표시합니다. 검색어를 더 구체적으로 입력해 주세요.</p>}
-            <div className="certifications-list">{result.records.map(item => <CertificationCard key={item.id} record={item} />)}</div>
+            <div className="certifications-list">{result.records.map(item => <CertificationCard key={item.id} record={item} today={today} />)}</div>
           </>
         )}
       </section>
