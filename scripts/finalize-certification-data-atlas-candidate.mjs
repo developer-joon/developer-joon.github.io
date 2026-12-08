@@ -46,12 +46,13 @@ function rollbackOwnedArtifact(state){if(!state.artifactInstalled)return true;if
 function cleanupOwned(state){if(state.phase==='preMarker')rollbackOwnedArtifact(state);if(state.descriptorTempId&&sameId(state.descriptorTemp,state.descriptorTempId,'isFile'))try{rmSync(state.descriptorTemp)}catch{};if(state.stageContainerId){const ownedStage=!state.artifactInstalled&&sameId(state.stage,state.stageId,'isDirectory')&&(!state.inventory||exactOwnedTree(state.stage,state.inventory));if(ownedStage&&sameId(state.stageContainer,state.stageContainerId,'isDirectory'))try{rmSync(state.stageContainer,{recursive:true})}catch{};removeOwnedContainer(state.stageContainer,state.stageContainerId)}}
 function existing(target){try{return lstatSync(target)}catch(error){if(error.code==='ENOENT')return null;throw error}}
 function expectedDirectories(payloads){const dirs=new Set();for(const relative of payloads.keys()){let parent=path.posix.dirname(relative);while(parent!=='.'){dirs.add(parent);parent=path.posix.dirname(parent)}}return[...dirs].sort(compareCodeUnits)}
+function hasExactCanonicalMode(stat,expected){return(stat.mode&0o7777)===expected}
 function validateExactExistingPair(output,descriptorPath,payloads,descriptorBytes){
-  realDirectory(output,{privateMode:true});const rootStat=lstatSync(output);if(!rootStat.isDirectory()||(rootStat.mode&0o777)!==0o700)fail()
+  realDirectory(output,{privateMode:true});const rootStat=lstatSync(output);if(!rootStat.isDirectory()||!hasExactCanonicalMode(rootStat,0o700))fail()
   const tree=enumerate(output),expectedFiles=[...payloads.keys()].sort(compareCodeUnits),expectedDirs=expectedDirectories(payloads);if(!equal(tree.files,expectedFiles)||!equal(tree.dirs,expectedDirs))fail()
-  for(const relative of tree.dirs){const stat=lstatSync(path.join(output,...relative.split('/')));if(!stat.isDirectory()||stat.isSymbolicLink()||(stat.mode&0o777)!==0o700)fail()}
-  for(const relative of tree.files){const target=path.join(output,...relative.split('/')),stat=lstatSync(target),expected=payloads.get(relative);if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&0o777)!==0o600||!readRegular(target).equals(expected))fail()}
-  const descriptorStat=lstatSync(descriptorPath);if(!descriptorStat.isFile()||descriptorStat.isSymbolicLink()||(descriptorStat.mode&0o777)!==0o600||!readRegular(descriptorPath).equals(descriptorBytes))fail()
+  for(const relative of tree.dirs){const stat=lstatSync(path.join(output,...relative.split('/')));if(!stat.isDirectory()||stat.isSymbolicLink()||!hasExactCanonicalMode(stat,0o700))fail()}
+  for(const relative of tree.files){const target=path.join(output,...relative.split('/')),stat=lstatSync(target),expected=payloads.get(relative);if(!stat.isFile()||stat.isSymbolicLink()||!hasExactCanonicalMode(stat,0o600)||!readRegular(target).equals(expected))fail()}
+  const descriptorStat=lstatSync(descriptorPath);if(!descriptorStat.isFile()||descriptorStat.isSymbolicLink()||!hasExactCanonicalMode(descriptorStat,0o600)||!readRegular(descriptorPath).equals(descriptorBytes))fail()
 }
 async function resumeExactPair({args,descriptorPath,publicPayloads,descriptorBytes}){
   validateExactExistingPair(args.output,descriptorPath,publicPayloads,descriptorBytes)

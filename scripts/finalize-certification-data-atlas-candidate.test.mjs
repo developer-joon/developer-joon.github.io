@@ -169,6 +169,44 @@ await test('exact-pair resume rejects and preserves mismatches, partial pairs, a
   await t.test('special output type',async()=>{const f=await fixture();try{const prepared=await prepare(f,'2027-01-09');assert.equal(run(prepared.argv).status,0);await rm(prepared.output,{recursive:true});assert.equal(spawnSync('mkfifo',[prepared.output]).status,0);const before=await lstat(prepared.output),result=run(prepared.argv),after=await lstat(prepared.output);assert.equal(result.status,1);assert.equal(after.isFIFO(),true);assert.deepEqual([after.dev,after.ino],[before.dev,before.ino]);await assertNoFinalizerResidue(prepared.outputParent)}finally{await f.cleanup()}})
 })
 
+await test('exact-pair resume requires exact canonical modes including special bits',async t=>{
+  const specialBits=[0o4000,0o2000,0o1000]
+  const targets=[
+    ['descriptor',prepared=>prepared.candidatePath,0o600],
+    ['artifact root',prepared=>prepared.output,0o700],
+    ['schemas directory',prepared=>path.join(prepared.output,'schemas'),0o700],
+    ['shards directory',prepared=>path.join(prepared.output,'shards'),0o700],
+    ['verification directory',prepared=>path.join(prepared.output,'verification'),0o700],
+    ['pages directory',prepared=>path.join(prepared.output,'pages'),0o700],
+    ['nested certifications directory',prepared=>path.join(prepared.output,'pages/certifications'),0o700],
+    ['nested record directory',prepared=>path.join(prepared.output,'pages/certifications/T100'),0o700],
+    ['manifest',prepared=>path.join(prepared.output,'manifest.json'),0o600],
+    ['verification projection',prepared=>path.join(prepared.output,'verification/certification.json'),0o600],
+    ['verification receipt',prepared=>path.join(prepared.output,'verification/receipt.json'),0o600],
+    ['schema',prepared=>path.join(prepared.output,'schemas/certification-v1.schema.json'),0o600],
+    ['search index',prepared=>path.join(prepared.output,'search-index.json'),0o600],
+    ['shard',prepared=>path.join(prepared.output,'shards/0000.json'),0o600],
+    ['page',prepared=>path.join(prepared.output,'pages/certifications/T100/index.html'),0o600],
+  ]
+  for(const specialBit of specialBits)await t.test(`rejects ${specialBit.toString(8)} on every canonical class`,async t=>{const f=await fixture();try{
+    const prepared=await prepare(f,`2027-02-${specialBit===0o4000?'01':specialBit===0o2000?'02':'03'}`);assert.equal(run(prepared.argv).status,0)
+    for(const [name,resolveTarget,expectedMode] of targets)await t.test(name,async()=>{
+      const target=resolveTarget(prepared);await chmod(target,expectedMode|specialBit)
+      try{const before=await snapshotPair(prepared),result=run(prepared.argv)
+        assert.deepEqual([result.status,result.stdout,result.stderr],[1,'','certification-finalizer: finalization-failed\n'],`${name} ${specialBit.toString(8)}`)
+        await assertPairUnchanged(before);await assertNoFinalizerResidue(prepared.outputParent)
+      }finally{await chmod(target,expectedMode)}
+    })
+    const before=await snapshotPair(prepared),retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);await assertPairUnchanged(before)
+  }finally{await f.cleanup()}})
+})
+
+await test('fresh finalization creates only exact canonical 0600 files and 0700 directories',async()=>{const f=await fixture();try{
+  const prepared=await prepare(f,'2027-02-04'),result=run(prepared.argv);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
+  const snapshot=await snapshotPair(prepared)
+  for(const [target,,,mode,bytes] of snapshot)assert.equal(mode&0o7777,bytes===null?0o700:0o600,target)
+}finally{await f.cleanup()}})
+
 await test('rollback preserves an installed artifact whose exact owned inventory changed',async()=>{const f=await fixture();try{
   const prepared=await prepare(f,'2026-12-29'),failed=run(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT:'rollback-identity-mismatch'});assert.deepEqual([failed.status,failed.stdout,failed.stderr],[1,'','certification-finalizer: finalization-failed\n']);assert.equal((await readFile(path.join(prepared.output,'.rollback-identity-mismatch'))).toString(),'foreign-change');await assert.rejects(lstat(prepared.candidatePath));await assertNoFinalizerResidue(prepared.outputParent)
 }finally{await f.cleanup()}})
