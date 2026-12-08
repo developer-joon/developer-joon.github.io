@@ -188,6 +188,16 @@ PR 브랜치에서는 각 단계의 SQL, 애플리케이션 호환성, backfill 
 
 이 구분은 “어느 것이 더 좋다”가 아니라 수명과 책임의 차이다. PR 종료와 함께 사라져야 하는 환경에는 branch가 자연스럽고, 실제 프로덕션과 비슷한 구성으로 오래 관찰해야 한다면 clone이 더 맞을 수 있다. 프로덕션 트래픽 전환을 관리하려는 목적이라면 브랜치를 무중단 배포 기능처럼 사용하지 말고 Blue/Green과 실제 배포 절차를 검토해야 한다.
 
+## 브랜치가 줄이는 대기와 새로 만드는 비용을 계산한다
+
+AWS는 branch 생성 시간, 첫 연결 지연, scale-to-zero 복귀 지연, 기존 clone 대비 비용 절감률을 보편 수치로 공개하지 않았다. copy-on-write는 전체 물리 복사를 피한다는 구조적 이점이지 PR 준비 시간이 항상 짧다는 benchmark가 아니다.[1][3] 성능 판정에는 생성 요청부터 연결 가능까지의 p50/p95, 0 ACU 이후 첫 쿼리 지연, migration 실행 시간, 동시 PR queue time을 남긴다. branch 단일 compute·무 Multi-AZ·무 SLA 환경의 결과를 production latency로 전이하지 않는다.[5]
+
+편의성은 자동 생성만이 아니라 PR close·CI cancel·runner crash에서의 삭제, TTL inventory, endpoint secret 전달, 부모의 DB role·masking 상속 검토까지 포함한다. 운영자가 없애야 할 것은 공유 staging 충돌이지만 새로 맡는 일은 orphan branch, quota queue, 민감 데이터 복제, IaC와 branch 설정 drift다. 철회 시험에서는 workflow를 끄고 남은 branch를 삭제하며 secret·IAM permission·EventBridge rule·inventory alarm을 정리한 뒤 기존 staging 또는 clone 경로로 돌아가는 시간을 잰다.
+
+공식 과금 계약은 별도 branch 기능료가 아니라 Serverless compute와 branch가 변경한 데이터에 대한 기존 요율이다.[1] 따라서 견적은 `월 비용 = Σ(브랜치별 ACU-시간 × 리전 ACU 단가) + Σ(변경 데이터 GB-월 × 저장 단가) + 백업되지 않는 테스트 산출물의 외부 저장·로그 + 데이터 전송 + CI 운영 노동`으로 만든다. 헬스 체크 때문에 0 ACU에 못 내려간 시간, 대량 UPDATE·index build가 만든 변경 페이지, 실패한 job의 TTL 잔존 시간을 따로 넣는다. Preview 이후 별도 기능료와 가격 정책은 공개되지 않았으므로 GA 예산에는 `unknown` 항목을 남긴다.
+
+**도입 후보**는 세 지원 리전과 PostgreSQL 17+ 조건을 충족하고, 20개 이상 대표 PR에서 격리 충돌 0건, orphan 0건, p95 준비 시간이 기존 staging 대기보다 짧고, PR당 비용 상한을 지켰을 때다. **pilot**은 migration 격리는 유효하지만 cold start·변경 데이터·cleanup 노동의 분포가 아직 없을 때다. **대기**는 production data의 개발 사용이 금지되거나, HA·backup·production-equivalent 성능 검증이 목적이거나, 해당 리전·Preview·무 SLA를 받아들일 수 없을 때다.
+
 ## 도입 순서: 작은 마이그레이션부터
 
 프리뷰 기능을 곧바로 모든 PR의 필수 체크로 만들기보다 제한된 서비스에서 시작하는 편이 안전하다.
