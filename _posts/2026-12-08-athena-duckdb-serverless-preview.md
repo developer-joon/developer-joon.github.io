@@ -115,13 +115,15 @@ Athena powered by DuckDB는 Glue Data Catalog를 통해 Apache Iceberg v3 테이
 
 프리뷰 제한은 전환 순서에도 영향을 준다. DuckDB 워크그룹은 외부 데이터 소스에 대한 federated query, 외부 함수 기반 UDF와 ML inference, Delta Lake·Hudi·ORC 테이블, materialized view, query result reuse와 prepared statement 등을 지원하지 않는다. Cross-Region S3 읽기도 지원되지 않는다.[6] Lake Formation에 S3 위치가 등록된 테이블은 권한이 전체 테이블 수준이어도 프리뷰 DuckDB 엔진에서 문장이 실패한다.[6]
 
-비용 통제도 기존 설정을 그대로 복사하면 위험하다. `BytesScannedCutoffPerQuery`는 받아들여지지만 DuckDB 워크그룹에서 강제되지 않는다. AWS는 작업 상한을 두려면 DPU limit과 CloudWatch alarm을 사용하라고 안내한다.[6] 즉 “스캔 바이트 상한이 설정돼 있으니 폭주 쿼리가 자동 차단된다”는 전제가 깨질 수 있다. 프리뷰 워크그룹을 기존 프로덕션 워크그룹과 분리하고, IAM·예산·동시성·알람을 새 엔진 기준으로 다시 검토해야 한다.
+비용 통제도 기존 설정을 그대로 복사하면 위험하다. DuckDB 엔진의 meter는 스캔 바이트가 아니라 쿼리가 소비한 **DPU-hour**이고, 밀리초 단위로 계산하되 쿼리당 100ms가 최소 청구 시간이다.[7] `BytesScannedCutoffPerQuery`는 받아들여지지만 DuckDB 워크그룹에서 강제되지 않는다. AWS는 작업 상한을 두려면 DPU limit과 CloudWatch alarm을 사용하라고 안내한다.[6][8] 즉 “스캔 바이트 상한이 설정돼 있으니 폭주 쿼리가 자동 차단된다”는 전제가 깨질 수 있다. 프리뷰 워크그룹을 기존 프로덕션 워크그룹과 분리하고, IAM·예산·동시성·알람을 새 엔진 기준으로 다시 검토해야 한다.
+
+여기서 워크그룹의 `min-dpu-count`는 Athena가 쿼리에 선택할 수 있는 컴퓨트 범위의 하한이지 “최소 청구 DPU 수”가 아니다. 최소 **요금 시간**은 별도로 100ms이며, `min-dpu-count`를 4로 정했다고 모든 쿼리가 무조건 4 DPU 전체를 청구받는다고 해석하면 안 된다. 실제 과금 사용량은 쿼리 완료 뒤 `GetQueryExecution`의 `Statistics.DpuConsumedInMillis`로 확인한다. 같은 응답의 `DpuCount`는 실행 중 동시 사용 DPU의 최고값이지 누적 사용량이므로 비용식에 대신 넣지 않는다.[8]
 
 CLI와 SDK 버전도 체크해야 한다. 2026년 12월 1일 이전 버전은 `StartQueryExecution`의 단일 쿼리 엔진 override와 `GetQueryResultStream` 읽기를 지원하지 않는다. 기존 워크그룹을 유지한 채 쿼리별로 엔진을 바꾸거나 Arrow 스트림을 받으려면 클라이언트 업그레이드가 선행돼야 한다.[1]
 
 ## 최대 2배·50% 절감을 검증하는 비교 설계
 
-공정하게 비교하려면 엔진 이름 외의 변수를 일정하게 유지해야 한다. 아래 절차는 실행 결과가 아니라 팀이 직접 수행할 수 있는 제안이다.
+공정하게 비교하려면 엔진 이름 외의 변수를 일정하게 유지해야 한다. 아래는 팀이 직접 수행할 검증안이다.
 
 | 항목 | 고정하거나 기록할 값 |
 |---|---|
@@ -138,13 +140,19 @@ CLI와 SDK 버전도 체크해야 한다. 2026년 12월 1일 이전 버전은 `S
 
 성공 기준은 우선 정한다. 예를 들어 결과 불일치 0건, p95 지연이 기준선 이하, 쿼리당 총비용이 기준선 이하, 미지원 기능 0건, Arrow 스트림 완전성 검사 통과 같은 게이트를 둘 수 있다. 실제 임계값은 조직의 SLO와 예산에 맞춰야 한다. 공급자 발표 수치를 그대로 합격선으로 쓰면 재현 검증이 아니라 발표 재확인이 된다.
 
-## 도입 순서: 교체보다 병행 검증
+## DuckDB 워크그룹을 어디까지 승격할 것인가
 
 첫 단계는 기존 Athena engine version 3 워크그룹을 유지한 채 별도의 프리뷰 DuckDB 워크그룹을 만드는 것이다. 대표 읽기 전용 쿼리를 복제하고, SQL 차이·권한·카탈로그·결과 형을 기록한다. 다음으로 로컬 DuckDB 확장을 붙여 작은 fixture와 원격 전체 데이터의 결과를 대조한다. Arrow·ADBC 경로는 문자열 페이지 API와 별도의 소비자 호환성 테스트를 수행한다.
 
 Iceberg v3는 읽기, 쓰기, 유지보수를 각각 승인해야 한다. 프리뷰에서 지원하지 않는 compaction이나 snapshot 관리는 기존 엔진·Spark·관리 서비스에 남기고 소유권을 명시한다. 도쿄 리전을 택한다면 S3와 카탈로그의 리전 배치, 암호화, 전송 비용과 장애 시 복귀 경로를 우선 정한다.
 
 마지막으로 쿼리별로 전환한다. 기능 플래그나 워크그룹 라우팅으로 트래픽 일부만 보내고, 실행 ID·결과 해시·지연·비용·실패율을 비교한다. 이상이 생기면 같은 Glue Catalog를 보는 engine version 3 경로로 되돌릴 수 있도록 SQL과 권한 변경을 가역적으로 유지한다. 프리뷰를 GA처럼 전사 기본값으로 승격하거나, 공급자 최대치를 예산 계획의 확정 절감률로 넣어서는 안 된다.
+
+결정은 workload별로 갈린다. 로컬 DuckDB에서 작성한 읽기 중심 SQL을 수십 TB S3·Glue 데이터로 확장하고, 다섯 preview 리전과 미지원 기능을 수용할 수 있다면 **pilot** 대상이다.[1][6] query result reuse, prepared statement, federated query, UDF·ML inference, Cross-Region S3, Lake Formation 등록 위치가 필수라면 **대기**하거나 engine version 3을 유지한다.[6] 지금 **채택**할 수 있는 범위는 별도 preview 워크그룹과 읽기 canary까지이며 전사 기본 엔진 교체는 아니다.
+
+비용은 서버리스 편의성과 workload 성능을 분리한다. AWS의 최대 2배·최대 50%는 공급자 결과다.[1] DuckDB 컴퓨트 비용은 `DpuConsumedInMillis ÷ 3,600,000 × 대상 리전의 현재 DPU-hour 단가`로 계산한다.[7][8] AWS 가격 페이지의 **$0.35/DPU-hour는 미국 동부(오하이오)를 확인한 예시 단가**이지 모든 리전의 고정 단가가 아니다. 도쿄 등 실제 실행 리전은 견적 시점의 공식 현재 가격을 다시 넣어야 한다.[7] 쿼리 총비용 원장에는 이 컴퓨트 비용에 S3 GET·LIST·PUT·저장, Glue Catalog, 고객 관리 키를 쓰는 KMS, CloudWatch 메트릭·알람, 결과 저장·전송, 리전 간 전송, 실패·취소·재시도를 인접 항목으로 더한다.[7][8] 서버를 준비하지 않는 편의가 특정 조인·스캔에서 더 빠르거나 더 싸다는 증거는 아니다.
+
+승격 게이트는 대표 쿼리군을 최소 30회 교차 실행해 결과 해시 불일치 0건, Arrow 종료·수신 바이트 검증 100%, 실패율 1% 미만, p95 전체 지연이 engine version 3 기준 이하, 쿼리당 전체 비용 중앙값이 기준선보다 15% 이상 낮음, 미지원 기능 호출 0건으로 잡을 수 있다. 마지막 두 임계값은 조직 SLO에 맞게 바꾸되 사전에 고정한다. 두 주 연속 통과한 쿼리만 라우팅하고, 하나라도 실패하면 해당 쿼리는 engine version 3으로 되돌린다. GA 상태, 서울 지원, 가격 계약이 확인되기 전에는 production 기본 워크그룹으로 승격하지 않는다.
 
 Athena powered by DuckDB의 의미는 DuckDB가 단일 노트북을 넘어섰다는 한 문장보다 구체적이다. 로컬 SQL 작성 경험, Athena의 서버리스 분산 실행, Arrow·ADBC의 열 지향 결과 전달, Iceberg v3의 공유 테이블을 하나의 개발 경로로 잇겠다는 제안이다. 동시에 현재 상태는 다섯 리전의 프리뷰이고, 기능·권한·비용 통제·테이블 유지보수에 분명한 공백이 있다. 기대할 부분은 크지만, 결론은 공급자 최대치가 아니라 고정된 데이터와 쿼리에서 얻은 팀의 측정값으로 내려야 한다.
 
@@ -156,3 +164,5 @@ Athena powered by DuckDB의 의미는 DuckDB가 단일 노트북을 넘어섰다
 [4] https://docs.aws.amazon.com/athena/latest/ug/duckdb-query-results-read.html
 [5] https://docs.aws.amazon.com/athena/latest/ug/release-notes.html
 [6] https://docs.aws.amazon.com/athena/latest/ug/duckdb-considerations-limitations.html
+[7] https://aws.amazon.com/athena/pricing/
+[8] https://docs.aws.amazon.com/athena/latest/ug/duckdb-usage-and-costs.html
