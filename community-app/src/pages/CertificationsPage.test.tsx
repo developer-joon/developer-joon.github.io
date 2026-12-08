@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { certificationSchema, type Certification } from '../dataAtlas/contracts'
 import type { CertificationsClient, CertificationsResult } from '../dataAtlas/certificationsClient'
-import { CertificationsPage } from './CertificationsPage'
+import { CertificationsPage, seoulCalendarDate } from './CertificationsPage'
 
 const record = certificationSchema.parse({
   schemaVersion: 'certification-v1', id: 'CERT/정보-001', recordState: 'in_scope', sourceRefs: ['qnet'], sourceObservedAt: '2026-12-08T00:00:00Z', sourcePayloadSha256: 'a'.repeat(64), projectionSha256: 'b'.repeat(64), licenseRefs: [], qualificationId: 'CERT/정보-001', name: '정보처리기사', grade: '기사', jobField: '정보기술',
@@ -31,6 +31,7 @@ function submit(query: string) {
   fireEvent.change(screen.getByRole('searchbox', { name: '자격 종목 검색' }), { target: { value: query } })
   fireEvent.submit(screen.getByRole('search'))
 }
+const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
 describe('CertificationsPage', () => {
   it('defines a truthful dedicated shell and keeps the concrete client out of the home entry graph', () => {
@@ -197,5 +198,91 @@ describe('CertificationsPage', () => {
     expect(await screen.findByText('자격 이름이나 분야를 입력해 주세요.')).toBeInTheDocument()
     submit('취소')
     await waitFor(() => expect(screen.queryByText('요청이 취소되었습니다.')).not.toBeInTheDocument())
+  })
+
+  it('maps a synchronous client throw to the safe corrupt state without exposing details', async () => {
+    const repository: CertificationsClient = {
+      search: vi.fn(() => { throw new Error('private synchronous detail') }),
+    }
+
+    render(<CertificationsPage client={repository} />)
+
+    expect(await screen.findByText('데이터를 안전하게 확인하지 못했습니다.')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('private synchronous detail')
+    expect(screen.getByRole('status')).not.toHaveTextContent('검색 중입니다.')
+  })
+
+  it('maps an active rejected promise to the safe corrupt state without an unhandled rejection', async () => {
+    let rejectSearch: (reason: unknown) => void = () => undefined
+    const repository: CertificationsClient = {
+      search: vi.fn(() => new Promise<CertificationsResult>((_resolve, reject) => { rejectSearch = reject })),
+    }
+    render(<CertificationsPage client={repository} />)
+
+    rejectSearch(new Error('private rejected detail'))
+
+    expect(await screen.findByText('데이터를 안전하게 확인하지 못했습니다.')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('private rejected detail')
+    expect(screen.getByRole('status')).not.toHaveTextContent('검색 중입니다.')
+  })
+
+  it('ignores a stale rejection after a newer request succeeds', async () => {
+    let rejectFirst: (reason: unknown) => void = () => undefined
+    const repository: CertificationsClient = {
+      search: vi.fn((query) => query
+        ? Promise.resolve({ status: 'ready' as const, query, records: [record], totalMatches: 1, truncated: false, ...metadata })
+        : new Promise<CertificationsResult>((_resolve, reject) => { rejectFirst = reject })),
+    }
+    render(<CertificationsPage client={repository} />)
+    submit('최신')
+    expect(await screen.findByRole('article', { name: '정보처리기사' })).toBeInTheDocument()
+
+    rejectFirst(new Error('stale private rejection'))
+    await tick()
+
+    expect(screen.getByRole('article', { name: '정보처리기사' })).toBeInTheDocument()
+    expect(screen.queryByText('데이터를 안전하게 확인하지 못했습니다.')).not.toBeInTheDocument()
+  })
+
+  it('ignores late fulfillment and rejection from replaced and unmounted non-abort-aware clients', async () => {
+    let resolveOld: (value: CertificationsResult) => void = () => undefined
+    let rejectReplacement: (reason: unknown) => void = () => undefined
+    const oldClient: CertificationsClient = { search: vi.fn(() => new Promise<CertificationsResult>(resolve => { resolveOld = resolve })) }
+    const replacement: CertificationsClient = { search: vi.fn(() => new Promise<CertificationsResult>((_resolve, reject) => { rejectReplacement = reject })) }
+    const rendered = render(<CertificationsPage client={oldClient} />)
+    rendered.rerender(<CertificationsPage client={replacement} />)
+
+    resolveOld({ status: 'ready', query: 'old', records: [record], totalMatches: 1, truncated: false, ...metadata })
+    await tick()
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+
+    rendered.unmount()
+    rejectReplacement(new Error('late unmounted rejection'))
+    await tick()
+  })
+
+  it('derives the Korean calendar date at the UTC boundary and uses it for schedule selection', async () => {
+    expect(seoulCalendarDate(new Date('2026-12-09T14:59:59Z'))).toBe('2026-12-09')
+    expect(seoulCalendarDate(new Date('2026-12-09T15:30:00Z'))).toBe('2026-12-10')
+    const schedules = parsedRecord({ schedulePartitions: [
+      schedule(2026, 1, { resultDate: '2026-12-09' }),
+      schedule(2026, 2, { registrationStart: '2026-12-10' }),
+    ] })
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-09T15:30:00Z'))
+    try {
+      render(<CertificationsPage client={client(
+        { status: 'empty', reason: 'query-required', query: '', ...metadata },
+        { status: 'ready', query: '서울', records: [schedules], totalMatches: 1, truncated: false, ...metadata },
+      )} />)
+      await vi.runAllTimersAsync()
+      submit('서울')
+      await vi.runAllTimersAsync()
+      const region = within(screen.getByRole('article')).getByRole('region', { name: '시험 일정' })
+      expect(region).toHaveTextContent('2026년 2회')
+      expect(region).toHaveTextContent('접수 2026-12-10')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

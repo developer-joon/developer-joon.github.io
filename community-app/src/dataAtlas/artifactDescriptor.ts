@@ -70,7 +70,9 @@ export async function readArtifactDescriptor(
   if (descriptor.byteCount > limit || (declared !== null && (!/^\d+$/.test(declared) || Number(declared) !== descriptor.byteCount))) return await reject()
   if (!response.body) throw new ArtifactDescriptorFailure('corrupt')
   const reader = response.body.getReader()
-  const abortRead = () => { void reader.cancel().catch(() => undefined) }
+  let cancellation: Promise<void> | null = null
+  const cancelReader = () => cancellation ??= reader.cancel().catch(() => undefined)
+  const abortRead = () => { void cancelReader() }
   signal.addEventListener('abort', abortRead, { once: true })
   const chunks: Uint8Array[] = []
   let length = 0
@@ -92,7 +94,7 @@ export async function readArtifactDescriptor(
     throw new ArtifactDescriptorFailure(signal.aborted ? 'aborted' : 'unavailable')
   } finally {
     signal.removeEventListener('abort', abortRead)
-    if (failed) { try { await reader.cancel() } catch { /* retain primary failure */ } }
+    if (failed) await cancelReader()
     try { reader.releaseLock() } catch { /* retain primary failure */ }
   }
   const bytes = new Uint8Array(length)

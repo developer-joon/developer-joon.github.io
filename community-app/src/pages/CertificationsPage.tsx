@@ -12,6 +12,22 @@ type ViewState = { kind: 'idle' | 'loading' } | { kind: 'result'; value: Certifi
 const freshnessLabel = { fresh: '최신', stale: '오래됨', expired: '만료됨' } as const
 const stageLabel = { written: '필기', practical: '실기', interview: '면접' } as const
 
+export function seoulCalendarDate(now: Date): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now)
+  const relevant = parts.filter(part => part.type === 'year' || part.type === 'month' || part.type === 'day')
+  const values = new Map(relevant.map(part => [part.type, part.value]))
+  const year = values.get('year')
+  const month = values.get('month')
+  const day = values.get('day')
+  if (relevant.length !== 3 || values.size !== 3 || !year || !month || !day || !/^\d{4}$/.test(year) || !/^\d{2}$/.test(month) || !/^\d{2}$/.test(day)) throw new Error('Asia/Seoul calendar date unavailable')
+  return `${year}-${month}-${day}`
+}
+
 function safeDetailHref(id: string): string | null {
   try {
     if (!id || id.normalize('NFC') !== id || Array.from(id).some(character => {
@@ -107,26 +123,50 @@ function CertificationCard({ record, today }: { record: Certification; today: st
 }
 
 export function CertificationsPage({ client, today: todayOverride }: CertificationsPageProps) {
-  const [today] = useState(() => todayOverride ?? new Date().toISOString().slice(0, 10))
+  const [today] = useState(() => todayOverride ?? seoulCalendarDate(new Date()))
   const [draft, setDraft] = useState('')
   const [applied, setApplied] = useState('')
   const [state, setState] = useState<ViewState>({ kind: 'idle' })
   const request = useRef<AbortController | null>(null)
 
   const run = (query: string) => {
-    request.current?.abort()
+    const previous = request.current
+    request.current = null
+    previous?.abort()
     const controller = new AbortController()
     request.current = controller
     setState({ kind: 'loading' })
-    void client.search(query, controller.signal).then(value => {
-      if (request.current !== controller || value.status === 'aborted') return
-      setState({ kind: 'result', value })
-    })
+    let pending: Promise<CertificationsResult>
+    try {
+      pending = client.search(query, controller.signal)
+    } catch {
+      if (request.current === controller) {
+        request.current = null
+        setState({ kind: 'result', value: { status: 'corrupt' } })
+      }
+      return
+    }
+    void pending.then(
+      value => {
+        if (request.current !== controller || value.status === 'aborted') return
+        request.current = null
+        setState({ kind: 'result', value })
+      },
+      () => {
+        if (request.current !== controller) return
+        request.current = null
+        setState({ kind: 'result', value: { status: 'corrupt' } })
+      },
+    )
   }
 
   useEffect(() => {
     run('')
-    return () => request.current?.abort()
+    return () => {
+      const active = request.current
+      request.current = null
+      active?.abort()
+    }
   }, [client])
 
   const onSubmit = (event: FormEvent) => {

@@ -6,6 +6,7 @@ const INDEX_LIMIT = 8 * 1024 * 1024
 const SHARD_LIMIT = 32 * 1024 * 1024
 export const CERTIFICATION_QUERY_LIMIT = 96
 export const CERTIFICATION_RESULT_LIMIT = 24
+export const CERTIFICATION_SHARD_CONCURRENCY = 2
 
 interface ResultMetadata {
   datasetVersion: string
@@ -56,10 +57,14 @@ export function createCertificationsClient(options: CertificationsClientOptions 
   return {
     async search(rawQuery, signal) {
       if (signal.aborted) return { status: 'aborted' }
-      const signalledFetcher: ArtifactFetch = (input, init = {}) => fetcher(input, { ...init, signal })
+      const operation = new AbortController()
+      const abortOperation = () => operation.abort()
+      signal.addEventListener('abort', abortOperation, { once: true })
+      const operationSignal = operation.signal
+      const signalledFetcher: ArtifactFetch = (input, init = {}) => fetcher(input, { ...init, signal: operationSignal })
       try {
-        const artifact = await loadArtifact('certifications', { fetcher: signalledFetcher, digest, signal })
-        if (signal.aborted) return { status: 'aborted' }
+        const artifact = await loadArtifact('certifications', { fetcher: signalledFetcher, digest, signal: operationSignal })
+        if (operationSignal.aborted) throw new ArtifactDescriptorFailure('aborted')
         if (artifact.status !== 'current' && artifact.status !== 'fallback') return { status: artifact.status }
         const { manifest, datasetVersion } = artifact
         if (manifest.service !== 'certifications' || manifest.datasetVersion !== datasetVersion) throw new ArtifactDescriptorFailure('corrupt')
@@ -73,8 +78,8 @@ export function createCertificationsClient(options: CertificationsClientOptions 
         }
         const base = `/data-artifacts/certifications/${datasetVersion}`
         const indexFile = descriptor(manifest, 'search-index.json', 'search-index-v1')
-        const indexParsed = searchIndexSchema.safeParse(parseArtifactJson(await readArtifactDescriptor(fetcher, digest, base, indexFile, INDEX_LIMIT, signal)))
-        if (signal.aborted) return { status: 'aborted' }
+        const indexParsed = searchIndexSchema.safeParse(parseArtifactJson(await readArtifactDescriptor(fetcher, digest, base, indexFile, INDEX_LIMIT, operationSignal)))
+        if (operationSignal.aborted) throw new ArtifactDescriptorFailure('aborted')
         if (!indexParsed.success || indexParsed.data.service !== 'certifications' || indexParsed.data.datasetVersion !== datasetVersion || manifest.recordCount !== indexFile.recordCount || indexParsed.data.records.length !== indexFile.recordCount) throw new ArtifactDescriptorFailure('corrupt')
 
         const query = normalizeQuery(rawQuery)
@@ -89,29 +94,56 @@ export function createCertificationsClient(options: CertificationsClientOptions 
         const selectedPaths = [...new Set(selected.map(item => item.shard))].sort()
         selectedPaths.forEach(assertShardPath)
 
-        const shards = new Map<string, ReturnType<typeof shardSchema.parse>>()
-        await Promise.all(selectedPaths.map(async path => {
-          const file = descriptor(manifest, path, 'shard-v1')
-          const parsed = shardSchema.safeParse(parseArtifactJson(await readArtifactDescriptor(fetcher, digest, base, file, SHARD_LIMIT, signal)))
-          if (!parsed.success || parsed.data.service !== 'certifications' || parsed.data.datasetVersion !== datasetVersion || parsed.data.shard !== path.slice('shards/'.length, -'.json'.length) || parsed.data.records.length !== file.recordCount) throw new ArtifactDescriptorFailure('corrupt')
-          const indexedIds = indexParsed.data.records.filter(item => item.shard === path).map(item => item.id)
-          const shardIds = parsed.data.records.map(item => String(item.id))
-          if (indexedIds.length !== shardIds.length || indexedIds.some((id, index) => id !== shardIds[index])) throw new ArtifactDescriptorFailure('corrupt')
-          shards.set(path, parsed.data)
-        }))
-        if (signal.aborted) return { status: 'aborted' }
+        const selectedIds = new Set(selected.map(item => item.id))
+        const selectedRecords = new Map<string, Certification>()
+        let nextPath = 0
+        let primaryError: unknown = null
+        const worker = async () => {
+          while (!operationSignal.aborted) {
+            const pathIndex = nextPath++
+            if (pathIndex >= selectedPaths.length) return
+            const path = selectedPaths[pathIndex]
+            try {
+              const file = descriptor(manifest, path, 'shard-v1')
+              const parsed = shardSchema.safeParse(parseArtifactJson(await readArtifactDescriptor(fetcher, digest, base, file, SHARD_LIMIT, operationSignal)))
+              if (!parsed.success || parsed.data.service !== 'certifications' || parsed.data.datasetVersion !== datasetVersion || parsed.data.shard !== path.slice('shards/'.length, -'.json'.length) || parsed.data.records.length !== file.recordCount) throw new ArtifactDescriptorFailure('corrupt')
+              const indexedIds = indexParsed.data.records.filter(item => item.shard === path).map(item => item.id)
+              const shardIds = parsed.data.records.map(item => String(item.id))
+              if (indexedIds.length !== shardIds.length || indexedIds.some((id, index) => id !== shardIds[index])) throw new ArtifactDescriptorFailure('corrupt')
+              for (const generic of parsed.data.records) {
+                const id = String(generic.id)
+                if (!selectedIds.has(id)) continue
+                const certification = certificationSchema.safeParse(generic)
+                if (!certification.success || certification.data.id !== id || certification.data.qualificationId !== id) throw new ArtifactDescriptorFailure('corrupt')
+                selectedRecords.set(id, certification.data)
+              }
+            } catch (error) {
+              if (primaryError === null) {
+                primaryError = error
+                operation.abort()
+              }
+              return
+            }
+          }
+        }
+        const workers = Array.from({ length: Math.min(CERTIFICATION_SHARD_CONCURRENCY, selectedPaths.length) }, () => worker())
+        await Promise.all(workers)
+        if (signal.aborted) throw new ArtifactDescriptorFailure('aborted')
+        if (primaryError !== null) throw primaryError
+        if (operationSignal.aborted) throw new ArtifactDescriptorFailure('aborted')
 
         const records = selected.map(item => {
-          const generic = shards.get(item.shard)?.records.find(candidate => candidate.id === item.id)
-          if (!generic) throw new ArtifactDescriptorFailure('corrupt')
-          const parsed = certificationSchema.safeParse(generic)
-          if (!parsed.success || parsed.data.id !== item.id || parsed.data.qualificationId !== item.id) throw new ArtifactDescriptorFailure('corrupt')
-          return parsed.data
+          const certification = selectedRecords.get(item.id)
+          if (!certification) throw new ArtifactDescriptorFailure('corrupt')
+          return certification
         })
         return { status: 'ready', query, records, totalMatches: matching.length, truncated: matching.length > records.length, ...metadata }
       } catch (error) {
+        operation.abort()
         if (signal.aborted) return { status: 'aborted' }
         return { status: error instanceof ArtifactDescriptorFailure ? error.status : 'corrupt' }
+      } finally {
+        signal.removeEventListener('abort', abortOperation)
       }
     },
   }

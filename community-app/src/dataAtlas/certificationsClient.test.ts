@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { loadDataAtlasArtifact, type ArtifactFetch } from './artifactClient'
 import { activePointerSchema, certificationSchema, manifestSchema, type Manifest } from './contracts'
-import { CERTIFICATION_QUERY_LIMIT, CERTIFICATION_RESULT_LIMIT, createCertificationsClient, type CertificationsClientOptions } from './certificationsClient'
+import { CERTIFICATION_QUERY_LIMIT, CERTIFICATION_RESULT_LIMIT, CERTIFICATION_SHARD_CONCURRENCY, createCertificationsClient, type CertificationsClientOptions } from './certificationsClient'
 
 const version = '2026.12.09'
 const digest = async (value: Uint8Array) => createHash('sha256').update(value).digest('hex')
@@ -50,6 +50,11 @@ function loader(manifest: Manifest, status: 'current' | 'fallback' = 'current'):
 }
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
+const deferred = () => {
+  let resolve: () => void = () => undefined
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
 function heldResponse() {
   const cancelled: unknown[] = []
   const body = new ReadableStream<Uint8Array>({ cancel(reason) { cancelled.push(reason) } })
@@ -72,11 +77,14 @@ describe('certifications artifact client', () => {
     const signal = new AbortController().signal
     const result = await createCertificationsClient({ fetcher, digest, loadArtifact: loadDataAtlasArtifact }).search('정보', signal)
     expect(result).toMatchObject({ status: 'ready', datasetVersion: version, artifactFallback: false, totalMatches: 1, records: [{ id: 'CERT-001' }] })
+    const operationSignal = fetcher.mock.calls[0][1]?.signal
+    expect(operationSignal).toBeInstanceOf(AbortSignal)
+    expect(operationSignal).not.toBe(signal)
     expect(fetcher.mock.calls).toEqual([
-      ['/data-artifacts/certifications/active.json', { cache: 'no-cache', signal }],
-      [`/data-artifacts/certifications/${version}/manifest.json`, { cache: 'force-cache', signal }],
-      [`/data-artifacts/certifications/${version}/search-index.json`, { cache: 'force-cache', signal }],
-      [`/data-artifacts/certifications/${version}/shards/a.json`, { cache: 'force-cache', signal }],
+      ['/data-artifacts/certifications/active.json', { cache: 'no-cache', signal: operationSignal }],
+      [`/data-artifacts/certifications/${version}/manifest.json`, { cache: 'force-cache', signal: operationSignal }],
+      [`/data-artifacts/certifications/${version}/search-index.json`, { cache: 'force-cache', signal: operationSignal }],
+      [`/data-artifacts/certifications/${version}/shards/a.json`, { cache: 'force-cache', signal: operationSignal }],
     ])
   })
 
@@ -163,5 +171,134 @@ describe('certifications artifact client', () => {
     expect(held.body.locked).toBe(false)
     const heldIndex = calls.findIndex(url => url.includes(stage === 'pointer' ? 'active.json' : stage === 'manifest' ? 'manifest.json' : stage === 'index' ? 'search-index.json' : 'shards/a.json'))
     expect(calls).toHaveLength(heldIndex + 1)
+  })
+
+  it('bounds 24 unique selected shard fetches and reads independently of the result cap', async () => {
+    expect(CERTIFICATION_SHARD_CONCURRENCY).toBe(2)
+    const many = Array.from({ length: CERTIFICATION_RESULT_LIMIT }, (_, index) => record(`POOL-${String(index).padStart(2, '0')}`, `병렬 자격 ${index}`))
+    const indexed = many.map((item, index) => ({ id: item.id, shard: `shards/${String(index).padStart(2, '0')}.json`, label: item.name, searchTokens: ['병렬'] }))
+    const shards = Object.fromEntries(many.map((item, index) => [`shards/${String(index).padStart(2, '0')}.json`, [item]]))
+    const f = await fixture({ indexRecords: indexed, shards })
+    let active = 0
+    let maximumActive = 0
+    const fetcher = vi.fn<ArtifactFetch>(async url => {
+      const path = String(url).split(`/${version}/`)[1]
+      const payload = f.payloads.get(path)
+      if (!payload) throw new Error(`unexpected URL ${String(url)}`)
+      if (path === 'search-index.json') return response(payload)
+      let finished = false
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          active++
+          maximumActive = Math.max(maximumActive, active)
+          setTimeout(() => {
+            if (finished) return
+            finished = true
+            controller.enqueue(payload)
+            controller.close()
+            active--
+          }, 2)
+        },
+        cancel() {
+          if (!finished) { finished = true; active-- }
+        },
+      })
+      return new Response(body, { headers: { 'content-type': 'application/json', 'content-length': String(payload.byteLength) } })
+    })
+
+    const result = await createCertificationsClient({ fetcher, digest, loadArtifact: loader(f.manifest) }).search('병렬', new AbortController().signal)
+
+    expect(result).toMatchObject({ status: 'ready', totalMatches: CERTIFICATION_RESULT_LIMIT })
+    expect(maximumActive).toBeLessThanOrEqual(CERTIFICATION_SHARD_CONCURRENCY)
+    expect(active).toBe(0)
+  })
+
+  it('aborts and drains a held sibling on the first shard failure without scheduling later shards', async () => {
+    const many = ['a', 'b', 'c', 'd'].map((name, index) => record(`FAIL-${index}`, `실패 자격 ${index}`))
+    const indexed = many.map((item, index) => ({ id: item.id, shard: `shards/${['a', 'b', 'c', 'd'][index]}.json`, label: item.name, searchTokens: ['실패'] }))
+    const f = await fixture({ indexRecords: indexed, shards: { 'shards/a.json': [many[0]], 'shards/b.json': [many[1]], 'shards/c.json': [many[2]], 'shards/d.json': [many[3]] } })
+    const cancelGate = deferred()
+    let cancelCount = 0
+    let heldBody: ReadableStream<Uint8Array>
+    const shardCalls: string[] = []
+    const fetcher = vi.fn<ArtifactFetch>(async url => {
+      const path = String(url).split(`/${version}/`)[1]
+      if (path === 'search-index.json') return response(f.payloads.get(path)!)
+      shardCalls.push(path)
+      if (path === 'shards/a.json') {
+        heldBody = new ReadableStream<Uint8Array>({ cancel() { cancelCount++; return cancelGate.promise } })
+        return new Response(heldBody, { headers: { 'content-type': 'application/json' } })
+      }
+      if (path === 'shards/b.json') return new Response('{}', { status: 500, headers: { 'content-type': 'application/json' } })
+      return response(f.payloads.get(path)!)
+    })
+    const external = new AbortController()
+    let settled = false
+    const pending = createCertificationsClient({ fetcher, digest, loadArtifact: loader(f.manifest) }).search('실패', external.signal).finally(() => { settled = true })
+    try {
+      await tick()
+      expect(cancelCount).toBe(1)
+      expect(shardCalls).toEqual(['shards/a.json', 'shards/b.json'])
+      expect(settled).toBe(false)
+      cancelGate.resolve()
+      await expect(pending).resolves.toEqual({ status: 'corrupt' })
+      expect(heldBody!.locked).toBe(false)
+    } finally {
+      external.abort()
+      cancelGate.resolve()
+      await pending
+    }
+  })
+
+  it('drains every active shard on external abort and schedules no later shard', async () => {
+    const many = ['a', 'b', 'c'].map((name, index) => record(`ABORT-${index}`, `취소 자격 ${index}`))
+    const indexed = many.map((item, index) => ({ id: item.id, shard: `shards/${['a', 'b', 'c'][index]}.json`, label: item.name, searchTokens: ['취소'] }))
+    const f = await fixture({ indexRecords: indexed, shards: { 'shards/a.json': [many[0]], 'shards/b.json': [many[1]], 'shards/c.json': [many[2]] } })
+    const gates = [deferred(), deferred()]
+    const bodies: ReadableStream<Uint8Array>[] = []
+    const shardCalls: string[] = []
+    let cancelCount = 0
+    const fetcher = vi.fn<ArtifactFetch>(async url => {
+      const path = String(url).split(`/${version}/`)[1]
+      if (path === 'search-index.json') return response(f.payloads.get(path)!)
+      shardCalls.push(path)
+      const gate = gates[bodies.length]
+      const body = new ReadableStream<Uint8Array>({ cancel() { cancelCount++; return gate.promise } })
+      bodies.push(body)
+      return new Response(body, { headers: { 'content-type': 'application/json' } })
+    })
+    const external = new AbortController()
+    let settled = false
+    const pending = createCertificationsClient({ fetcher, digest, loadArtifact: loader(f.manifest) }).search('취소', external.signal).finally(() => { settled = true })
+    await tick()
+    expect(shardCalls).toEqual(['shards/a.json', 'shards/b.json'])
+    external.abort()
+    await tick()
+    expect(cancelCount).toBe(2)
+    expect(settled).toBe(false)
+    gates.forEach(gate => gate.resolve())
+    await expect(pending).resolves.toEqual({ status: 'aborted' })
+    expect(shardCalls).toEqual(['shards/a.json', 'shards/b.json'])
+    expect(bodies.every(body => !body.locked)).toBe(true)
+  })
+
+  it('validates full shards but returns multiple selected records in selected index order', async () => {
+    const first = record('ORDER-001', '순서 공통 첫째')
+    const second = record('ORDER-002', '순서 공통 둘째')
+    const unselected = record('ORDER-003', '다른 자격')
+    const indexed = [
+      { id: first.id, shard: 'shards/a.json', label: first.name, searchTokens: ['공통'] },
+      { id: second.id, shard: 'shards/a.json', label: second.name, searchTokens: ['공통'] },
+      { id: unselected.id, shard: 'shards/a.json', label: unselected.name, searchTokens: ['다름'] },
+    ]
+    const f = await fixture({ indexRecords: indexed, shards: { 'shards/a.json': [first, second, unselected] } })
+
+    const result = await createCertificationsClient({ fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('공통', new AbortController().signal)
+
+    expect(result).toMatchObject({ status: 'ready', totalMatches: 2 })
+    if (result.status !== 'ready') throw new Error('ready expected')
+    expect(result.records.map(item => item.id)).toEqual(['ORDER-001', 'ORDER-002'])
+    expect(result.records[0]).toEqual(first)
+    expect(result.records[1]).toEqual(second)
   })
 })
