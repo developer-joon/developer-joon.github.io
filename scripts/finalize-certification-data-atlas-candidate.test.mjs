@@ -201,6 +201,23 @@ await test('exact-pair resume requires exact canonical modes including special b
   }finally{await f.cleanup()}})
 })
 
+await test('pre-existing output parent must be current-owned exact 0700 before any finalizer residue',async t=>{
+  const modes=[0o700,0o2700,0o4700,0o1700,0o7700,0o500,0o750,0o755]
+  for(const [index,mode] of modes.entries())await t.test(mode.toString(8),async()=>{const f=await fixture();let prepared;try{
+    prepared=await prepare(f,`2027-03-${String(index+1).padStart(2,'0')}`);await chmod(prepared.outputParent,mode)
+    const parentBefore=await lstat(prepared.outputParent),result=run(prepared.argv),parentAfter=await lstat(prepared.outputParent)
+    assert.deepEqual([parentAfter.dev,parentAfter.ino,parentAfter.uid,parentAfter.mode&0o7777],[parentBefore.dev,parentBefore.ino,parentBefore.uid,mode])
+    if(mode!==0o700){
+      assert.deepEqual([result.status,result.stdout,result.stderr],[1,'','certification-finalizer: finalization-failed\n'])
+      assert.deepEqual(await readdir(prepared.outputParent),[]);await assert.rejects(lstat(prepared.output));await assert.rejects(lstat(prepared.candidatePath));await assertNoFinalizerResidue(prepared.outputParent)
+      return
+    }
+    assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
+    const before=await snapshotPair(prepared);for(const [target,,,createdMode,bytes] of before)assert.equal(createdMode&0o7777,bytes===null?0o700:0o600,target)
+    const retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);await assertPairUnchanged(before);await assertNoFinalizerResidue(prepared.outputParent)
+  }finally{await chmod(prepared?.outputParent??f.finalParent,0o700).catch(()=>{});await f.cleanup()}})
+})
+
 await test('fresh finalization creates only exact canonical 0600 files and 0700 directories',async()=>{const f=await fixture();try{
   const prepared=await prepare(f,'2027-02-04'),result=run(prepared.argv);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
   const snapshot=await snapshotPair(prepared)
