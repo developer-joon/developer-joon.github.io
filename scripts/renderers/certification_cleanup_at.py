@@ -18,6 +18,8 @@ MAX_FILE = 32 * 1024 * 1024
 MAX_TOTAL = 256 * 1024 * 1024
 MAX_DEPTH = 64
 MAX_REQUEST = 128 * 1024 * 1024
+MAX_SAFE_INTEGER = (1 << 53) - 1
+MAX_UID = (1 << 32) - 1
 PARENT_FD = 3
 
 
@@ -26,31 +28,56 @@ def reject():
 
 
 def exact_keys(value, keys):
-    if not isinstance(value, dict) or set(value) != set(keys):
+    if type(value) is not dict or set(value) != set(keys):
         reject()
 
 
+def exact_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            reject()
+        result[key] = value
+    return result
+
+
+def integer(value, maximum):
+    if type(value) is not int or value < 0 or value > maximum:
+        reject()
+    return value
+
+
+def string(value):
+    if type(value) is not str:
+        reject()
+    return value
+
+
 def child_name(value):
-    if not isinstance(value, str) or not value or value in (".", "..") or "/" in value or "\\" in value or "\0" in value:
+    if type(value) is not str or not value or value in (".", "..") or "/" in value or "\\" in value or "\0" in value or len(value.encode("utf-8")) > 255:
         reject()
     return value
 
 
 def relative(value):
+    if type(value) is not str:
+        reject()
     if value == "":
         return ""
-    if not isinstance(value, str) or len(value) > 4096:
+    if len(value.encode("utf-8")) > 4096:
         reject()
     parts = value.split("/")
-    if len(parts) > MAX_DEPTH or any(part in ("", ".", "..") or "\\" in part or "\0" in part for part in parts):
+    if len(parts) > MAX_DEPTH:
         reject()
+    for part in parts:
+        child_name(part)
     return value
 
 
 def identity(value):
-    if not isinstance(value, list) or len(value) != 2 or any(not isinstance(item, int) or item < 0 for item in value):
+    if type(value) is not list or len(value) != 2:
         reject()
-    return tuple(value)
+    return tuple(integer(item, MAX_SAFE_INTEGER) for item in value)
 
 
 def same_identity(observed, expected):
@@ -97,26 +124,28 @@ def read_hash(name, parent_fd, expected):
 
 
 def parse_inventory(raw):
-    if not isinstance(raw, list) or not raw or len(raw) > MAX_ENTRIES + 1:
+    if type(raw) is not list or not raw or len(raw) > MAX_ENTRIES + 1:
         reject()
     result = {}
     total = 0
     for item in raw:
-        if not isinstance(item, dict) or set(item) not in ({"path", "kind", "id", "mode"}, {"path", "kind", "id", "mode", "size", "sha256"}):
+        if type(item) is not dict or set(item) not in ({"path", "kind", "id", "mode"}, {"path", "kind", "id", "mode", "size", "sha256"}):
             reject()
         name = relative(item["path"])
-        if name in result or item["kind"] not in ("directory", "file"):
+        kind = string(item["kind"])
+        if name in result or kind not in ("directory", "file"):
             reject()
-        mode = item["mode"]
-        if not isinstance(mode, int) or mode < 0 or mode > 0o7777:
-            reject()
-        parsed = {"kind": item["kind"], "id": identity(item["id"]), "mode": mode}
-        if item["kind"] == "file":
-            if set(item) != {"path", "kind", "id", "mode", "size", "sha256"} or not isinstance(item["size"], int) or item["size"] <= 0 or item["size"] > MAX_FILE or not isinstance(item["sha256"], str) or len(item["sha256"]) != 64:
+        mode = integer(item["mode"], 0o7777)
+        parsed = {"kind": kind, "id": identity(item["id"]), "mode": mode}
+        if kind == "file":
+            if set(item) != {"path", "kind", "id", "mode", "size", "sha256"}:
                 reject()
-            int(item["sha256"], 16)
-            parsed.update(size=item["size"], sha256=item["sha256"])
-            total += item["size"]
+            size = integer(item["size"], MAX_FILE)
+            digest = string(item["sha256"])
+            if size == 0 or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                reject()
+            parsed.update(size=size, sha256=digest)
+            total += size
             if total > MAX_TOTAL:
                 reject()
         elif set(item) != {"path", "kind", "id", "mode"}:
@@ -125,6 +154,72 @@ def parse_inventory(raw):
     if "" not in result or result[""]["kind"] != "directory":
         reject()
     return result
+
+
+def parse_parent(value):
+    exact_keys(value, {"dev", "ino", "uid"})
+    return {
+        "dev": integer(value["dev"], MAX_SAFE_INTEGER),
+        "ino": integer(value["ino"], MAX_SAFE_INTEGER),
+        "uid": integer(value["uid"], MAX_UID),
+    }
+
+
+def parse_stage(operation):
+    exact_keys(operation, {"container", "containerId", "root", "inventory"})
+    container = child_name(operation["container"])
+    if re.fullmatch(r"\.certification-final-[0-9a-f]{32}", container) is None:
+        reject()
+    return {
+        "container": container,
+        "containerId": identity(operation["containerId"]),
+        "root": child_name(operation["root"]),
+        "inventory": parse_inventory(operation["inventory"]),
+    }
+
+
+def parse_artifact(operation):
+    exact_keys(operation, {"name", "inventory"})
+    return {"name": child_name(operation["name"]), "inventory": parse_inventory(operation["inventory"])}
+
+
+def parse_file(operation):
+    exact_keys(operation, {"name", "id", "mode", "size", "sha256"})
+    name = child_name(operation["name"])
+    if re.fullmatch(r"\.certification-descriptor-[0-9a-f]{32}", name) is None:
+        reject()
+    size = integer(operation["size"], MAX_FILE)
+    digest = string(operation["sha256"])
+    if size == 0 or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        reject()
+    return {"name": name, "id": identity(operation["id"]), "mode": integer(operation["mode"], 0o7777), "size": size, "sha256": digest}
+
+
+def parse_container(operation):
+    exact_keys(operation, {"name", "id"})
+    name = child_name(operation["name"])
+    if re.fullmatch(r"\.certification-final-[0-9a-f]{32}", name) is None:
+        reject()
+    return {"name": name, "id": identity(operation["id"])}
+
+
+def optional_operation(value, parser):
+    if value is None:
+        return None
+    if type(value) is not dict:
+        reject()
+    return parser(value)
+
+
+def parse_request(request):
+    exact_keys(request, {"parent", "stage", "artifact", "descriptor", "container"})
+    return {
+        "parent": parse_parent(request["parent"]),
+        "stage": optional_operation(request["stage"], parse_stage),
+        "artifact": optional_operation(request["artifact"], parse_artifact),
+        "descriptor": optional_operation(request["descriptor"], parse_file),
+        "container": optional_operation(request["container"], parse_container),
+    }
 
 
 def stat_matches(observed, expected):
@@ -211,13 +306,10 @@ def remove_inventory(parent_fd, root_name, inventory):
 
 
 def remove_stage(operation):
-    exact_keys(operation, {"container", "containerId", "root", "inventory"})
-    container = child_name(operation["container"])
-    if not re.fullmatch(r"\.certification-final-[0-9a-f]{32}", container):
-        reject()
-    root = child_name(operation["root"])
-    container_id = identity(operation["containerId"])
-    inventory = parse_inventory(operation["inventory"])
+    container = operation["container"]
+    root = operation["root"]
+    container_id = operation["containerId"]
+    inventory = operation["inventory"]
     container_fd = open_directory(container, PARENT_FD)
     try:
         observed = os.fstat(container_fd)
@@ -237,18 +329,12 @@ def remove_stage(operation):
 
 
 def remove_artifact(operation):
-    exact_keys(operation, {"name", "inventory"})
-    return remove_inventory(PARENT_FD, child_name(operation["name"]), parse_inventory(operation["inventory"]))
+    return remove_inventory(PARENT_FD, operation["name"], operation["inventory"])
 
 
 def remove_file(operation):
-    exact_keys(operation, {"name", "id", "mode", "size", "sha256"})
-    name = child_name(operation["name"])
-    if not re.fullmatch(r"\.certification-descriptor-[0-9a-f]{32}", name):
-        reject()
-    expected = {"kind": "file", "id": identity(operation["id"]), "mode": operation["mode"], "size": operation["size"], "sha256": operation["sha256"]}
-    if not isinstance(expected["mode"], int) or not isinstance(expected["size"], int) or not isinstance(expected["sha256"], str):
-        reject()
+    name = operation["name"]
+    expected = {"kind": "file", "id": operation["id"], "mode": operation["mode"], "size": operation["size"], "sha256": operation["sha256"]}
     observed = os.stat(name, dir_fd=PARENT_FD, follow_symlinks=False)
     if not stat_matches(observed, expected) or not read_hash(name, PARENT_FD, expected):
         return False
@@ -257,11 +343,8 @@ def remove_file(operation):
 
 
 def remove_empty_container(operation):
-    exact_keys(operation, {"name", "id"})
-    name = child_name(operation["name"])
-    if not re.fullmatch(r"\.certification-final-[0-9a-f]{32}", name):
-        reject()
-    expected = identity(operation["id"])
+    name = operation["name"]
+    expected = operation["id"]
     fd = open_directory(name, PARENT_FD)
     try:
         observed = os.fstat(fd)
@@ -290,9 +373,7 @@ def main():
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if not raw or len(raw) > MAX_REQUEST:
         reject()
-    request = json.loads(raw)
-    exact_keys(request, {"parent", "stage", "artifact", "descriptor", "container"})
-    exact_keys(request["parent"], {"dev", "ino", "uid"})
+    request = parse_request(json.loads(raw, object_pairs_hook=exact_object, parse_constant=lambda _value: reject()))
     parent = request["parent"]
     observed = os.fstat(PARENT_FD)
     if not stat.S_ISDIR(observed.st_mode) or [observed.st_dev, observed.st_ino, observed.st_uid] != [parent["dev"], parent["ino"], parent["uid"]]:
