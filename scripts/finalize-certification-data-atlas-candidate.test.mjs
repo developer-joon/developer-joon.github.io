@@ -6,6 +6,7 @@ import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlin
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
+import { watch } from 'node:fs'
 import test from 'node:test'
 import { canonicalJsonBytes, verifyDataAtlasArtifact, verifyDataAtlasService } from './verify-data-atlas-artifacts.mjs'
 import { validatePublicationAuthority } from './data-atlas-publication-authority.mjs'
@@ -71,6 +72,24 @@ async function waitForPath(target){
 
 async function assertNoFinalizerResidue(parent){
   assert.deepEqual((await readdir(parent)).filter(name=>name.startsWith('.certification-final-')||name.startsWith('.certification-descriptor-')),[])
+}
+
+async function waitForBoundary(running,readyPath){
+  try{return await lstat(readyPath)}catch(error){if(error.code!=='ENOENT')throw error}
+  return await new Promise((resolve,reject)=>{
+    const watcher=watch(path.dirname(readyPath),async(_event,filename)=>{if(filename!==path.basename(readyPath))return;try{const stat=await lstat(readyPath);watcher.close();resolve(stat)}catch(error){if(error.code!=='ENOENT'){watcher.close();reject(error)}}})
+    running.result.then(result=>{watcher.close();reject(Error(`finalizer exited before boundary readiness: ${JSON.stringify(result)}`))},error=>{watcher.close();reject(error)})
+  })
+}
+
+async function waitForStopped(child){
+  for(;;){const stat=await readFile(`/proc/${child.pid}/stat`,'utf8'),state=stat.slice(stat.lastIndexOf(') ')+2).charAt(0);if(state==='T'||state==='t')return;await new Promise(resolve=>setImmediate(resolve))}
+}
+
+async function runAtBoundary(prepared,boundary,mutate){
+  const readyPath=path.join(path.dirname(prepared.outputParent),`.boundary-${boundary}-${Math.random().toString(16).slice(2)}`)
+  const running=runAsync(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_BOUNDARY:boundary,DATA_ATLAS_CERTIFICATION_FINALIZER_BOUNDARY_READY:readyPath})
+  await waitForBoundary(running,readyPath);await waitForStopped(running.child);await mutate();running.child.kill('SIGCONT');const result=await running.result;await rm(readyPath,{force:true});return result
 }
 
 async function snapshotPair(prepared){
@@ -217,6 +236,34 @@ await test('pre-existing output parent must be current-owned exact 0700 before a
     const retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);await assertPairUnchanged(before);await assertNoFinalizerResidue(prepared.outputParent)
   }finally{await chmod(prepared?.outputParent??f.finalParent,0o700).catch(()=>{});await f.cleanup()}})
 })
+
+await test('output parent identity and exact mode are revalidated at every transaction boundary',async t=>{
+  const cases=[
+    ['before-stage-create','pre'],['before-descriptor-temp-create','pre'],['before-artifact-commit','pre'],['before-descriptor-commit','pre'],
+    ['after-descriptor-marker','indeterminate'],['after-parent-fsync','indeterminate'],['before-success-return','indeterminate'],
+  ]
+  for(const [index,[boundary,outcome]] of cases.entries())await t.test(boundary,async()=>{const f=await fixture();let prepared;try{
+    prepared=await prepare(f,`2027-04-${String(index+1).padStart(2,'0')}`);const result=await runAtBoundary(prepared,boundary,()=>chmod(prepared.outputParent,0o755))
+    assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[1,null,'','certification-finalizer: finalization-failed\n']);assert.equal((await lstat(prepared.outputParent)).mode&0o7777,0o755)
+    if(outcome==='pre'){await assert.rejects(lstat(prepared.output));await assert.rejects(lstat(prepared.candidatePath))}
+    else await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath})
+    await assertNoFinalizerResidue(prepared.outputParent);await chmod(prepared.outputParent,0o700)
+    const before=outcome==='indeterminate'?await snapshotPair(prepared):null,retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);if(before)await assertPairUnchanged(before)
+  }finally{await chmod(prepared?.outputParent??f.finalParent,0o700).catch(()=>{});await f.cleanup()}})
+})
+
+await test('output parent special-bit mutation is rejected before artifact publication without normalization',async()=>{const f=await fixture();let prepared;try{
+  prepared=await prepare(f,'2027-04-08');const result=await runAtBoundary(prepared,'before-artifact-commit',()=>chmod(prepared.outputParent,0o2700))
+  assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[1,null,'','certification-finalizer: finalization-failed\n']);assert.equal((await lstat(prepared.outputParent)).mode&0o7777,0o2700);await assert.rejects(lstat(prepared.output));await assert.rejects(lstat(prepared.candidatePath));await assertNoFinalizerResidue(prepared.outputParent)
+  await chmod(prepared.outputParent,0o700);assert.equal(run(prepared.argv).status,0)
+}finally{await chmod(prepared?.outputParent??f.finalParent,0o700).catch(()=>{});await f.cleanup()}})
+
+await test('output parent pathname replacement with a symlink is rejected before stage creation',async()=>{const f=await fixture();let prepared,moved;try{
+  prepared=await prepare(f,'2027-04-09');moved=`${prepared.outputParent}-moved`;const replacement=path.join(f.root,'replacement');await mkdir(replacement,{mode:0o700})
+  const result=await runAtBoundary(prepared,'before-stage-create',async()=>{await rename(prepared.outputParent,moved);await symlink(replacement,prepared.outputParent)})
+  assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[1,null,'','certification-finalizer: finalization-failed\n']);assert.equal((await lstat(prepared.outputParent)).isSymbolicLink(),true);assert.deepEqual(await readdir(moved),[]);assert.deepEqual(await readdir(replacement),[])
+  await rm(prepared.outputParent);await rename(moved,prepared.outputParent);moved=null;assert.equal(run(prepared.argv).status,0)
+}finally{if(moved){await rm(prepared.outputParent,{force:true});await rename(moved,prepared.outputParent).catch(()=>{})}await f.cleanup()}})
 
 await test('fresh finalization creates only exact canonical 0600 files and 0700 directories',async()=>{const f=await fixture();try{
   const prepared=await prepare(f,'2027-02-04'),result=run(prepared.argv);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
