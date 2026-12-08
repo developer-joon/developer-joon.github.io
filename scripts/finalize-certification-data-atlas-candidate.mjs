@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -17,6 +17,8 @@ const SOURCES=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-
 const PRIVATE_COMPILATION='compilation/certification-receipt.json',PRIVATE_PAGE='verification/page-receipt.json'
 const MAX_FILE=32*1024*1024,MAX_TOTAL=256*1024*1024,MAX_ENTRIES=20_000
 const RENAME_HELPER=path.join(import.meta.dirname,'renderers/rename_noreplace.py')
+// Linux dir_fd cleanup helper: the retained output-parent descriptor is inherited only as child fd 3.
+const CLEANUP_HELPER=path.join(import.meta.dirname,'renderers/certification_cleanup_at.py')
 const FAULTS=new Set(['descriptor-commit','descriptor-parent-fsync','post-durable-readback','rollback-identity-mismatch']),PAUSES=new Set(['before-descriptor','marker-linked','after-descriptor'])
 const BOUNDARIES=new Set(['before-stage-create','before-descriptor-temp-create','before-artifact-commit','before-descriptor-commit','after-descriptor-marker','after-parent-fsync','before-success-return'])
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
@@ -41,12 +43,17 @@ function fsyncFile(target){const fd=openSync(target,constants.O_RDONLY|constants
 function fsyncTree(root){const tree=enumerate(root);for(const relative of [...tree.dirs].sort((a,b)=>b.split('/').length-a.split('/').length||compareCodeUnits(b,a)))fsyncDir(path.join(root,...relative.split('/')));fsyncDir(root)}
 function atomicNoReplace(source,destination){try{const result=execFileSync('/usr/bin/python3',[RENAME_HELPER,source,destination],{encoding:'buffer',env:{PATH:'/usr/bin:/bin',LANG:'C'},timeout:5_000,maxBuffer:1_024});if(result.length!==0)fail()}catch{fail()}}
 function id(stat){return[stat.dev,stat.ino]}
-function sameId(target,expected,kind){try{const stat=lstatSync(target);return !stat.isSymbolicLink()&&stat[kind]()&&stat.dev===expected[0]&&stat.ino===expected[1]}catch{return false}}
-function ownedTree(root){const tree=enumerate(root),entries=new Map([['',{kind:'isDirectory',id:id(lstatSync(root))}]]);for(const relative of tree.dirs)entries.set(relative,{kind:'isDirectory',id:id(lstatSync(path.join(root,...relative.split('/'))))});for(const relative of tree.files){const target=path.join(root,...relative.split('/')),stat=lstatSync(target),bytes=readRegular(target);entries.set(relative,{kind:'isFile',id:id(stat),size:stat.size,sha256:sha(bytes)})}return entries}
-function exactOwnedTree(root,inventory){try{const tree=enumerate(root),paths=['',...tree.dirs,...tree.files];if(paths.length!==inventory.size||paths.some(relative=>!inventory.has(relative)))return false;for(const relative of paths){const expected=inventory.get(relative),target=relative?path.join(root,...relative.split('/')):root;if(!sameId(target,expected.id,expected.kind))return false;if(expected.kind==='isFile'){const stat=lstatSync(target);if(stat.size!==expected.size||sha(readRegular(target))!==expected.sha256)return false}}return true}catch{return false}}
-function removeOwnedContainer(target,expected){try{if(!sameId(target,expected,'isDirectory'))return false;const dir=opendirSync(target);let empty;try{empty=dir.readSync()===null}finally{dir.closeSync()}if(!empty)return false;rmSync(target,{recursive:true});return true}catch{return false}}
-function rollbackOwnedArtifact(state){if(!state.artifactInstalled)return true;if(!exactOwnedTree(state.output,state.inventory))return false;try{rmSync(state.output,{recursive:true});fsyncDir(path.dirname(state.output));state.artifactInstalled=false;return true}catch{return false}}
-function cleanupOwned(state){if(state.phase==='preMarker')rollbackOwnedArtifact(state);if(state.descriptorTempId&&sameId(state.descriptorTemp,state.descriptorTempId,'isFile'))try{rmSync(state.descriptorTemp)}catch{};if(state.stageContainerId){const ownedStage=!state.artifactInstalled&&sameId(state.stage,state.stageId,'isDirectory')&&(!state.inventory||exactOwnedTree(state.stage,state.inventory));if(ownedStage&&sameId(state.stageContainer,state.stageContainerId,'isDirectory'))try{rmSync(state.stageContainer,{recursive:true})}catch{};removeOwnedContainer(state.stageContainer,state.stageContainerId)}}
+function ownedTree(root){const tree=enumerate(root),rootStat=lstatSync(root),entries=new Map([['',{kind:'directory',id:id(rootStat),mode:rootStat.mode&0o7777}]]);for(const relative of tree.dirs){const stat=lstatSync(path.join(root,...relative.split('/')));entries.set(relative,{kind:'directory',id:id(stat),mode:stat.mode&0o7777})}for(const relative of tree.files){const target=path.join(root,...relative.split('/')),stat=lstatSync(target),bytes=readRegular(target);entries.set(relative,{kind:'file',id:id(stat),mode:stat.mode&0o7777,size:stat.size,sha256:sha(bytes)})}return entries}
+function inventoryJson(inventory){return[...inventory].map(([relative,entry])=>({path:relative,...entry}))}
+function anchoredCleanup(state,{containerOnly=false}={}){
+  const preMarker=state.phase==='preMarker',artifact=!containerOnly&&preMarker&&state.artifactInstalled&&state.inventory?{name:path.basename(state.output),inventory:inventoryJson(state.inventory)}:null
+  const descriptor=!containerOnly&&preMarker&&state.descriptorTempInventory?{name:path.basename(state.descriptorTemp),...state.descriptorTempInventory}:null
+  const stage=!containerOnly&&!state.artifactInstalled&&state.inventory?{container:path.basename(state.stageContainer),containerId:state.stageContainerId,root:path.basename(state.stage),inventory:inventoryJson(state.inventory)}:null
+  const container=state.stageContainerPresent&&(containerOnly||state.artifactInstalled)?{name:path.basename(state.stageContainer),id:state.stageContainerId}:null
+  const request={parent:{dev:state.parent.dev,ino:state.parent.ino,uid:state.parent.uid},stage,artifact,descriptor,container}
+  try{execFileSync('/usr/bin/python3',[CLEANUP_HELPER],{input:Buffer.from(JSON.stringify(request)),stdio:['pipe','ignore','ignore',state.parent.fd],env:{PATH:'/usr/bin:/bin',LANG:'C'},timeout:30_000,maxBuffer:1_024});if(container)state.stageContainerPresent=false;if(artifact)state.artifactInstalled=false;return true}catch{return false}
+}
+function cleanupOwned(state){anchoredCleanup(state)}
 function existing(target){try{return lstatSync(target)}catch(error){if(error.code==='ENOENT')return null;throw error}}
 function expectedDirectories(payloads){const dirs=new Set();for(const relative of payloads.keys()){let parent=path.posix.dirname(relative);while(parent!=='.'){dirs.add(parent);parent=path.posix.dirname(parent)}}return[...dirs].sort(compareCodeUnits)}
 function hasExactCanonicalMode(stat,expected){return(stat.mode&0o7777)===expected}
@@ -88,15 +95,15 @@ export async function finalizeCertification(argv=process.argv.slice(2)){
   if(outputExisting||descriptorExisting){if(!outputExisting||!descriptorExisting)fail();await resumeExactPair({args,descriptorPath,publicPayloads,descriptorBytes,outputParentAuthority});return descriptor}
   boundary('before-stage-create');revalidateOutputParent(outputParentAuthority)
   const stageContainer=path.join(outputParent,`.certification-final-${randomBytes(16).toString('hex')}`),stage=path.join(stageContainer,version),descriptorTemp=path.join(outputParent,`.certification-descriptor-${randomBytes(16).toString('hex')}`);mkdirSync(stage,{recursive:true,mode:0o700})
-  const state={active:true,handlingSignal:false,phase:'preMarker',artifactInstalled:false,output:args.output,stageContainer,stage,descriptorTemp,stageContainerId:id(lstatSync(stageContainer)),stageId:id(lstatSync(stage)),descriptorTempId:null,inventory:null},restoreSignals=installSignalHandlers(state)
+  const state={active:true,handlingSignal:false,phase:'preMarker',artifactInstalled:false,output:args.output,stageContainer,stage,descriptorTemp,stageContainerId:id(lstatSync(stageContainer)),stageId:id(lstatSync(stage)),stageContainerPresent:true,descriptorTempInventory:null,inventory:null,parent:outputParentAuthority},restoreSignals=installSignalHandlers(state)
   try{
     writeTree(stage,publicPayloads);fsyncTree(stage);state.inventory=ownedTree(stage);boundary('before-descriptor-temp-create');revalidateOutputParent(outputParentAuthority)
-    const dfd=openSync(descriptorTemp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);state.descriptorTempId=id(fstatSync(dfd));try{writeFileSync(dfd,descriptorBytes);fsyncSync(dfd)}finally{closeSync(dfd)}
+    const dfd=openSync(descriptorTemp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);try{writeFileSync(dfd,descriptorBytes);fsyncSync(dfd);const stat=fstatSync(dfd);state.descriptorTempInventory={id:id(stat),mode:stat.mode&0o7777,size:stat.size,sha256:sha(descriptorBytes)}}finally{closeSync(dfd)}
     await verifyDataAtlasArtifact(stage,{candidatePath:descriptorTemp,sourceDecisionSetPath:args.decisionSet,sourceRegistryPath:args.registry})
-    boundary('before-artifact-commit');revalidateOutputParent(outputParentAuthority);atomicNoReplace(stage,args.output);state.artifactInstalled=true;if(!removeOwnedContainer(stageContainer,state.stageContainerId))fail();fsyncDir(path.dirname(args.output))
+    boundary('before-artifact-commit');revalidateOutputParent(outputParentAuthority);atomicNoReplace(stage,args.output);state.artifactInstalled=true;if(!anchoredCleanup(state,{containerOnly:true}))fail();fsyncSync(outputParentAuthority.fd)
     if(process.env.DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT==='rollback-identity-mismatch'){writeFileSync(path.join(args.output,'.rollback-identity-mismatch'),'foreign-change',{flag:'wx',mode:0o600});fail()}
     await pause('before-descriptor');boundary('before-descriptor-commit');revalidateOutputParent(outputParentAuthority);fault('descriptor-commit');atomicNoReplace(descriptorTemp,descriptorPath);state.phase='markerLinked';boundary('after-descriptor-marker');revalidateOutputParent(outputParentAuthority);await pause('marker-linked')
-    fault('descriptor-parent-fsync');fsyncDir(path.dirname(args.output));state.phase='durableCommitted';boundary('after-parent-fsync');revalidateOutputParent(outputParentAuthority)
+    fault('descriptor-parent-fsync');fsyncSync(outputParentAuthority.fd);state.phase='durableCommitted';boundary('after-parent-fsync');revalidateOutputParent(outputParentAuthority)
     try{await pause('after-descriptor');fault('post-durable-readback');await verifyDataAtlasArtifact(args.output,{candidatePath:descriptorPath,sourceDecisionSetPath:args.decisionSet,sourceRegistryPath:args.registry})}catch{}
     boundary('before-success-return');revalidateOutputParent(outputParentAuthority);return descriptor
   }finally{state.active=false;restoreSignals();cleanupOwned(state)}

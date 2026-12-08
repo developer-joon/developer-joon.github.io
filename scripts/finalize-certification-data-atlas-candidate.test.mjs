@@ -104,6 +104,29 @@ async function assertPairUnchanged(before){
   for(const [target,dev,ino,mode,bytes] of before){const after=await lstat(target);assert.deepEqual([after.dev,after.ino,after.mode],[dev,ino,mode],target);if(bytes)assert.equal((await readFile(target)).equals(bytes),true,target)}
 }
 
+async function snapshotRelativeTree(root){
+  const out=[]
+  async function walk(relative=''){
+    const target=relative?path.join(root,...relative.split('/')):root,stat=await lstat(target)
+    out.push([relative,stat.dev,stat.ino,stat.mode,stat.isFile()?sha(await readFile(target)):null])
+    if(stat.isDirectory())for(const entry of (await readdir(target)).sort())await walk(relative?`${relative}/${entry}`:entry)
+  }
+  await walk();return out
+}
+
+async function replaceOutputParent(prepared,f,kind){
+  const moved=`${prepared.outputParent}-moved`,replacementTarget=path.join(f.root,`replacement-target-${kind}`),sentinel=Buffer.from(`replacement-${kind}\n`),sentinelName='sentinel'
+  await rename(prepared.outputParent,moved);await mkdir(replacementTarget,{mode:0o700});await writeFile(path.join(replacementTarget,sentinelName),sentinel,{mode:0o600})
+  if(kind==='directory')await rename(replacementTarget,prepared.outputParent);else await symlink(replacementTarget,prepared.outputParent)
+  const replacementStat=await lstat(prepared.outputParent),resolvedTarget=kind==='directory'?prepared.outputParent:replacementTarget,sentinelPath=path.join(resolvedTarget,sentinelName),targetStat=await lstat(resolvedTarget),sentinelStat=await lstat(sentinelPath)
+  return{moved,replacementTarget,resolvedTarget,sentinelPath,sentinel,replacementStat,targetStat,sentinelStat,async assertUnchanged(){
+    const replacementAfter=await lstat(prepared.outputParent),targetAfter=await lstat(resolvedTarget),sentinelAfter=await lstat(sentinelPath)
+    assert.deepEqual([replacementAfter.dev,replacementAfter.ino,replacementAfter.mode],[replacementStat.dev,replacementStat.ino,replacementStat.mode])
+    assert.deepEqual([targetAfter.dev,targetAfter.ino,targetAfter.mode],[targetStat.dev,targetStat.ino,targetStat.mode])
+    assert.deepEqual([sentinelAfter.dev,sentinelAfter.ino,sentinelAfter.mode],[sentinelStat.dev,sentinelStat.ino,sentinelStat.mode]);assert.equal((await readFile(sentinelPath)).equals(sentinel),true)
+  },async restore(){await rm(prepared.outputParent,{recursive:true,force:true});await rename(moved,prepared.outputParent)}}
+}
+
 async function coherentlyMutateCandidate(f,c,mutate){
   const parent=path.join(f.root,`mutation-${Math.random().toString(16).slice(2)}`),output=path.join(parent,c.version);await mkdir(parent,{mode:0o700});await cp(c.output,output,{recursive:true});const candidatePath=path.join(parent,'candidate-v1.json');await cp(c.candidatePath,candidatePath)
   const projectionPath=path.join(output,'verification/certification.json'),projection=JSON.parse(await readFile(projectionPath)),manifestPath=path.join(output,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath));await mutate({projection,manifest,output})
@@ -264,6 +287,45 @@ await test('output parent pathname replacement with a symlink is rejected before
   assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[1,null,'','certification-finalizer: finalization-failed\n']);assert.equal((await lstat(prepared.outputParent)).isSymbolicLink(),true);assert.deepEqual(await readdir(moved),[]);assert.deepEqual(await readdir(replacement),[])
   await rm(prepared.outputParent);await rename(moved,prepared.outputParent);moved=null;assert.equal(run(prepared.argv).status,0)
 }finally{if(moved){await rm(prepared.outputParent,{force:true});await rename(moved,prepared.outputParent).catch(()=>{})}await f.cleanup()}})
+
+await test('pathname replacement cleanup and rollback stay anchored to the retained output parent',async t=>{
+  const cases=[
+    ['before-stage-create','empty'],['before-descriptor-temp-create','empty'],['before-artifact-commit','empty'],['before-descriptor-commit','empty'],
+    ['after-descriptor-marker','pair'],['after-parent-fsync','pair'],['before-success-return','pair'],
+  ]
+  let ordinal=0
+  for(const kind of ['directory','symlink'])for(const [boundary,outcome] of cases)await t.test(`${kind} ${boundary}`,async()=>{const f=await fixture();let replacement;try{
+    const prepared=await prepare(f,`2027-05-${String(++ordinal).padStart(2,'0')}`)
+    const result=await runAtBoundary(prepared,boundary,async()=>{replacement=await replaceOutputParent(prepared,f,kind)})
+    assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[1,null,'','certification-finalizer: finalization-failed\n']);await replacement.assertUnchanged()
+    if(outcome==='empty')assert.deepEqual(await readdir(replacement.moved),[])
+    else{await verifyDataAtlasArtifact(path.join(replacement.moved,prepared.version),{candidatePath:path.join(replacement.moved,'candidate-v1.json'),sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath});await assertNoFinalizerResidue(replacement.moved)}
+    const before=outcome==='pair'?await snapshotRelativeTree(replacement.moved):null;await replacement.restore();replacement=null
+    const retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);if(before)assert.deepEqual(await snapshotRelativeTree(prepared.outputParent),before);await assertNoFinalizerResidue(prepared.outputParent)
+  }finally{if(replacement)await replacement.restore().catch(()=>{});await f.cleanup()}})
+})
+
+await test('mutated owned stage trees are preserved rather than partly deleted during anchored cleanup',async t=>{
+  const mutations=[
+    ['extra-file',async stage=>writeFile(path.join(stage,'extra'),'foreign',{mode:0o600})],
+    ['symlink',async stage=>symlink('/dev/null',path.join(stage,'foreign-link'))],
+    ['mode',async stage=>chmod(path.join(stage,'manifest.json'),0o640)],
+    ['hash',async stage=>writeFile(path.join(stage,'manifest.json'),'foreign-change')],
+  ]
+  let ordinal=14
+  for(const [name,mutate] of mutations)await t.test(name,async()=>{const f=await fixture();let replacement;try{
+    const prepared=await prepare(f,`2027-05-${String(++ordinal).padStart(2,'0')}`)
+    const result=await runAtBoundary(prepared,'before-descriptor-temp-create',async()=>{
+      const [container]=await waitForFinalStage(prepared.outputParent),stage=path.join(prepared.outputParent,container,prepared.version);await mutate(stage);replacement=await replaceOutputParent(prepared,f,'directory')
+    })
+    assert.deepEqual([result.status,result.signal,result.stdout,result.stderr],[1,null,'','certification-finalizer: finalization-failed\n']);await replacement.assertUnchanged()
+    const [container]=await waitForFinalStage(replacement.moved);const stage=path.join(replacement.moved,container,prepared.version);await lstat(stage)
+    if(name==='extra-file')assert.equal((await readFile(path.join(stage,'extra'),'utf8')),'foreign')
+    else if(name==='symlink')assert.equal((await lstat(path.join(stage,'foreign-link'))).isSymbolicLink(),true)
+    else if(name==='mode')assert.equal((await lstat(path.join(stage,'manifest.json'))).mode&0o7777,0o640)
+    else assert.equal((await readFile(path.join(stage,'manifest.json'),'utf8')),'foreign-change')
+  }finally{await f.cleanup()}})
+})
 
 await test('fresh finalization creates only exact canonical 0600 files and 0700 directories',async()=>{const f=await fixture();try{
   const prepared=await prepare(f,'2027-02-04'),result=run(prepared.argv);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'',''])
