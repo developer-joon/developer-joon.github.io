@@ -6,13 +6,13 @@ const MAX_STATUS_BYTES=1024
 
 function signalGroup(pid,signal){try{process.kill(-pid,signal)}catch(error){if(error.code!=='ESRCH')throw error}}
 
-export async function superviseCleanup({helper,request,parentFd,deadlineMs=30_000,termGraceMs=250,env={},onEscalation=()=>{}}){
-  let input
-  try{input=Buffer.from(JSON.stringify(request))}catch{return 'rejected'}
-  if(input.length===0||input.length>MAX_REQUEST)return 'rejected'
+export async function superviseCleanup({helper,request,expectedOwner,expectedRoles,expectedControl,parentFd,deadlineMs=30_000,termGraceMs=250,env={},onEscalation=()=>{}}){
+  let input,authority
+  try{input=Buffer.from(JSON.stringify(request));authority=JSON.stringify({owner:expectedOwner,roles:expectedRoles,control:expectedControl})}catch{return 'rejected'}
+  if(input.length===0||input.length>MAX_REQUEST||authority.length===0||authority.length>4096)return 'rejected'
   let child
   try{
-    child=spawn('/usr/bin/python3',[helper],{
+    child=spawn('/usr/bin/python3',[helper,authority],{
       detached:true,
       env:{PATH:'/usr/bin:/bin',LANG:'C',...env},
       stdio:['pipe','pipe','pipe',parentFd],

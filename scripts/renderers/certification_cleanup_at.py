@@ -22,6 +22,15 @@ MAX_REQUEST = 128 * 1024 * 1024
 MAX_SAFE_INTEGER = (1 << 53) - 1
 MAX_UID = (1 << 32) - 1
 PARENT_FD = 3
+OWNER_SERVICE = "certifications"
+OWNER_PROTOCOL = "certification-cleanup"
+OWNER_VERSION = "v1"
+DESCRIPTOR_NAME = "candidate-v1.json"
+DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+STAGE_NAME = re.compile(r"\.certification-final-[a-f0-9]{32}")
+DESCRIPTOR_TEMP_NAME = re.compile(r"\.certification-descriptor-[a-f0-9]{32}")
+CONTROL_NAME = re.compile(r"\.certification-cleanup-[a-f0-9]{32}")
+QUARANTINE_NAME = re.compile(r"\.certification-quarantine-[a-f0-9]{16}-(artifact|descriptor|stage|container)-[a-f0-9]{16}")
 
 
 def reject():
@@ -167,12 +176,12 @@ def parse_parent(value):
 
 
 def parse_stage(operation):
-    exact_keys(operation, {"container", "containerId", "root", "inventory"})
-    container = child_name(operation["container"])
-    if re.fullmatch(r"\.certification-final-[0-9a-f]{32}", container) is None:
+    exact_keys(operation, {"name", "containerId", "root", "inventory"})
+    name = child_name(operation["name"])
+    if STAGE_NAME.fullmatch(name) is None:
         reject()
     return {
-        "container": container,
+        "name": name,
         "containerId": identity(operation["containerId"]),
         "root": child_name(operation["root"]),
         "inventory": parse_inventory(operation["inventory"]),
@@ -181,25 +190,29 @@ def parse_stage(operation):
 
 def parse_artifact(operation):
     exact_keys(operation, {"name", "inventory"})
-    return {"name": child_name(operation["name"]), "inventory": parse_inventory(operation["inventory"])}
+    name = child_name(operation["name"])
+    if DATASET_NAME.fullmatch(name) is None:
+        reject()
+    return {"name": name, "inventory": parse_inventory(operation["inventory"])}
 
 
 def parse_file(operation):
-    exact_keys(operation, {"name", "id", "mode", "size", "sha256"})
+    exact_keys(operation, {"name", "temporary", "id", "mode", "size", "sha256"})
     name = child_name(operation["name"])
-    if re.fullmatch(r"\.certification-descriptor-[0-9a-f]{32}", name) is None:
+    temporary = child_name(operation["temporary"])
+    if name != DESCRIPTOR_NAME or DESCRIPTOR_TEMP_NAME.fullmatch(temporary) is None:
         reject()
     size = integer(operation["size"], MAX_FILE)
     digest = string(operation["sha256"])
     if size == 0 or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         reject()
-    return {"name": name, "id": identity(operation["id"]), "mode": integer(operation["mode"], 0o7777), "size": size, "sha256": digest}
+    return {"name": name, "temporary": temporary, "id": identity(operation["id"]), "mode": integer(operation["mode"], 0o7777), "size": size, "sha256": digest}
 
 
 def parse_container(operation):
     exact_keys(operation, {"name", "id"})
     name = child_name(operation["name"])
-    if re.fullmatch(r"\.certification-final-[0-9a-f]{32}", name) is None:
+    if STAGE_NAME.fullmatch(name) is None:
         reject()
     return {"name": name, "id": identity(operation["id"])}
 
@@ -213,21 +226,58 @@ def optional_operation(value, parser):
 
 
 def parse_owner(value):
-    exact_keys(value, {"artifact", "descriptor"})
-    return {"artifact": child_name(value["artifact"]), "descriptor": child_name(value["descriptor"])}
+    exact_keys(value, {"service", "protocol", "version", "artifact", "descriptor", "transaction", "stage", "container"})
+    artifact = child_name(value["artifact"])
+    descriptor = child_name(value["descriptor"])
+    transaction = string(value["transaction"])
+    stage = value["stage"]
+    container = value["container"]
+    if value["service"] != OWNER_SERVICE or value["protocol"] != OWNER_PROTOCOL or value["version"] != OWNER_VERSION:
+        reject()
+    if DATASET_NAME.fullmatch(artifact) is None or descriptor != DESCRIPTOR_NAME or re.fullmatch(r"[a-f0-9]{64}", transaction) is None:
+        reject()
+    if stage is not None and (type(stage) is not str or STAGE_NAME.fullmatch(stage) is None):
+        reject()
+    if container is not None and (type(container) is not str or STAGE_NAME.fullmatch(container) is None):
+        reject()
+    if stage is not None and container is not None:
+        reject()
+    return {"service": OWNER_SERVICE, "protocol": OWNER_PROTOCOL, "version": OWNER_VERSION, "artifact": artifact, "descriptor": descriptor, "transaction": transaction, "stage": stage, "container": container}
 
 
 def parse_request(request):
-    if type(request) is not dict or set(request) not in ({"parent", "stage", "artifact", "descriptor", "container"}, {"parent", "stage", "artifact", "descriptor", "container", "owner"}):
-        reject()
-    return {
+    exact_keys(request, {"parent", "stage", "artifact", "descriptor", "container", "owner"})
+    parsed = {
         "parent": parse_parent(request["parent"]),
         "stage": optional_operation(request["stage"], parse_stage),
         "artifact": optional_operation(request["artifact"], parse_artifact),
         "descriptor": optional_operation(request["descriptor"], parse_file),
         "container": optional_operation(request["container"], parse_container),
-        **({"owner": parse_owner(request["owner"])} if "owner" in request else {}),
+        "owner": parse_owner(request["owner"]),
     }
+    return parsed
+
+
+def validate_relations(request, expected):
+    owner = request["owner"]
+    roles = expected["roles"]
+    authority_owner = {key: owner[key] for key in ("service", "protocol", "version", "artifact", "descriptor", "transaction")}
+    if authority_owner != expected["owner"] or owner["artifact"] == owner["descriptor"]:
+        reject()
+    if request["artifact"] is not None and request["artifact"]["name"] != roles["artifact"]:
+        reject()
+    if request["descriptor"] is not None and (request["descriptor"]["name"] != roles["descriptor"] or request["descriptor"]["temporary"] != roles["descriptorTemporary"]):
+        reject()
+    if request["stage"] is not None and (request["stage"]["name"] != roles["stage"] or request["stage"]["root"] != roles["artifact"]):
+        reject()
+    if request["container"] is not None and request["container"]["name"] != roles["container"]:
+        reject()
+    if request["stage"] is not None and request["container"] is not None:
+        reject()
+    expected_stage_owner = roles["stage"] if request["stage"] is not None else None
+    expected_container_owner = roles["container"] if request["container"] is not None else None
+    if owner["stage"] != expected_stage_owner or owner["container"] != expected_container_owner:
+        reject()
 
 
 def stat_matches(observed, expected):
@@ -281,7 +331,7 @@ def verify_inventory_name(parent_fd, root_name, inventory):
 
 
 def verify_stage(operation):
-    container = operation["container"]
+    container = operation["name"]
     root = operation["root"]
     container_id = operation["containerId"]
     container_fd = open_directory(container, PARENT_FD)
@@ -303,8 +353,8 @@ def verify_artifact(operation):
 
 def verify_file(operation):
     expected = {"kind": "file", "id": operation["id"], "mode": operation["mode"], "size": operation["size"], "sha256": operation["sha256"]}
-    observed = os.stat(operation["name"], dir_fd=PARENT_FD, follow_symlinks=False)
-    return stat_matches(observed, expected) and read_hash(operation["name"], PARENT_FD, expected)
+    observed = os.stat(operation["temporary"], dir_fd=PARENT_FD, follow_symlinks=False)
+    return stat_matches(observed, expected) and read_hash(operation["temporary"], PARENT_FD, expected)
 
 
 def verify_empty_container(operation):
@@ -327,12 +377,12 @@ def verify_parent(parent):
 
 
 def operation_name(key, operation):
-    return operation["container"] if key == "stage" else operation["name"]
+    return operation["temporary"] if key == "descriptor" else operation["name"]
 
 
 def renamed_operation(key, operation, name):
     copy = dict(operation)
-    copy["container" if key == "stage" else "name"] = name
+    copy["temporary" if key == "descriptor" else "name"] = name
     return copy
 
 
@@ -347,7 +397,8 @@ def build_plan(request):
         operation = request[key]
         if operation is not None:
             plan.append((key, operation_name(key, operation), operation, verifier))
-    if len({item[1] for item in plan}) != len(plan):
+    canonical = [item[1] for item in plan]
+    if len(set(canonical)) != len(canonical) or any(CONTROL_NAME.fullmatch(name) or QUARANTINE_NAME.fullmatch(name) for name in canonical):
         reject()
     return plan
 
@@ -389,13 +440,28 @@ def rename_noreplace(source, destination):
 
 
 def canonical_request(request):
-    return (json.dumps(request, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+    wire = dict(request)
+    for role in ("artifact", "stage"):
+        if wire[role] is not None:
+            operation = dict(wire[role])
+            operation["inventory"] = [{"path": name, **operation["inventory"][name]} for name in sorted(operation["inventory"])]
+            wire[role] = operation
+    return (json.dumps(wire, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def transaction_names(request, count):
-    digest = hashlib.sha256(canonical_request(request)).hexdigest()
-    control = f".certification-cleanup-{digest[:32]}"
-    quarantines = [f".certification-quarantine-{digest[:24]}-{index:02x}" for index in range(count)]
+    transaction = request["owner"]["transaction"]
+    control = f".certification-cleanup-{transaction[:32]}"
+    plan = build_plan(request)
+    if len(plan) != count:
+        reject()
+    quarantines = []
+    for key, canonical, _, _ in plan:
+        role_digest = hashlib.sha256(f"{transaction}\0{key}\0{canonical}".encode("utf-8")).hexdigest()
+        quarantines.append(f".certification-quarantine-{transaction[:16]}-{key}-{role_digest[:16]}")
+    all_names = [control, *quarantines, *(item[1] for item in plan)]
+    if CONTROL_NAME.fullmatch(control) is None or any(QUARANTINE_NAME.fullmatch(name) is None for name in quarantines) or len(set(all_names)) != len(all_names):
+        reject()
     return control, quarantines
 
 
@@ -666,11 +732,16 @@ def cleanup_control_before_mutation(control):
         raise SystemExit(13)
 
 
-def execute(request, plan):
+def execute(request, plan, expected):
     request_bytes = canonical_request(request)
     control, quarantines = transaction_names(request, len(plan))
+    authority_owner = {key: request["owner"][key] for key in ("service", "protocol", "version", "artifact", "descriptor", "transaction")}
+    if authority_owner != expected["owner"] or control != expected["control"]:
+        raise SystemExit(12)
     control_exists = not absent(control)
     if not control_exists:
+        if any(not absent(quarantine) for quarantine in quarantines):
+            raise SystemExit(12)
         if not verify_all(request["parent"], plan):
             raise SystemExit(12)
         test_stop_after_initial_verify()
@@ -783,22 +854,53 @@ def execute(request, plan):
         raise SystemExit(13)
 
 
+def parse_expected(raw):
+    value = json.loads(raw, object_pairs_hook=exact_object, parse_constant=lambda _value: reject())
+    exact_keys(value, {"owner", "roles", "control"})
+    exact_keys(value["owner"], {"service", "protocol", "version", "artifact", "descriptor", "transaction"})
+    owner = value["owner"]
+    artifact = child_name(owner["artifact"])
+    descriptor = child_name(owner["descriptor"])
+    transaction = string(owner["transaction"])
+    if owner["service"] != OWNER_SERVICE or owner["protocol"] != OWNER_PROTOCOL or owner["version"] != OWNER_VERSION or DATASET_NAME.fullmatch(artifact) is None or descriptor != DESCRIPTOR_NAME or re.fullmatch(r"[a-f0-9]{64}", transaction) is None:
+        reject()
+    owner = {"service": OWNER_SERVICE, "protocol": OWNER_PROTOCOL, "version": OWNER_VERSION, "artifact": artifact, "descriptor": descriptor, "transaction": transaction}
+    exact_keys(value["roles"], {"artifact", "descriptor", "descriptorTemporary", "stage", "container"})
+    roles = {key: child_name(value["roles"][key]) for key in ("artifact", "descriptor", "descriptorTemporary", "stage", "container")}
+    stage = f".certification-final-{transaction[:32]}"
+    wanted_roles = {"artifact": artifact, "descriptor": descriptor, "descriptorTemporary": f".certification-descriptor-{transaction[:32]}", "stage": stage, "container": stage}
+    if roles != wanted_roles:
+        reject()
+    control = child_name(value["control"])
+    if CONTROL_NAME.fullmatch(control) is None or control != f".certification-cleanup-{transaction[:32]}":
+        reject()
+    return {"owner": owner, "roles": roles, "control": control}
+
+
 def main():
     if sys.platform != "linux":
         reject()
+    if len(sys.argv) != 2:
+        reject()
+    expected = parse_expected(sys.argv[1])
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if not raw or len(raw) > MAX_REQUEST:
         reject()
     request = parse_request(json.loads(raw, object_pairs_hook=exact_object, parse_constant=lambda _value: reject()))
+    validate_relations(request, expected)
     plan = build_plan(request)
     if not plan:
+        control, _ = transaction_names(request, 0)
+        authority_owner = {key: request["owner"][key] for key in ("service", "protocol", "version", "artifact", "descriptor", "transaction")}
+        if authority_owner != expected["owner"] or control != expected["control"]:
+            raise SystemExit(12)
         if not verify_parent(request["parent"]):
             raise SystemExit(12)
         test_stop_after_initial_verify()
         if not verify_parent(request["parent"]):
             raise SystemExit(12)
         return
-    execute(request, plan)
+    execute(request, plan, expected)
 
 
 if __name__ == "__main__":

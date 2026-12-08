@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
@@ -45,18 +45,23 @@ function fsyncTree(root){const tree=enumerate(root);for(const relative of [...tr
 function atomicNoReplace(source,destination){try{const result=execFileSync('/usr/bin/python3',[RENAME_HELPER,source,destination],{encoding:'buffer',env:{PATH:'/usr/bin:/bin',LANG:'C'},timeout:5_000,maxBuffer:1_024});if(result.length!==0)fail()}catch{fail()}}
 function id(stat){return[stat.dev,stat.ino]}
 function ownedTree(root){const tree=enumerate(root),rootStat=lstatSync(root),entries=new Map([['',{kind:'directory',id:id(rootStat),mode:rootStat.mode&0o7777}]]);for(const relative of tree.dirs){const stat=lstatSync(path.join(root,...relative.split('/')));entries.set(relative,{kind:'directory',id:id(stat),mode:stat.mode&0o7777})}for(const relative of tree.files){const target=path.join(root,...relative.split('/')),stat=lstatSync(target),bytes=readRegular(target);entries.set(relative,{kind:'file',id:id(stat),mode:stat.mode&0o7777,size:stat.size,sha256:sha(bytes)})}return entries}
-function inventoryJson(inventory){return[...inventory].map(([relative,entry])=>({path:relative,...entry}))}
+function inventoryJson(inventory){return[...inventory].map(([relative,entry])=>({path:relative,...entry})).sort((a,b)=>compareCodeUnits(a.path,b.path))}
+function cleanupAuthority(artifact,transaction){return{service:'certifications',protocol:'certification-cleanup',version:'v1',artifact,descriptor:'candidate-v1.json',transaction}}
+function cleanupStage(transaction){return`.certification-final-${transaction.slice(0,32)}`}
+function cleanupDescriptorTemporary(transaction){return`.certification-descriptor-${transaction.slice(0,32)}`}
+function cleanupControl(transaction){return`.certification-cleanup-${transaction.slice(0,32)}`}
+function cleanupRoles(authority){const stage=cleanupStage(authority.transaction);return{artifact:authority.artifact,descriptor:authority.descriptor,descriptorTemporary:cleanupDescriptorTemporary(authority.transaction),stage,container:stage}}
 async function anchoredCleanup(state,{containerOnly=false}={}){
   if(state.cleanupIndeterminate)return'indeterminate'
   if(state.cleanupPromise)await state.cleanupPromise
   if(state.cleanupIndeterminate)return'indeterminate'
   const run=(async()=>{
   const preMarker=state.phase==='preMarker',artifact=!containerOnly&&preMarker&&state.artifactInstalled&&state.inventory?{name:path.basename(state.output),inventory:inventoryJson(state.inventory)}:null
-  const descriptor=!containerOnly&&preMarker&&state.descriptorTempInventory?{name:path.basename(state.descriptorTemp),...state.descriptorTempInventory}:null
-  const stage=!containerOnly&&!state.artifactInstalled&&state.inventory?{container:path.basename(state.stageContainer),containerId:state.stageContainerId,root:path.basename(state.stage),inventory:inventoryJson(state.inventory)}:null
+  const descriptor=!containerOnly&&preMarker&&state.descriptorTempInventory?{name:'candidate-v1.json',temporary:path.basename(state.descriptorTemp),...state.descriptorTempInventory}:null
+  const stage=!containerOnly&&!state.artifactInstalled&&state.inventory?{name:path.basename(state.stageContainer),containerId:state.stageContainerId,root:path.basename(state.stage),inventory:inventoryJson(state.inventory)}:null
   const container=state.stageContainerPresent&&(containerOnly||state.artifactInstalled)?{name:path.basename(state.stageContainer),id:state.stageContainerId}:null
-  const request={parent:{dev:state.parent.dev,ino:state.parent.ino,uid:state.parent.uid},stage,artifact,descriptor,container,owner:{artifact:path.basename(state.output),descriptor:'candidate-v1.json'}}
-  const result=await superviseCleanup({helper:CLEANUP_HELPER,request,parentFd:state.parent.fd})
+  const authority=cleanupAuthority(path.basename(state.output),state.transaction),request={parent:{dev:state.parent.dev,ino:state.parent.ino,uid:state.parent.uid},stage,artifact,descriptor,container,owner:{...authority,stage:stage?.name??null,container:container?.name??null}}
+  const result=await superviseCleanup({helper:CLEANUP_HELPER,request,expectedOwner:authority,expectedRoles:cleanupRoles(authority),expectedControl:cleanupControl(authority.transaction),parentFd:state.parent.fd})
   if(result==='indeterminate')state.cleanupIndeterminate=true
   if(result==='cleaned'){if(container)state.stageContainerPresent=false;if(artifact)state.artifactInstalled=false}
   return result
@@ -65,14 +70,15 @@ async function anchoredCleanup(state,{containerOnly=false}={}){
   try{return await run}finally{if(state.cleanupPromise===run)state.cleanupPromise=null}
 }
 async function cleanupOwned(state){return anchoredCleanup(state)}
-async function reconcileRetainedCleanup(parent,artifactName){
+async function reconcileRetainedCleanup(parent,authority){
   const controls=readdirSync(parent.target).filter(name=>/^\.certification-cleanup-[0-9a-f]{32}$/.test(name))
   for(const control of controls){
     const requestPath=path.join(parent.target,control,'request.json');let bytes
     try{const fd=openSync(requestPath,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const stat=fstatSync(fd);if(!stat.isFile()||stat.size<=0||stat.size>MAX_TOTAL)fail();bytes=readFileSync(fd)}finally{closeSync(fd)}}catch{fail()}
     let request;try{request=JSON.parse(bytes)}catch{fail()}
-    if(request?.owner?.artifact!==artifactName||request?.owner?.descriptor!=='candidate-v1.json'||request?.parent?.dev!==parent.dev||request?.parent?.ino!==parent.ino||request?.parent?.uid!==parent.uid)fail()
-    const outcome=await superviseCleanup({helper:CLEANUP_HELPER,request,parentFd:parent.fd});if(outcome!=='cleaned')fail()
+    const expectedControl=cleanupControl(authority.transaction)
+    if(!bytes.equals(canonical(request))||control!==expectedControl||request?.owner?.service!==authority.service||request?.owner?.protocol!==authority.protocol||request?.owner?.version!==authority.version||request?.owner?.artifact!==authority.artifact||request?.owner?.descriptor!==authority.descriptor||request?.owner?.transaction!==authority.transaction||request?.parent?.dev!==parent.dev||request?.parent?.ino!==parent.ino||request?.parent?.uid!==parent.uid)fail()
+    const outcome=await superviseCleanup({helper:CLEANUP_HELPER,request,expectedOwner:authority,expectedRoles:cleanupRoles(authority),expectedControl,parentFd:parent.fd});if(outcome!=='cleaned')fail()
   }
 }
 function existing(target){try{return lstatSync(target)}catch(error){if(error.code==='ENOENT')return null;throw error}}
@@ -98,7 +104,7 @@ async function pause(name){if(process.env.DATA_ATLAS_CERTIFICATION_FINALIZER_PAU
 function boundary(name){if(process.env.DATA_ATLAS_CERTIFICATION_FINALIZER_BOUNDARY!==name)return;writeFileSync(process.env.DATA_ATLAS_CERTIFICATION_FINALIZER_BOUNDARY_READY,`${process.pid}\n`,{flag:'wx',mode:0o600});process.kill(process.pid,'SIGSTOP')}
 function installSignalHandlers(state){const handlers=new Map(),restore=()=>{for(const [signal,handler] of handlers)process.removeListener(signal,handler)};for(const [signal,code] of [['SIGINT',130],['SIGTERM',143]]){const handler=async()=>{if(!state.active||state.handlingSignal)return;state.handlingSignal=true;await cleanupOwned(state);state.active=false;restore();process.exit(code)};handlers.set(signal,handler);process.on(signal,handler)}return restore}
 export async function finalizeCertification(argv=process.argv.slice(2)){
-  validateSeams();const args=parseArgs(argv),outputParent=path.dirname(args.output),outputParentAuthority=establishOutputParent(outputParent);try{await reconcileRetainedCleanup(outputParentAuthority,path.basename(args.output));realDirectory(args.rendered,{privateMode:true});realDirectory(path.dirname(args.decisionSet),{privateMode:true});realDirectory(path.dirname(args.registry));if(path.basename(args.rendered)!==`${path.basename(args.output)}-rendered`)fail();const descriptorPath=path.join(outputParent,'candidate-v1.json')
+  validateSeams();const args=parseArgs(argv),outputParent=path.dirname(args.output),outputParentAuthority=establishOutputParent(outputParent);try{realDirectory(args.rendered,{privateMode:true});realDirectory(path.dirname(args.decisionSet),{privateMode:true});realDirectory(path.dirname(args.registry));if(path.basename(args.rendered)!==`${path.basename(args.output)}-rendered`)fail();const descriptorPath=path.join(outputParent,'candidate-v1.json')
   const version=path.basename(args.output),validated=validateRendered(args.rendered,version),decisionBytes=readRegular(args.decisionSet,2*1024*1024),registryBytes=readRegular(args.registry,2*1024*1024),decisionDigest=sha(decisionBytes)
   const authority=validatePublicationAuthority({candidate:provisional(version,validated.page.generatedAt,decisionDigest),decisionSetPath:args.decisionSet,sourceRegistryPath:args.registry});if(!equal(authority.decisionSet.entries.map(x=>x.sourceId),SOURCES))fail()
   const publicPayloads=new Map();for(const relative of ['schemas/certification-v1.schema.json','search-index.json','shards/0000.json',...validated.page.pages.map(x=>x.route).sort(compareCodeUnits)])publicPayloads.set(relative,validated.bytes.get(relative))
@@ -112,11 +118,11 @@ export async function finalizeCertification(argv=process.argv.slice(2)){
   if(!manifestSchema.safeParse(manifest).success)fail();const manifestBytes=canonical(manifest),totalBytes=manifestFiles.reduce((n,x)=>n+x.byteCount,0),receipt={schemaVersion:'verifier-receipt-v1',service:'certifications',datasetVersion:version,manifestSha256:sha(manifestBytes),verifiedAt:validated.page.generatedAt,verifierVersion:'data-atlas-artifact-verifier-v1',status:'verified',totals:{files:manifestFiles.length,pages:manifest.pages.length,records:manifest.recordCount,bytes:totalBytes},performance:{durationMs:0,peakMemoryBytes:0}}
   if(!verifierReceiptSchema.safeParse(receipt).success)fail();const receiptBytes=canonical(receipt);publicPayloads.set('manifest.json',manifestBytes);publicPayloads.set('verification/receipt.json',receiptBytes)
   const pins=[...publicPayloads].map(([p,b])=>({path:p,sha256:sha(b)})).sort((a,b)=>compareCodeUnits(a.path,b.path)),descriptor={schemaVersion:'candidate-v1',service:'certifications',datasetVersion:version,generatedAt:manifest.generatedAt,sources:SOURCES,sourceDecisionSetSha256:decisionDigest,manifestPath:'manifest.json',manifestSha256:sha(manifestBytes),verifierReceiptPath:'verification/receipt.json',verifierReceiptSha256:sha(receiptBytes),files:pins}
-  if(!candidateSchema.safeParse(descriptor).success)fail();try{assertCertificationPublicContent({candidate:descriptor,files:publicPayloads,graph:{descriptor,manifest,receipt,projection},sentinels:[args.rendered,args.decisionSet,args.registry,PRIVATE_COMPILATION,PRIVATE_PAGE,...authority.decisionSet.entries.map(entry=>entry.decisionPath)]})}catch{fail()}const descriptorBytes=canonical(descriptor),outputExisting=existing(args.output),descriptorExisting=existing(descriptorPath)
+  if(!candidateSchema.safeParse(descriptor).success)fail();try{assertCertificationPublicContent({candidate:descriptor,files:publicPayloads,graph:{descriptor,manifest,receipt,projection},sentinels:[args.rendered,args.decisionSet,args.registry,PRIVATE_COMPILATION,PRIVATE_PAGE,...authority.decisionSet.entries.map(entry=>entry.decisionPath)]})}catch{fail()}const descriptorBytes=canonical(descriptor),transaction=sha(Buffer.concat([descriptorBytes,decisionBytes,registryBytes])),cleanupOwner=cleanupAuthority(version,transaction);await reconcileRetainedCleanup(outputParentAuthority,cleanupOwner);const outputExisting=existing(args.output),descriptorExisting=existing(descriptorPath)
   if(outputExisting||descriptorExisting){if(!outputExisting||!descriptorExisting)fail();await resumeExactPair({args,descriptorPath,publicPayloads,descriptorBytes,outputParentAuthority});return descriptor}
   boundary('before-stage-create');revalidateOutputParent(outputParentAuthority)
-  const stageContainer=path.join(outputParent,`.certification-final-${randomBytes(16).toString('hex')}`),stage=path.join(stageContainer,version),descriptorTemp=path.join(outputParent,`.certification-descriptor-${randomBytes(16).toString('hex')}`);mkdirSync(stage,{recursive:true,mode:0o700})
-  const state={active:true,handlingSignal:false,phase:'preMarker',artifactInstalled:false,output:args.output,stageContainer,stage,descriptorTemp,stageContainerId:id(lstatSync(stageContainer)),stageId:id(lstatSync(stage)),stageContainerPresent:true,descriptorTempInventory:null,inventory:null,parent:outputParentAuthority},restoreSignals=installSignalHandlers(state)
+  const stageContainer=path.join(outputParent,cleanupStage(transaction)),stage=path.join(stageContainer,version),descriptorTemp=path.join(outputParent,cleanupDescriptorTemporary(transaction));mkdirSync(stageContainer,{mode:0o700});mkdirSync(stage,{mode:0o700})
+  const state={active:true,handlingSignal:false,phase:'preMarker',artifactInstalled:false,output:args.output,stageContainer,stage,descriptorTemp,stageContainerId:id(lstatSync(stageContainer)),stageId:id(lstatSync(stage)),stageContainerPresent:true,descriptorTempInventory:null,inventory:null,parent:outputParentAuthority,transaction},restoreSignals=installSignalHandlers(state)
   try{
     writeTree(stage,publicPayloads);fsyncTree(stage);state.inventory=ownedTree(stage);boundary('before-descriptor-temp-create');revalidateOutputParent(outputParentAuthority)
     const dfd=openSync(descriptorTemp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);try{writeFileSync(dfd,descriptorBytes);fsyncSync(dfd);const stat=fstatSync(dfd);state.descriptorTempInventory={id:id(stat),mode:stat.mode&0o7777,size:stat.size,sha256:sha(descriptorBytes)}}finally{closeSync(dfd)}
