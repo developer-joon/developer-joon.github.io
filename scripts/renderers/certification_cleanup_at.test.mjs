@@ -2,11 +2,11 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { closeSync, openSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
 
 const helper=path.join(import.meta.dirname,'certification_cleanup_at.py')
@@ -43,7 +43,7 @@ async function fixture(){
     descriptor:{name:descriptorName,id:[descriptorStat.dev,descriptorStat.ino],mode:descriptorStat.mode&0o7777,size:descriptorStat.size,sha256:sha(descriptorBytes)},
     container:{name:emptyContainerName,id:[emptyContainerStat.dev,emptyContainerStat.ino]},
   }
-  return{parent,descriptorPath,descriptorBytes,request,async cleanup(){await rm(parent,{recursive:true,force:true})}}
+  return{parent,descriptorPath,descriptorBytes,artifactPath,stageContainerPath,stagePath,emptyContainerPath,request,async cleanup(){await rm(parent,{recursive:true,force:true})}}
 }
 
 function run(parent,request,{raw=false}={}){const fd=openSync(parent,'r');try{return spawnSync('/usr/bin/python3',[helper],{input:raw?request:Buffer.from(JSON.stringify(request)),encoding:'utf8',stdio:['pipe','pipe','pipe',fd]})}finally{closeSync(fd)}}
@@ -64,6 +64,25 @@ async function rejectedWithoutMutation(label,mutate){await test(label,async()=>{
   assert.deepEqual([result.status,result.stdout,result.stderr],[12,'','']);assert.deepEqual(await snapshot(f.parent),before)
 }finally{await f.cleanup()}})}
 
+async function rejectedCurrentMutation(label,mutate,{reorder=false}={}){await test(label,async()=>{const f=await fixture();try{
+  await mutate(f)
+  const before=await snapshot(f.parent)
+  const request=reorder?{parent:f.request.parent,artifact:f.request.artifact,descriptor:f.request.descriptor,container:f.request.container,stage:f.request.stage}:f.request
+  const result=run(f.parent,request)
+  assert.deepEqual([result.status,result.stdout,result.stderr],[12,'',''])
+  assert.deepEqual(await snapshot(f.parent),before)
+}finally{await f.cleanup()}})}
+
+const mkfifo=target=>{const result=spawnSync('/usr/bin/mkfifo',[target]);assert.equal(result.status,0,result.stderr?.toString())}
+
+async function waitUntilStopped(pid){
+  for(let attempt=0;attempt<500;attempt++){
+    try{if(/^State:\s+T/m.test(await readFile(`/proc/${pid}/status`,'utf8')))return}catch{}
+    await new Promise(resolve=>setTimeout(resolve,2))
+  }
+  throw Error('cleanup helper did not stop after initial global verification')
+}
+
 await test('bool size is rejected before descriptor unlink',async()=>{const f=await fixture();try{
   f.request.descriptor.size=true
   const before=await snapshot(f.parent),result=run(f.parent,f.request)
@@ -81,6 +100,71 @@ await test('valid exact inventories clean artifact, descriptor, stage, and empty
   f.request.artifact.inventory.reverse() // Inventory order is deliberately non-semantic.
   const result=run(f.parent,f.request);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'','']);assert.deepEqual(await readdir(f.parent),[])
 }finally{await f.cleanup()}})
+
+await test('operation object key order is non-semantic for valid cleanup',async()=>{const f=await fixture();try{
+  const request={container:f.request.container,descriptor:f.request.descriptor,artifact:f.request.artifact,parent:f.request.parent,stage:f.request.stage}
+  const result=run(f.parent,request);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'','']);assert.deepEqual(await readdir(f.parent),[])
+}finally{await f.cleanup()}})
+
+await rejectedCurrentMutation('array-last stage mismatch is globally rejected before any operation deletion',async f=>{
+  await writeFile(path.join(f.stagePath,'c'),Buffer.from('stage-X'))
+},{reorder:true})
+
+for(const [label,mutate] of [
+  ['extra',f=>writeFile(path.join(f.stagePath,'extra'),Buffer.from('foreign'))],
+  ['missing',f=>rm(path.join(f.stagePath,'c'))],
+  ['replaced',async f=>{const target=path.join(f.stagePath,'c');await rm(target);await writeFile(target,Buffer.from('stage-c'),{mode:0o600})}],
+  ['symlink',async f=>{const target=path.join(f.stagePath,'c');await rm(target);await symlink(f.descriptorPath,target)}],
+  ['FIFO',async f=>{const target=path.join(f.stagePath,'c');await rm(target);mkfifo(target)}],
+  ['mode',f=>chmod(path.join(f.stagePath,'c'),0o640)],
+  ['size',f=>writeFile(path.join(f.stagePath,'c'),Buffer.from('stage-longer'))],
+  ['hash',f=>writeFile(path.join(f.stagePath,'c'),Buffer.from('stage-X'))],
+])await rejectedCurrentMutation(`stage ${label} mutation preserves every operation`,mutate)
+
+for(const [label,mutate] of [
+  ['replaced',async f=>{await rm(f.descriptorPath);await writeFile(f.descriptorPath,f.descriptorBytes,{mode:0o600})}],
+  ['symlink',async f=>{await rm(f.descriptorPath);await symlink(path.join(f.artifactPath,'a'),f.descriptorPath)}],
+  ['FIFO',async f=>{await rm(f.descriptorPath);mkfifo(f.descriptorPath)}],
+  ['mode',f=>chmod(f.descriptorPath,0o640)],
+  ['size',f=>writeFile(f.descriptorPath,Buffer.from('longer'))],
+  ['hash',f=>writeFile(f.descriptorPath,Buffer.from('y'))],
+])await rejectedCurrentMutation(`descriptor ${label} mutation preserves every operation`,mutate)
+
+for(const [label,mutate] of [
+  ['extra',f=>writeFile(path.join(f.artifactPath,'extra'),Buffer.from('foreign'))],
+  ['missing',f=>rm(path.join(f.artifactPath,'a'))],
+  ['replaced',async f=>{const target=path.join(f.artifactPath,'a');await rm(target);await writeFile(target,Buffer.from('artifact-a'),{mode:0o600})}],
+  ['symlink',async f=>{const target=path.join(f.artifactPath,'a');await rm(target);await symlink(f.descriptorPath,target)}],
+  ['FIFO',async f=>{const target=path.join(f.artifactPath,'a');await rm(target);mkfifo(target)}],
+  ['mode',f=>chmod(path.join(f.artifactPath,'a'),0o640)],
+  ['size',f=>writeFile(path.join(f.artifactPath,'a'),Buffer.from('artifact-longer'))],
+  ['hash',f=>writeFile(path.join(f.artifactPath,'a'),Buffer.from('artifact-X'))],
+])await rejectedCurrentMutation(`artifact ${label} mutation preserves every operation`,mutate)
+
+await rejectedCurrentMutation('empty container identity mutation preserves every operation',async f=>{
+  await rm(f.emptyContainerPath,{recursive:true});await mkdir(f.emptyContainerPath,{mode:0o700})
+})
+await rejectedCurrentMutation('stage root identity mutation preserves every operation',async f=>{
+  const moved=path.join(f.stageContainerPath,'moved-stage');await rename(f.stagePath,moved);await mkdir(f.stagePath,{mode:0o700});await writeFile(path.join(f.stagePath,'c'),Buffer.from('stage-c'),{mode:0o600})
+})
+await rejectedCurrentMutation('stage container identity mutation preserves every operation',async f=>{
+  const moved=path.join(f.parent,'moved-container');await rename(f.stageContainerPath,moved);await mkdir(f.stagePath,{recursive:true,mode:0o700});await writeFile(path.join(f.stagePath,'c'),Buffer.from('stage-c'),{mode:0o600})
+})
+
+await test('second global revalidation rejects a later operation mutation before deletion',async()=>{const f=await fixture();let child;try{
+  const fd=openSync(f.parent,'r')
+  child=spawn('/usr/bin/python3',[helper],{stdio:['pipe','pipe','pipe',fd],env:{PATH:'/usr/bin:/bin',LANG:'C',DATA_ATLAS_CERTIFICATION_CLEANUP_TEST_STOP_AFTER_VERIFY:'1'}})
+  closeSync(fd)
+  let stdout='',stderr='';child.stdout.setEncoding('utf8').on('data',chunk=>stdout+=chunk);child.stderr.setEncoding('utf8').on('data',chunk=>stderr+=chunk)
+  child.stdin.end(Buffer.from(JSON.stringify(f.request)))
+  await waitUntilStopped(child.pid)
+  await writeFile(path.join(f.stagePath,'c'),Buffer.from('stage-X'))
+  const before=await snapshot(f.parent),closed=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal})))
+  child.kill('SIGCONT')
+  const result=await closed;child=null
+  assert.deepEqual([result.code,result.signal,stdout,stderr],[12,null,'',''])
+  assert.deepEqual(await snapshot(f.parent),before)
+}finally{if(child){child.kill('SIGCONT');child.kill('SIGKILL')}await f.cleanup()}})
 
 const scalarMutations=[['bool',true],['float',1.5],['null',null],['string','1'],['negative',-1],['overflow',Number.MAX_SAFE_INTEGER+1]]
 for(const field of ['dev','ino','uid'])for(const [name,value] of scalarMutations)await rejectedWithoutMutation(`parent ${field} rejects ${name}`,request=>{request.parent[field]=value})

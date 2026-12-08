@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import stat
 import sys
 
@@ -261,11 +262,98 @@ def verify_inventory(root_fd, inventory):
     return actual == set(inventory)
 
 
-def remove_inventory(parent_fd, root_name, inventory):
+def verify_inventory_name(parent_fd, root_name, inventory):
     root_fd = open_directory(root_name, parent_fd)
     try:
         if not verify_inventory(root_fd, inventory):
             return False
+        named = os.stat(root_name, dir_fd=parent_fd, follow_symlinks=False)
+        return stat_matches(named, inventory[""]) and same_identity(os.fstat(root_fd), inventory[""]["id"])
+    finally:
+        os.close(root_fd)
+
+
+def verify_stage(operation):
+    container = operation["container"]
+    root = operation["root"]
+    container_id = operation["containerId"]
+    container_fd = open_directory(container, PARENT_FD)
+    try:
+        observed = os.fstat(container_fd)
+        if not stat.S_ISDIR(observed.st_mode) or not same_identity(observed, container_id) or (observed.st_mode & 0o7777) != 0o700 or os.listdir(container_fd) != [root]:
+            return False
+        if not verify_inventory_name(container_fd, root, operation["inventory"]):
+            return False
+        named = os.stat(container, dir_fd=PARENT_FD, follow_symlinks=False)
+        return stat.S_ISDIR(named.st_mode) and same_identity(named, container_id) and (named.st_mode & 0o7777) == 0o700 and os.listdir(container_fd) == [root]
+    finally:
+        os.close(container_fd)
+
+
+def verify_artifact(operation):
+    return verify_inventory_name(PARENT_FD, operation["name"], operation["inventory"])
+
+
+def verify_file(operation):
+    expected = {"kind": "file", "id": operation["id"], "mode": operation["mode"], "size": operation["size"], "sha256": operation["sha256"]}
+    observed = os.stat(operation["name"], dir_fd=PARENT_FD, follow_symlinks=False)
+    return stat_matches(observed, expected) and read_hash(operation["name"], PARENT_FD, expected)
+
+
+def verify_empty_container(operation):
+    name = operation["name"]
+    expected = operation["id"]
+    fd = open_directory(name, PARENT_FD)
+    try:
+        observed = os.fstat(fd)
+        if not stat.S_ISDIR(observed.st_mode) or not same_identity(observed, expected) or (observed.st_mode & 0o7777) != 0o700 or os.listdir(fd):
+            return False
+        named = os.stat(name, dir_fd=PARENT_FD, follow_symlinks=False)
+        return stat.S_ISDIR(named.st_mode) and same_identity(named, expected) and (named.st_mode & 0o7777) == 0o700
+    finally:
+        os.close(fd)
+
+
+def verify_parent(parent):
+    observed = os.fstat(PARENT_FD)
+    return stat.S_ISDIR(observed.st_mode) and [observed.st_dev, observed.st_ino, observed.st_uid] == [parent["dev"], parent["ino"], parent["uid"]]
+
+
+def build_plan(request):
+    plan = []
+    for key, verifier, remover in (
+        ("artifact", verify_artifact, delete_artifact),
+        ("descriptor", verify_file, delete_file),
+        ("stage", verify_stage, delete_stage),
+        ("container", verify_empty_container, delete_empty_container),
+    ):
+        operation = request[key]
+        if operation is not None:
+            name = operation["container"] if key == "stage" else operation["name"]
+            plan.append((key, name, operation, verifier, remover))
+    if len({item[1] for item in plan}) != len(plan):
+        reject()
+    return plan
+
+
+def verify_all(parent, plan):
+    if not verify_parent(parent):
+        return False
+    for _, _, operation, verifier, _ in plan:
+        if not verifier(operation):
+            return False
+    return verify_parent(parent)
+
+
+def test_stop_after_initial_verify():
+    # Deterministic test seam; the production finalizer passes a fixed environment.
+    if os.environ.get("DATA_ATLAS_CERTIFICATION_CLEANUP_TEST_STOP_AFTER_VERIFY") == "1":
+        os.kill(os.getpid(), signal.SIGSTOP)
+
+
+def delete_inventory(parent_fd, root_name, inventory):
+    root_fd = open_directory(root_name, parent_fd)
+    try:
         files = sorted((name for name, item in inventory.items() if item["kind"] == "file"), key=lambda name: (-name.count("/"), name))
         directories = sorted((name for name, item in inventory.items() if item["kind"] == "directory" and name), key=lambda name: (-name.count("/"), name))
         for relative_name in files:
@@ -305,7 +393,7 @@ def remove_inventory(parent_fd, root_name, inventory):
         os.close(root_fd)
 
 
-def remove_stage(operation):
+def delete_stage(operation):
     container = operation["container"]
     root = operation["root"]
     container_id = operation["containerId"]
@@ -315,7 +403,7 @@ def remove_stage(operation):
         observed = os.fstat(container_fd)
         if not stat.S_ISDIR(observed.st_mode) or not same_identity(observed, container_id) or (observed.st_mode & 0o7777) != 0o700 or os.listdir(container_fd) != [root]:
             return False
-        if not remove_inventory(container_fd, root, inventory):
+        if not delete_inventory(container_fd, root, inventory):
             return False
         if os.listdir(container_fd):
             return False
@@ -328,11 +416,11 @@ def remove_stage(operation):
         os.close(container_fd)
 
 
-def remove_artifact(operation):
-    return remove_inventory(PARENT_FD, operation["name"], operation["inventory"])
+def delete_artifact(operation):
+    return delete_inventory(PARENT_FD, operation["name"], operation["inventory"])
 
 
-def remove_file(operation):
+def delete_file(operation):
     name = operation["name"]
     expected = {"kind": "file", "id": operation["id"], "mode": operation["mode"], "size": operation["size"], "sha256": operation["sha256"]}
     observed = os.stat(name, dir_fd=PARENT_FD, follow_symlinks=False)
@@ -342,7 +430,7 @@ def remove_file(operation):
     return True
 
 
-def remove_empty_container(operation):
+def delete_empty_container(operation):
     name = operation["name"]
     expected = operation["id"]
     fd = open_directory(name, PARENT_FD)
@@ -373,31 +461,30 @@ def main():
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if not raw or len(raw) > MAX_REQUEST:
         reject()
+    # Phase A: parse and exact-schema preflight the complete request.
     request = parse_request(json.loads(raw, object_pairs_hook=exact_object, parse_constant=lambda _value: reject()))
     parent = request["parent"]
-    observed = os.fstat(PARENT_FD)
-    if not stat.S_ISDIR(observed.st_mode) or [observed.st_dev, observed.st_ino, observed.st_uid] != [parent["dev"], parent["ino"], parent["uid"]]:
-        reject()
-    success = True
+
+    # Phase B: build the complete deletion plan and verify every operation.
+    plan = build_plan(request)
+    if not verify_all(parent, plan):
+        raise SystemExit(12)
+    test_stop_after_initial_verify()
+
+    # Phase C: globally revalidate the frozen plan immediately before mutation.
+    if not verify_all(parent, plan):
+        raise SystemExit(12)
+
+    # Phase D: only a globally valid plan may reach the deletion loop.
     removed = []
-    for key, remover in (("artifact", remove_artifact), ("descriptor", remove_file), ("stage", remove_stage), ("container", remove_empty_container)):
-        operation = request[key]
-        if operation is None:
-            continue
-        try:
-            ok = remover(operation)
-        except (FileNotFoundError, FileExistsError, NotADirectoryError, OSError, ValueError):
-            ok = False
-        success = success and ok
-        if ok:
-            removed.append((key, operation["name"] if key != "stage" else operation["container"]))
+    for key, name, operation, _, remover in plan:
+        if not remover(operation):
+            raise SystemExit(12)
+        removed.append((key, name))
     if removed:
         os.fsync(PARENT_FD)
-        for _, name in removed:
-            if not absent(name):
-                success = False
-    if not success:
-        raise SystemExit(12)
+        if any(not absent(name) for _, name in removed):
+            raise SystemExit(12)
 
 
 if __name__ == "__main__":

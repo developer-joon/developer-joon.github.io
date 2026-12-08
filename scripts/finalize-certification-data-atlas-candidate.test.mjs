@@ -333,8 +333,9 @@ await test('fresh finalization creates only exact canonical 0600 files and 0700 
   for(const [target,,,mode,bytes] of snapshot)assert.equal(mode&0o7777,bytes===null?0o700:0o600,target)
 }finally{await f.cleanup()}})
 
-await test('rollback preserves an installed artifact whose exact owned inventory changed',async()=>{const f=await fixture();try{
-  const prepared=await prepare(f,'2026-12-29'),failed=run(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT:'rollback-identity-mismatch'});assert.deepEqual([failed.status,failed.stdout,failed.stderr],[1,'','certification-finalizer: finalization-failed\n']);assert.equal((await readFile(path.join(prepared.output,'.rollback-identity-mismatch'))).toString(),'foreign-change');await assert.rejects(lstat(prepared.candidatePath));await assertNoFinalizerResidue(prepared.outputParent)
+await test('rollback preserves every requested operation when installed artifact inventory changed',async()=>{const f=await fixture();try{
+  const prepared=await prepare(f,'2026-12-29'),failed=run(prepared.argv,{DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT:'rollback-identity-mismatch'});assert.deepEqual([failed.status,failed.stdout,failed.stderr],[1,'','certification-finalizer: finalization-failed\n']);assert.equal((await readFile(path.join(prepared.output,'.rollback-identity-mismatch'))).toString(),'foreign-change');await assert.rejects(lstat(prepared.candidatePath))
+  const residue=(await readdir(prepared.outputParent)).filter(name=>name.startsWith('.certification-descriptor-'));assert.equal(residue.length,1);const descriptorStat=await lstat(path.join(prepared.outputParent,residue[0]));assert.equal(descriptorStat.isFile(),true);assert.equal(descriptorStat.mode&0o7777,0o600);assert.ok(descriptorStat.size>0)
 }finally{await f.cleanup()}})
 
 await test('signals before, during, and after the durable descriptor marker respect the commit boundary',async t=>{
