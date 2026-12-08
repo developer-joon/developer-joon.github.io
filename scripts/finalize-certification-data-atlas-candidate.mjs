@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -12,6 +12,7 @@ import { canonicalJsonBytes, verifyDataAtlasArtifact } from './verify-data-atlas
 import { validateCertificationCompilationReceipt, validateCertificationRecordRuntime } from './renderers/certification.mjs'
 import { validateCertificationProjection } from './certification-verification-projection.mjs'
 import { assertCertificationPublicContent } from './certification-public-content-policy.mjs'
+import { superviseCleanup } from './renderers/certification_cleanup_supervisor.mjs'
 
 const SOURCES=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-ntq-qualification-metadata','hrdkorea-ntq-qualification-statistics']
 const PRIVATE_COMPILATION='compilation/certification-receipt.json',PRIVATE_PAGE='verification/page-receipt.json'
@@ -45,15 +46,35 @@ function atomicNoReplace(source,destination){try{const result=execFileSync('/usr
 function id(stat){return[stat.dev,stat.ino]}
 function ownedTree(root){const tree=enumerate(root),rootStat=lstatSync(root),entries=new Map([['',{kind:'directory',id:id(rootStat),mode:rootStat.mode&0o7777}]]);for(const relative of tree.dirs){const stat=lstatSync(path.join(root,...relative.split('/')));entries.set(relative,{kind:'directory',id:id(stat),mode:stat.mode&0o7777})}for(const relative of tree.files){const target=path.join(root,...relative.split('/')),stat=lstatSync(target),bytes=readRegular(target);entries.set(relative,{kind:'file',id:id(stat),mode:stat.mode&0o7777,size:stat.size,sha256:sha(bytes)})}return entries}
 function inventoryJson(inventory){return[...inventory].map(([relative,entry])=>({path:relative,...entry}))}
-function anchoredCleanup(state,{containerOnly=false}={}){
+async function anchoredCleanup(state,{containerOnly=false}={}){
+  if(state.cleanupIndeterminate)return'indeterminate'
+  if(state.cleanupPromise)await state.cleanupPromise
+  if(state.cleanupIndeterminate)return'indeterminate'
+  const run=(async()=>{
   const preMarker=state.phase==='preMarker',artifact=!containerOnly&&preMarker&&state.artifactInstalled&&state.inventory?{name:path.basename(state.output),inventory:inventoryJson(state.inventory)}:null
   const descriptor=!containerOnly&&preMarker&&state.descriptorTempInventory?{name:path.basename(state.descriptorTemp),...state.descriptorTempInventory}:null
   const stage=!containerOnly&&!state.artifactInstalled&&state.inventory?{container:path.basename(state.stageContainer),containerId:state.stageContainerId,root:path.basename(state.stage),inventory:inventoryJson(state.inventory)}:null
   const container=state.stageContainerPresent&&(containerOnly||state.artifactInstalled)?{name:path.basename(state.stageContainer),id:state.stageContainerId}:null
-  const request={parent:{dev:state.parent.dev,ino:state.parent.ino,uid:state.parent.uid},stage,artifact,descriptor,container}
-  try{execFileSync('/usr/bin/python3',[CLEANUP_HELPER],{input:Buffer.from(JSON.stringify(request)),stdio:['pipe','ignore','ignore',state.parent.fd],env:{PATH:'/usr/bin:/bin',LANG:'C'},timeout:30_000,maxBuffer:1_024});if(container)state.stageContainerPresent=false;if(artifact)state.artifactInstalled=false;return true}catch{return false}
+  const request={parent:{dev:state.parent.dev,ino:state.parent.ino,uid:state.parent.uid},stage,artifact,descriptor,container,owner:{artifact:path.basename(state.output),descriptor:'candidate-v1.json'}}
+  const result=await superviseCleanup({helper:CLEANUP_HELPER,request,parentFd:state.parent.fd})
+  if(result==='indeterminate')state.cleanupIndeterminate=true
+  if(result==='cleaned'){if(container)state.stageContainerPresent=false;if(artifact)state.artifactInstalled=false}
+  return result
+  })()
+  state.cleanupPromise=run
+  try{return await run}finally{if(state.cleanupPromise===run)state.cleanupPromise=null}
 }
-function cleanupOwned(state){anchoredCleanup(state)}
+async function cleanupOwned(state){return anchoredCleanup(state)}
+async function reconcileRetainedCleanup(parent,artifactName){
+  const controls=readdirSync(parent.target).filter(name=>/^\.certification-cleanup-[0-9a-f]{32}$/.test(name))
+  for(const control of controls){
+    const requestPath=path.join(parent.target,control,'request.json');let bytes
+    try{const fd=openSync(requestPath,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const stat=fstatSync(fd);if(!stat.isFile()||stat.size<=0||stat.size>MAX_TOTAL)fail();bytes=readFileSync(fd)}finally{closeSync(fd)}}catch{fail()}
+    let request;try{request=JSON.parse(bytes)}catch{fail()}
+    if(request?.owner?.artifact!==artifactName||request?.owner?.descriptor!=='candidate-v1.json'||request?.parent?.dev!==parent.dev||request?.parent?.ino!==parent.ino||request?.parent?.uid!==parent.uid)fail()
+    const outcome=await superviseCleanup({helper:CLEANUP_HELPER,request,parentFd:parent.fd});if(outcome!=='cleaned')fail()
+  }
+}
 function existing(target){try{return lstatSync(target)}catch(error){if(error.code==='ENOENT')return null;throw error}}
 function expectedDirectories(payloads){const dirs=new Set();for(const relative of payloads.keys()){let parent=path.posix.dirname(relative);while(parent!=='.'){dirs.add(parent);parent=path.posix.dirname(parent)}}return[...dirs].sort(compareCodeUnits)}
 function hasExactCanonicalMode(stat,expected){return(stat.mode&0o7777)===expected}
@@ -75,9 +96,9 @@ function validateSeams(){const fault=process.env.DATA_ATLAS_CERTIFICATION_FINALI
 function fault(name){if(process.env.DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT===name)fail()}
 async function pause(name){if(process.env.DATA_ATLAS_CERTIFICATION_FINALIZER_PAUSE===name)await new Promise(resolve=>setTimeout(resolve,30_000))}
 function boundary(name){if(process.env.DATA_ATLAS_CERTIFICATION_FINALIZER_BOUNDARY!==name)return;writeFileSync(process.env.DATA_ATLAS_CERTIFICATION_FINALIZER_BOUNDARY_READY,`${process.pid}\n`,{flag:'wx',mode:0o600});process.kill(process.pid,'SIGSTOP')}
-function installSignalHandlers(state){const handlers=new Map(),restore=()=>{for(const [signal,handler] of handlers)process.removeListener(signal,handler)};for(const [signal,code] of [['SIGINT',130],['SIGTERM',143]]){const handler=()=>{if(!state.active||state.handlingSignal)return;state.handlingSignal=true;cleanupOwned(state);state.active=false;restore();process.exit(code)};handlers.set(signal,handler);process.on(signal,handler)}return restore}
+function installSignalHandlers(state){const handlers=new Map(),restore=()=>{for(const [signal,handler] of handlers)process.removeListener(signal,handler)};for(const [signal,code] of [['SIGINT',130],['SIGTERM',143]]){const handler=async()=>{if(!state.active||state.handlingSignal)return;state.handlingSignal=true;await cleanupOwned(state);state.active=false;restore();process.exit(code)};handlers.set(signal,handler);process.on(signal,handler)}return restore}
 export async function finalizeCertification(argv=process.argv.slice(2)){
-  validateSeams();const args=parseArgs(argv),outputParent=path.dirname(args.output),outputParentAuthority=establishOutputParent(outputParent);try{realDirectory(args.rendered,{privateMode:true});realDirectory(path.dirname(args.decisionSet),{privateMode:true});realDirectory(path.dirname(args.registry));if(path.basename(args.rendered)!==`${path.basename(args.output)}-rendered`)fail();const descriptorPath=path.join(outputParent,'candidate-v1.json')
+  validateSeams();const args=parseArgs(argv),outputParent=path.dirname(args.output),outputParentAuthority=establishOutputParent(outputParent);try{await reconcileRetainedCleanup(outputParentAuthority,path.basename(args.output));realDirectory(args.rendered,{privateMode:true});realDirectory(path.dirname(args.decisionSet),{privateMode:true});realDirectory(path.dirname(args.registry));if(path.basename(args.rendered)!==`${path.basename(args.output)}-rendered`)fail();const descriptorPath=path.join(outputParent,'candidate-v1.json')
   const version=path.basename(args.output),validated=validateRendered(args.rendered,version),decisionBytes=readRegular(args.decisionSet,2*1024*1024),registryBytes=readRegular(args.registry,2*1024*1024),decisionDigest=sha(decisionBytes)
   const authority=validatePublicationAuthority({candidate:provisional(version,validated.page.generatedAt,decisionDigest),decisionSetPath:args.decisionSet,sourceRegistryPath:args.registry});if(!equal(authority.decisionSet.entries.map(x=>x.sourceId),SOURCES))fail()
   const publicPayloads=new Map();for(const relative of ['schemas/certification-v1.schema.json','search-index.json','shards/0000.json',...validated.page.pages.map(x=>x.route).sort(compareCodeUnits)])publicPayloads.set(relative,validated.bytes.get(relative))
@@ -100,12 +121,12 @@ export async function finalizeCertification(argv=process.argv.slice(2)){
     writeTree(stage,publicPayloads);fsyncTree(stage);state.inventory=ownedTree(stage);boundary('before-descriptor-temp-create');revalidateOutputParent(outputParentAuthority)
     const dfd=openSync(descriptorTemp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);try{writeFileSync(dfd,descriptorBytes);fsyncSync(dfd);const stat=fstatSync(dfd);state.descriptorTempInventory={id:id(stat),mode:stat.mode&0o7777,size:stat.size,sha256:sha(descriptorBytes)}}finally{closeSync(dfd)}
     await verifyDataAtlasArtifact(stage,{candidatePath:descriptorTemp,sourceDecisionSetPath:args.decisionSet,sourceRegistryPath:args.registry})
-    boundary('before-artifact-commit');revalidateOutputParent(outputParentAuthority);atomicNoReplace(stage,args.output);state.artifactInstalled=true;if(!anchoredCleanup(state,{containerOnly:true}))fail();fsyncSync(outputParentAuthority.fd)
+    boundary('before-artifact-commit');revalidateOutputParent(outputParentAuthority);atomicNoReplace(stage,args.output);state.artifactInstalled=true;if(await anchoredCleanup(state,{containerOnly:true})!=='cleaned')fail();if(state.handlingSignal)await new Promise(()=>{});fsyncSync(outputParentAuthority.fd)
     if(process.env.DATA_ATLAS_CERTIFICATION_FINALIZER_FAULT==='rollback-identity-mismatch'){writeFileSync(path.join(args.output,'.rollback-identity-mismatch'),'foreign-change',{flag:'wx',mode:0o600});fail()}
     await pause('before-descriptor');boundary('before-descriptor-commit');revalidateOutputParent(outputParentAuthority);fault('descriptor-commit');atomicNoReplace(descriptorTemp,descriptorPath);state.phase='markerLinked';boundary('after-descriptor-marker');revalidateOutputParent(outputParentAuthority);await pause('marker-linked')
     fault('descriptor-parent-fsync');fsyncSync(outputParentAuthority.fd);state.phase='durableCommitted';boundary('after-parent-fsync');revalidateOutputParent(outputParentAuthority)
     try{await pause('after-descriptor');fault('post-durable-readback');await verifyDataAtlasArtifact(args.output,{candidatePath:descriptorPath,sourceDecisionSetPath:args.decisionSet,sourceRegistryPath:args.registry})}catch{}
     boundary('before-success-return');revalidateOutputParent(outputParentAuthority);return descriptor
-  }finally{state.active=false;restoreSignals();cleanupOwned(state)}
+  }finally{state.active=false;restoreSignals();await cleanupOwned(state)}
   }finally{closeSync(outputParentAuthority.fd)}}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){try{await finalizeCertification()}catch{process.stderr.write('certification-finalizer: finalization-failed\n');process.exitCode=1}}

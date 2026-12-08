@@ -46,7 +46,7 @@ async function fixture(){
   return{parent,descriptorPath,descriptorBytes,artifactPath,stageContainerPath,stagePath,emptyContainerPath,request,async cleanup(){await rm(parent,{recursive:true,force:true})}}
 }
 
-function run(parent,request,{raw=false}={}){const fd=openSync(parent,'r');try{return spawnSync('/usr/bin/python3',[helper],{input:raw?request:Buffer.from(JSON.stringify(request)),encoding:'utf8',stdio:['pipe','pipe','pipe',fd]})}finally{closeSync(fd)}}
+function run(parent,request,{raw=false,fault}={}){const fd=openSync(parent,'r');try{return spawnSync('/usr/bin/python3',[helper],{input:raw?request:Buffer.from(JSON.stringify(request)),encoding:'utf8',stdio:['pipe','pipe','pipe',fd],env:{PATH:'/usr/bin:/bin',LANG:'C',...(fault?{DATA_ATLAS_CERTIFICATION_CLEANUP_TEST_FAULT:fault}:{})}})}finally{closeSync(fd)}}
 
 async function snapshot(root){
   const out=[]
@@ -104,6 +104,22 @@ await test('valid exact inventories clean artifact, descriptor, stage, and empty
 await test('operation object key order is non-semantic for valid cleanup',async()=>{const f=await fixture();try{
   const request={container:f.request.container,descriptor:f.request.descriptor,artifact:f.request.artifact,parent:f.request.parent,stage:f.request.stage}
   const result=run(f.parent,request);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'','']);assert.deepEqual(await readdir(f.parent),[])
+}finally{await f.cleanup()}})
+
+await test('owner-bound request cleans under retained parent despite pathname mode drift',async()=>{const f=await fixture();try{
+  f.request.owner={artifact:'artifact',descriptor:'candidate-v1.json'};await chmod(f.parent,0o2700)
+  const result=run(f.parent,f.request);assert.deepEqual([result.status,result.stdout,result.stderr],[0,'','']);assert.deepEqual(await readdir(f.parent),[])
+}finally{await chmod(f.parent,0o700).catch(()=>{});await f.cleanup()}})
+
+await test('quarantine rename failure fully restores and reports rejected-no-mutation',async()=>{const f=await fixture();try{
+  const before=await snapshot(f.parent),result=run(f.parent,f.request,{fault:'rename-2'})
+  assert.deepEqual([result.status,result.stdout,result.stderr],[12,'','']);assert.deepEqual(await snapshot(f.parent),before)
+}finally{await f.cleanup()}})
+
+for(const fault of ['rename-2+restore-1','unlink-2','rmdir-1','fsync-precommit','fsync-postcommit'])await test(`${fault} is indeterminate and exact retry reconciles`,async()=>{const f=await fixture();try{
+  const failed=run(f.parent,f.request,{fault});assert.deepEqual([failed.status,failed.stdout,failed.stderr],[13,'',''],fault)
+  assert.ok((await readdir(f.parent)).some(name=>name.startsWith('.certification-cleanup-')),fault)
+  const retry=run(f.parent,f.request);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'',''],fault);assert.deepEqual(await readdir(f.parent),[],fault)
 }finally{await f.cleanup()}})
 
 await rejectedCurrentMutation('array-last stage mismatch is globally rejected before any operation deletion',async f=>{

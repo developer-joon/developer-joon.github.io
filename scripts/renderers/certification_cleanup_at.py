@@ -212,14 +212,21 @@ def optional_operation(value, parser):
     return parser(value)
 
 
+def parse_owner(value):
+    exact_keys(value, {"artifact", "descriptor"})
+    return {"artifact": child_name(value["artifact"]), "descriptor": child_name(value["descriptor"])}
+
+
 def parse_request(request):
-    exact_keys(request, {"parent", "stage", "artifact", "descriptor", "container"})
+    if type(request) is not dict or set(request) not in ({"parent", "stage", "artifact", "descriptor", "container"}, {"parent", "stage", "artifact", "descriptor", "container", "owner"}):
+        reject()
     return {
         "parent": parse_parent(request["parent"]),
         "stage": optional_operation(request["stage"], parse_stage),
         "artifact": optional_operation(request["artifact"], parse_artifact),
         "descriptor": optional_operation(request["descriptor"], parse_file),
         "container": optional_operation(request["container"], parse_container),
+        **({"owner": parse_owner(request["owner"])} if "owner" in request else {}),
     }
 
 
@@ -319,18 +326,27 @@ def verify_parent(parent):
     return stat.S_ISDIR(observed.st_mode) and [observed.st_dev, observed.st_ino, observed.st_uid] == [parent["dev"], parent["ino"], parent["uid"]]
 
 
+def operation_name(key, operation):
+    return operation["container"] if key == "stage" else operation["name"]
+
+
+def renamed_operation(key, operation, name):
+    copy = dict(operation)
+    copy["container" if key == "stage" else "name"] = name
+    return copy
+
+
 def build_plan(request):
     plan = []
-    for key, verifier, remover in (
-        ("artifact", verify_artifact, delete_artifact),
-        ("descriptor", verify_file, delete_file),
-        ("stage", verify_stage, delete_stage),
-        ("container", verify_empty_container, delete_empty_container),
+    for key, verifier in (
+        ("artifact", verify_artifact),
+        ("descriptor", verify_file),
+        ("stage", verify_stage),
+        ("container", verify_empty_container),
     ):
         operation = request[key]
         if operation is not None:
-            name = operation["container"] if key == "stage" else operation["name"]
-            plan.append((key, name, operation, verifier, remover))
+            plan.append((key, operation_name(key, operation), operation, verifier))
     if len({item[1] for item in plan}) != len(plan):
         reject()
     return plan
@@ -339,112 +355,236 @@ def build_plan(request):
 def verify_all(parent, plan):
     if not verify_parent(parent):
         return False
-    for _, _, operation, verifier, _ in plan:
-        if not verifier(operation):
+    for _, _, operation, verifier in plan:
+        try:
+            if not verifier(operation):
+                return False
+        except (FileNotFoundError, NotADirectoryError, OSError):
             return False
     return verify_parent(parent)
 
 
 def test_stop_after_initial_verify():
-    # Deterministic test seam; the production finalizer passes a fixed environment.
     if os.environ.get("DATA_ATLAS_CERTIFICATION_CLEANUP_TEST_STOP_AFTER_VERIFY") == "1":
         os.kill(os.getpid(), signal.SIGSTOP)
 
 
-def delete_inventory(parent_fd, root_name, inventory):
-    root_fd = open_directory(root_name, parent_fd)
+FAULTS = set(filter(None, os.environ.get("DATA_ATLAS_CERTIFICATION_CLEANUP_TEST_FAULT", "").split("+")))
+COUNTERS = {}
+
+
+def fault(kind):
+    COUNTERS[kind] = COUNTERS.get(kind, 0) + 1
+    if kind in FAULTS or f"{kind}-{COUNTERS[kind]}" in FAULTS:
+        raise OSError("injected cleanup fault")
+
+
+def rename_noreplace(source, destination):
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    result = libc.renameat2(PARENT_FD, source.encode(), PARENT_FD, destination.encode(), 1)
+    if result != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), source, destination)
+
+
+def canonical_request(request):
+    return (json.dumps(request, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def transaction_names(request, count):
+    digest = hashlib.sha256(canonical_request(request)).hexdigest()
+    control = f".certification-cleanup-{digest[:32]}"
+    quarantines = [f".certification-quarantine-{digest[:24]}-{index:02x}" for index in range(count)]
+    return control, quarantines
+
+
+def create_control(control, request_bytes):
+    os.mkdir(control, 0o700, dir_fd=PARENT_FD)
+    control_fd = open_directory(control, PARENT_FD)
     try:
-        files = sorted((name for name, item in inventory.items() if item["kind"] == "file"), key=lambda name: (-name.count("/"), name))
-        directories = sorted((name for name, item in inventory.items() if item["kind"] == "directory" and name), key=lambda name: (-name.count("/"), name))
-        for relative_name in files:
-            parent = relative_name.rpartition("/")[0]
-            name = relative_name.rpartition("/")[2]
-            fd = open_descendant(root_fd, parent)
+        os.fchmod(control_fd, 0o700)
+        fd = os.open("request.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=control_fd)
+        try:
+            view = memoryview(request_bytes)
+            while view:
+                written = os.write(fd, view)
+                view = view[written:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.fsync(control_fd)
+    finally:
+        os.close(control_fd)
+    os.fsync(PARENT_FD)
+
+
+def read_control(control, request_bytes):
+    control_fd = open_directory(control, PARENT_FD)
+    try:
+        observed = os.fstat(control_fd)
+        if (observed.st_mode & 0o7777) != 0o700 or observed.st_uid != os.getuid():
+            return None
+        names = set(os.listdir(control_fd))
+        if not names.issubset({"request.json", "committed"}) or "request.json" not in names:
+            return None
+        fd = os.open("request.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=control_fd)
+        try:
+            stat_value = os.fstat(fd)
+            if not stat.S_ISREG(stat_value.st_mode) or (stat_value.st_mode & 0o7777) != 0o600 or stat_value.st_size != len(request_bytes):
+                return None
+            content = b""
+            while len(content) <= len(request_bytes):
+                block = os.read(fd, min(1024 * 1024, len(request_bytes) + 1 - len(content)))
+                if not block:
+                    break
+                content += block
+        finally:
+            os.close(fd)
+        if content != request_bytes:
+            return None
+        return "committed" in names
+    finally:
+        os.close(control_fd)
+
+
+def mark_committed(control):
+    control_fd = open_directory(control, PARENT_FD)
+    try:
+        try:
+            fd = os.open("committed", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=control_fd)
+        except FileExistsError:
+            fd = None
+        if fd is not None:
             try:
-                observed = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                if not stat_matches(observed, inventory[relative_name]) or not read_hash(name, fd, inventory[relative_name]):
-                    return False
-                os.unlink(name, dir_fd=fd)
+                os.write(fd, b"v1\n")
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        os.fsync(control_fd)
+    finally:
+        os.close(control_fd)
+    os.fsync(PARENT_FD)
+
+
+def remove_control(control):
+    control_fd = open_directory(control, PARENT_FD)
+    try:
+        for name in ("committed", "request.json"):
+            try:
+                os.unlink(name, dir_fd=control_fd)
+            except FileNotFoundError:
+                pass
+        if os.listdir(control_fd):
+            raise OSError("foreign cleanup control entry")
+    finally:
+        os.close(control_fd)
+    os.rmdir(control, dir_fd=PARENT_FD)
+    os.fsync(PARENT_FD)
+
+
+def delete_inventory(parent_fd, root_name, inventory):
+    try:
+        root_fd = open_directory(root_name, parent_fd)
+    except FileNotFoundError:
+        return True
+    try:
+        root_observed = os.fstat(root_fd)
+        if not stat_matches(root_observed, inventory[""]):
+            return False
+        actual = {""}
+        pending = [""]
+        while pending:
+            directory = pending.pop()
+            fd = open_descendant(root_fd, directory)
+            try:
+                for name in os.listdir(fd):
+                    child_name(name)
+                    relative_name = f"{directory}/{name}" if directory else name
+                    expected = inventory.get(relative_name)
+                    if expected is None:
+                        return False
+                    observed = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    if not stat_matches(observed, expected):
+                        return False
+                    actual.add(relative_name)
+                    if expected["kind"] == "directory":
+                        pending.append(relative_name)
+                    elif not read_hash(name, fd, expected):
+                        return False
+            finally:
+                os.close(fd)
+        files = sorted((name for name in actual if name and inventory[name]["kind"] == "file"), key=lambda name: (-name.count("/"), name))
+        directories = sorted((name for name in actual if name and inventory[name]["kind"] == "directory"), key=lambda name: (-name.count("/"), name))
+        for relative_name in files:
+            fd = open_descendant(root_fd, relative_name.rpartition("/")[0])
+            try:
+                fault("unlink")
+                os.unlink(relative_name.rpartition("/")[2], dir_fd=fd)
             finally:
                 os.close(fd)
         for relative_name in directories:
-            parent = relative_name.rpartition("/")[0]
-            name = relative_name.rpartition("/")[2]
-            fd = open_descendant(root_fd, parent)
+            fd = open_descendant(root_fd, relative_name.rpartition("/")[0])
             try:
-                observed = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                if not stat_matches(observed, inventory[relative_name]):
-                    return False
+                name = relative_name.rpartition("/")[2]
                 child_fd = open_directory(name, fd)
                 try:
                     if os.listdir(child_fd):
                         return False
                 finally:
                     os.close(child_fd)
+                fault("rmdir")
                 os.rmdir(name, dir_fd=fd)
             finally:
                 os.close(fd)
-        root_observed = os.stat(root_name, dir_fd=parent_fd, follow_symlinks=False)
-        if not stat_matches(root_observed, inventory[""]) or os.listdir(root_fd):
+        if os.listdir(root_fd):
             return False
+        fault("rmdir")
         os.rmdir(root_name, dir_fd=parent_fd)
         return True
     finally:
         os.close(root_fd)
 
 
-def delete_stage(operation):
-    container = operation["container"]
-    root = operation["root"]
-    container_id = operation["containerId"]
-    inventory = operation["inventory"]
-    container_fd = open_directory(container, PARENT_FD)
+def delete_quarantine(key, quarantine, operation):
+    operation = renamed_operation(key, operation, quarantine)
+    if key == "artifact":
+        return delete_inventory(PARENT_FD, quarantine, operation["inventory"])
+    if key == "descriptor":
+        try:
+            if not verify_file(operation):
+                return False
+            fault("unlink")
+            os.unlink(quarantine, dir_fd=PARENT_FD)
+            return True
+        except FileNotFoundError:
+            return True
+    if key == "container":
+        try:
+            if not verify_empty_container(operation):
+                return False
+            fault("rmdir")
+            os.rmdir(quarantine, dir_fd=PARENT_FD)
+            return True
+        except FileNotFoundError:
+            return True
+    try:
+        container_fd = open_directory(quarantine, PARENT_FD)
+    except FileNotFoundError:
+        return True
     try:
         observed = os.fstat(container_fd)
-        if not stat.S_ISDIR(observed.st_mode) or not same_identity(observed, container_id) or (observed.st_mode & 0o7777) != 0o700 or os.listdir(container_fd) != [root]:
+        if not stat.S_ISDIR(observed.st_mode) or not same_identity(observed, operation["containerId"]) or (observed.st_mode & 0o7777) != 0o700:
             return False
-        if not delete_inventory(container_fd, root, inventory):
+        if not delete_inventory(container_fd, operation["root"], operation["inventory"]):
             return False
         if os.listdir(container_fd):
             return False
-        named = os.stat(container, dir_fd=PARENT_FD, follow_symlinks=False)
-        if not stat.S_ISDIR(named.st_mode) or not same_identity(named, container_id):
-            return False
-        os.rmdir(container, dir_fd=PARENT_FD)
+        fault("rmdir")
+        os.rmdir(quarantine, dir_fd=PARENT_FD)
         return True
     finally:
         os.close(container_fd)
-
-
-def delete_artifact(operation):
-    return delete_inventory(PARENT_FD, operation["name"], operation["inventory"])
-
-
-def delete_file(operation):
-    name = operation["name"]
-    expected = {"kind": "file", "id": operation["id"], "mode": operation["mode"], "size": operation["size"], "sha256": operation["sha256"]}
-    observed = os.stat(name, dir_fd=PARENT_FD, follow_symlinks=False)
-    if not stat_matches(observed, expected) or not read_hash(name, PARENT_FD, expected):
-        return False
-    os.unlink(name, dir_fd=PARENT_FD)
-    return True
-
-
-def delete_empty_container(operation):
-    name = operation["name"]
-    expected = operation["id"]
-    fd = open_directory(name, PARENT_FD)
-    try:
-        observed = os.fstat(fd)
-        if not stat.S_ISDIR(observed.st_mode) or not same_identity(observed, expected) or (observed.st_mode & 0o7777) != 0o700 or os.listdir(fd):
-            return False
-        named = os.stat(name, dir_fd=PARENT_FD, follow_symlinks=False)
-        if not stat.S_ISDIR(named.st_mode) or not same_identity(named, expected):
-            return False
-        os.rmdir(name, dir_fd=PARENT_FD)
-        return True
-    finally:
-        os.close(fd)
 
 
 def absent(name):
@@ -455,40 +595,216 @@ def absent(name):
         return True
 
 
+def valid_named(key, name, operation, verifier):
+    try:
+        return verifier(renamed_operation(key, operation, name))
+    except (FileNotFoundError, NotADirectoryError, OSError):
+        return False
+
+
+def inventory_recoverable(parent_fd, root_name, inventory):
+    try:
+        root_fd = open_directory(root_name, parent_fd)
+    except (FileNotFoundError, NotADirectoryError, OSError):
+        return False
+    try:
+        if not stat_matches(os.fstat(root_fd), inventory[""]):
+            return False
+        pending = [""]
+        while pending:
+            directory = pending.pop()
+            fd = open_descendant(root_fd, directory)
+            try:
+                for name in os.listdir(fd):
+                    relative_name = f"{directory}/{name}" if directory else name
+                    expected = inventory.get(relative_name)
+                    if expected is None:
+                        return False
+                    observed = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    if not stat_matches(observed, expected):
+                        return False
+                    if expected["kind"] == "directory":
+                        pending.append(relative_name)
+                    elif not read_hash(name, fd, expected):
+                        return False
+            finally:
+                os.close(fd)
+        return True
+    finally:
+        os.close(root_fd)
+
+
+def recoverable_named(key, name, operation):
+    changed = renamed_operation(key, operation, name)
+    if key == "artifact":
+        return inventory_recoverable(PARENT_FD, name, changed["inventory"])
+    if key in ("descriptor", "container"):
+        verifier = verify_file if key == "descriptor" else verify_empty_container
+        return valid_named(key, name, operation, verifier)
+    try:
+        container_fd = open_directory(name, PARENT_FD)
+    except (FileNotFoundError, NotADirectoryError, OSError):
+        return False
+    try:
+        observed = os.fstat(container_fd)
+        if not stat.S_ISDIR(observed.st_mode) or not same_identity(observed, changed["containerId"]) or (observed.st_mode & 0o7777) != 0o700:
+            return False
+        names = os.listdir(container_fd)
+        if not names:
+            return True
+        return names == [changed["root"]] and inventory_recoverable(container_fd, changed["root"], changed["inventory"])
+    finally:
+        os.close(container_fd)
+
+
+def cleanup_control_before_mutation(control):
+    if absent(control):
+        return
+    try:
+        remove_control(control)
+    except Exception:
+        raise SystemExit(13)
+
+
+def execute(request, plan):
+    request_bytes = canonical_request(request)
+    control, quarantines = transaction_names(request, len(plan))
+    control_exists = not absent(control)
+    if not control_exists:
+        if not verify_all(request["parent"], plan):
+            raise SystemExit(12)
+        test_stop_after_initial_verify()
+        if not verify_all(request["parent"], plan):
+            raise SystemExit(12)
+        try:
+            create_control(control, request_bytes)
+        except FileExistsError:
+            control_exists = True
+        except Exception:
+            cleanup_control_before_mutation(control)
+            raise SystemExit(12)
+    try:
+        committed = read_control(control, request_bytes)
+    except Exception:
+        raise SystemExit(13)
+    if committed is None:
+        raise SystemExit(13)
+
+    states = []
+    for (key, canonical, operation, verifier), quarantine in zip(plan, quarantines):
+        canonical_valid = valid_named(key, canonical, operation, verifier)
+        quarantine_valid = valid_named(key, quarantine, operation, verifier)
+        quarantine_recoverable = committed and not absent(quarantine) and recoverable_named(key, quarantine, operation)
+        if canonical_valid and absent(quarantine):
+            states.append("canonical")
+        elif (quarantine_valid or quarantine_recoverable) and absent(canonical):
+            states.append("quarantine")
+        elif committed and absent(canonical) and absent(quarantine):
+            states.append("deleted")
+        else:
+            raise SystemExit(13)
+
+    if not committed and "quarantine" in states and "canonical" in states:
+        restored = True
+        for index in range(len(plan) - 1, -1, -1):
+            if states[index] != "quarantine":
+                continue
+            try:
+                fault("restore")
+                rename_noreplace(quarantines[index], plan[index][1])
+                states[index] = "canonical"
+            except Exception:
+                restored = False
+                break
+        try:
+            os.fsync(PARENT_FD)
+        except Exception:
+            restored = False
+        if not restored or any(state != "canonical" for state in states):
+            raise SystemExit(13)
+
+    if not committed:
+        renamed = []
+        try:
+            for index, ((_, canonical, _, _), quarantine) in enumerate(zip(plan, quarantines)):
+                if states[index] == "quarantine":
+                    renamed.append(index)
+                    continue
+                fault("rename")
+                rename_noreplace(canonical, quarantine)
+                states[index] = "quarantine"
+                renamed.append(index)
+        except Exception:
+            restored = True
+            for index in reversed(renamed):
+                try:
+                    fault("restore")
+                    rename_noreplace(quarantines[index], plan[index][1])
+                    states[index] = "canonical"
+                except Exception:
+                    restored = False
+                    break
+            try:
+                os.fsync(PARENT_FD)
+            except Exception:
+                restored = False
+            if restored and all(state == "canonical" for state in states):
+                try:
+                    remove_control(control)
+                except Exception:
+                    raise SystemExit(13)
+                raise SystemExit(12)
+            raise SystemExit(13)
+        try:
+            fault("fsync-precommit")
+            os.fsync(PARENT_FD)
+            mark_committed(control)
+            committed = True
+            fault("fsync-postcommit")
+        except Exception:
+            raise SystemExit(13)
+
+    for (key, _, operation, _), quarantine in zip(plan, quarantines):
+        try:
+            if not delete_quarantine(key, quarantine, operation):
+                raise SystemExit(13)
+        except SystemExit:
+            raise
+        except Exception:
+            raise SystemExit(13)
+    try:
+        os.fsync(PARENT_FD)
+        if any(not absent(name) for name in quarantines) or any(not absent(name) for _, name, _, _ in plan):
+            raise SystemExit(13)
+        remove_control(control)
+    except SystemExit:
+        raise
+    except Exception:
+        raise SystemExit(13)
+
+
 def main():
     if sys.platform != "linux":
         reject()
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if not raw or len(raw) > MAX_REQUEST:
         reject()
-    # Phase A: parse and exact-schema preflight the complete request.
     request = parse_request(json.loads(raw, object_pairs_hook=exact_object, parse_constant=lambda _value: reject()))
-    parent = request["parent"]
-
-    # Phase B: build the complete deletion plan and verify every operation.
     plan = build_plan(request)
-    if not verify_all(parent, plan):
-        raise SystemExit(12)
-    test_stop_after_initial_verify()
-
-    # Phase C: globally revalidate the frozen plan immediately before mutation.
-    if not verify_all(parent, plan):
-        raise SystemExit(12)
-
-    # Phase D: only a globally valid plan may reach the deletion loop.
-    removed = []
-    for key, name, operation, _, remover in plan:
-        if not remover(operation):
+    if not plan:
+        if not verify_parent(request["parent"]):
             raise SystemExit(12)
-        removed.append((key, name))
-    if removed:
-        os.fsync(PARENT_FD)
-        if any(not absent(name) for _, name in removed):
+        test_stop_after_initial_verify()
+        if not verify_parent(request["parent"]):
             raise SystemExit(12)
+        return
+    execute(request, plan)
 
 
 if __name__ == "__main__":
     try:
         main()
+    except SystemExit:
+        raise
     except Exception:
         raise SystemExit(12)
