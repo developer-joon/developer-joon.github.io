@@ -45,6 +45,8 @@ INPUT_CONTRACT_VERSION = "apartment-management-cost-v1"
 MIN_SAMPLE_SIZE = 10
 MAX_RECORDS = 1000
 MAX_INPUT_BYTES = apartments.MAX_BYTES
+RECORD_BINDING_DOMAIN = b"breadlab:data-atlas:apartment-cohort-input-record:v1\0"
+SET_BINDING_DOMAIN = b"breadlab:data-atlas:apartment-cohort-input-set:v1\0"
 DIMENSION_PATHS = (
     "referenceMonth",
     "complex.region",
@@ -155,33 +157,23 @@ def _condition_key(conditions: dict[str, Any]) -> bytes:
     return apartments.canonical_bytes(conditions)
 
 
-def _input_projection(record: dict[str, Any]) -> dict[str, Any]:
-    """Return the pathless, non-custody projection used to bind inputs."""
-    return {
-        "schemaVersion": record["schemaVersion"],
-        "id": record["id"],
-        "kaptCode": record["kaptCode"],
-        "identityScope": record["identityScope"],
-        "conditions": _conditions(record),
-        "costs": [
-            {
-                "kind": cost["kind"],
-                "sourceId": cost["sourceId"],
-                "status": cost["status"],
-                "amountTotal": cost["amountTotal"],
-                "amountPerArea": cost["amountPerArea"],
-                "denominatorArea": cost["denominatorArea"],
-            }
-            for cost in record["costs"]
-        ],
-    }
-
-
 def _binding(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Bind complete canonical Task19a records without publishing their fields."""
     ordered = sorted(records, key=lambda record: record["id"])
     ids = [record["id"] for record in ordered]
-    projections = [_input_projection(record) for record in ordered]
-    digest = hashlib.sha256(apartments.canonical_bytes(projections)).hexdigest()
+    record_digests = [
+        {
+            "id": record["id"],
+            "sha256": hashlib.sha256(
+                RECORD_BINDING_DOMAIN + apartments.canonical_bytes(record)
+            ).hexdigest(),
+        }
+        for record in ordered
+    ]
+    digest_payload = {"recordCount": len(record_digests), "records": record_digests}
+    digest = hashlib.sha256(
+        SET_BINDING_DOMAIN + apartments.canonical_bytes(digest_payload)
+    ).hexdigest()
     return {"recordCount": len(ids), "recordIds": ids, "projectionSha256": digest}
 
 
@@ -314,21 +306,13 @@ def _string(max_length: int, *, pattern: str | None = None, const: str | None = 
 def contract_schema() -> dict[str, Any]:
     """Build the strict output schema deterministically from frozen constants."""
     decimal = _string(64, pattern=r"^(?:0|[1-9]\d*)\.\d{2}$")
-    floor = {
-        "type": "object",
-        "properties": {"value": decimal, "unit": {"const": "m2"}},
-        "required": ["value", "unit"],
-        "additionalProperties": False,
-    }
+    complex_properties = apartments.complex_schema_properties()
     conditions = {
         "type": "object",
         "properties": {
             "referenceMonth": _string(7, pattern=r"^\d{4}-(?:0[1-9]|1[0-2])$"),
-            "region": _string(256),
-            "householdCount": {"type": "integer", "minimum": 0, "maximum": 1_000_000},
-            "floorArea": floor,
-            "heatingType": _string(256),
-            "useApprovalDate": _string(10, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+            **{key: complex_properties[key] for key in
+               ("region", "householdCount", "floorArea", "heatingType", "useApprovalDate")},
         },
         "required": ["referenceMonth", "region", "householdCount", "floorArea", "heatingType", "useApprovalDate"],
         "additionalProperties": False,

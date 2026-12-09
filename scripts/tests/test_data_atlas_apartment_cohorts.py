@@ -69,6 +69,26 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
     def records(self, count, **kwargs):
         return [self.record(index, **kwargs) for index in range(count)]
 
+    def rehash_projection(self, record):
+        projection = {key: record[key] for key in
+                      ("kaptCode", "identityScope", "referenceMonth", "complex", "costs", "freshness")}
+        record["projectionSha256"] = hashlib.sha256(apartments.canonical_bytes(projection)).hexdigest()
+        apartments.validate_record(record)
+
+    def expected_complete_input_digest(self, records):
+        entries = []
+        for record in sorted(records, key=lambda item: item["id"]):
+            digest = hashlib.sha256(
+                b"breadlab:data-atlas:apartment-cohort-input-record:v1\0"
+                + apartments.canonical_bytes(record)
+            ).hexdigest()
+            entries.append({"id": record["id"], "sha256": digest})
+        payload = {"recordCount": len(entries), "records": entries}
+        return hashlib.sha256(
+            b"breadlab:data-atlas:apartment-cohort-input-set:v1\0"
+            + apartments.canonical_bytes(payload)
+        ).hexdigest()
+
     def test_ten_exact_comparables_emit_one_cohort_with_frozen_provenance(self):
         document, receipt = cohorts.compile_cohorts(self.records(10))
         self.assertEqual(document["schemaVersion"], "apartment-comparable-cohorts-v1")
@@ -229,6 +249,88 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         row["unit"] = "KRW" if row["metric"] == "amountPerArea" else "KRW/m2"
         self.assertTrue(list(validator.iter_errors(changed)))
         with self.assertRaises(cohorts.CohortError): cohorts.validate_compilation(changed, first[1], records)
+
+    def test_binding_hashes_complete_validated_record_bytes(self):
+        records = self.records(10)
+        document, receipt = cohorts.compile_cohorts(records)
+        expected = self.expected_complete_input_digest(records)
+        self.assertEqual(document["inputBinding"]["projectionSha256"], expected)
+        self.assertEqual(receipt["inputProjectionSha256"], expected)
+
+    def test_every_semantic_input_change_updates_document_and_receipt_binding(self):
+        records = self.records(10)
+        baseline_document, baseline_receipt = cohorts.compile_cohorts(records)
+        mutations = []
+
+        renamed = copy.deepcopy(records)
+        renamed[0]["complex"]["name"] += "x"
+        self.rehash_projection(renamed[0])
+        mutations.append(("complex.name", renamed))
+
+        observed = copy.deepcopy(records)
+        observed[0]["costs"][0]["sourceObservedAt"] = "2026-11-19T12:00:00+09:00"
+        self.rehash_projection(observed[0])
+        mutations.append(("cost.sourceObservedAt", observed))
+
+        refreshed = copy.deepcopy(records)
+        refreshed[0]["referenceMonth"] = "2026-11"
+        refreshed[0]["id"] = f"kapt:{refreshed[0]['kaptCode']}:2026-11"
+        refreshed[0]["freshness"]["freshThrough"] = "2027-01-01T00:00:00+09:00"
+        self.rehash_projection(refreshed[0])
+        mutations.append(("freshness", refreshed))
+
+        payload_bound = copy.deepcopy(records)
+        payload_bound[0]["sourcePayloadSha256"] = "f" * 64
+        apartments.validate_record(payload_bound[0])
+        mutations.append(("sourcePayloadSha256", payload_bound))
+
+        for field, changed_records in mutations:
+            with self.subTest(field=field):
+                changed_document, changed_receipt = cohorts.compile_cohorts(changed_records)
+                expected = self.expected_complete_input_digest(changed_records)
+                self.assertEqual(changed_document["inputBinding"]["projectionSha256"], expected)
+                self.assertEqual(changed_receipt["inputProjectionSha256"], expected)
+                self.assertNotEqual(changed_document["inputBinding"], baseline_document["inputBinding"])
+                self.assertNotEqual(changed_receipt["inputProjectionSha256"], baseline_receipt["inputProjectionSha256"])
+                self.assertNotEqual(changed_receipt["outputSha256"], baseline_receipt["outputSha256"])
+
+    def test_condition_schema_matches_representable_runtime_constraints(self):
+        records = self.records(10)
+        document, receipt = cohorts.compile_cohorts(records)
+        validator = jsonschema.Draft202012Validator(cohorts.contract_schema())
+
+        for floor in ("0.00", "-1.00"):
+            changed = copy.deepcopy(document)
+            changed["cohorts"][0]["conditions"]["floorArea"]["value"] = floor
+            with self.subTest(floor=floor):
+                self.assertTrue(list(validator.iter_errors(changed)))
+                with self.assertRaises(cohorts.CohortError):
+                    cohorts.validate_compilation(changed, receipt, records)
+
+        for invalid_date in ("2026-00-01", "2026-99-99", "2026-01-00", "2026-01-32"):
+            changed = copy.deepcopy(document)
+            changed["cohorts"][0]["conditions"]["useApprovalDate"] = invalid_date
+            with self.subTest(invalid_date=invalid_date):
+                self.assertTrue(list(validator.iter_errors(changed)))
+                with self.assertRaises(cohorts.CohortError):
+                    cohorts.validate_compilation(changed, receipt, records)
+
+    def test_real_calendar_validity_is_a_documented_runtime_refinement(self):
+        records = self.records(10)
+        document, receipt = cohorts.compile_cohorts(records)
+        validator = jsonschema.Draft202012Validator(cohorts.contract_schema())
+        changed = copy.deepcopy(document)
+        changed["cohorts"][0]["conditions"]["useApprovalDate"] = "2026-02-30"
+        self.assertFalse(list(validator.iter_errors(changed)))
+        with self.assertRaises(cohorts.CohortError):
+            cohorts.validate_compilation(changed, receipt, records)
+
+        for record in records:
+            record["complex"]["useApprovalDate"] = "2020-02-29"
+            self.rehash_projection(record)
+        valid_document, valid_receipt = cohorts.compile_cohorts(records)
+        self.assertFalse(list(validator.iter_errors(valid_document)))
+        cohorts.validate_compilation(valid_document, valid_receipt, records)
 
     def test_resource_limit_is_checked_before_iteration_sort_hash_or_validation(self):
         records = self.records(cohorts.MAX_RECORDS)

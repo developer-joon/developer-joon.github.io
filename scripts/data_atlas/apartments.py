@@ -59,6 +59,9 @@ DATASET=re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 MONTH=re.compile(r"(\d{4})-(0[1-9]|1[0-2])\Z")
 CALENDAR_DATE=re.compile(r"\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\Z")
 DECIMAL2=re.compile(r"(?:0|[1-9]\d*)\.\d{2}\Z")
+DECIMAL_PATTERN=r"^(?:0|[1-9]\d*)\.\d{2}$"
+POSITIVE_DECIMAL_PATTERN=r"^(?!0\.00$)(?:0|[1-9]\d*)\.\d{2}$"
+CALENDAR_DATE_PATTERN=r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$"
 RFC3339=re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)\Z")
 GEN_KST=re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?\+09:00\Z")
 KST_TIMESTAMP_PATTERN=r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?\+09:00$"
@@ -298,26 +301,29 @@ def _string_schema(max_length,pattern=None,enum=None,const=None):
     if const is not None:result["const"]=const
     return result
 
+def complex_schema_properties():
+    """Return fresh Task19a complex-property schema fragments."""
+    return {"name":_string_schema(256),"region":_string_schema(256),"householdCount":{"type":"integer","minimum":0,"maximum":1_000_000},
+            "floorArea":{"type":"object","properties":{"value":_string_schema(64,POSITIVE_DECIMAL_PATTERN),"unit":{"const":"m2"}},"required":["value","unit"],"additionalProperties":False},
+            "heatingType":_string_schema(256),"useApprovalDate":{**_string_schema(10,CALENDAR_DATE_PATTERN),"format":"date",
+            "description":"Lexical month/day ranges are schema-enforced; runtime validation refines this to a real Gregorian calendar date."}}
+
 def contract_schema():
     """Build the checked wire schema from the same constants as validation."""
-    decimal_pattern=r"^(?:0|[1-9]\d*)\.\d{2}$"
-    positive_pattern=r"^(?!0\.00$)(?:0|[1-9]\d*)\.\d{2}$"
-    def amount(unit, pattern=decimal_pattern, const=None):
+    def amount(unit, pattern=DECIMAL_PATTERN, const=None):
         value: dict[str, Any]={"type":"string"}
         if const is not None:value["const"]=const
         else:value.update({"pattern":pattern,"maxLength":64})
         return {"type":"object","properties":{"value":value,"unit":{"const":unit}},"required":["value","unit"],"additionalProperties":False}
-    denominator={"type":"object","properties":{"value":_string_schema(64,positive_pattern),"unit":{"const":"m2"}},"required":["value","unit"],"additionalProperties":False}
+    denominator={"type":"object","properties":{"value":_string_schema(64,POSITIVE_DECIMAL_PATTERN),"unit":{"const":"m2"}},"required":["value","unit"],"additionalProperties":False}
     def cost_schema(source):
         props={"kind":_string_schema(128),"sourceId":{"const":source},"status":_string_schema(32,enum=STATUSES),"amountTotal":{},"amountPerArea":{},"denominatorArea":denominator,"sourceObservedAt":_string_schema(40,KST_TIMESTAMP_PATTERN)}
         return {"type":"object","properties":props,"required":list(props),"additionalProperties":False,"oneOf":[
-            {"properties":{"status":{"const":"reported_value"},"amountTotal":amount("KRW",positive_pattern),"amountPerArea":amount("KRW/m2",positive_pattern)}},
+            {"properties":{"status":{"const":"reported_value"},"amountTotal":amount("KRW",POSITIVE_DECIMAL_PATTERN),"amountPerArea":amount("KRW/m2",POSITIVE_DECIMAL_PATTERN)}},
             {"properties":{"status":{"const":"reported_zero"},"amountTotal":amount("KRW",const="0.00"),"amountPerArea":amount("KRW/m2",const="0.00")}},
             {"properties":{"status":{"enum":["missing","withheld","invalid","out_of_range"]},"amountTotal":{"type":"null"},"amountPerArea":{"type":"null"}}},
         ]}
-    complex_props={"name":_string_schema(256),"region":_string_schema(256),"householdCount":{"type":"integer","minimum":0,"maximum":1_000_000},
-                   "floorArea":{"type":"object","properties":{"value":_string_schema(64,positive_pattern),"unit":{"const":"m2"}},"required":["value","unit"],"additionalProperties":False},
-                   "heatingType":_string_schema(256),"useApprovalDate":{**_string_schema(10,r"^\d{4}-\d{2}-\d{2}$"),"format":"date"}}
+    complex_props=complex_schema_properties()
     props={"schemaVersion":{"const":"apartment-management-cost-v1"},"id":_string_schema(128),"recordState":{"const":"in_scope"},
            "sourceRefs":{"type":"array","prefixItems":[{"const":x} for x in SOURCE_IDS],"items":False,"minItems":4,"maxItems":4},
            "sourceObservedAt":_string_schema(40,KST_TIMESTAMP_PATTERN),"sourcePayloadSha256":_string_schema(64,r"^[a-f0-9]{64}$"),"projectionSha256":_string_schema(64,r"^[a-f0-9]{64}$"),
