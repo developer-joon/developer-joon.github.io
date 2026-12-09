@@ -265,14 +265,37 @@
         ]
       },
       "license": {
-        "type": "공공데이터포털 이용정책; independent review pending",
+        "type": "공공데이터포털 이용정책; bounded normalized redistribution approved",
         "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
         "attribution": "출처: 국토교통부, 「국토교통부_공동주택 기본 정보제공 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15058453/openapi.do)",
         "rawRetentionDays": 30,
         "correctionUrl": "https://www.data.go.kr/data/15058453/openapi.do"
       },
-      "status": "research",
-      "reviewSeal": null
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/kapt-apartment-basic-information-api.request.json",
+        "requestSha256": "501cb800d05b1725dd9b64f960bc8afb2bf28e81b28b18a638ee81b54a84ff42",
+        "snapshotSha256": "3c26bca0ab3d76ddf523d36edde4ac3ee56e67eb86b6f4010299677a3dd990c8",
+        "decisionSha256": "d5e9f48fb21861a176e189230277a99a23edda58f88ecb3cdb3d2b66671df8a5",
+        "reviewerActor": "conan-kapt-rights-reviewer",
+        "decidedAt": "2026-12-09T19:33:23+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-09T19:32:05+09:00",
+          "bodySha256": "d61ab8f6dd2fb45c7503221281afb37adfd7c1775e21f625e980a3082aeabfba"
+        },
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택 기본 정보제공 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15058453/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the retained official catalog snapshot identifies 국토교통부 as provider and labels this API “이용허락범위 제한 없음”; the retained official portal policy supports commercial/noncommercial use and transformation for unrestricted public data while requiring separate permission for identified third-party rights. No third-party work is identified in the approved factual fields. storeRaw=true is limited to owner-private, non-public API-response retention for at most 30 days. quote=false: do not republish raw-response downloads, catalog prose, portal or K-apt UI HTML, images, logos, credentials, contact-person data, or personal/household data. summarize/normalize/derive/redistribute=true apply only to the bounded normalized factual output stated here, with the required attribution. No legal, data-quality, compliance, value, efficiency, savings, fairness, or recommendation inference. Preserve 0, missing, withheld, and invalid as distinct states. Approved fields are normalized complex-level identifiers and non-personal factual attributes documented by the basic/detail operations, such as kaptCode, complex name and address, housing/sale/heating types, building/register area, building and household counts, management method and staffing counts, facilities, structure, and nearby-facility facts. Exclude phone, fax, URL, contractor names or other contractor free text, and every personal or contact field unless separately reviewed. Stable kaptCode lifecycle, field units, live response schema, exact operation closure, correction semantics, and collection-population closure remain operational blockers; collection readiness remains false pending a credential and live schema probe."
+      }
     },
     {
       "sourceId": "kapt-common-management-cost-api",
@@ -396,14 +419,37 @@
         ]
       },
       "license": {
-        "type": "공공데이터포털 이용정책; independent review pending",
+        "type": "공공데이터포털 이용정책; bounded normalized redistribution approved",
         "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
         "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(공용관리비)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15057937/openapi.do)",
         "rawRetentionDays": 30,
         "correctionUrl": "https://www.data.go.kr/data/15057937/openapi.do"
       },
-      "status": "research",
-      "reviewSeal": null
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/kapt-common-management-cost-api.request.json",
+        "requestSha256": "7f3412c213802661309bc85a4dddda9a8aac28339fc231d028cc3bca75a8f92f",
+        "snapshotSha256": "ea08ef86ba00aeb8148ebda62f769cd8453ba5f6bf7f581fdd28b3cdac8e7a4b",
+        "decisionSha256": "068883f2b16f1565d64dcc91b0a9ca2e4bf0ea6d2592669d800988a1522db0a5",
+        "reviewerActor": "conan-kapt-rights-reviewer",
+        "decidedAt": "2026-12-09T19:33:23+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-09T19:32:05+09:00",
+          "bodySha256": "d61ab8f6dd2fb45c7503221281afb37adfd7c1775e21f625e980a3082aeabfba"
+        },
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(공용관리비)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15057937/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the retained official catalog snapshot identifies 국토교통부 as provider and labels this API “이용허락범위 제한 없음”; the retained official portal policy supports commercial/noncommercial use and transformation for unrestricted public data while requiring separate permission for identified third-party rights. No third-party work is identified in the approved factual fields. storeRaw=true is limited to owner-private, non-public API-response retention for at most 30 days. quote=false: do not republish raw-response downloads, catalog prose, portal or K-apt UI HTML, images, logos, credentials, contact-person data, or personal/household data. summarize/normalize/derive/redistribute=true apply only to the bounded normalized factual output stated here, with the required attribution. No legal, data-quality, compliance, value, efficiency, savings, fairness, or recommendation inference. Preserve 0, missing, withheld, and invalid as distinct states. Approved fields are complex-level aggregated monthly common-management cost facts from the listed operations, including documented cost categories and transparently computed complex-level comparisons or aggregates; no person, unit, household, vendor, employee, or transaction-level output is approved. Stable kaptCode lifecycle, period and monetary/unit semantics, live response schema, exact operation closure across all listed categories, correction semantics, and collection-population closure remain operational blockers; collection readiness remains false pending a credential and live schema probe."
+      }
     },
     {
       "sourceId": "kapt-individual-usage-cost-api",
@@ -485,14 +531,37 @@
         ]
       },
       "license": {
-        "type": "공공데이터포털 이용정책; independent review pending",
+        "type": "공공데이터포털 이용정책; bounded normalized redistribution approved",
         "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
         "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(개별사용료)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059469/openapi.do)",
         "rawRetentionDays": 30,
         "correctionUrl": "https://www.data.go.kr/data/15059469/openapi.do"
       },
-      "status": "research",
-      "reviewSeal": null
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/kapt-individual-usage-cost-api.request.json",
+        "requestSha256": "9ade2373436eab419f3d7c7b666a705e3762f6eb8d42edba59271332a73657c9",
+        "snapshotSha256": "0905bdd4e52313f3327a681838710a912fcdc6a47197fdac831704497839ae89",
+        "decisionSha256": "93bf0463db9a3189da7103d261cb667d0f77b095817b9f4839989569e0ea3011",
+        "reviewerActor": "conan-kapt-rights-reviewer",
+        "decidedAt": "2026-12-09T19:33:23+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-09T19:32:05+09:00",
+          "bodySha256": "d61ab8f6dd2fb45c7503221281afb37adfd7c1775e21f625e980a3082aeabfba"
+        },
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(개별사용료)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059469/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the retained official catalog snapshot identifies 국토교통부 as provider and labels this API “이용허락범위 제한 없음”; the retained official portal policy supports commercial/noncommercial use and transformation for unrestricted public data while requiring separate permission for identified third-party rights. No third-party work is identified in the approved factual fields. storeRaw=true is limited to owner-private, non-public API-response retention for at most 30 days. quote=false: do not republish raw-response downloads, catalog prose, portal or K-apt UI HTML, images, logos, credentials, contact-person data, or personal/household data. summarize/normalize/derive/redistribute=true apply only to the bounded normalized factual output stated here, with the required attribution. No legal, data-quality, compliance, value, efficiency, savings, fairness, or recommendation inference. Preserve 0, missing, withheld, and invalid as distinct states. Despite the catalog name, approved fields are complex-level aggregated monthly charge/usage-cost facts only from the listed heating, hot-water, gas, electricity, water, waste, representative-meeting, building-insurance, election-committee, and septic-tank operations; no apartment-unit, resident, payer, meter, household, claim, or other individual-level output is approved. Stable kaptCode lifecycle, period and monetary/consumption-unit semantics, live response schema, exact operation closure across all listed categories, correction semantics, and collection-population closure remain operational blockers; collection readiness remains false pending a credential and live schema probe."
+      }
     },
     {
       "sourceId": "kapt-long-term-repair-reserve-api",
@@ -538,14 +607,37 @@
         ]
       },
       "license": {
-        "type": "공공데이터포털 이용정책; independent review pending",
+        "type": "공공데이터포털 이용정책; bounded normalized redistribution approved",
         "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
         "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(장기수선충당금)정보서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059160/openapi.do)",
         "rawRetentionDays": 30,
         "correctionUrl": "https://www.data.go.kr/data/15059160/openapi.do"
       },
-      "status": "research",
-      "reviewSeal": null
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/kapt-long-term-repair-reserve-api.request.json",
+        "requestSha256": "80eb58e6f450947bcf2ccac3e64b7b58ce7f3a90b9693d8f44519312654133cc",
+        "snapshotSha256": "d44db17ab3e5469564bd39271deada729133bfa177246160b92152ee941c13d4",
+        "decisionSha256": "9fe218bc5677fdd59d7052edf41fd83f4cb0214415cf46231765070d39860f9d",
+        "reviewerActor": "conan-kapt-rights-reviewer",
+        "decidedAt": "2026-12-09T19:33:23+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-09T19:32:05+09:00",
+          "bodySha256": "d61ab8f6dd2fb45c7503221281afb37adfd7c1775e21f625e980a3082aeabfba"
+        },
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(장기수선충당금)정보서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059160/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the retained official catalog snapshot identifies 국토교통부 as provider and labels this API “이용허락범위 제한 없음”; the retained official portal policy supports commercial/noncommercial use and transformation for unrestricted public data while requiring separate permission for identified third-party rights. No third-party work is identified in the approved factual fields. storeRaw=true is limited to owner-private, non-public API-response retention for at most 30 days. quote=false: do not republish raw-response downloads, catalog prose, portal or K-apt UI HTML, images, logos, credentials, contact-person data, or personal/household data. summarize/normalize/derive/redistribute=true apply only to the bounded normalized factual output stated here, with the required attribution. No legal, data-quality, compliance, value, efficiency, savings, fairness, or recommendation inference. Preserve 0, missing, withheld, and invalid as distinct states. Approved fields are complex-level aggregated long-term-repair-reserve facts only from the listed monthly usage, reserve balance, accumulation-rate, and monthly assessment operations, plus transparent normalized aggregates; no household, unit, payer, contractor, invoice, or transaction-level output is approved. Do not characterize amounts as legal sufficiency, financial health, compliance, expected liability, or investment advice. Stable kaptCode lifecycle, period, percentage and monetary/unit semantics, live response schema, exact operation closure, correction semantics, and collection-population closure remain operational blockers; collection readiness remains false pending a credential and live schema probe."
+      }
     },
     {
       "sourceId": "opendart-employees",

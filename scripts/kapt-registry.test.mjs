@@ -9,6 +9,9 @@ const registry = JSON.parse(readFileSync(join(root, 'data/data-atlas/sources.jso
 const retryableStatuses = [429, 500, 502, 503, 504]
 const observedAt = '2026-12-09T19:30:00+09:00'
 const termsUrl = 'https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015'
+const termsObservedAt = '2026-12-09T19:32:05+09:00'
+const termsBodySha256 = 'd61ab8f6dd2fb45c7503221281afb37adfd7c1775e21f625e980a3082aeabfba'
+const decidedAt = '2026-12-09T19:33:23+09:00'
 
 const operations = {
   'kapt-apartment-basic-information-api': [
@@ -81,6 +84,25 @@ const metadata = {
   },
 }
 
+const authorityPins = {
+  'kapt-apartment-basic-information-api': {
+    requestSha256: '501cb800d05b1725dd9b64f960bc8afb2bf28e81b28b18a638ee81b54a84ff42',
+    decisionSha256: 'd5e9f48fb21861a176e189230277a99a23edda58f88ecb3cdb3d2b66671df8a5',
+  },
+  'kapt-common-management-cost-api': {
+    requestSha256: '7f3412c213802661309bc85a4dddda9a8aac28339fc231d028cc3bca75a8f92f',
+    decisionSha256: '068883f2b16f1565d64dcc91b0a9ca2e4bf0ea6d2592669d800988a1522db0a5',
+  },
+  'kapt-individual-usage-cost-api': {
+    requestSha256: '9ade2373436eab419f3d7c7b666a705e3762f6eb8d42edba59271332a73657c9',
+    decisionSha256: '93bf0463db9a3189da7103d261cb667d0f77b095817b9f4839989569e0ea3011',
+  },
+  'kapt-long-term-repair-reserve-api': {
+    requestSha256: '80eb58e6f450947bcf2ccac3e64b7b58ce7f3a90b9693d8f44519312654133cc',
+    decisionSha256: '9fe218bc5677fdd59d7052edf41fd83f4cb0214415cf46231765070d39860f9d',
+  },
+}
+
 function expectedSource(sourceId) {
   const { dataset, base, title } = metadata[sourceId]
   const canonicalDocumentUrl = `https://www.data.go.kr/data/${dataset}/openapi.do`
@@ -98,22 +120,47 @@ function expectedSource(sourceId) {
     })),
     collection: { pagination: 'none', closure: 'single-response', retryableStatuses },
     license: {
-      type: '공공데이터포털 이용정책; independent review pending',
+      type: '공공데이터포털 이용정책; bounded normalized redistribution approved',
       termsUrl,
       attribution: `출처: 국토교통부, 「${title}」, 공공데이터포털 (${canonicalDocumentUrl})`,
       rawRetentionDays: 30,
       correctionUrl: canonicalDocumentUrl,
     },
-    status: 'research',
-    reviewSeal: null,
   }
 }
 
 const sourceIds = Object.keys(metadata).sort()
 
-test('K-apt Task 18 registers four independent research sources with every documented operation', () => {
+test('K-apt Task 18 registers four independently approved sources with exact authority pins', () => {
   const actual = registry.sources.filter(source => source.sourceId.startsWith('kapt-'))
-  assert.deepEqual(actual, sourceIds.map(expectedSource))
+  assert.deepEqual(actual.map(({ status, reviewSeal, ...source }) => source), sourceIds.map(expectedSource))
+  for (const source of actual) {
+    const pin = authorityPins[source.sourceId]
+    assert.equal(source.status, 'approved')
+    assert.equal(source.reviewSeal.requestPath, `data/data-atlas/source-reviews/${source.sourceId}.request.json`)
+    assert.equal(source.reviewSeal.requestSha256, pin.requestSha256)
+    assert.equal(source.reviewSeal.snapshotSha256, metadata[source.sourceId].snapshotSha256)
+    assert.equal(source.reviewSeal.decisionSha256, pin.decisionSha256)
+    assert.equal(source.reviewSeal.reviewerActor, 'conan-kapt-rights-reviewer')
+    assert.equal(source.reviewSeal.decidedAt, decidedAt)
+    assert.equal(source.reviewSeal.reviewRuleVersion, 'source-review-v1')
+    assert.deepEqual(source.reviewSeal.permissions, {
+      storeRaw: true,
+      quote: false,
+      summarize: true,
+      normalize: true,
+      derive: true,
+      redistribute: true,
+    })
+    assert.deepEqual(source.reviewSeal.terms, {
+      url: termsUrl,
+      observedAt: termsObservedAt,
+      bodySha256: termsBodySha256,
+    })
+    assert.equal(source.reviewSeal.attribution, source.license.attribution)
+    assert.match(source.reviewSeal.notes, /collection readiness remains false/)
+    assert.match(source.reviewSeal.notes, /Preserve 0, missing, withheld, and invalid as distinct states/)
+  }
   assert.equal(actual.find(source => source.sourceId === 'kapt-common-management-cost-api').endpoints.length, 17)
   assert.doesNotThrow(() => validateRegistry(registry))
 })
@@ -140,6 +187,8 @@ test('endpoint inventory cap is bounded at 32 in runtime and checked schema', ()
     schemaVersion: 'source-registry-v1',
     sources: [{
       ...base,
+      status: 'research',
+      reviewSeal: null,
       endpoints: Array.from({ length: count }, (_, index) => ({
         ...base.endpoints[0],
         url: `${metadata[base.sourceId].base}/operation-${String(index).padStart(2, '0')}`,
