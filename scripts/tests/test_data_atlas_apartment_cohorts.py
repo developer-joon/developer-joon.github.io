@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
+from typing import Any
 
 import jsonschema
 
@@ -90,22 +91,28 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         ).hexdigest()
 
     def input_pin(self, records):
-        return "a" * 64
+        return hashlib.sha256(self.shard_bytes(records)).hexdigest()
 
-    def shard_pin(self, records):
+    def shard_bytes(self, records, **overrides):
         shard = {"schemaVersion":"shard-v1","service":"apartments",
                  "datasetVersion":"synthetic","shard":"0000","records":records}
-        return hashlib.sha256(apartments.canonical_bytes(shard)).hexdigest()
+        shard.update(overrides)
+        return apartments.canonical_bytes(shard)
+
+    def shard_pin(self, records):
+        return hashlib.sha256(self.shard_bytes(records)).hexdigest()
 
     def compile_cohorts(self, records, **kwargs):
-        return cohorts.compile_cohorts(records, expected_input_sha256=self.input_pin(records), **kwargs)
+        return cohorts.compile_cohorts(self.shard_bytes(records),
+            expected_input_sha256=self.input_pin(records), **kwargs)
 
     def validate_compilation(self, document, receipt, records, **kwargs):
-        return cohorts.validate_compilation(document, receipt, records,
+        return cohorts.validate_compilation(document, receipt, self.shard_bytes(records),
             expected_input_sha256=self.input_pin(records), **kwargs)
 
     def build_cohort_files(self, records, **kwargs):
-        return cohorts.build_cohort_files(records, expected_input_sha256=self.input_pin(records), **kwargs)
+        return cohorts.build_cohort_files(self.shard_bytes(records),
+            expected_input_sha256=self.input_pin(records), **kwargs)
 
     def test_ten_exact_comparables_emit_one_cohort_with_frozen_provenance(self):
         document, receipt = self.compile_cohorts(self.records(10))
@@ -310,7 +317,8 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         first = self.compile_cohorts(records)
         second = self.compile_cohorts(list(reversed(records)))
         self.assertEqual(apartments.canonical_bytes(first[0]), apartments.canonical_bytes(second[0]))
-        self.assertEqual(apartments.canonical_bytes(first[1]), apartments.canonical_bytes(second[1]))
+        self.assertEqual(first[1]["inputProjectionSha256"], second[1]["inputProjectionSha256"])
+        self.assertNotEqual(first[1]["inputShardSha256"], second[1]["inputShardSha256"])
         validator = jsonschema.Draft202012Validator(cohorts.contract_schema())
         self.assertFalse(list(validator.iter_errors(first[0])))
         changed = copy.deepcopy(first[0])
@@ -326,19 +334,58 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         self.assertEqual(document["inputBinding"]["projectionSha256"], expected)
         self.assertEqual(receipt["inputProjectionSha256"], expected)
 
-    def test_authority_pin_is_required_and_bound_independently(self):
-        records = self.records(10); pin = self.shard_pin(records)
-        with self.assertRaises((TypeError, cohorts.CohortError)):
-            cohorts.compile_cohorts(records)
-        _, receipt = cohorts.compile_cohorts(records, expected_input_sha256=pin)
+    def test_exact_shard_bytes_and_pin_authorize_compilation_and_validation(self):
+        records = self.records(10); body = self.shard_bytes(records); pin = self.shard_pin(records)
+        document, receipt = cohorts.compile_cohorts(body, expected_input_sha256=pin)
         self.assertEqual(receipt["inputShardSha256"], pin)
+        self.assertEqual(cohorts.validate_compilation(
+            document, receipt, body, expected_input_sha256=pin), (document, receipt))
+
+    def test_rewritten_shard_cannot_reuse_original_authority_pin(self):
+        records = self.records(10); pin = self.shard_pin(records)
         rewritten = copy.deepcopy(records); rewritten[0]["complex"]["name"] += " rewritten"
         self.rehash_projection(rewritten[0])
+        rewritten_body = self.shard_bytes(rewritten)
+        rewritten_pin = hashlib.sha256(rewritten_body).hexdigest()
         rewritten_document, rewritten_receipt = cohorts.compile_cohorts(
-            rewritten, expected_input_sha256=self.shard_pin(rewritten))
-        with self.assertRaises(cohorts.CohortError):
-            cohorts.validate_compilation(rewritten_document, rewritten_receipt, rewritten,
-                                         expected_input_sha256=pin)
+            rewritten_body, expected_input_sha256=rewritten_pin)
+        rewritten_receipt["inputShardSha256"] = pin
+        with mock.patch.object(cohorts, "bounded_json_loads", side_effect=AssertionError("parse")), \
+             mock.patch.object(cohorts, "_compile_validated_records", side_effect=AssertionError("recompute")):
+            with self.assertRaisesRegex(cohorts.CohortError, "input authority mismatch"):
+                cohorts.validate_compilation(rewritten_document, rewritten_receipt, rewritten_body,
+                                             expected_input_sha256=pin)
+
+    def test_rewritten_shard_with_its_own_pin_is_a_distinct_authorized_run(self):
+        records = self.records(10)
+        original_document, original_receipt = self.compile_cohorts(records)
+        rewritten = copy.deepcopy(records); rewritten[0]["complex"]["name"] += " rewritten"
+        self.rehash_projection(rewritten[0]); rewritten_body = self.shard_bytes(rewritten)
+        rewritten_pin = hashlib.sha256(rewritten_body).hexdigest()
+        rewritten_document, rewritten_receipt = cohorts.compile_cohorts(
+            rewritten_body, expected_input_sha256=rewritten_pin)
+        cohorts.validate_compilation(rewritten_document, rewritten_receipt, rewritten_body,
+                                     expected_input_sha256=rewritten_pin)
+        self.assertNotEqual(original_document["inputBinding"], rewritten_document["inputBinding"])
+        self.assertNotEqual(original_receipt["inputShardSha256"], rewritten_receipt["inputShardSha256"])
+
+    def test_public_authority_apis_reject_records_lists_without_fallback(self):
+        records = self.records(10); pin = self.shard_pin(records)
+        invalid_authority_input: Any = records
+        for call in (
+            lambda: cohorts.compile_cohorts(invalid_authority_input, expected_input_sha256=pin),
+            lambda: cohorts.build_cohort_files(invalid_authority_input, expected_input_sha256=pin),
+            lambda: cohorts.validate_compilation({}, {}, invalid_authority_input, expected_input_sha256=pin),
+        ):
+            with self.subTest(call=call), self.assertRaises((TypeError, cohorts.CohortError)):
+                call()
+
+    def test_hash_mismatch_rejects_before_parse_or_record_validation(self):
+        body = self.shard_bytes(self.records(10))
+        with mock.patch.object(cohorts, "bounded_json_loads", side_effect=AssertionError("parse")), \
+             mock.patch.object(cohorts.apartments, "validate_record", side_effect=AssertionError("validate")):
+            with self.assertRaisesRegex(cohorts.CohortError, "input authority mismatch"):
+                cohorts.compile_cohorts(body, expected_input_sha256="0" * 64)
 
     def test_receipt_closes_exact_acyclic_three_file_inventory(self):
         records = self.records(10); files = self.build_cohort_files(records)
@@ -365,7 +412,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             changed=copy.deepcopy(receipt);mutation(changed)
             with self.subTest(mutation=mutation.__code__.co_firstlineno), self.assertRaises(cohorts.CohortError):
                 cohorts.validate_compilation(json.loads(bodies["cohorts/apartment-cohorts.json"]), changed,
-                                             records, expected_input_sha256=self.input_pin(records))
+                                             self.shard_bytes(records), expected_input_sha256=self.input_pin(records))
 
     def test_every_semantic_input_change_updates_document_and_receipt_binding(self):
         records = self.records(10)
@@ -450,7 +497,6 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             self.assertTrue(sorter.called); self.assertTrue(digest.called)
         oversized = records + [records[0]]
         with mock.patch.object(cohorts, "sorted", side_effect=AssertionError("sort")), \
-             mock.patch.object(cohorts.hashlib, "sha256", side_effect=AssertionError("hash")), \
              mock.patch.object(cohorts.apartments, "validate_record", side_effect=AssertionError("validate")):
             with self.assertRaises(cohorts.CohortError):
                 self.compile_cohorts(oversized, record_limit=cohorts.MAX_RECORDS)
@@ -469,7 +515,6 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         record["projectionSha256"] = hashlib.sha256(apartments.canonical_bytes(projection)).hexdigest()
         apartments.validate_record(record)
         with mock.patch.object(cohorts, "sorted", side_effect=AssertionError("sort")), \
-             mock.patch.object(cohorts.hashlib, "sha256", side_effect=AssertionError("hash")), \
              mock.patch.object(cohorts.apartments, "validate_record", side_effect=AssertionError("validate")):
             with self.assertRaises(cohorts.CohortError):
                 self.compile_cohorts([record])
@@ -489,9 +534,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         self.assertEqual(apartments.canonical_bytes(records), original)
 
     def write_input(self, root, name, records, **overrides):
-        shard = {"schemaVersion":"shard-v1","service":"apartments",
-                 "datasetVersion":"synthetic","shard":"0000","records":records}
-        shard.update(overrides); body=apartments.canonical_bytes(shard)
+        body=self.shard_bytes(records, **overrides)
         path=root/f"{name}.json";path.write_bytes(body)
         return path,hashlib.sha256(body).hexdigest()
 
@@ -531,17 +574,18 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         oversized.write_bytes(b'{"schemaVersion":"shard-v1","service":"apartments","datasetVersion":"x","shard":"0000","records":['+b'0,'*1000+b'0]}')
         oversized_pin=hashlib.sha256(oversized.read_bytes()).hexdigest()
         with mock.patch("scripts.data_atlas.http_transport.json.loads",side_effect=AssertionError("json.loads")):
-            with self.assertRaises(cohorts.CohortError):cohorts._read_input(oversized,oversized_pin)
+            with self.assertRaises(cohorts.CohortError):cohorts.compile_cohorts(oversized.read_bytes(), expected_input_sha256=oversized_pin)
         deep=root/"deep.json";deep.write_bytes(b'['*33+b'0'+b']'*33)
         deep_pin=hashlib.sha256(deep.read_bytes()).hexdigest()
         with mock.patch("scripts.data_atlas.http_transport.json.loads",side_effect=AssertionError("json.loads")):
-            with self.assertRaises(cohorts.CohortError):cohorts._read_input(deep,deep_pin)
+            with self.assertRaises(cohorts.CohortError):cohorts.compile_cohorts(deep.read_bytes(), expected_input_sha256=deep_pin)
         boundary=root/"boundary.json"
         boundary_body=apartments.canonical_bytes({"schemaVersion":"shard-v1","service":"apartments",
             "datasetVersion":"synthetic","shard":"0000","records":[{} for _ in range(1000)]})
         boundary.write_bytes(boundary_body)
         with mock.patch("scripts.data_atlas.http_transport.json.loads",wraps=json.loads) as loads:
-            self.assertEqual(len(cohorts._read_input(boundary,hashlib.sha256(boundary_body).hexdigest())),1000)
+            with self.assertRaises(cohorts.CohortError):
+                cohorts.compile_cohorts(boundary_body, expected_input_sha256=hashlib.sha256(boundary_body).hexdigest())
         self.assertTrue(loads.called)
 
     def test_cli_surrogate_failure_is_sanitized_without_traceback(self):

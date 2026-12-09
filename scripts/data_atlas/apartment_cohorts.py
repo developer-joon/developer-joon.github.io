@@ -260,14 +260,44 @@ def _input_pin(value: Any) -> str:
     return value
 
 
-def compile_cohorts(records: Any, *, expected_input_sha256: str,
-                    record_limit: int = MAX_RECORDS) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Compile validated Task19a records into deterministic intermediate data."""
+def _verified_input_records(input_shard_bytes: Any, expected_input_sha256: str,
+                            record_limit: int) -> tuple[list[dict[str, Any]], str]:
+    """Authenticate exact shard bytes before parsing and validating records."""
+    if not isinstance(input_shard_bytes, bytes) or not input_shard_bytes \
+            or len(input_shard_bytes) > MAX_INPUT_BYTES:
+        raise CohortError("invalid input shard bytes")
     input_pin = _input_pin(expected_input_sha256)
-    validated = _validated_records(records, record_limit)
-    binding = _binding(validated)
+    actual_pin = hashlib.sha256(input_shard_bytes).hexdigest()
+    if not hmac.compare_digest(actual_pin, input_pin):
+        raise CohortError("input authority mismatch")
+    if isinstance(record_limit, bool) or not isinstance(record_limit, int) \
+            or not 1 <= record_limit <= MAX_RECORDS:
+        raise CohortError("invalid record limit")
+    try:
+        shard: Any = bounded_json_loads(input_shard_bytes, max_depth=32,
+                                        max_rows=record_limit,
+                                        max_bytes=MAX_INPUT_BYTES)
+        _exact(shard, {"schemaVersion", "service", "datasetVersion", "shard", "records"},
+               "input shard")
+        if (shard["schemaVersion"] != "shard-v1" or shard["service"] != "apartments"
+                or shard["shard"] != "0000"):
+            raise CohortError("input contract version mismatch")
+        if (not isinstance(shard["datasetVersion"], str)
+                or apartments.DATASET.fullmatch(shard["datasetVersion"]) is None):
+            raise CohortError("invalid input dataset version")
+        records = _validated_records(shard["records"], record_limit)
+    except CohortError:
+        raise
+    except Exception:
+        raise CohortError("invalid input shard") from None
+    return records, input_pin
+
+
+def _compile_validated_records(records: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Pure deterministic compilation; does not establish input authority."""
+    binding = _binding(records)
     groups: dict[bytes, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
-    for record in validated:
+    for record in records:
         conditions = _conditions(record)
         key = _condition_key(conditions)
         if key not in groups:
@@ -328,12 +358,21 @@ def compile_cohorts(records: Any, *, expected_input_sha256: str,
         "inputRecordCount": binding["recordCount"],
         "inputRecordIds": list(binding["recordIds"]),
         "inputProjectionSha256": binding["projectionSha256"],
-        "inputShardSha256": input_pin,
         "outputSha256": hashlib.sha256(document_bytes).hexdigest(),
         "publishableCohortCount": len(cohort_rows),
         "suppressed": suppressed,
         "files": files,
     }
+    return document, receipt
+
+
+def compile_cohorts(input_shard_bytes: bytes, *, expected_input_sha256: str,
+                    record_limit: int = MAX_RECORDS) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compile one exact, caller-pinned Task19a shard into cohort data."""
+    records, input_pin = _verified_input_records(
+        input_shard_bytes, expected_input_sha256, record_limit)
+    document, receipt = _compile_validated_records(records)
+    receipt["inputShardSha256"] = input_pin
     return document, receipt
 
 
@@ -473,16 +512,17 @@ def _validate_runtime_shape(document: Any, receipt: Any) -> None:
         raise CohortError("invalid output inventory")
 
 
-def validate_compilation(document: Any, receipt: Any, records: Any, *,
+def validate_compilation(document: Any, receipt: Any, input_shard_bytes: bytes, *,
                          expected_input_sha256: str,
                          record_limit: int = MAX_RECORDS) -> tuple[dict[str, Any], dict[str, Any]]:
     """Recompute every cohort, statistic, count, ownership edge, and hash."""
+    records, input_pin = _verified_input_records(
+        input_shard_bytes, expected_input_sha256, record_limit)
     _validate_runtime_shape(document, receipt)
-    input_pin = _input_pin(expected_input_sha256)
     if receipt.get("inputShardSha256") != input_pin:
         raise CohortError("input authority mismatch")
-    expected_document, expected_receipt = compile_cohorts(
-        records, expected_input_sha256=input_pin, record_limit=record_limit)
+    expected_document, expected_receipt = _compile_validated_records(records)
+    expected_receipt["inputShardSha256"] = input_pin
     try:
         mismatch = (apartments.canonical_bytes(document) != apartments.canonical_bytes(expected_document)
                     or apartments.canonical_bytes(receipt) != apartments.canonical_bytes(expected_receipt))
@@ -493,11 +533,11 @@ def validate_compilation(document: Any, receipt: Any, records: Any, *,
     return document, receipt
 
 
-def build_cohort_files(records: Any, *, expected_input_sha256: str,
+def build_cohort_files(input_shard_bytes: bytes, *, expected_input_sha256: str,
                        record_limit: int = MAX_RECORDS) -> list[dict[str, Any]]:
     document, receipt = compile_cohorts(
-        records, expected_input_sha256=expected_input_sha256, record_limit=record_limit)
-    validate_compilation(document, receipt, records,
+        input_shard_bytes, expected_input_sha256=expected_input_sha256, record_limit=record_limit)
+    validate_compilation(document, receipt, input_shard_bytes,
                          expected_input_sha256=expected_input_sha256,
                          record_limit=record_limit)
     payloads = {
@@ -508,22 +548,17 @@ def build_cohort_files(records: Any, *, expected_input_sha256: str,
     return [{"path": path, "bytes": payloads[path]} for path in sorted(payloads)]
 
 
-def _read_input(path: Path, expected_sha256: str) -> list[dict[str, Any]]:
-    expected_sha256 = _input_pin(expected_sha256)
+def _read_input(path: Path) -> bytes:
+    """Read one bounded regular input file exactly once without following links."""
     fd = None
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_INPUT_BYTES:
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_INPUT_BYTES:
             raise CohortError("invalid input")
         body = os.read(fd, MAX_INPUT_BYTES + 1)
-        if len(body) != info.st_size or body.startswith(b"\xef\xbb\xbf"):
+        if len(body) != info.st_size:
             raise CohortError("invalid input")
-        actual_sha256 = hashlib.sha256(body).hexdigest()
-        if not hmac.compare_digest(actual_sha256, expected_sha256):
-            raise CohortError("input authority mismatch")
-        value = bounded_json_loads(body, max_depth=32, max_rows=MAX_RECORDS,
-                                   max_bytes=MAX_INPUT_BYTES)
     except CohortError:
         raise
     except Exception:
@@ -531,13 +566,7 @@ def _read_input(path: Path, expected_sha256: str) -> list[dict[str, Any]]:
     finally:
         if fd is not None:
             os.close(fd)
-    _exact(value, {"schemaVersion", "service", "datasetVersion", "shard", "records"}, "input shard")
-    if value["schemaVersion"] != "shard-v1" or value["service"] != "apartments" or value["shard"] != "0000":
-        raise CohortError("input contract version mismatch")
-    if not isinstance(value["datasetVersion"], str) or not apartments.DATASET.fullmatch(value["datasetVersion"]):
-        raise CohortError("invalid input dataset version")
-    _preflight_records(value["records"], MAX_RECORDS)
-    return value["records"]
+    return body
 
 
 def _write_file(path: Path, body: bytes) -> None:
@@ -631,8 +660,8 @@ def main(argv=None) -> int:
             raise CohortError("output collision")
         try: _preflight_noreplace(parent, _rename_noreplace)
         except (CollectionError, CohortError): raise CohortError("atomic no-replace unavailable") from None
-        records = _read_input(args.input, pin)
-        files = build_cohort_files(records, expected_input_sha256=pin)
+        input_shard_bytes = _read_input(args.input)
+        files = build_cohort_files(input_shard_bytes, expected_input_sha256=pin)
         _publish_output(args.output_root, files)
         return 0
     except Exception:
