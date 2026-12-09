@@ -3,12 +3,12 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
-import { APARTMENT_RENDERER_CONTRACT, renderApartment } from './apartment.mjs'
+import { APARTMENT_RENDERER_CONTRACT, parseApartmentJson, renderApartment, validateApartmentPathStat } from './apartment.mjs'
 
 // Frozen Task19c handoff contract (must change with a new wire version).
 export { APARTMENT_RENDERER_CONTRACT }
@@ -62,7 +62,24 @@ async function setUseApprovalDateAndRefresh(f,value){await mutateRecordsAndRefre
 async function setCohortUseApprovalDateAndRefresh(f,value){const shardBytes=await readFile(path.join(f.input,'shards/0000.json')),shard=JSON.parse(shardBytes);await refreshCohortAuthority(f,shard,shardBytes,document=>setDocumentUseApprovalDate(document,value))}
 async function rejectMutation(mutate,count=14){const f=await fixture(count);try{await mutate(f);const a=await snapshot(f.input),c=await snapshot(f.cohort);fixedFailure(cli(f));await assert.rejects(lstat(f.output));await assertSnapshot(f.input,a);await assertSnapshot(f.cohort,c);assert.deepEqual((await readdir(f.temp)).filter(x=>x.startsWith('.apartment-')),[])}finally{await rm(f.temp,{recursive:true,force:true})}}
 
-test('apartment renderer module exports the frozen wire contract',()=>{assert.deepEqual(APARTMENT_RENDERER_CONTRACT,{apartmentInventory:['compilation/apartment-receipt.json','schemas/apartment-management-cost-v1.schema.json','search-index.json','shards/0000.json'],cohortInventory:['cohorts/apartment-cohorts.json','compilation/apartment-cohorts-receipt.json','schemas/apartment-comparable-cohorts-v1.schema.json'],cohortSchemaAuthority:{schemaVersion:'apartment-comparable-cohorts-v1',sha256:'78c72cb02f83ee16adb5fa512384d848e6cc6f7e2c2189377c4ad633d073f688',byteCount:5721},pageReceipt:'verification/apartment-page-receipt.json',pageReceiptSchema:'apartment-page-receipt-v1',routePrefix:'pages/apartments/',generatorVersion:'apartment-renderer-v1'});assert.equal(typeof renderApartment,'function')})
+test('apartment renderer module exports the frozen wire contract',()=>{
+ assert.deepEqual(APARTMENT_RENDERER_CONTRACT,{apartmentInventory:['compilation/apartment-receipt.json','schemas/apartment-management-cost-v1.schema.json','search-index.json','shards/0000.json'],cohortInventory:['cohorts/apartment-cohorts.json','compilation/apartment-cohorts-receipt.json','schemas/apartment-comparable-cohorts-v1.schema.json'],cohortSchemaAuthority:{schemaVersion:'apartment-comparable-cohorts-v1',sha256:'78c72cb02f83ee16adb5fa512384d848e6cc6f7e2c2189377c4ad633d073f688',byteCount:5721},pageReceipt:'verification/apartment-page-receipt.json',pageReceiptSchema:'apartment-page-receipt-v1',routePrefix:'pages/apartments/',generatorVersion:'apartment-renderer-v1'})
+ assert.equal(typeof renderApartment,'function')
+ assert.deepEqual(parseApartmentJson(Buffer.from(`${'['.repeat(32)}0${']'.repeat(32)}`)),[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]])
+ let parserCalls=0
+ const parser=text=>{parserCalls++;return JSON.parse(text)}
+ const started=Date.now()
+ assert.throws(()=>parseApartmentJson(Buffer.from(`${'['.repeat(33)}0`),parser),/rendering-failed/)
+ assert.equal(parserCalls,0)
+ assert.ok(Date.now()-started<1000)
+ assert.deepEqual(parseApartmentJson(Buffer.from('{"quote\\"and\\\\slash":1}')),{'quote"and\\slash':1})
+ assert.throws(()=>parseApartmentJson(Buffer.from('{"escaped\\\\key":1,"escaped\\\\key":2}'),parser),/rendering-failed/)
+ assert.equal(parserCalls,2)
+ const uid=process.getuid()
+ const foreign={uid:uid+1,mode:0o100600,nlink:1,isFile:()=>true,isDirectory:()=>false}
+ assert.throws(()=>validateApartmentPathStat(foreign,'file'),/rendering-failed/)
+ assert.throws(()=>validateApartmentPathStat(foreign,'file',null),/rendering-failed/)
+})
 
 test('real Python candidates render exact pages, status semantics, cohort facts, and receipt',async()=>{const f=await fixture();try{const beforeA=await snapshot(f.input),beforeC=await snapshot(f.cohort),r=cli(f);assert.deepEqual([r.status,r.stdout,r.stderr],[0,'','']);const actual=await files(f.output),pageFiles=actual.filter(x=>x.startsWith('pages/apartments/'));assert.equal(pageFiles.length,14);assert.ok(actual.includes('verification/apartment-page-receipt.json'));for(const x of prohibited)assert.equal(actual.includes(x),false,x);await assertSnapshot(f.input,beforeA);await assertSnapshot(f.cohort,beforeC)
  const html=(await Promise.all(pageFiles.map(p=>readFile(path.join(f.output,p),'utf8')))).join('\n');for(const s of ['합성 테스트 데이터 — 운영·실데이터가 아님','reported_zero','0원','0원/㎡','미공시','비공개','유효하지 않음','범위 초과','비교 조건','sampleSize','평균','중앙값','apartment-comparable-cohorts-v1.0.0','관리 품질·효율성·법적 적정성·추천/순위를 뜻하지 않음','세대·개인을 추론하지 않습니다','영구 canonical identity가 아님'])assert.ok(html.includes(s),s);for(const u of ['15058453','15057937','15059469','15059160'])assert.ok(html.includes(`https://www.data.go.kr/data/${u}/openapi.do`),u)
@@ -119,15 +136,44 @@ test('synthetic receipt mode, scope, and ordered operational blockers are exact 
 
 test('generic and unsafe record IDs, duplicate members, unexpected files, modes, and links fail closed',async t=>{
  for(const [name,fn] of [
-  ['unexpected file',f=>writeFile(path.join(f.input,'unexpected'),'x')],
-  ['permissive file',f=>chmod(path.join(f.input,'search-index.json'),0o644)],
-  ['symlink',async f=>{const p=path.join(f.input,'search-index.json'),b=await readFile(p);await rm(p);const o=path.join(f.temp,'outside');await writeFile(o,b);await symlink(o,p)}],
+  ['unexpected file and special-mode directories',async f=>{await writeFile(path.join(f.input,'unexpected'),'x');await assert.rejects(lstat(f.output))}],
+  ['exact file modes reject permissions and special bits',async f=>{await chmod(path.join(f.input,'search-index.json'),0o4600)}],
+  ['symbolic and hard links',async f=>{const p=path.join(f.input,'search-index.json'),b=await readFile(p);await rm(p);const o=path.join(f.temp,'outside');await writeFile(o,b);await symlink(o,p)}],
   ['duplicate member',f=>rewriteJson(path.join(f.cohort,'cohorts/apartment-cohorts.json'),d=>{d.cohorts[0].memberIds[1]=d.cohorts[0].memberIds[0]})],
   ['generic record',f=>rewriteJson(path.join(f.input,'shards/0000.json'),d=>{d.records[0]={id:'generic'}})],
   ['unsafe id',f=>rewriteJson(path.join(f.input,'shards/0000.json'),d=>{d.records[0].id='../escape'})],
  ])await t.test(name,()=>rejectMutation(fn))
+ await rejectMutation(f=>chmod(path.join(f.input,'search-index.json'),0o2600))
+ await rejectMutation(f=>chmod(path.join(f.input,'search-index.json'),0o644))
+ await rejectMutation(f=>chmod(path.join(f.input,'shards'),0o2700))
+ await rejectMutation(f=>chmod(path.join(f.cohort,'cohorts'),0o1700))
+ await rejectMutation(f=>chmod(f.temp,0o750))
+ await rejectMutation(async f=>{const p=path.join(f.input,'search-index.json'),b=await readFile(p),o=path.join(f.temp,'hardlink-source');await writeFile(o,b,{mode:0o600});await rm(p);await link(o,p)})
 })
 
-test('CLI opt-in, collision preservation, exact idempotency, and write failure are deterministic',async()=>{const f=await fixture();try{let r=spawnSync(process.execPath,['--experimental-strip-types','scripts/renderers/apartment.mjs','--input',f.input,'--cohort-input',f.cohort,'--output',f.output,'--generated-at',generatedAt],{cwd:root,encoding:'utf8'});fixedFailure(r);r=cli(f,{...process.env,DATA_ATLAS_RENDERER_TEST_FAULT:'write'});fixedFailure(r);assert.deepEqual((await readdir(f.temp)).filter(x=>x.startsWith('.apartment-')),[]);r=cli(f);assert.equal(r.status,0,r.stderr);const first=await snapshot(f.output);r=cli(f);assert.equal(r.status,0,r.stderr);await assertSnapshot(f.output,first);await writeFile(path.join(f.output,'extra'),'foreign');const collision=await snapshot(f.output);fixedFailure(cli(f));await assertSnapshot(f.output,collision)}finally{await rm(f.temp,{recursive:true,force:true})}})
+test('CLI opt-in, collision preservation, exact idempotency, and write failure are deterministic',async()=>{
+ const f=await fixture()
+ try{
+  let r=spawnSync(process.execPath,['--experimental-strip-types','scripts/renderers/apartment.mjs','--input',f.input,'--cohort-input',f.cohort,'--output',f.output,'--generated-at',generatedAt],{cwd:root,encoding:'utf8'})
+  fixedFailure(r)
+  r=cli(f,{...process.env,DATA_ATLAS_RENDERER_TEST_FAULT:'write'});fixedFailure(r)
+  assert.deepEqual((await readdir(f.temp)).filter(x=>x.startsWith('.apartment-')),[])
+  r=cli(f,{...process.env,DATA_ATLAS_RENDERER_TEST_FAULT:'fsync'});fixedFailure(r)
+  await assert.rejects(lstat(f.output))
+  assert.deepEqual((await readdir(f.temp)).filter(x=>x.startsWith('.apartment-')),[])
+  r=cli(f,{...process.env,DATA_ATLAS_RENDERER_TEST_FAULT:'parent-fsync'});fixedFailure(r)
+  const visibleButNotDurable=await snapshot(f.output)
+  assert.ok(visibleButNotDurable.size>0)
+  assert.deepEqual((await readdir(f.temp)).filter(x=>x.startsWith('.apartment-')),[])
+  r=cli(f);assert.equal(r.status,0,r.stderr)
+  await assertSnapshot(f.output,visibleButNotDurable)
+  const first=await snapshot(f.output)
+  r=cli(f);assert.equal(r.status,0,r.stderr);await assertSnapshot(f.output,first)
+  await chmod(f.output,0o750);fixedFailure(cli(f));await assertSnapshot(f.output,first);await chmod(f.output,0o700)
+  const existingFile=path.join(f.output,APARTMENT_RENDERER_CONTRACT.pageReceipt)
+  await chmod(existingFile,0o640);fixedFailure(cli(f));await assertSnapshot(f.output,first);await chmod(existingFile,0o600)
+  await writeFile(path.join(f.output,'extra'),'foreign');const collision=await snapshot(f.output);fixedFailure(cli(f));await assertSnapshot(f.output,collision)
+ }finally{await rm(f.temp,{recursive:true,force:true})}
+})
 
 test('all displayed strings are escaped and canonical URL encodes the safe record ID',async()=>{const f=await fixture(14,'hostile',true);try{const r=cli(f);assert.equal(r.status,0,r.stderr);const html=await readFile(path.join(f.output,'pages/apartments/kapt:SYNTH-RENDER-0000:2026-10/index.html'),'utf8');assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));assert.ok(html.includes('&lt;img src=x onerror=x&gt;'));assert.doesNotMatch(html,/<script|<img|"\s+onmouseover=/i);assert.ok(html.includes('https://www.breadlab.ai/data/apartments/kapt%3ASYNTH-RENDER-0000%3A2026-10/'))}finally{await rm(f.temp,{recursive:true,force:true})}})

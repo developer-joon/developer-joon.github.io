@@ -41,9 +41,85 @@ function text(v,max=512){if(typeof v!=='string'||!v.length||v.length>max||v.trim
 function sha(v){if(typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v))fail();return v}
 function exactArray(v,expected){if(!Array.isArray(v)||v.length!==expected.length)fail();for(let i=0;i<v.length;i++)if(v[i]!==expected[i])fail()}
 function scalars(v,depth=0,n={value:0}){if(depth>32||++n.value>200_000)fail();if(typeof v==='string'){if(/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(v))fail()}else if(Array.isArray(v)){for(const x of v)scalars(x,depth+1,n)}else if(v&&typeof v==='object'){for(const [k,x] of Object.entries(v)){scalars(k,depth+1,n);scalars(x,depth+1,n)}}}
-function parseJson(bytes){let s;try{s=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{fail()}const stack=[];let i=0;while(i<s.length){if(s[i]==='"'){const start=i++;let esc=false;while(i<s.length){const c=s[i++];if(esc)esc=false;else if(c==='\\')esc=true;else if(c==='"')break}let j=i;while(/\s/.test(s[j]??''))j++;const f=stack.at(-1);if(s[j]===':'&&f?.keys){let k;try{k=JSON.parse(s.slice(start,i))}catch{fail()}if(f.keys.has(k))fail();f.keys.add(k)}}else{if(s[i]==='{')stack.push({keys:new Set()});else if(s[i]==='[')stack.push({});else if(s[i]==='}'||s[i]===']')stack.pop();i++}}let v;try{v=JSON.parse(s)}catch{fail()}scalars(v);return v}
-function readRegular(target,cap=MAX_FILE){const before=lstatSync(target);if(before.isSymbolicLink()||!before.isFile()||before.nlink!==1||before.size<=0||before.size>cap||(before.mode&0o777)!==0o600)fail();const fd=openSync(target,constants.O_RDONLY|constants.O_NOFOLLOW);try{const st=fstatSync(fd);if(!st.isFile()||st.dev!==before.dev||st.ino!==before.ino||st.size!==before.size||st.nlink!==1)fail();return readFileSync(fd)}finally{closeSync(fd)}}
-function assertDir(target,privateMode=true){const p=path.parse(target);let cur=p.root;for(const x of target.slice(p.root.length).split(path.sep).filter(Boolean)){cur=path.join(cur,x);const s=lstatSync(cur);if(s.isSymbolicLink()||!s.isDirectory())fail()}if(privateMode&&(lstatSync(target).mode&0o777)!==0o700)fail()}
+export function parseApartmentJson(bytes,parser=JSON.parse){
+  let source
+  try{source=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{fail()}
+  const stack=[]
+  let position=0
+  while(position<source.length){
+    const character=source[position]
+    if(character==='"'){
+      const start=position++
+      let escaped=false,closed=false
+      while(position<source.length){
+        const current=source[position++]
+        if(escaped)escaped=false
+        else if(current==='\\')escaped=true
+        else if(current==='"'){closed=true;break}
+      }
+      if(!closed)break
+      let following=position
+      while(/\s/.test(source[following]??''))following++
+      const frame=stack.at(-1)
+      if(source[following]===':'&&frame?.keys){
+        let key
+        try{key=parser(source.slice(start,position))}catch{fail()}
+        if(frame.keys.has(key))fail()
+        frame.keys.add(key)
+      }
+      continue
+    }
+    if(character==='{'||character==='['){
+      stack.push(character==='{'?{close:'}',keys:new Set()}:{close:']'})
+      if(stack.length>32)fail()
+    }else if(character==='}'||character===']'){
+      const frame=stack.pop()
+      if(frame?.close!==character)fail()
+    }
+    position++
+  }
+  let value
+  try{value=parser(source)}catch{fail()}
+  scalars(value)
+  return value
+}
+const parseJson=parseApartmentJson
+
+export function validateApartmentPathStat(statValue,kind,getuid=process.getuid){
+  if(typeof getuid!=='function')fail()
+  const uid=getuid()
+  if(!Number.isSafeInteger(uid)||uid<0||statValue.uid!==uid)fail()
+  if(kind==='file'){
+    if(!statValue.isFile()||statValue.nlink!==1||(statValue.mode&0o7777)!==0o600)fail()
+  }else if(kind==='directory'){
+    if(!statValue.isDirectory()||(statValue.mode&0o7777)!==0o700)fail()
+  }else fail()
+  return statValue
+}
+function sameIdentity(left,right){return left.dev===right.dev&&left.ino===right.ino}
+function readRegular(target,cap=MAX_FILE){
+  const before=validateApartmentPathStat(lstatSync(target),'file')
+  if(before.size<=0||before.size>cap)fail()
+  const fd=openSync(target,constants.O_RDONLY|constants.O_NOFOLLOW)
+  try{
+    const current=validateApartmentPathStat(fstatSync(fd),'file')
+    if(!sameIdentity(before,current)||current.size!==before.size)fail()
+    return readFileSync(fd)
+  }finally{closeSync(fd)}
+}
+function assertDir(target){
+  const parsed=path.parse(target)
+  let current=parsed.root
+  for(const component of target.slice(parsed.root.length).split(path.sep).filter(Boolean)){
+    current=path.join(current,component)
+    const value=lstatSync(current)
+    if(value.isSymbolicLink()||!value.isDirectory())fail()
+  }
+  const before=validateApartmentPathStat(lstatSync(target),'directory')
+  const fd=openSync(target,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
+  try{if(!sameIdentity(before,validateApartmentPathStat(fstatSync(fd),'directory')))fail()}
+  finally{closeSync(fd)}
+}
 function decimal(v,positive=false){if(typeof v!=='string'||!(/^(?:0|[1-9]\d*)\.\d{2}$/).test(v)||v.length>64)fail();const [a,b]=v.split('.'),c=BigInt(a)*100n+BigInt(b);if(positive&&c===0n)fail();return c}
 function calendarDate(v){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v);if(!m)fail();const year=Number(m[1]),month=Number(m[2]),day=Number(m[3]);if(year<1||month<1||month>12)fail();const leap=year%4===0&&(year%100!==0||year%400===0),days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];if(day<1||day>days[month-1])fail();return v}
 function timestamp(v){text(v,40);const m=/^(\d{4})-(\d{2})-(\d{2})T((?:[01]\d|2[0-3])):([0-5]\d):([0-5]\d)(?:\.(\d{1,9}))?\+09:00$/.exec(v);if(!m)fail();const year=Number(m[1]),month=Number(m[2]),day=Number(m[3]);if(year<1||month<1||month>12)fail();const leap=year%4===0&&(year%100!==0||year%400===0),days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];if(day<1||day>days[month-1])fail();const instant=new Date(0);instant.setUTCFullYear(year,month-1,day);instant.setUTCHours(Number(m[4])-9,Number(m[5]),Number(m[6]),0);if(Number.isNaN(instant.getTime()))fail();return BigInt(instant.getTime())*1_000_000n+BigInt((m[7]??'').padEnd(9,'0')||'0')}
@@ -76,15 +152,61 @@ function renderHtml(record,cohort){const c=record.complex,sourceRows=record.cost
 function rootPin(files,bytes){const descriptors=files.map(p=>({path:p,sha256:digest(bytes.get(p)),byteCount:bytes.get(p).length}));return {files:descriptors,rootSha256:digest(canonicalBytes(descriptors))}}
 function writeDurable(target,body){mkdirSync(path.dirname(target),{recursive:true,mode:0o700});const fd=openSync(target,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);try{writeFileSync(fd,body);fsyncSync(fd)}finally{closeSync(fd)}}
 function forEntries(target,fn){const d=opendirSync(target);try{for(;;){const e=d.readSync();if(e===null)break;fn(e)}}finally{d.closeSync()}}
-function fsyncTree(root){const dirs=[],todo=[root];while(todo.length){const d=todo.pop();dirs.push(d);forEntries(d,e=>{if(e.isDirectory())todo.push(path.join(d,e.name))})}for(const d of dirs.reverse()){const fd=openSync(d,constants.O_RDONLY);try{fsyncSync(fd)}finally{closeSync(fd)}}}
+function fsyncTree(root){
+  const directories=[],pending=[root]
+  while(pending.length){
+    const directory=pending.pop()
+    directories.push(directory)
+    forEntries(directory,entry=>{if(entry.isDirectory())pending.push(path.join(directory,entry.name))})
+  }
+  for(const directory of directories.reverse()){
+    const fd=openOwnedDirectory(directory)
+    try{fsyncSync(fd)}finally{closeSync(fd)}
+  }
+}
+function openOwnedDirectory(target){
+  const before=validateApartmentPathStat(lstatSync(target),'directory')
+  const fd=openSync(target,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW)
+  try{
+    if(!sameIdentity(before,validateApartmentPathStat(fstatSync(fd),'directory')))fail()
+    return fd
+  }catch(error){closeSync(fd);throw error}
+}
+function assertRetainedDirectory(target,fd){
+  const named=validateApartmentPathStat(lstatSync(target),'directory')
+  const retained=validateApartmentPathStat(fstatSync(fd),'directory')
+  if(!sameIdentity(named,retained))fail()
+}
+function fsyncPublicationParent(fd){
+  if(process.env.DATA_ATLAS_RENDERER_TEST_FAULT==='parent-fsync')fail()
+  fsyncSync(fd)
+}
 function atomic(source,dest){try{const b=execFileSync('/usr/bin/python3',[RENAME_HELPER,source,dest],{encoding:'buffer',env:{PATH:'/usr/bin:/bin',LANG:'C'},timeout:5000,maxBuffer:1024});if(b.length)fail()}catch{fail()}}
 function outputDirs(payloads){const d=new Set();for(const p of payloads.keys()){let x=path.posix.dirname(p);while(x!=='.'){d.add(x);x=path.posix.dirname(x)}}return [...d].sort(cmp)}
-function verifyExisting(output,payloads){const inv=walkBoundedInventory(output,{maxEntries:5000,maxDepth:16,maxTotalBytes:MAX_TOTAL});if(JSON.stringify(inv.files)!==JSON.stringify([...payloads.keys()].sort(cmp))||JSON.stringify(inv.directories)!==JSON.stringify(outputDirs(payloads))||(lstatSync(output).mode&0o777)!==0o700)fail();for(const d of outputDirs(payloads))if((lstatSync(path.join(output,...d.split('/'))).mode&0o777)!==0o700)fail();for(const [p,b] of payloads)if(!readRegular(path.join(output,...p.split('/')),Math.max(MAX_FILE,MAX_HTML)).equals(b))fail();return true}
+function verifyExisting(output,payloads){
+  assertDir(output)
+  const inventory=walkBoundedInventory(output,{maxEntries:5000,maxDepth:16,maxTotalBytes:MAX_TOTAL})
+  const directories=outputDirs(payloads)
+  if(JSON.stringify(inventory.files)!==JSON.stringify([...payloads.keys()].sort(cmp))||JSON.stringify(inventory.directories)!==JSON.stringify(directories))fail()
+  for(const directory of directories)assertDir(path.join(output,...directory.split('/')))
+  for(const [relative,body] of payloads){
+    if(!readRegular(path.join(output,...relative.split('/')),Math.max(MAX_FILE,MAX_HTML)).equals(body))fail()
+  }
+  return true
+}
 function readRoot(root,files,dirs){assertDir(root);const inv=walkBoundedInventory(root,{maxEntries:32,maxDepth:8,maxTotalBytes:64*1024*1024});if(JSON.stringify(inv.files)!==JSON.stringify(files)||JSON.stringify(inv.directories)!==JSON.stringify(dirs))fail();for(const d of dirs)assertDir(path.join(root,...d.split('/')));return new Map(files.map(p=>[p,readRegular(path.join(root,...p.split('/')))]))}
 function parseArgs(argv){if(argv.filter(x=>x==='--accept-synthetic-input').length!==1)fail();const rest=argv.filter(x=>x!=='--accept-synthetic-input'),allowed=new Set(['--input','--cohort-input','--output','--generated-at']);if(rest.length!==8)fail();const o={};for(let i=0;i<8;i+=2){if(!allowed.has(rest[i])||Object.hasOwn(o,rest[i])||!rest[i+1])fail();o[rest[i]]=rest[i+1]}for(const k of ['--input','--cohort-input','--output'])if(typeof o[k]!=='string'||!path.isAbsolute(o[k])||path.normalize(o[k])!==o[k]||o[k].includes('\\')||o[k].includes('\0'))fail();timestamp(o['--generated-at']);return {input:o['--input'],cohortInput:o['--cohort-input'],output:o['--output'],generatedAt:o['--generated-at']}}
 
 export async function renderApartment({input,cohortInput,output,generatedAt}){
-  timestamp(generatedAt);assertDir(path.dirname(output));if(input===cohortInput)fail();const version=path.basename(input);if(!DATASET.test(version)||path.basename(output)!==`${version}-rendered`)fail();for(const x of [input,cohortInput])if(path.relative(x,output)===''||!path.relative(x,output).startsWith('..')||!path.relative(output,x).startsWith('..'))fail()
+  timestamp(generatedAt)
+  const outputParent=path.dirname(output)
+  assertDir(outputParent)
+  if(input===cohortInput)fail()
+  const version=path.basename(input)
+  if(!DATASET.test(version)||path.basename(output)!==`${version}-rendered`)fail()
+  for(const candidate of [input,cohortInput]){
+    if(path.relative(candidate,output)===''||!path.relative(candidate,output).startsWith('..')||!path.relative(output,candidate).startsWith('..'))fail()
+  }
   const a=readRoot(input,APARTMENT_RENDERER_CONTRACT.apartmentInventory,['compilation','schemas','shards']),b=readRoot(cohortInput,APARTMENT_RENDERER_CONTRACT.cohortInventory,['cohorts','compilation','schemas'])
   if(digest(a.get('schemas/apartment-management-cost-v1.schema.json'))!==CHECKED_SCHEMA_SHA256)fail()
   const cohortSchema=b.get('schemas/apartment-comparable-cohorts-v1.schema.json'),schemaAuthority=APARTMENT_RENDERER_CONTRACT.cohortSchemaAuthority;if(cohortSchema.length!==schemaAuthority.byteCount||digest(cohortSchema)!==schemaAuthority.sha256)fail()
@@ -97,9 +219,62 @@ export async function renderApartment({input,cohortInput,output,generatedAt}){
   const apartmentPin=rootPin(APARTMENT_RENDERER_CONTRACT.apartmentInventory,a),cohortPin=rootPin(APARTMENT_RENDERER_CONTRACT.cohortInventory,b),generatorCommit=digest(Buffer.from(resolveRepositoryHead(REPO),'ascii'))
   const receipt={schemaVersion:APARTMENT_RENDERER_CONTRACT.pageReceiptSchema,service:'apartments',datasetVersion:version,generatedAt,generatorVersion:APARTMENT_RENDERER_CONTRACT.generatorVersion,generatorCommit,synthetic:true,inputRoots:{apartment:apartmentPin,cohort:cohortPin},cohort:{documentSha256:digest(b.get('cohorts/apartment-cohorts.json')),receiptSha256:digest(b.get('compilation/apartment-cohorts-receipt.json')),provenance:ALGORITHM,publishableCohortCount:cohort.doc.cohorts.length,suppressedCount:cohort.receipt.suppressed.length},pages,totals:{inputFiles:7,records:records.length,pages:pages.length,htmlBytes,outputFiles:7+pages.length+1}}
   const receiptBytes=Buffer.from(`${JSON.stringify(receipt)}\n`);if(receiptBytes.length>2*1024*1024)fail();payloads.set(APARTMENT_RENDERER_CONTRACT.pageReceipt,receiptBytes)
-  try{lstatSync(output);return verifyExisting(output,payloads)}catch(e){if(e?.message==='rendering-failed'||e?.code!=='ENOENT')throw e}
-  const token=randomBytes(16).toString('hex'),probe=path.join(path.dirname(output),`.apartment-probe-source-${token}`),probeDest=path.join(path.dirname(output),`.apartment-probe-target-${token}`);mkdirSync(probe,{mode:0o700});try{atomic(probe,probeDest)}finally{rmSync(probe,{recursive:true,force:true});rmSync(probeDest,{recursive:true,force:true})}
-  const stage=path.join(path.dirname(output),`.apartment-stage-${token}`);mkdirSync(stage,{mode:0o700});let interrupted=false,release=null;const cleanup=()=>{interrupted=true;rmSync(stage,{recursive:true,force:true});release?.()};process.once('SIGINT',cleanup);process.once('SIGTERM',cleanup);try{let written=0;for(const [p,body] of payloads){if(process.env.DATA_ATLAS_RENDERER_TEST_FAULT==='write')fail();writeDurable(path.join(stage,...p.split('/')),body);written++;await new Promise(r=>setImmediate(r));if(process.env.DATA_ATLAS_RENDERER_TEST_HOOK==='pause-after-first-write'&&written===1){process.stdout.write('materialized\n');await new Promise(r=>{const t=setTimeout(r,5000);release=()=>{clearTimeout(t);r()}});release=null}if(interrupted)fail()}if(process.env.DATA_ATLAS_RENDERER_TEST_FAULT==='fsync')fail();fsyncTree(stage);if(interrupted)fail();atomic(stage,output)}finally{process.removeListener('SIGINT',cleanup);process.removeListener('SIGTERM',cleanup);rmSync(stage,{recursive:true,force:true})}return receipt
+  const parentDescriptor=openOwnedDirectory(outputParent)
+  try{
+    try{
+      lstatSync(output)
+      verifyExisting(output,payloads)
+      assertRetainedDirectory(outputParent,parentDescriptor)
+      fsyncPublicationParent(parentDescriptor)
+      return true
+    }catch(error){
+      if(error?.message==='rendering-failed'||error?.code!=='ENOENT')throw error
+    }
+
+    const token=randomBytes(16).toString('hex')
+    const probe=path.join(outputParent,`.apartment-probe-source-${token}`)
+    const probeDestination=path.join(outputParent,`.apartment-probe-target-${token}`)
+    mkdirSync(probe,{mode:0o700})
+    try{atomic(probe,probeDestination)}
+    finally{rmSync(probe,{recursive:true,force:true});rmSync(probeDestination,{recursive:true,force:true})}
+
+    const stage=path.join(outputParent,`.apartment-stage-${token}`)
+    mkdirSync(stage,{mode:0o700})
+    let interrupted=false,release=null,visible=false
+    const cleanup=()=>{interrupted=true;if(!visible)rmSync(stage,{recursive:true,force:true});release?.()}
+    process.once('SIGINT',cleanup)
+    process.once('SIGTERM',cleanup)
+    try{
+      let written=0
+      for(const [relative,body] of payloads){
+        if(process.env.DATA_ATLAS_RENDERER_TEST_FAULT==='write')fail()
+        writeDurable(path.join(stage,...relative.split('/')),body)
+        written++
+        await new Promise(resolve=>setImmediate(resolve))
+        if(process.env.DATA_ATLAS_RENDERER_TEST_HOOK==='pause-after-first-write'&&written===1){
+          process.stdout.write('materialized\n')
+          await new Promise(resolve=>{const timeout=setTimeout(resolve,5000);release=()=>{clearTimeout(timeout);resolve()}})
+          release=null
+        }
+        if(interrupted)fail()
+      }
+      verifyExisting(stage,payloads)
+      if(process.env.DATA_ATLAS_RENDERER_TEST_FAULT==='fsync')fail()
+      fsyncTree(stage)
+      if(interrupted)fail()
+      assertRetainedDirectory(outputParent,parentDescriptor)
+      atomic(stage,output)
+      // The no-replace rename is the visibility commit point. Until the retained
+      // parent is fsynced, any failure is indeterminate and output must survive.
+      visible=true
+      fsyncPublicationParent(parentDescriptor)
+    }finally{
+      process.removeListener('SIGINT',cleanup)
+      process.removeListener('SIGTERM',cleanup)
+      if(!visible)rmSync(stage,{recursive:true,force:true})
+    }
+    return receipt
+  }finally{closeSync(parentDescriptor)}
 }
 async function main(){await renderApartment(parseArgs(process.argv.slice(2)))}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){try{await main()}catch{process.stderr.write('apartment-renderer: rendering-failed\n');process.exitCode=1}}
