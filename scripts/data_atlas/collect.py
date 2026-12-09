@@ -405,7 +405,7 @@ def _actual_candidate_rows(relative: str, body: bytes, max_rows: int) -> int:
         value = bounded_json_loads(body, max_rows=max_rows)
         if relative == "shards/0000.json" and isinstance(value, dict) and isinstance(value.get("records"), list):
             return len(value["records"])
-        if (relative in {"manifest.json", "search-index.json", "compilation/lineage-receipt.json", "compilation/certification-receipt.json", "verification/receipt.json",
+        if (relative in {"manifest.json", "search-index.json", "compilation/lineage-receipt.json", "compilation/certification-receipt.json", "compilation/apartment-receipt.json", "verification/receipt.json",
                          "verification/candidate-v1.json"}
                 or relative.startswith("schemas/")):
             return 0
@@ -971,7 +971,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
     except TransportError as exc:
         raise CollectionError("invalid collection limits") from None
     registry_pin = getattr(args, "source_registry_sha256", None)
-    if args.service == "certifications":
+    if args.service in {"certifications", "apartments"}:
         if registry_pin is None:
             raise CollectionError("source registry pin required")
         if getattr(args, "output_parent", None) is None:
@@ -1286,6 +1286,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.service == "certifications" and args.service not in ADAPTERS:
             from . import certifications
             ADAPTERS[args.service] = certifications.ADAPTER
+        if args.service == "apartments" and args.service not in ADAPTERS:
+            from . import apartments
+            ADAPTERS[args.service] = apartments.ADAPTER
         collect(args)
         return 0
     except (CollectionError, TransportError, argparse.ArgumentError):
