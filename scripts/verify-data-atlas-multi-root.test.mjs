@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  chmodSync, copyFileSync, lstatSync, mkdtempSync, mkdirSync, readFileSync,
+  chmodSync, copyFileSync, linkSync, lstatSync, mkdtempSync, mkdirSync, readFileSync,
   readdirSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -106,7 +106,8 @@ function fixture() {
       attribution: 'Agency',
       notes: null,
     }
-    writeFileSync(decision, JSON.stringify(decisionValue))
+    writeFileSync(decision, JSON.stringify(decisionValue), { mode: 0o600 })
+    chmodSync(decision, 0o600)
     const source = researchSource(id)
     source.status = 'approved'
     source.reviewSeal = {
@@ -221,6 +222,31 @@ test('terms evidence inventory rejects changed duplicate symlink special oversiz
     ['recursive directory', f => mkdirSync(join(f.roots[0], 'snapshots', 'nested'))],
     ['hidden surprise', f => writeFileSync(join(f.roots[0], 'snapshots', '.hidden'), 'x')],
     ['public custody directory', f => chmodSync(f.roots[0], 0o755)],
+  ]
+  for (const [label, mutate] of cases) withFixture(f => {
+    mutate(f)
+    expectFailure(verify(f), f, label)
+  })
+})
+
+test('decision inventory rejects hidden nested extra linked special public oversized and excessive entries', () => {
+  const cases = [
+    ['hidden decision', f => writeFileSync(join(f.roots[0], 'decisions', '.hidden.json'), '{}')],
+    ['nested decision', f => mkdirSync(join(f.roots[0], 'decisions', 'nested'))],
+    ['unreferenced decision', f => writeFileSync(join(f.roots[0], 'decisions', 'extra.json'), '{}')],
+    ['decision symlink', f => {
+      const target = join(f.dir, 'outside-decision')
+      writeFileSync(target, '{}'); symlinkSync(target, join(f.roots[0], 'decisions', 'extra.json'))
+    }],
+    ['decision hard link', f => linkSync(f.records['sealed-a'].decision, join(f.dir, 'decision-hardlink.json'))],
+    ['decision special file', f => execFileSync('mkfifo', [join(f.roots[0], 'decisions', 'extra.json')])],
+    ['public decision', f => chmodSync(f.records['sealed-a'].decision, 0o644)],
+    ['oversized decision', f => writeFileSync(f.records['sealed-a'].decision, Buffer.alloc(65537), { mode: 0o600 })],
+    ['too many decisions', f => {
+      for (let index = 0; index < 64; index += 1) {
+        writeFileSync(join(f.roots[0], 'decisions', `extra-${index}.json`), '{}', { mode: 0o600 })
+      }
+    }],
   ]
   for (const [label, mutate] of cases) withFixture(f => {
     mutate(f)

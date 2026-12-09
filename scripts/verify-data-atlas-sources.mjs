@@ -21,6 +21,9 @@ const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 const MAX_SNAPSHOT_FILES = 256
 const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 const MAX_SNAPSHOT_AGGREGATE = 64 * 1024 * 1024
+const MAX_DECISION_FILES = 64
+const MAX_DECISION_BYTES = 64 * 1024
+const MAX_DECISION_AGGREGATE = MAX_DECISION_FILES * MAX_DECISION_BYTES
 
 function validateCustodyRoot(root) {
   if (typeof root !== 'string' || !root || !isAbsolute(root) || resolve(root) !== root) {
@@ -67,6 +70,32 @@ function snapshotInventory(root) {
     digestCounts.set(digest, (digestCounts.get(digest) ?? 0) + 1)
   }
   return digestCounts
+}
+
+function decisionInventory(root, expectedNames) {
+  const parent = join(root, 'decisions')
+  const entries = readdirSync(parent, { withFileTypes: true })
+  if (entries.length > MAX_DECISION_FILES) throw Error('decision inventory exceeds entry limit')
+  if (entries.length !== expectedNames.size) throw Error('decision inventory mismatch')
+  let aggregate = 0
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || !expectedNames.has(entry.name) ||
+        !entry.isFile() || entry.isSymbolicLink()) {
+      throw Error('invalid decision inventory entry')
+    }
+    const path = join(parent, entry.name)
+    const fd = openSync(path, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK)
+    try {
+      const stat = fstatSync(fd)
+      if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() ||
+          (stat.mode & 0o077) !== 0) {
+        throw Error('invalid decision inventory entry')
+      }
+      if (stat.size > MAX_DECISION_BYTES) throw Error('decision inventory entry exceeds size limit')
+      aggregate += stat.size
+      if (aggregate > MAX_DECISION_AGGREGATE) throw Error('decision inventory exceeds aggregate limit')
+    } finally { closeSync(fd) }
+  }
 }
 
 function streamHash(path, cap) {
@@ -176,8 +205,14 @@ export function verify(registryArgument) {
   if (!sealed.length) return registry
   const roots = reviewRoots()
   const inventories = new Map(roots.map(root => [root, snapshotInventory(root)]))
-  for (const source of sealed) {
-    const root = sourceRoot(source.sourceId, roots)
+  const assigned = sealed.map(source => ({ source, root: sourceRoot(source.sourceId, roots) }))
+  for (const root of roots) {
+    const expectedNames = new Set(assigned
+      .filter(assignment => assignment.root === root)
+      .map(assignment => `${assignment.source.sourceId}.json`))
+    decisionInventory(root, expectedNames)
+  }
+  for (const { source, root } of assigned) {
     verifySource(source, root, inventories.get(root))
   }
   return registry

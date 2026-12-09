@@ -330,7 +330,8 @@ test('chronology accepts equal boundaries and normal request/terms/decision orde
       writeFileSync(f.decision, JSON.stringify(decisionValue(f, {
         decidedAt,
         terms: { ...decisionValue(f).terms, observedAt: termsAt },
-      })))
+      })), { mode: 0o600 })
+      chmodSync(f.decision, 0o600)
       const sealed = run(f, sealArgs(f))
       assert.equal(sealed.status, 0, sealed.stderr)
       const verified = run(f, [registryRelative], f.dir, f.verifier)
