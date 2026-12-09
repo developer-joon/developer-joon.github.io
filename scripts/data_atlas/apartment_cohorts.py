@@ -5,14 +5,19 @@ The compiler consumes only records validated against Task19a's
 ``apartment-management-cost-v1`` contract.  Cohorts describe exact comparable
 facts and cost distributions; they do not claim management quality,
 efficiency, legal appropriateness, recommendation, or ranking.
+
+Public compilation and validation require an independent SHA-256 pin for the
+exact input shard bytes.  The CLI publishes one owner-private output root with
+exactly cohort, schema, and receipt files; the receipt is the non-self-hashing
+commit marker for the closed digest graph.  Task19a runtime validation refines
+JSON Schema by rejecting non-scalar Unicode strings before canonicalization.
 """
 from __future__ import annotations
 
 import argparse
 import copy
-from decimal import Decimal, ROUND_HALF_UP
 import hashlib
-import json
+import hmac
 import os
 from pathlib import Path
 import shutil
@@ -26,8 +31,12 @@ if __package__ in {None, ""}:
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from scripts.data_atlas import apartments
+    from scripts.data_atlas.collect import CollectionError, _preflight_noreplace, _rename_noreplace, _safe_output_parent
+    from scripts.data_atlas.http_transport import bounded_json_loads
 else:
     from . import apartments
+    from .collect import CollectionError, _preflight_noreplace, _rename_noreplace, _safe_output_parent
+    from .http_transport import bounded_json_loads
 
 
 class CohortError(ValueError):
@@ -47,6 +56,7 @@ MAX_RECORDS = 1000
 MAX_INPUT_BYTES = apartments.MAX_BYTES
 RECORD_BINDING_DOMAIN = b"breadlab:data-atlas:apartment-cohort-input-record:v1\0"
 SET_BINDING_DOMAIN = b"breadlab:data-atlas:apartment-cohort-input-set:v1\0"
+CONDITION_DOMAIN = b"breadlab:data-atlas:apartment-cohort-condition:v1\0"
 DIMENSION_PATHS = (
     "referenceMonth",
     "complex.region",
@@ -75,7 +85,8 @@ COHORT_KEYS = {"cohortId", "conditions", "memberCount", "memberIds", "statistics
 STATISTIC_KEYS = {"sourceId", "costKind", "metric", "unit", "sampleSize", "memberIds", "statusCounts", "mean", "median", "conditions"}
 RECEIPT_KEYS = {
     "schemaVersion", "provenance", "inputRecordCount", "inputRecordIds",
-    "inputProjectionSha256", "outputSha256", "publishableCohortCount", "suppressed",
+    "inputProjectionSha256", "inputShardSha256", "outputSha256",
+    "publishableCohortCount", "suppressed", "files",
 }
 SUPPRESSED_KEYS = {"conditionsSha256", "reason", "maximumValidSampleSize"}
 
@@ -177,8 +188,18 @@ def _binding(records: list[dict[str, Any]]) -> dict[str, Any]:
     return {"recordCount": len(ids), "recordIds": ids, "projectionSha256": digest}
 
 
-def _quantized(value: Decimal) -> str:
-    return f"{value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):.2f}"
+def _cents(value: str) -> int:
+    whole, fraction = value.split(".")
+    return int(whole) * 100 + int(fraction)
+
+
+def _round_ratio(numerator: int, denominator: int) -> int:
+    """Round one non-negative exact rational to an integer, HALF_UP."""
+    return (2 * numerator + denominator) // (2 * denominator)
+
+
+def _money(cents: int) -> str:
+    return f"{cents // 100}.{cents % 100:02d}"
 
 
 def _statistics(records: list[dict[str, Any]], conditions: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
@@ -208,15 +229,15 @@ def _statistics(records: list[dict[str, Any]], conditions: dict[str, Any]) -> tu
                     raise CohortError("amount unit compatibility mismatch")
                 if cost["denominatorArea"].get("unit") != "m2":
                     raise CohortError("denominator unit compatibility mismatch")
-                values.append((record_id, Decimal(amount["value"])))
+                values.append((record_id, _cents(amount["value"])))
             maximum = max(maximum, len(values))
             if len(values) < MIN_SAMPLE_SIZE:
                 continue
             values = sorted(values, key=lambda item: (item[1], item[0]))
             numbers = [item[1] for item in values]
-            mean = sum(numbers, Decimal(0)) / Decimal(len(numbers))
+            mean = _round_ratio(sum(numbers), len(numbers))
             midpoint = len(numbers) // 2
-            median = numbers[midpoint] if len(numbers) % 2 else (numbers[midpoint - 1] + numbers[midpoint]) / Decimal(2)
+            median = numbers[midpoint] if len(numbers) % 2 else _round_ratio(numbers[midpoint - 1] + numbers[midpoint], 2)
             rows.append({
                 "sourceId": source_id,
                 "costKind": kind,
@@ -225,16 +246,24 @@ def _statistics(records: list[dict[str, Any]], conditions: dict[str, Any]) -> tu
                 "sampleSize": len(values),
                 "memberIds": sorted(item[0] for item in values),
                 "statusCounts": status_counts,
-                "mean": _quantized(mean),
-                "median": _quantized(median),
+                "mean": _money(mean),
+                "median": _money(median),
                 "conditions": copy.deepcopy(conditions),
             })
     rows = sorted(rows, key=lambda row: (row["sourceId"], row["costKind"], row["metric"]))
     return rows, maximum
 
 
-def compile_cohorts(records: Any, *, record_limit: int = MAX_RECORDS) -> tuple[dict[str, Any], dict[str, Any]]:
+def _input_pin(value: Any) -> str:
+    if not isinstance(value, str) or apartments.SHA256.fullmatch(value) is None:
+        raise CohortError("invalid input shard digest")
+    return value
+
+
+def compile_cohorts(records: Any, *, expected_input_sha256: str,
+                    record_limit: int = MAX_RECORDS) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compile validated Task19a records into deterministic intermediate data."""
+    input_pin = _input_pin(expected_input_sha256)
     validated = _validated_records(records, record_limit)
     binding = _binding(validated)
     groups: dict[bytes, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
@@ -256,7 +285,7 @@ def compile_cohorts(records: Any, *, record_limit: int = MAX_RECORDS) -> tuple[d
             raise CohortError("multiple cohort ownership")
         owned.update(member_ids)
         statistics, maximum = _statistics(members, conditions)
-        condition_digest = hashlib.sha256(key).hexdigest()
+        condition_digest = hashlib.sha256(CONDITION_DOMAIN + key).hexdigest()
         if not statistics:
             suppressed.append({
                 "conditionsSha256": condition_digest,
@@ -281,15 +310,29 @@ def compile_cohorts(records: Any, *, record_limit: int = MAX_RECORDS) -> tuple[d
         "inputBinding": binding,
         "cohorts": cohort_rows,
     }
+    document_bytes = apartments.canonical_bytes(document)
+    schema_bytes = apartments.canonical_bytes(contract_schema())
+    files = [
+        {"path": "cohorts/apartment-cohorts.json", "role": "cohort-document",
+         "schemaVersion": SCHEMA_VERSION, "sha256": hashlib.sha256(document_bytes).hexdigest(),
+         "bytes": len(document_bytes), "recordCount": len(cohort_rows)},
+        {"path": "compilation/apartment-cohorts-receipt.json", "role": "commit-marker",
+         "schemaVersion": RECEIPT_VERSION},
+        {"path": "schemas/apartment-comparable-cohorts-v1.schema.json", "role": "schema",
+         "schemaVersion": "json-schema-2020-12", "sha256": hashlib.sha256(schema_bytes).hexdigest(),
+         "bytes": len(schema_bytes)},
+    ]
     receipt = {
         "schemaVersion": RECEIPT_VERSION,
         "provenance": copy.deepcopy(ALGORITHM_PROVENANCE),
         "inputRecordCount": binding["recordCount"],
         "inputRecordIds": list(binding["recordIds"]),
         "inputProjectionSha256": binding["projectionSha256"],
-        "outputSha256": hashlib.sha256(apartments.canonical_bytes(document)).hexdigest(),
+        "inputShardSha256": input_pin,
+        "outputSha256": hashlib.sha256(document_bytes).hexdigest(),
         "publishableCohortCount": len(cohort_rows),
         "suppressed": suppressed,
+        "files": files,
     }
     return document, receipt
 
@@ -426,21 +469,37 @@ def _validate_runtime_shape(document: Any, receipt: Any) -> None:
         raise CohortError("invalid suppressed cohorts")
     for item in receipt["suppressed"]:
         _exact(item, SUPPRESSED_KEYS, "suppressed cohort")
+    if not isinstance(receipt["files"], list) or len(receipt["files"]) != 3:
+        raise CohortError("invalid output inventory")
 
 
-def validate_compilation(document: Any, receipt: Any, records: Any, *, record_limit: int = MAX_RECORDS) -> tuple[dict[str, Any], dict[str, Any]]:
+def validate_compilation(document: Any, receipt: Any, records: Any, *,
+                         expected_input_sha256: str,
+                         record_limit: int = MAX_RECORDS) -> tuple[dict[str, Any], dict[str, Any]]:
     """Recompute every cohort, statistic, count, ownership edge, and hash."""
     _validate_runtime_shape(document, receipt)
-    expected_document, expected_receipt = compile_cohorts(records, record_limit=record_limit)
-    if (apartments.canonical_bytes(document) != apartments.canonical_bytes(expected_document)
-            or apartments.canonical_bytes(receipt) != apartments.canonical_bytes(expected_receipt)):
+    input_pin = _input_pin(expected_input_sha256)
+    if receipt.get("inputShardSha256") != input_pin:
+        raise CohortError("input authority mismatch")
+    expected_document, expected_receipt = compile_cohorts(
+        records, expected_input_sha256=input_pin, record_limit=record_limit)
+    try:
+        mismatch = (apartments.canonical_bytes(document) != apartments.canonical_bytes(expected_document)
+                    or apartments.canonical_bytes(receipt) != apartments.canonical_bytes(expected_receipt))
+    except (apartments.ApartmentError, TypeError, ValueError):
+        raise CohortError("cohort compilation mismatch") from None
+    if mismatch:
         raise CohortError("cohort compilation mismatch")
     return document, receipt
 
 
-def build_cohort_files(records: Any, *, record_limit: int = MAX_RECORDS) -> list[dict[str, Any]]:
-    document, receipt = compile_cohorts(records, record_limit=record_limit)
-    validate_compilation(document, receipt, records, record_limit=record_limit)
+def build_cohort_files(records: Any, *, expected_input_sha256: str,
+                       record_limit: int = MAX_RECORDS) -> list[dict[str, Any]]:
+    document, receipt = compile_cohorts(
+        records, expected_input_sha256=expected_input_sha256, record_limit=record_limit)
+    validate_compilation(document, receipt, records,
+                         expected_input_sha256=expected_input_sha256,
+                         record_limit=record_limit)
     payloads = {
         "cohorts/apartment-cohorts.json": apartments.canonical_bytes(document),
         "compilation/apartment-cohorts-receipt.json": apartments.canonical_bytes(receipt),
@@ -449,7 +508,8 @@ def build_cohort_files(records: Any, *, record_limit: int = MAX_RECORDS) -> list
     return [{"path": path, "bytes": payloads[path]} for path in sorted(payloads)]
 
 
-def _read_input(path: Path) -> list[dict[str, Any]]:
+def _read_input(path: Path, expected_sha256: str) -> list[dict[str, Any]]:
+    expected_sha256 = _input_pin(expected_sha256)
     fd = None
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -459,17 +519,14 @@ def _read_input(path: Path) -> list[dict[str, Any]]:
         body = os.read(fd, MAX_INPUT_BYTES + 1)
         if len(body) != info.st_size or body.startswith(b"\xef\xbb\xbf"):
             raise CohortError("invalid input")
-        def pairs(items):
-            result = {}
-            for key, value in items:
-                if key in result:
-                    raise CohortError("invalid input")
-                result[key] = value
-            return result
-        value = json.loads(body.decode("utf-8", "strict"), object_pairs_hook=pairs)
+        actual_sha256 = hashlib.sha256(body).hexdigest()
+        if not hmac.compare_digest(actual_sha256, expected_sha256):
+            raise CohortError("input authority mismatch")
+        value = bounded_json_loads(body, max_depth=32, max_rows=MAX_RECORDS,
+                                   max_bytes=MAX_INPUT_BYTES)
     except CohortError:
         raise
-    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
+    except Exception:
         raise CohortError("invalid input") from None
     finally:
         if fd is not None:
@@ -483,37 +540,67 @@ def _read_input(path: Path) -> list[dict[str, Any]]:
     return value["records"]
 
 
-def _write_files(parent: Path, files: list[dict[str, Any]]) -> None:
-    if parent.exists():
-        info = parent.lstat()
-        if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700 or any(parent.iterdir()):
-            raise CohortError("output collision")
-    else:
-        parent.mkdir(mode=0o700, parents=True)
-        info = parent.lstat()
-        if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700:
-            raise CohortError("invalid output parent")
+def _write_file(path: Path, body: bytes) -> None:
+    with path.open("xb") as handle:
+        os.chmod(handle.fileno(), 0o600)
+        handle.write(body)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def _fsync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try: os.fsync(descriptor)
+    finally: os.close(descriptor)
+
+
+def _commit_stage(stage: Path, output_root: Path) -> None:
+    try: _rename_noreplace(stage, output_root)
+    except CollectionError as exc: raise CohortError(str(exc)) from None
+
+
+def _verify_stage(stage: Path, files: list[dict[str, Any]]) -> None:
+    expected = {item["path"]: item["bytes"] for item in files}
+    actual = {}
+    for entry in stage.rglob("*"):
+        info = entry.lstat(); relative = entry.relative_to(stage).as_posix()
+        if stat.S_ISLNK(info.st_mode): raise CohortError("output inventory mismatch")
+        if stat.S_ISDIR(info.st_mode):
+            if stat.S_IMODE(info.st_mode) != 0o700: raise CohortError("output inventory mismatch")
+        elif stat.S_ISREG(info.st_mode):
+            if stat.S_IMODE(info.st_mode) != 0o600: raise CohortError("output inventory mismatch")
+            actual[relative] = entry.read_bytes()
+        else: raise CohortError("output inventory mismatch")
+    if actual != expected: raise CohortError("output inventory mismatch")
+
+
+def _publish_output(output_root: Path, files: list[dict[str, Any]]) -> None:
+    output_root = Path(output_root)
+    try: parent = _safe_output_parent(output_root.parent)
+    except CollectionError as exc: raise CohortError("invalid output parent") from None
+    if output_root != parent / output_root.name or output_root.exists():
+        raise CohortError("output collision")
     stage = parent / f".stage-{uuid.uuid4().hex}"
     stage.mkdir(mode=0o700)
-    moved: list[Path] = []
+    owned_stage: Path | None = stage
     try:
         for item in files:
             target = stage / item["path"]
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with target.open("xb") as handle:
-                os.chmod(handle.fileno(), 0o600)
-                handle.write(item["bytes"])
-                handle.flush()
-                os.fsync(handle.fileno())
-        for child in sorted(stage.iterdir(), key=lambda path: path.name):
-            target = parent / child.name
-            os.replace(child, target)
-            moved.append(target)
-        stage.rmdir()
-    except Exception:
-        for target in moved:
-            shutil.rmtree(target, ignore_errors=True)
-        shutil.rmtree(stage, ignore_errors=True)
+            _write_file(target, item["bytes"])
+        _verify_stage(stage, files)
+        directories = [path for path in stage.rglob("*") if path.is_dir()]
+        for directory in sorted(directories, key=lambda path: len(path.parts), reverse=True):
+            _fsync_directory(directory)
+        _fsync_directory(stage)
+        _commit_stage(stage, output_root)
+        owned_stage = None
+        _fsync_directory(parent)
+    except BaseException:
+        if owned_stage is not None:
+            shutil.rmtree(owned_stage, ignore_errors=True)
+            try: _fsync_directory(parent)
+            except Exception: pass
         raise
 
 
@@ -525,7 +612,8 @@ class _Parser(argparse.ArgumentParser):
 def _parser() -> argparse.ArgumentParser:
     parser = _Parser(add_help=False, allow_abbrev=False, exit_on_error=False)
     parser.add_argument("--input", required=True, type=Path)
-    parser.add_argument("--output-parent", required=True, type=Path)
+    parser.add_argument("--input-shard-sha256", required=True)
+    parser.add_argument("--output-root", required=True, type=Path)
     return parser
 
 
@@ -536,9 +624,16 @@ def main(argv=None) -> int:
         if len(options) != len(set(options)):
             raise CohortError("invalid arguments")
         args = _parser().parse_args(supplied)
-        records = _read_input(args.input)
-        files = build_cohort_files(records)
-        _write_files(args.output_parent, files)
+        pin = _input_pin(args.input_shard_sha256)
+        try: parent = _safe_output_parent(args.output_root.parent)
+        except CollectionError: raise CohortError("invalid output parent") from None
+        if args.output_root != parent / args.output_root.name or args.output_root.exists():
+            raise CohortError("output collision")
+        try: _preflight_noreplace(parent, _rename_noreplace)
+        except (CollectionError, CohortError): raise CohortError("atomic no-replace unavailable") from None
+        records = _read_input(args.input, pin)
+        files = build_cohort_files(records, expected_input_sha256=pin)
+        _publish_output(args.output_root, files)
         return 0
     except Exception:
         print("apartment-cohorts: compilation-failed", file=sys.stderr)

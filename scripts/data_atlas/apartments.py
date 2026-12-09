@@ -75,8 +75,23 @@ COST_KEYS={"kaptCode","referenceMonth","kind","status","amountTotal","amountPerA
 
 class ApartmentError(ValueError):pass
 
+def _validate_unicode_scalars(value:Any, *, node_limit=1_000_000):
+    """Runtime refinement: JSON strings must contain Unicode scalar values."""
+    stack=[value];nodes=0
+    while stack:
+        item=stack.pop();nodes+=1
+        if nodes>node_limit:raise ApartmentError("invalid Unicode scalar graph")
+        if isinstance(item,str):
+            if any(0xD800<=ord(char)<=0xDFFF for char in item):raise ApartmentError("invalid Unicode scalar value")
+        elif isinstance(item,dict):
+            stack.extend(item.keys());stack.extend(item.values())
+        elif isinstance(item,(list,tuple)):stack.extend(item)
+    return value
+
 def canonical_bytes(value:Any)->bytes:
-    return (json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode()
+    _validate_unicode_scalars(value)
+    try:return (json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode("utf-8","strict")
+    except (TypeError,ValueError,UnicodeError,RecursionError):raise ApartmentError("invalid canonical JSON value") from None
 
 def _exact(value,keys,label):
     if not isinstance(value,dict) or set(value)!=set(keys):raise ApartmentError(f"invalid {label}")
@@ -92,6 +107,11 @@ def _decimal(value,label,positive=False):
     except InvalidOperation:raise ApartmentError(f"invalid {label}") from None
     if not number.is_finite() or number<0 or positive and number<=0:raise ApartmentError(f"invalid {label}")
     return number
+def _decimal_cents(value):
+    whole,fraction=value.split(".")
+    return int(whole)*100+int(fraction)
+def _rounded_ratio(numerator,denominator):
+    return (2*numerator+denominator)//(2*denominator)
 def _timestamp_key(value,label="timestamp"):
     _text(value,label,40);match=RFC3339.fullmatch(value)
     if match is None:raise ApartmentError(f"invalid {label}")
@@ -334,6 +354,7 @@ def contract_schema():
     return {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://breadlab.dev/data-atlas/schemas/apartment-management-cost-v1.schema.json","title":"apartment-management-cost-v1","type":"object","properties":props,"required":list(props),"additionalProperties":False}
 
 def validate_record(record):
+    _validate_unicode_scalars(record,node_limit=512)
     schema=contract_schema();required=set(schema["required"])
     _exact(record,required,"apartment record")
     if record["schemaVersion"]!="apartment-management-cost-v1" or record["recordState"]!="in_scope":raise ApartmentError("invalid apartment record")
@@ -372,7 +393,8 @@ def validate_record(record):
             total=_decimal(cost["amountTotal"]["value"],"total amount");per=_decimal(cost["amountPerArea"]["value"],"per-area amount")
             if cost["status"]=="reported_zero" and (total or per):raise ApartmentError("invalid zero amount")
             if cost["status"]=="reported_value" and (total<=0 or per<=0):raise ApartmentError("invalid reported amount")
-            if per!=(total/floor).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP):raise ApartmentError("amount unit contract mismatch")
+            total_cents=_decimal_cents(cost["amountTotal"]["value"]);floor_cents=_decimal_cents(complex_value["floorArea"]["value"])
+            if _decimal_cents(cost["amountPerArea"]["value"])!=_rounded_ratio(total_cents*100,floor_cents):raise ApartmentError("amount unit contract mismatch")
     _exact(record["freshness"],{"state","zone","freshThrough"},"freshness")
     threshold,fresh_through_key=_validate_month_time(record["referenceMonth"],record["freshness"]["freshThrough"])
     if record["freshness"]!={"state":"fresh","zone":"Asia/Seoul","freshThrough":threshold}:raise ApartmentError("invalid freshness")

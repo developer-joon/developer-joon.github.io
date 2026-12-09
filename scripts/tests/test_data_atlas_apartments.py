@@ -113,6 +113,18 @@ class ApartmentCompilerTests(unittest.TestCase):
         with self.assertRaises(ApartmentError):validate_record(changed)
         self.assertFalse(list(validator.iter_errors(changed)),"ordering is an intentional runtime refinement")
 
+    def test_runtime_rejects_unpaired_surrogates_in_all_reachable_strings(self):
+        record=self.compile_value(self.value())[0][0]
+        mutations=(
+            lambda value:value["licenseRefs"].append("bad\ud800"),
+            lambda value:value["complex"].update(name="bad\udfff"),
+            lambda value:value["complex"].update({"bad\ud800":"value"}),
+        )
+        for mutation in mutations:
+            changed=copy.deepcopy(record);mutation(changed)
+            with self.subTest(mutation=mutation.__code__.co_firstlineno), self.assertRaises(ApartmentError):
+                validate_record(changed)
+
     def test_timestamp_schema_grammar_and_runtime_calendar_freshness_differential(self):
         record=self.compile_value(self.value())[0][0]
         validator=jsonschema.Draft202012Validator(contract_schema())

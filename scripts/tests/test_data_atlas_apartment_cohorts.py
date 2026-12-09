@@ -89,8 +89,26 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             + apartments.canonical_bytes(payload)
         ).hexdigest()
 
+    def input_pin(self, records):
+        return "a" * 64
+
+    def shard_pin(self, records):
+        shard = {"schemaVersion":"shard-v1","service":"apartments",
+                 "datasetVersion":"synthetic","shard":"0000","records":records}
+        return hashlib.sha256(apartments.canonical_bytes(shard)).hexdigest()
+
+    def compile_cohorts(self, records, **kwargs):
+        return cohorts.compile_cohorts(records, expected_input_sha256=self.input_pin(records), **kwargs)
+
+    def validate_compilation(self, document, receipt, records, **kwargs):
+        return cohorts.validate_compilation(document, receipt, records,
+            expected_input_sha256=self.input_pin(records), **kwargs)
+
+    def build_cohort_files(self, records, **kwargs):
+        return cohorts.build_cohort_files(records, expected_input_sha256=self.input_pin(records), **kwargs)
+
     def test_ten_exact_comparables_emit_one_cohort_with_frozen_provenance(self):
-        document, receipt = cohorts.compile_cohorts(self.records(10))
+        document, receipt = self.compile_cohorts(self.records(10))
         self.assertEqual(document["schemaVersion"], "apartment-comparable-cohorts-v1")
         self.assertEqual(len(document["cohorts"]), 1)
         cohort = document["cohorts"][0]
@@ -103,10 +121,10 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         self.assertEqual(document["provenance"], cohorts.ALGORITHM_PROVENANCE)
         self.assertEqual(receipt["provenance"], cohorts.ALGORITHM_PROVENANCE)
         self.assertEqual(receipt["publishableCohortCount"], 1)
-        cohorts.validate_compilation(document, receipt, self.records(10))
+        self.validate_compilation(document, receipt, self.records(10))
 
     def test_nine_records_are_suppressed_and_cannot_use_declared_counts(self):
-        document, receipt = cohorts.compile_cohorts(self.records(9))
+        document, receipt = self.compile_cohorts(self.records(9))
         self.assertEqual(document["cohorts"], [])
         self.assertEqual(receipt["suppressed"], [{
             "conditionsSha256": receipt["suppressed"][0]["conditionsSha256"],
@@ -115,7 +133,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         changed = copy.deepcopy(receipt)
         changed["inputRecordCount"] = 10
         with self.assertRaises(cohorts.CohortError):
-            cohorts.validate_compilation(document, changed, self.records(9))
+            self.validate_compilation(document, changed, self.records(9))
 
     def test_condition_mismatch_partitions_without_borrowing(self):
         records = self.records(9) + self.records(9, region="Synthetic Busan")
@@ -126,7 +144,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             projection = {key: record[key] for key in
                           ("kaptCode", "identityScope", "referenceMonth", "complex", "costs", "freshness")}
             record["projectionSha256"] = hashlib.sha256(apartments.canonical_bytes(projection)).hexdigest()
-        document, receipt = cohorts.compile_cohorts(records)
+        document, receipt = self.compile_cohorts(records)
         self.assertEqual(document["cohorts"], [])
         self.assertEqual(len(receipt["suppressed"]), 2)
 
@@ -139,11 +157,11 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             projection = {key: record[key] for key in
                           ("kaptCode", "identityScope", "referenceMonth", "complex", "costs", "freshness")}
             record["projectionSha256"] = hashlib.sha256(apartments.canonical_bytes(projection)).hexdigest()
-        document, receipt = cohorts.compile_cohorts(records)
+        document, receipt = self.compile_cohorts(records)
         self.assertEqual(len(document["cohorts"]), 2)
         self.assertEqual([row["cohortId"] for row in document["cohorts"]],
                          sorted(row["cohortId"] for row in document["cohorts"]))
-        cohorts.validate_compilation(document, receipt, records)
+        self.validate_compilation(document, receipt, records)
 
     def test_cost_kind_must_remain_bound_to_one_exact_source(self):
         records = self.records(10)
@@ -155,7 +173,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             record["projectionSha256"] = hashlib.sha256(apartments.canonical_bytes(projection)).hexdigest()
             apartments.validate_record(record)
         with self.assertRaises(cohorts.CohortError):
-            cohorts.compile_cohorts(records)
+            self.compile_cohorts(records)
 
     def test_status_counts_zero_inclusion_and_absence_exclusion_are_exact(self):
         records = self.records(10)
@@ -164,7 +182,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             for i, status in enumerate(("missing", "withheld", "invalid", "out_of_range"))
         ]
         zero = self.record(200, statuses=["reported_zero", "missing", "missing"], totals=["0.00", None, None])
-        document, _ = cohorts.compile_cohorts(records + extras + [zero])
+        document, _ = self.compile_cohorts(records + extras + [zero])
         row = next(row for row in document["cohorts"][0]["statistics"]
                    if row["costKind"] == "common-management" and row["metric"] == "amountTotal")
         self.assertEqual(row["sampleSize"], 11)
@@ -181,7 +199,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         values = ["0.01"] * 9 + ["0.06"]
         for i, total in enumerate(values):
             records.append(self.record(i, floor="1.00", totals=[total, "0.00", None]))
-        document, receipt = cohorts.compile_cohorts(records)
+        document, receipt = self.compile_cohorts(records)
         rows = {(row["costKind"], row["metric"]): row
                 for row in document["cohorts"][0]["statistics"]}
         total = rows[("common-management", "amountTotal")]
@@ -191,7 +209,57 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
         changed = copy.deepcopy(document)
         changed["cohorts"][0]["statistics"][0]["mean"] = "999.99"
         with self.assertRaises(cohorts.CohortError):
-            cohorts.validate_compilation(changed, receipt, records)
+            self.validate_compilation(changed, receipt, records)
+
+    def test_statistics_are_exact_for_large_values_and_half_cent_boundaries(self):
+        large = ["10000000000000000000000000.00", "10000000000000000000000000.01"] * 5
+        records = [self.record(i, floor="1.00", totals=[value, "0.00", None])
+                   for i, value in enumerate(large)]
+        document, _ = self.compile_cohorts(records)
+        row = next(item for item in document["cohorts"][0]["statistics"]
+                   if item["costKind"] == "common-management" and item["metric"] == "amountTotal")
+        self.assertEqual((row["mean"], row["median"]),
+                         ("10000000000000000000000000.01",) * 2)
+
+        cases = (("below", ["0.00"] * 9 + ["0.04"], "0.00"),
+                 ("exact", ["0.00"] * 9 + ["0.05"], "0.01"),
+                 ("above", ["0.00"] * 9 + ["0.06"], "0.01"),
+                 ("all-zero", ["0.00"] * 10, "0.00"))
+        for label, values, expected in cases:
+            sample = [self.record(i, floor="1.00",
+                                  statuses=["reported_zero" if value == "0.00" else "reported_value",
+                                            "reported_zero", "missing"],
+                                  totals=[value, "0.00", None])
+                      for i, value in enumerate(values)]
+            compiled, _ = self.compile_cohorts(sample)
+            total = next(item for item in compiled["cohorts"][0]["statistics"]
+                         if item["costKind"] == "common-management" and item["metric"] == "amountTotal")
+            with self.subTest(label=label): self.assertEqual(total["mean"], expected)
+
+        odd = [f"0.{value:02d}" for value in range(1, 12)]
+        odd_records = [self.record(i, floor="1.00", totals=[value, "0.00", None])
+                       for i, value in enumerate(odd)]
+        odd_document, _ = self.compile_cohorts(odd_records)
+        odd_total = next(item for item in odd_document["cohorts"][0]["statistics"]
+                         if item["costKind"] == "common-management" and item["metric"] == "amountTotal")
+        self.assertEqual((odd_total["mean"], odd_total["median"]), ("0.06", "0.06"))
+
+        maximum = "9" * 61 + ".99"
+        maximum_records = self.records(10, floor="1.00")
+        for record in maximum_records:
+            record["costs"][0]["amountTotal"]["value"] = maximum
+            record["costs"][0]["amountPerArea"]["value"] = maximum
+            self.rehash_projection(record)
+        maximum_document, _ = self.compile_cohorts(maximum_records)
+        maximum_total = next(item for item in maximum_document["cohorts"][0]["statistics"]
+                             if item["costKind"] == "common-management" and item["metric"] == "amountTotal")
+        self.assertEqual((maximum_total["mean"], maximum_total["median"]), (maximum, maximum))
+
+    def test_condition_digest_is_domain_separated(self):
+        document, _ = self.compile_cohorts(self.records(10))
+        conditions = document["cohorts"][0]["conditions"]
+        expected = hashlib.sha256(cohorts.CONDITION_DOMAIN + apartments.canonical_bytes(conditions)).hexdigest()
+        self.assertEqual(document["cohorts"][0]["cohortId"], f"apartment-cohort:{expected}")
 
     def test_duplicate_identity_and_duplicate_membership_fail_closed(self):
         records = self.records(10)
@@ -201,26 +269,26 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
                       ("kaptCode", "identityScope", "referenceMonth", "complex", "costs", "freshness")}
         duplicate["projectionSha256"] = hashlib.sha256(apartments.canonical_bytes(projection)).hexdigest()
         with self.assertRaises(cohorts.CohortError):
-            cohorts.compile_cohorts(records + [duplicate])
-        document, receipt = cohorts.compile_cohorts(records)
+            self.compile_cohorts(records + [duplicate])
+        document, receipt = self.compile_cohorts(records)
         changed = copy.deepcopy(document)
         changed["cohorts"].append(copy.deepcopy(changed["cohorts"][0]))
         with self.assertRaises(cohorts.CohortError):
-            cohorts.validate_compilation(changed, receipt, records)
+            self.validate_compilation(changed, receipt, records)
 
     def test_generic_unknown_and_invalid_status_value_records_are_rejected_upstream(self):
         records = self.records(10)
         generic = copy.deepcopy(records[0]); generic["unknown"] = True
-        with self.assertRaises(cohorts.CohortError): cohorts.compile_cohorts([generic] + records[1:])
+        with self.assertRaises(cohorts.CohortError): self.compile_cohorts([generic] + records[1:])
         invalid = copy.deepcopy(records[0]); invalid["costs"][0]["status"] = "missing"
-        with self.assertRaises(cohorts.CohortError): cohorts.compile_cohorts([invalid] + records[1:])
+        with self.assertRaises(cohorts.CohortError): self.compile_cohorts([invalid] + records[1:])
         with mock.patch.object(cohorts.apartments, "validate_record", wraps=apartments.validate_record) as validator:
-            cohorts.compile_cohorts(records)
+            self.compile_cohorts(records)
         self.assertEqual(validator.call_count, 10)
 
     def test_tampered_conditions_provenance_hash_count_statistic_and_unknown_keys_reject(self):
         records = self.records(10)
-        document, receipt = cohorts.compile_cohorts(records)
+        document, receipt = self.compile_cohorts(records)
         mutations = (
             lambda d, r: d["cohorts"][0]["conditions"].update(region="Other"),
             lambda d, r: d["provenance"].update(algorithmVersion="override"),
@@ -235,31 +303,73 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             changed_document, changed_receipt = copy.deepcopy(document), copy.deepcopy(receipt)
             mutation(changed_document, changed_receipt)
             with self.subTest(mutation=mutation.__code__.co_firstlineno), self.assertRaises(cohorts.CohortError):
-                cohorts.validate_compilation(changed_document, changed_receipt, records)
+                self.validate_compilation(changed_document, changed_receipt, records)
 
     def test_schema_runtime_parity_and_input_order_determinism(self):
         records = self.records(10)
-        first = cohorts.compile_cohorts(records)
-        second = cohorts.compile_cohorts(list(reversed(records)))
-        self.assertEqual(apartments.canonical_bytes(first), apartments.canonical_bytes(second))
+        first = self.compile_cohorts(records)
+        second = self.compile_cohorts(list(reversed(records)))
+        self.assertEqual(apartments.canonical_bytes(first[0]), apartments.canonical_bytes(second[0]))
+        self.assertEqual(apartments.canonical_bytes(first[1]), apartments.canonical_bytes(second[1]))
         validator = jsonschema.Draft202012Validator(cohorts.contract_schema())
         self.assertFalse(list(validator.iter_errors(first[0])))
         changed = copy.deepcopy(first[0])
         row = changed["cohorts"][0]["statistics"][0]
         row["unit"] = "KRW" if row["metric"] == "amountPerArea" else "KRW/m2"
         self.assertTrue(list(validator.iter_errors(changed)))
-        with self.assertRaises(cohorts.CohortError): cohorts.validate_compilation(changed, first[1], records)
+        with self.assertRaises(cohorts.CohortError): self.validate_compilation(changed, first[1], records)
 
     def test_binding_hashes_complete_validated_record_bytes(self):
         records = self.records(10)
-        document, receipt = cohorts.compile_cohorts(records)
+        document, receipt = self.compile_cohorts(records)
         expected = self.expected_complete_input_digest(records)
         self.assertEqual(document["inputBinding"]["projectionSha256"], expected)
         self.assertEqual(receipt["inputProjectionSha256"], expected)
 
+    def test_authority_pin_is_required_and_bound_independently(self):
+        records = self.records(10); pin = self.shard_pin(records)
+        with self.assertRaises((TypeError, cohorts.CohortError)):
+            cohorts.compile_cohorts(records)
+        _, receipt = cohorts.compile_cohorts(records, expected_input_sha256=pin)
+        self.assertEqual(receipt["inputShardSha256"], pin)
+        rewritten = copy.deepcopy(records); rewritten[0]["complex"]["name"] += " rewritten"
+        self.rehash_projection(rewritten[0])
+        rewritten_document, rewritten_receipt = cohorts.compile_cohorts(
+            rewritten, expected_input_sha256=self.shard_pin(rewritten))
+        with self.assertRaises(cohorts.CohortError):
+            cohorts.validate_compilation(rewritten_document, rewritten_receipt, rewritten,
+                                         expected_input_sha256=pin)
+
+    def test_receipt_closes_exact_acyclic_three_file_inventory(self):
+        records = self.records(10); files = self.build_cohort_files(records)
+        bodies = {item["path"]: item["bytes"] for item in files}
+        receipt = json.loads(bodies["compilation/apartment-cohorts-receipt.json"])
+        self.assertEqual([item["path"] for item in receipt["files"]], sorted(bodies))
+        receipt_item = next(item for item in receipt["files"] if item["role"] == "commit-marker")
+        self.assertEqual(receipt_item, {"path":"compilation/apartment-cohorts-receipt.json",
+                                       "role":"commit-marker","schemaVersion":cohorts.RECEIPT_VERSION})
+        for item in receipt["files"]:
+            if item["role"] == "commit-marker": continue
+            body = bodies[item["path"]]
+            self.assertEqual(item["sha256"], hashlib.sha256(body).hexdigest())
+            self.assertEqual(item["bytes"], len(body))
+        schema_path = "schemas/apartment-comparable-cohorts-v1.schema.json"
+        self.assertEqual(bodies[schema_path], apartments.canonical_bytes(cohorts.contract_schema()))
+        for mutation in (
+            lambda value:value["files"].pop(),
+            lambda value:value["files"].append(copy.deepcopy(value["files"][0])),
+            lambda value:value["files"].reverse(),
+            lambda value:next(item for item in value["files"] if item["role"] == "schema").update(sha256="0"*64),
+            lambda value:value["files"].append({"path":"extra","role":"schema","schemaVersion":"x"}),
+        ):
+            changed=copy.deepcopy(receipt);mutation(changed)
+            with self.subTest(mutation=mutation.__code__.co_firstlineno), self.assertRaises(cohorts.CohortError):
+                cohorts.validate_compilation(json.loads(bodies["cohorts/apartment-cohorts.json"]), changed,
+                                             records, expected_input_sha256=self.input_pin(records))
+
     def test_every_semantic_input_change_updates_document_and_receipt_binding(self):
         records = self.records(10)
-        baseline_document, baseline_receipt = cohorts.compile_cohorts(records)
+        baseline_document, baseline_receipt = self.compile_cohorts(records)
         mutations = []
 
         renamed = copy.deepcopy(records)
@@ -286,7 +396,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
 
         for field, changed_records in mutations:
             with self.subTest(field=field):
-                changed_document, changed_receipt = cohorts.compile_cohorts(changed_records)
+                changed_document, changed_receipt = self.compile_cohorts(changed_records)
                 expected = self.expected_complete_input_digest(changed_records)
                 self.assertEqual(changed_document["inputBinding"]["projectionSha256"], expected)
                 self.assertEqual(changed_receipt["inputProjectionSha256"], expected)
@@ -296,7 +406,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
 
     def test_condition_schema_matches_representable_runtime_constraints(self):
         records = self.records(10)
-        document, receipt = cohorts.compile_cohorts(records)
+        document, receipt = self.compile_cohorts(records)
         validator = jsonschema.Draft202012Validator(cohorts.contract_schema())
 
         for floor in ("0.00", "-1.00"):
@@ -305,7 +415,7 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             with self.subTest(floor=floor):
                 self.assertTrue(list(validator.iter_errors(changed)))
                 with self.assertRaises(cohorts.CohortError):
-                    cohorts.validate_compilation(changed, receipt, records)
+                    self.validate_compilation(changed, receipt, records)
 
         for invalid_date in ("2026-00-01", "2026-99-99", "2026-01-00", "2026-01-32"):
             changed = copy.deepcopy(document)
@@ -313,37 +423,37 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             with self.subTest(invalid_date=invalid_date):
                 self.assertTrue(list(validator.iter_errors(changed)))
                 with self.assertRaises(cohorts.CohortError):
-                    cohorts.validate_compilation(changed, receipt, records)
+                    self.validate_compilation(changed, receipt, records)
 
     def test_real_calendar_validity_is_a_documented_runtime_refinement(self):
         records = self.records(10)
-        document, receipt = cohorts.compile_cohorts(records)
+        document, receipt = self.compile_cohorts(records)
         validator = jsonschema.Draft202012Validator(cohorts.contract_schema())
         changed = copy.deepcopy(document)
         changed["cohorts"][0]["conditions"]["useApprovalDate"] = "2026-02-30"
         self.assertFalse(list(validator.iter_errors(changed)))
         with self.assertRaises(cohorts.CohortError):
-            cohorts.validate_compilation(changed, receipt, records)
+            self.validate_compilation(changed, receipt, records)
 
         for record in records:
             record["complex"]["useApprovalDate"] = "2020-02-29"
             self.rehash_projection(record)
-        valid_document, valid_receipt = cohorts.compile_cohorts(records)
+        valid_document, valid_receipt = self.compile_cohorts(records)
         self.assertFalse(list(validator.iter_errors(valid_document)))
-        cohorts.validate_compilation(valid_document, valid_receipt, records)
+        self.validate_compilation(valid_document, valid_receipt, records)
 
     def test_resource_limit_is_checked_before_iteration_sort_hash_or_validation(self):
         records = self.records(cohorts.MAX_RECORDS)
         with mock.patch.object(cohorts, "sorted", wraps=sorted) as sorter, \
              mock.patch.object(cohorts.hashlib, "sha256", wraps=hashlib.sha256) as digest:
-            cohorts.compile_cohorts(records, record_limit=cohorts.MAX_RECORDS)
+            self.compile_cohorts(records, record_limit=cohorts.MAX_RECORDS)
             self.assertTrue(sorter.called); self.assertTrue(digest.called)
         oversized = records + [records[0]]
         with mock.patch.object(cohorts, "sorted", side_effect=AssertionError("sort")), \
              mock.patch.object(cohorts.hashlib, "sha256", side_effect=AssertionError("hash")), \
              mock.patch.object(cohorts.apartments, "validate_record", side_effect=AssertionError("validate")):
             with self.assertRaises(cohorts.CohortError):
-                cohorts.compile_cohorts(oversized, record_limit=cohorts.MAX_RECORDS)
+                self.compile_cohorts(oversized, record_limit=cohorts.MAX_RECORDS)
 
     def test_decimal_string_limit_precedes_validation_decimal_sort_and_hash(self):
         record = self.record(1)
@@ -362,12 +472,12 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
              mock.patch.object(cohorts.hashlib, "sha256", side_effect=AssertionError("hash")), \
              mock.patch.object(cohorts.apartments, "validate_record", side_effect=AssertionError("validate")):
             with self.assertRaises(cohorts.CohortError):
-                cohorts.compile_cohorts([record])
+                self.compile_cohorts([record])
 
     def test_pure_files_are_private_intermediate_and_strip_sensitive_input_fields(self):
         records = self.records(10)
         original = apartments.canonical_bytes(records)
-        files = cohorts.build_cohort_files(records)
+        files = self.build_cohort_files(records)
         self.assertEqual({item["path"] for item in files}, {
             "cohorts/apartment-cohorts.json",
             "compilation/apartment-cohorts-receipt.json",
@@ -378,86 +488,96 @@ class ApartmentCohortCompilerTests(unittest.TestCase):
             self.assertNotIn(forbidden, joined)
         self.assertEqual(apartments.canonical_bytes(records), original)
 
-    def test_cli_writes_deterministic_caller_owned_output_for_two_orders(self):
-        records = self.records(10)
-        root = Path(tempfile.mkdtemp(prefix="apt-cohort-", dir=os.environ.get("TMPDIR")))
-        self.addCleanup(shutil.rmtree, root, True)
-        inventories = []
-        for name, ordered in (("a", records), ("b", list(reversed(records)))):
-            input_path = root / f"{name}.json"
-            input_path.write_bytes(apartments.canonical_bytes({
-                "schemaVersion": "shard-v1", "service": "apartments",
-                "datasetVersion": "synthetic", "shard": "0000", "records": ordered,
-            }))
-            output_parent = root / name; output_parent.mkdir(mode=0o700)
-            args = ["--input", str(input_path), "--output-parent", str(output_parent)]
-            stderr = io.StringIO()
-            with contextlib.redirect_stderr(stderr): self.assertEqual(cohorts.main(args), 0)
-            self.assertEqual(stderr.getvalue(), "")
-            inventory = {path.relative_to(output_parent).as_posix(): path.read_bytes()
-                         for path in output_parent.rglob("*") if path.is_file()}
-            inventories.append(inventory)
-        self.assertEqual(inventories[0], inventories[1])
-        self.assertEqual(set(inventories[0]), {
-            "cohorts/apartment-cohorts.json",
+    def write_input(self, root, name, records, **overrides):
+        shard = {"schemaVersion":"shard-v1","service":"apartments",
+                 "datasetVersion":"synthetic","shard":"0000","records":records}
+        shard.update(overrides); body=apartments.canonical_bytes(shard)
+        path=root/f"{name}.json";path.write_bytes(body)
+        return path,hashlib.sha256(body).hexdigest()
+
+    def cli_args(self, input_path, pin, output_root):
+        return ["--input",str(input_path),"--input-shard-sha256",pin,
+                "--output-root",str(output_root)]
+
+    def test_cli_writes_one_deterministic_root_for_two_input_orders(self):
+        records=self.records(10)
+        root=Path(tempfile.mkdtemp(prefix="apt-cohort-",dir=os.environ.get("TMPDIR")));os.chmod(root,0o700)
+        self.addCleanup(shutil.rmtree,root,True);inventories=[]
+        for name,ordered in (("a",records),("b",list(reversed(records)))):
+            input_path,pin=self.write_input(root,name,ordered);output=root/f"{name}-out"
+            stderr=io.StringIO()
+            with contextlib.redirect_stderr(stderr):self.assertEqual(cohorts.main(self.cli_args(input_path,pin,output)),0)
+            self.assertEqual(stderr.getvalue(),"")
+            inventories.append({path.relative_to(output).as_posix():path.read_bytes()
+                                for path in output.rglob("*") if path.is_file()})
+        for path in ("cohorts/apartment-cohorts.json",
+                     "schemas/apartment-comparable-cohorts-v1.schema.json"):
+            self.assertEqual(inventories[0][path],inventories[1][path])
+        self.assertNotEqual(inventories[0]["compilation/apartment-cohorts-receipt.json"],
+                            inventories[1]["compilation/apartment-cohorts-receipt.json"])
+        self.assertEqual(set(inventories[0]),{"cohorts/apartment-cohorts.json",
             "compilation/apartment-cohorts-receipt.json",
-            "schemas/apartment-comparable-cohorts-v1.schema.json",
-        })
+            "schemas/apartment-comparable-cohorts-v1.schema.json"})
 
-    def test_cli_rejects_symlink_or_non_private_output_parent(self):
-        records = self.records(10)
-        root = Path(tempfile.mkdtemp(prefix="apt-cohort-private-", dir=os.environ.get("TMPDIR")))
-        self.addCleanup(shutil.rmtree, root, True)
-        input_path = root / "input.json"
-        input_path.write_bytes(apartments.canonical_bytes({
-            "schemaVersion": "shard-v1", "service": "apartments",
-            "datasetVersion": "synthetic", "shard": "0000", "records": records,
-        }))
-        private = root / "private"; private.mkdir(mode=0o700)
-        public = root / "public"; public.mkdir(mode=0o755)
-        link = root / "link"; link.symlink_to(private, target_is_directory=True)
-        for output in (public, link):
-            with self.subTest(output=output), contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(cohorts.main(["--input", str(input_path), "--output-parent", str(output)]), 1)
-            self.assertEqual(list(private.iterdir()), [])
+    def test_input_pin_and_pre_materialization_limits_fail_closed(self):
+        root=Path(tempfile.mkdtemp(prefix="apt-cohort-limits-",dir=os.environ.get("TMPDIR")));os.chmod(root,0o700)
+        self.addCleanup(shutil.rmtree,root,True)
+        path,pin=self.write_input(root,"valid",self.records(10))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cohorts.main(self.cli_args(path,"0"*64,root/"bad-pin")),1)
+        self.assertFalse((root/"bad-pin").exists())
 
-    def test_cli_rolls_back_every_moved_directory_on_commit_failure(self):
-        records = self.records(10)
-        root = Path(tempfile.mkdtemp(prefix="apt-cohort-rollback-", dir=os.environ.get("TMPDIR")))
-        self.addCleanup(shutil.rmtree, root, True)
-        input_path = root / "input.json"
-        input_path.write_bytes(apartments.canonical_bytes({
-            "schemaVersion": "shard-v1", "service": "apartments",
-            "datasetVersion": "synthetic", "shard": "0000", "records": records,
-        }))
-        output = root / "out"; output.mkdir(mode=0o700)
-        real_replace = os.replace
-        calls = 0
-        def fail_second(source, target):
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                raise OSError("injected commit failure")
-            return real_replace(source, target)
-        with mock.patch.object(cohorts.os, "replace", side_effect=fail_second), \
-             contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(cohorts.main(["--input", str(input_path), "--output-parent", str(output)]), 1)
-        self.assertEqual(list(output.iterdir()), [])
+        oversized=root/"oversized.json"
+        oversized.write_bytes(b'{"schemaVersion":"shard-v1","service":"apartments","datasetVersion":"x","shard":"0000","records":['+b'0,'*1000+b'0]}')
+        oversized_pin=hashlib.sha256(oversized.read_bytes()).hexdigest()
+        with mock.patch("scripts.data_atlas.http_transport.json.loads",side_effect=AssertionError("json.loads")):
+            with self.assertRaises(cohorts.CohortError):cohorts._read_input(oversized,oversized_pin)
+        deep=root/"deep.json";deep.write_bytes(b'['*33+b'0'+b']'*33)
+        deep_pin=hashlib.sha256(deep.read_bytes()).hexdigest()
+        with mock.patch("scripts.data_atlas.http_transport.json.loads",side_effect=AssertionError("json.loads")):
+            with self.assertRaises(cohorts.CohortError):cohorts._read_input(deep,deep_pin)
+        boundary=root/"boundary.json"
+        boundary_body=apartments.canonical_bytes({"schemaVersion":"shard-v1","service":"apartments",
+            "datasetVersion":"synthetic","shard":"0000","records":[{} for _ in range(1000)]})
+        boundary.write_bytes(boundary_body)
+        with mock.patch("scripts.data_atlas.http_transport.json.loads",wraps=json.loads) as loads:
+            self.assertEqual(len(cohorts._read_input(boundary,hashlib.sha256(boundary_body).hexdigest())),1000)
+        self.assertTrue(loads.called)
 
-    def test_cli_rejects_input_contract_version_mismatch_without_output(self):
-        root = Path(tempfile.mkdtemp(prefix="apt-cohort-bad-", dir=os.environ.get("TMPDIR")))
-        self.addCleanup(shutil.rmtree, root, True)
-        input_path = root / "input.json"
-        input_path.write_bytes(apartments.canonical_bytes({
-            "schemaVersion": "wrong", "service": "apartments", "datasetVersion": "synthetic",
-            "shard": "0000", "records": self.records(10),
-        }))
-        output = root / "out"
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            self.assertEqual(cohorts.main(["--input", str(input_path), "--output-parent", str(output)]), 1)
-        self.assertEqual(stderr.getvalue(), "apartment-cohorts: compilation-failed\n")
-        self.assertFalse(output.exists())
+    def test_cli_surrogate_failure_is_sanitized_without_traceback(self):
+        root=Path(tempfile.mkdtemp(prefix="apt-cohort-unicode-",dir=os.environ.get("TMPDIR")));os.chmod(root,0o700)
+        self.addCleanup(shutil.rmtree,root,True)
+        records=self.records(10);records[0]["licenseRefs"]=["bad\ud800"]
+        body=json.dumps({"schemaVersion":"shard-v1","service":"apartments","datasetVersion":"synthetic",
+                         "shard":"0000","records":records},ensure_ascii=True,separators=(",",":")).encode()
+        path=root/"input.json";path.write_bytes(body);pin=hashlib.sha256(body).hexdigest();stderr=io.StringIO()
+        with contextlib.redirect_stderr(stderr):self.assertEqual(cohorts.main(self.cli_args(path,pin,root/"out")),1)
+        self.assertEqual(stderr.getvalue(),"apartment-cohorts: compilation-failed\n")
+
+    def test_single_atomic_publication_cleans_interrupts_and_preserves_collisions(self):
+        root=Path(tempfile.mkdtemp(prefix="apt-cohort-atomic-",dir=os.environ.get("TMPDIR")));os.chmod(root,0o700)
+        self.addCleanup(shutil.rmtree,root,True);files=self.build_cohort_files(self.records(10))
+        output=root/"out"
+        with mock.patch.object(cohorts,"_commit_stage",side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):cohorts._publish_output(output,files)
+        self.assertFalse(output.exists());self.assertEqual(list(root.glob(".stage-*")),[])
+        output.mkdir(mode=0o700);foreign=output/"foreign";foreign.write_text("keep")
+        with self.assertRaises(cohorts.CohortError):cohorts._publish_output(output,files)
+        self.assertEqual(foreign.read_text(),"keep");self.assertEqual(list(root.glob(".stage-*")),[])
+
+    def test_failed_write_leaves_no_stage_and_exact_retry_succeeds(self):
+        root=Path(tempfile.mkdtemp(prefix="apt-cohort-retry-",dir=os.environ.get("TMPDIR")));os.chmod(root,0o700)
+        self.addCleanup(shutil.rmtree,root,True);files=self.build_cohort_files(self.records(10));output=root/"out-write"
+        with mock.patch.object(cohorts,"_write_file",side_effect=OSError("injected")):
+            with self.assertRaises(OSError):cohorts._publish_output(output,files)
+        self.assertFalse(output.exists());self.assertEqual(list(root.glob(".stage-*")),[])
+        cohorts._publish_output(output,files)
+        self.assertTrue((output/"compilation/apartment-cohorts-receipt.json").is_file())
+        verify_output=root/"out-verify"
+        with mock.patch.object(cohorts,"_verify_stage",side_effect=cohorts.CohortError("injected")):
+            with self.assertRaises(cohorts.CohortError):cohorts._publish_output(verify_output,files)
+        self.assertFalse(verify_output.exists());self.assertEqual(list(root.glob(".stage-*")),[])
+        cohorts._publish_output(verify_output,files)
 
 
 if __name__ == "__main__":
