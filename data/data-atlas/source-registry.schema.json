@@ -225,7 +225,7 @@
         "endpoints": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 16,
+          "maxItems": 32,
           "uniqueItems": true,
           "items": {
             "type": "object",
@@ -388,7 +388,7 @@
         "endpoints": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 16,
+          "maxItems": 32,
           "uniqueItems": true,
           "items": {
             "type": "object",

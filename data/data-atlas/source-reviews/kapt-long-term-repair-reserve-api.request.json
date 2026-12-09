@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "kapt-long-term-repair-reserve-api",
+  "locator": "https://www.data.go.kr/data/15059160/openapi.do",
+  "snapshotSha256": "d44db17ab3e5469564bd39271deada729133bfa177246160b92152ee941c13d4",
+  "observedAt": "2026-12-09T19:30:00+09:00",
+  "implementerActor": "conan-kapt-source-preparer",
+  "reviewRuleVersion": "source-review-v1",
+  "status": "draft"
+}

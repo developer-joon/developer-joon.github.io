@@ -148,7 +148,7 @@ def _validate_source(value: Any) -> None:
     _text(value["provider"], 512, "provider")
     _https_url(value["canonicalDocumentUrl"], "canonical document URL")
     endpoints = value["endpoints"]
-    if not isinstance(endpoints, list) or not 1 <= len(endpoints) <= 16:
+    if not isinstance(endpoints, list) or not 1 <= len(endpoints) <= 32:
         raise CollectionError("invalid endpoints")
     previous = ""
     for endpoint in endpoints:

@@ -17,6 +17,7 @@ from scripts.data_atlas.collect import (
     CollectionError,
     HTTPStatusError,
     TransientCollectionError,
+    _load_registry,
     _rename_noreplace,
     _remove_owned_directory,
     _staged_tree_inventory,
@@ -147,6 +148,21 @@ class CollectorTests(unittest.TestCase):
                       raw_root=str(self.raw), candidate=str(self.candidate), receipt=str(self.receipt))
         values.update(changes)
         return argparse.Namespace(**values)
+
+    def test_registry_endpoint_inventory_is_bounded_at_32(self):
+        item = source()
+        item["endpoints"] = [
+            {"url": f"https://api.example.go.kr/operation-{index:02d}", "credentialEnv": "DATA_ATLAS_KEY",
+             "maxRequestsPerMinute": 60, "maxPageSize": 100}
+            for index in range(32)
+        ]
+        self.write_registry([item])
+        self.assertEqual(len(_load_registry(str(self.registry))["sources"][0]["endpoints"]), 32)
+        item["endpoints"].append({"url": "https://api.example.go.kr/operation-32", "credentialEnv": "DATA_ATLAS_KEY",
+                                  "maxRequestsPerMinute": 60, "maxPageSize": 100})
+        self.write_registry([item])
+        with self.assertRaisesRegex(CollectionError, "invalid endpoints"):
+            _load_registry(str(self.registry))
 
     def test_success_writes_exact_verified_inventories_and_receipt_last(self):
         adapter = Adapter()

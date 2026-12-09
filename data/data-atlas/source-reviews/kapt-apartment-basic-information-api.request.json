@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "kapt-apartment-basic-information-api",
+  "locator": "https://www.data.go.kr/data/15058453/openapi.do",
+  "snapshotSha256": "3c26bca0ab3d76ddf523d36edde4ac3ee56e67eb86b6f4010299677a3dd990c8",
+  "observedAt": "2026-12-09T19:30:00+09:00",
+  "implementerActor": "conan-kapt-source-preparer",
+  "reviewRuleVersion": "source-review-v1",
+  "status": "draft"
+}

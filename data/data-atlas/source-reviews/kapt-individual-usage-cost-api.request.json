@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "kapt-individual-usage-cost-api",
+  "locator": "https://www.data.go.kr/data/15059469/openapi.do",
+  "snapshotSha256": "0905bdd4e52313f3327a681838710a912fcdc6a47197fdac831704497839ae89",
+  "observedAt": "2026-12-09T19:30:00+09:00",
+  "implementerActor": "conan-kapt-source-preparer",
+  "reviewRuleVersion": "source-review-v1",
+  "status": "draft"
+}

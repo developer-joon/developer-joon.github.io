@@ -190,7 +190,7 @@ function validateSource(value) {
   exact(value, ['sourceId', 'service', 'officialDatasetId', 'provider', 'canonicalDocumentUrl', 'endpoints', 'collection', 'license', 'status', 'reviewSeal'], 'source')
   id(value.sourceId, 'sourceId'); if (!SERVICES.has(value.service)) throw Error('invalid service')
   id(value.officialDatasetId, 'official dataset ID'); text(value.provider, 512, 'provider'); url(value.canonicalDocumentUrl, 'canonical URL')
-  if (!Array.isArray(value.endpoints) || value.endpoints.length < 1 || value.endpoints.length > 16) throw Error('invalid endpoints')
+  if (!Array.isArray(value.endpoints) || value.endpoints.length < 1 || value.endpoints.length > 32) throw Error('invalid endpoints')
   let previous = ''
   for (const endpoint of value.endpoints) {
     exact(endpoint, ['url', 'credentialEnv', 'maxRequestsPerMinute', 'maxPageSize'], 'endpoint'); url(endpoint.url, 'endpoint URL')

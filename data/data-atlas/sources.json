@@ -234,6 +234,320 @@
       }
     },
     {
+      "sourceId": "kapt-apartment-basic-information-api",
+      "service": "apartments",
+      "officialDatasetId": "15058453",
+      "provider": "국토교통부",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15058453/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusDtlInfoV5",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 이용정책; independent review pending",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택 기본 정보제공 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15058453/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15058453/openapi.do"
+      },
+      "status": "research",
+      "reviewSeal": null
+    },
+    {
+      "sourceId": "kapt-common-management-cost-api",
+      "service": "apartments",
+      "officialDatasetId": "15057937",
+      "provider": "국토교통부",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15057937/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpCleaningCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpClothingCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpConsignManageFeeInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpDisasterPreventionCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpDisinfectionCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpEduTraingCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpElevatorMntncCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpEtcCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpFacilityMntncCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpGuardCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpHomeNetworkMntncCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpLaborCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpOfcrkCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpRepairsCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpSafetyCheckUpCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpTaxdueInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpVhcleMntncCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 이용정책; independent review pending",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(공용관리비)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15057937/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15057937/openapi.do"
+      },
+      "status": "research",
+      "reviewSeal": null
+    },
+    {
+      "sourceId": "kapt-individual-usage-cost-api",
+      "service": "apartments",
+      "officialDatasetId": "15059469",
+      "provider": "국토교통부",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15059469/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpBuildingInsuranceFeeInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpDomesticWasteFeeInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpElectionOrpnsInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpElectricityCostInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpGasRentalFeeInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpHeatCostInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpHotWaterCostInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpMovingInRepresentationMtgInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpWaterCostInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpWaterPurifierTankFeeInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 이용정책; independent review pending",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(개별사용료)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059469/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15059469/openapi.do"
+      },
+      "status": "research",
+      "reviewSeal": null
+    },
+    {
+      "sourceId": "kapt-long-term-repair-reserve-api",
+      "service": "apartments",
+      "officialDatasetId": "15059160",
+      "provider": "국토교통부",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15059160/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/1613000/AptRepairsCostServiceV3/getHsmpAccumulationTariffInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptRepairsCostServiceV3/getHsmpMonthFeeInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptRepairsCostServiceV3/getHsmpMonthRetalFeeInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptRepairsCostServiceV3/getHsmpReserveBalanceInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 이용정책; independent review pending",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(장기수선충당금)정보서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059160/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15059160/openapi.do"
+      },
+      "status": "research",
+      "reviewSeal": null
+    },
+    {
       "sourceId": "opendart-employees",
       "service": "company-employment",
       "officialDatasetId": "opendart-empSttus",
