@@ -58,6 +58,8 @@ MONTH=re.compile(r"(\d{4})-(0[1-9]|1[0-2])\Z")
 DECIMAL2=re.compile(r"(?:0|[1-9]\d*)\.\d{2}\Z")
 RFC3339=re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)\Z")
 GEN_KST=re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?\+09:00\Z")
+KST_TIMESTAMP_PATTERN=r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?\+09:00$"
+CANONICAL_TEXT_PATTERN=r"^(?!\s)(?![\s\S]*\s$)(?![\s\S]*\u0000)[\s\S]+$"
 SHA256=re.compile(r"[a-f0-9]{64}\Z")
 FIXTURE_KEYS={"schemaVersion","fixtureKind","mode","scopeText","generatedAt","unitContract","freshnessContract","sources"}
 UNIT_CONTRACT={"totalUnit":"KRW","areaUnit":"m2","perAreaUnit":"KRW/m2","decimalScale":2,"rounding":"ROUND_HALF_UP","equation":"amountPerArea=amountTotal/floorArea"}
@@ -92,6 +94,9 @@ def _timestamp_key(value,label="timestamp"):
     if parsed.utcoffset() is None:raise ApartmentError(f"invalid {label}")
     utc=parsed.astimezone(timezone.utc);delta=utc.replace(microsecond=0)-datetime(1970,1,1,tzinfo=timezone.utc)
     return (delta.days*86400+delta.seconds)*1_000_000_000+int((match.group(1) or "").ljust(9,"0") or "0")
+def _kst_timestamp_key(value,label="timestamp"):
+    if not isinstance(value,str) or GEN_KST.fullmatch(value) is None:raise ApartmentError(f"invalid {label}")
+    return _timestamp_key(value,label)
 def _month_threshold(month):
     match=MONTH.fullmatch(month) if isinstance(month,str) else None
     if match is None:raise ApartmentError("invalid reference month")
@@ -200,7 +205,7 @@ def _normalize(value,dataset_version,generated_at):
         observations=[]
         for source in SOURCE_IDS:
             observed=indexed[source][(kapt_code,month)]["sourceObservedAt"]
-            if _timestamp_key(observed,"source observation")>generated:raise ApartmentError("future source observation")
+            if _kst_timestamp_key(observed,"source observation")>generated:raise ApartmentError("future source observation")
             observations.append(observed)
         costs=[]
         for source in COST_SOURCES:
@@ -249,7 +254,7 @@ def contract_schema():
         return {"type":"object","properties":{"value":value,"unit":{"const":unit}},"required":["value","unit"],"additionalProperties":False}
     denominator={"type":"object","properties":{"value":_string_schema(64,positive_pattern),"unit":{"const":"m2"}},"required":["value","unit"],"additionalProperties":False}
     def cost_schema(source):
-        props={"kind":_string_schema(128),"sourceId":{"const":source},"status":_string_schema(32,enum=STATUSES),"amountTotal":{},"amountPerArea":{},"denominatorArea":denominator,"sourceObservedAt":_string_schema(40)}
+        props={"kind":_string_schema(128),"sourceId":{"const":source},"status":_string_schema(32,enum=STATUSES),"amountTotal":{},"amountPerArea":{},"denominatorArea":denominator,"sourceObservedAt":_string_schema(40,KST_TIMESTAMP_PATTERN)}
         return {"type":"object","properties":props,"required":list(props),"additionalProperties":False,"oneOf":[
             {"properties":{"status":{"const":"reported_value"},"amountTotal":amount("KRW",positive_pattern),"amountPerArea":amount("KRW/m2",positive_pattern)}},
             {"properties":{"status":{"const":"reported_zero"},"amountTotal":amount("KRW",const="0.00"),"amountPerArea":amount("KRW/m2",const="0.00")}},
@@ -260,11 +265,11 @@ def contract_schema():
                    "heatingType":_string_schema(256),"useApprovalDate":_string_schema(10,r"^\d{4}-\d{2}-\d{2}$")}
     props={"schemaVersion":{"const":"apartment-management-cost-v1"},"id":_string_schema(128),"recordState":{"const":"in_scope"},
            "sourceRefs":{"type":"array","prefixItems":[{"const":x} for x in SOURCE_IDS],"items":False,"minItems":4,"maxItems":4},
-           "sourceObservedAt":_string_schema(40),"sourcePayloadSha256":_string_schema(64,r"^[a-f0-9]{64}$"),"projectionSha256":_string_schema(64,r"^[a-f0-9]{64}$"),
-           "licenseRefs":{"type":"array","maxItems":64,"items":_string_schema(128)},"kaptCode":_string_schema(128),"identityScope":{"const":"source-provided-kaptCode-noncanonical"},
+           "sourceObservedAt":_string_schema(40,KST_TIMESTAMP_PATTERN),"sourcePayloadSha256":_string_schema(64,r"^[a-f0-9]{64}$"),"projectionSha256":_string_schema(64,r"^[a-f0-9]{64}$"),
+           "licenseRefs":{"type":"array","maxItems":64,"uniqueItems":True,"items":_string_schema(128,CANONICAL_TEXT_PATTERN)},"kaptCode":_string_schema(128),"identityScope":{"const":"source-provided-kaptCode-noncanonical"},
            "referenceMonth":_string_schema(7,r"^\d{4}-(?:0[1-9]|1[0-2])$"),"complex":{"type":"object","properties":complex_props,"required":list(complex_props),"additionalProperties":False},
            "costs":{"type":"array","minItems":3,"maxItems":3,"prefixItems":[cost_schema(source) for source in COST_SOURCES],"items":False},
-           "freshness":{"type":"object","properties":{"state":{"const":"fresh"},"zone":{"const":"Asia/Seoul"},"freshThrough":_string_schema(40)},"required":["state","zone","freshThrough"],"additionalProperties":False}}
+           "freshness":{"type":"object","properties":{"state":{"const":"fresh"},"zone":{"const":"Asia/Seoul"},"freshThrough":_string_schema(40,KST_TIMESTAMP_PATTERN)},"required":["state","zone","freshThrough"],"additionalProperties":False}}
     return {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://breadlab.dev/data-atlas/schemas/apartment-management-cost-v1.schema.json","title":"apartment-management-cost-v1","type":"object","properties":props,"required":list(props),"additionalProperties":False}
 
 def validate_record(record):
@@ -273,8 +278,10 @@ def validate_record(record):
     if record["schemaVersion"]!="apartment-management-cost-v1" or record["recordState"]!="in_scope":raise ApartmentError("invalid apartment record")
     _text(record["id"],"record id",128);_text(record["kaptCode"],"kaptCode",128)
     if record["id"]!=f"kapt:{record['kaptCode']}:{record['referenceMonth']}" or record["identityScope"]!="source-provided-kaptCode-noncanonical":raise ApartmentError("invalid apartment identity")
-    if record["sourceRefs"]!=list(SOURCE_IDS) or not isinstance(record["licenseRefs"],list):raise ApartmentError("invalid record sources")
-    _timestamp_key(record["sourceObservedAt"],"source observation")
+    if record["sourceRefs"]!=list(SOURCE_IDS) or not isinstance(record["licenseRefs"],list) or len(record["licenseRefs"])>64:raise ApartmentError("invalid record sources")
+    for license_ref in record["licenseRefs"]:_text(license_ref,"license reference",128)
+    if record["licenseRefs"]!=sorted(set(record["licenseRefs"])):raise ApartmentError("invalid license references")
+    observed_key=_kst_timestamp_key(record["sourceObservedAt"],"source observation")
     for field in ("sourcePayloadSha256","projectionSha256"):
         if not isinstance(record[field],str) or SHA256.fullmatch(record[field]) is None:raise ApartmentError("invalid record hash")
     complex_value=record["complex"]
@@ -287,10 +294,11 @@ def validate_record(record):
     try:date.fromisoformat(complex_value["useApprovalDate"])
     except (TypeError,ValueError):raise ApartmentError("invalid use approval date") from None
     if not isinstance(record["costs"],list) or len(record["costs"])!=3:raise ApartmentError("invalid costs")
+    cost_observation_keys=[]
     for index,(cost,source) in enumerate(zip(record["costs"],COST_SOURCES,strict=True)):
         _exact(cost,{"kind","sourceId","status","amountTotal","amountPerArea","denominatorArea","sourceObservedAt"},"cost")
         if cost["sourceId"]!=source or cost["status"] not in STATUSES:_=index;raise ApartmentError("invalid cost source")
-        _text(cost["kind"],"cost kind",128);_timestamp_key(cost["sourceObservedAt"],"source observation")
+        _text(cost["kind"],"cost kind",128);cost_observation_keys.append(_kst_timestamp_key(cost["sourceObservedAt"],"source observation"))
         if cost["denominatorArea"]!={"value":complex_value["floorArea"]["value"],"unit":"m2"}:raise ApartmentError("invalid cost denominator")
         if cost["status"] in {"missing","withheld","invalid","out_of_range"}:
             if cost["amountTotal"] is not None or cost["amountPerArea"] is not None:raise ApartmentError("invalid absent amount")
@@ -303,8 +311,9 @@ def validate_record(record):
             if cost["status"]=="reported_value" and (total<=0 or per<=0):raise ApartmentError("invalid reported amount")
             if per!=(total/floor).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP):raise ApartmentError("amount unit contract mismatch")
     _exact(record["freshness"],{"state","zone","freshThrough"},"freshness")
-    threshold,_=_validate_month_time(record["referenceMonth"],record["freshness"]["freshThrough"])
+    threshold,fresh_through_key=_validate_month_time(record["referenceMonth"],record["freshness"]["freshThrough"])
     if record["freshness"]!={"state":"fresh","zone":"Asia/Seoul","freshThrough":threshold}:raise ApartmentError("invalid freshness")
+    if observed_key!=max(cost_observation_keys) or any(cost_key>observed_key for cost_key in cost_observation_keys) or observed_key>fresh_through_key:raise ApartmentError("invalid freshness graph")
     projection={key:record[key] for key in ("kaptCode","identityScope","referenceMonth","complex","costs","freshness")}
     if record["projectionSha256"]!=hashlib.sha256(canonical_bytes(projection)).hexdigest():raise ApartmentError("projection hash mismatch")
     return record

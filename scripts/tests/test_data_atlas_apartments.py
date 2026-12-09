@@ -9,9 +9,11 @@ import shutil
 import tempfile
 import unittest
 
+import jsonschema
+
 from scripts.data_atlas.apartments import (
-    ApartmentError, SOURCE_IDS, build_candidate_files, compile_fixture,
-    contract_schema, main, validate_record,
+    ADAPTER, ApartmentError, SOURCE_IDS, build_candidate_files, canonical_bytes,
+    compile_fixture, contract_schema, main, validate_record,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +51,15 @@ class ApartmentCompilerTests(unittest.TestCase):
         return compile_fixture(self.fixture_file(value), "2026-12-01", generated,
                                REGISTRY, REGISTRY_SHA256, accept_synthetic=True)
 
+    def rehash_projection(self, record):
+        projection={key:record[key] for key in ("kaptCode","identityScope","referenceMonth","complex","costs","freshness")}
+        record["projectionSha256"]=hashlib.sha256(canonical_bytes(projection)).hexdigest()
+
+    def set_record_observations(self, record, timestamp):
+        record["sourceObservedAt"]=timestamp
+        for cost in record["costs"]:cost["sourceObservedAt"]=timestamp
+        self.rehash_projection(record)
+
     def test_golden_contract_counts_identity_statuses_and_exact_amounts(self):
         records, receipt, payloads = compile_fixture(
             FIXTURE, "2026-12-01", GENERATED, REGISTRY, REGISTRY_SHA256,
@@ -79,11 +90,68 @@ class ApartmentCompilerTests(unittest.TestCase):
         self.assertEqual(schema["$id"], "https://breadlab.dev/data-atlas/schemas/apartment-management-cost-v1.schema.json")
         self.assertEqual(schema["properties"]["costs"]["prefixItems"][0]["properties"]["status"]["enum"],
                          ["reported_value","reported_zero","missing","withheld","invalid","out_of_range"])
+        timestamp_pattern=schema["properties"]["sourceObservedAt"]["pattern"]
+        self.assertEqual(schema["properties"]["freshness"]["properties"]["freshThrough"]["pattern"],timestamp_pattern)
+        self.assertEqual(schema["properties"]["costs"]["prefixItems"][0]["properties"]["sourceObservedAt"]["pattern"],timestamp_pattern)
         self.assertEqual(schema, contract_schema())
         record = self.compile_value(self.value())[0][0]
         for field, bad in (("sourceRefs", list(SOURCE_IDS[:-1])), ("kaptCode", 1), ("costs", [None])):
             changed=copy.deepcopy(record); changed[field]=bad
             with self.assertRaises(ApartmentError): validate_record(changed)
+
+    def test_license_refs_require_bounded_canonical_unique_deterministic_strings(self):
+        record=self.compile_value(self.value())[0][0]
+        validator=jsonschema.Draft202012Validator(contract_schema())
+        invalid=([{}],[""],[" leading"],["trailing "],["x\0y"],["x"*129],["a"]*65,["same","same"])
+        for license_refs in invalid:
+            changed=copy.deepcopy(record);changed["licenseRefs"]=license_refs
+            with self.subTest(license_refs=license_refs), self.assertRaises(ApartmentError):validate_record(changed)
+            self.assertTrue(list(validator.iter_errors(changed)))
+        changed=copy.deepcopy(record);changed["licenseRefs"]=["z","a"]
+        with self.assertRaises(ApartmentError):validate_record(changed)
+        self.assertFalse(list(validator.iter_errors(changed)),"ordering is an intentional runtime refinement")
+
+    def test_timestamp_schema_grammar_and_runtime_calendar_freshness_differential(self):
+        record=self.compile_value(self.value())[0][0]
+        validator=jsonschema.Draft202012Validator(contract_schema())
+        for timestamp in ("2026-13-01T00:00:00+09:00","2026-12-01T00:00:00Z","2026-12-01T00:00:00.0000000001+09:00"):
+            changed=copy.deepcopy(record);self.set_record_observations(changed,timestamp)
+            self.assertTrue(list(validator.iter_errors(changed)),timestamp)
+            with self.assertRaises(ApartmentError):validate_record(changed)
+        changed=copy.deepcopy(record);self.set_record_observations(changed,"2026-02-30T00:00:00+09:00")
+        self.assertFalse(list(validator.iter_errors(changed)),"schema checks representable grammar, not the real calendar")
+        with self.assertRaises(ApartmentError):validate_record(changed)
+        changed=copy.deepcopy(record);self.set_record_observations(changed,"2026-12-01T00:00:00+09:00")
+        self.assertFalse(list(validator.iter_errors(changed)));validate_record(changed)
+        changed=copy.deepcopy(record);self.set_record_observations(changed,"2026-12-01T00:00:00.000000001+09:00")
+        self.assertFalse(list(validator.iter_errors(changed)),"schema checks timestamp grammar; runtime checks the freshness graph")
+        with self.assertRaises(ApartmentError):validate_record(changed)
+
+    def test_runtime_binds_cost_observations_to_top_level_maximum_and_fresh_through(self):
+        record=self.compile_value(self.value())[0][0]
+        for top_level in ("2026-11-21T12:00:00+09:00","2026-11-23T12:00:00+09:00"):
+            changed=copy.deepcopy(record);changed["sourceObservedAt"]=top_level;self.rehash_projection(changed)
+            with self.subTest(top_level=top_level), self.assertRaises(ApartmentError):validate_record(changed)
+        changed=copy.deepcopy(record);changed["costs"][0]["sourceObservedAt"]="2026-12-01T00:00:00.000000001+09:00";changed["sourceObservedAt"]=changed["costs"][0]["sourceObservedAt"];self.rehash_projection(changed)
+        with self.assertRaises(ApartmentError):validate_record(changed)
+
+    def test_normalizer_rejects_basic_observation_that_cannot_be_bound_to_a_cost_source(self):
+        value=self.value();value["sources"][SOURCE_IDS[0]][0]["sourceObservedAt"]="2026-11-23T12:00:00+09:00"
+        with self.assertRaises(ApartmentError):self.compile_value(value)
+
+    def test_staged_candidate_rejects_rehashed_post_freshness_observation_tampering(self):
+        records,receipt,_=self.compile_value(self.value());files=build_candidate_files(records,receipt,"2026-12-01")
+        stage=Path(tempfile.mkdtemp(prefix="apt-stage-",dir=os.environ.get("TMPDIR")));self.addCleanup(shutil.rmtree,stage,True)
+        for item in files:
+            path=stage/item["path"];path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(item["bytes"])
+        shard_path=stage/"shards/0000.json";shard=json.loads(shard_path.read_text())
+        self.set_record_observations(shard["records"][0],"2026-12-01T00:00:00.000000001+09:00")
+        shard_body=canonical_bytes(shard);shard_path.write_bytes(shard_body)
+        receipt_path=stage/"compilation/apartment-receipt.json";private=json.loads(receipt_path.read_text())
+        item=next(entry for entry in private["files"] if entry["path"]=="shards/0000.json")
+        item["sha256"]=hashlib.sha256(shard_body).hexdigest();item["byteCount"]=len(shard_body)
+        receipt_path.write_bytes(canonical_bytes(private))
+        with self.assertRaises(ApartmentError):ADAPTER.verify_staged_candidate(stage)
 
     def test_fixture_requires_explicit_synthetic_acceptance_and_exact_source_set(self):
         with self.assertRaises(ApartmentError):
