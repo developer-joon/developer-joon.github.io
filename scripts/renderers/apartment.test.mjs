@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+// Authoritative: node --experimental-strip-types --test scripts/renderers/apartment.test.mjs
+
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import test from 'node:test'
+import { APARTMENT_RENDERER_CONTRACT, renderApartment } from './apartment.mjs'
+
+// Frozen Task19c handoff contract (must change with a new wire version).
+export { APARTMENT_RENDERER_CONTRACT }
+const root=path.resolve(import.meta.dirname,'../..'), generatedAt='2026-12-01T00:00:00+09:00'
+const sha=b=>createHash('sha256').update(b).digest('hex')
+const prohibited=['manifest.json','verification/receipt.json','candidate-v1.json','verification/candidate-v1.json','active-pointer.json']
+const pythonFixture=String.raw`
+import copy,hashlib,json,os,sys
+from decimal import Decimal,ROUND_HALF_UP
+from pathlib import Path
+from scripts.data_atlas import apartments,apartment_cohorts
+root=Path(sys.argv[1]); count=int(sys.argv[2]); version=sys.argv[3]; hostile=sys.argv[4]=='hostile'
+records0,receipt,_=apartments.compile_fixture(Path('scripts/fixtures/data-atlas/apartments/synthetic-golden-apartments.json'),version,'2026-12-01T00:00:00+09:00',Path('data/data-atlas/sources.json'),'79b420d9740cb5bde407262600d206f46089ece34fb9214b404846862436b679',True)
+base=records0[0]; records=[]
+statuses=['reported_value','reported_zero','missing','withheld','invalid','out_of_range']
+for i in range(count):
+ r=copy.deepcopy(base); code=f'SYNTH-RENDER-{i:04d}'; r['kaptCode']=code;r['id']=f"kapt:{code}:{r['referenceMonth']}";r['complex']['name']=('<script>alert(1)</script>' if hostile else f'Synthetic Apartments {i}');r['complex']['region']=('&quot; onmouseover=&quot;x' if hostile else r['complex']['region']);r['complex']['heatingType']=('<img src=x onerror=x>' if hostile else r['complex']['heatingType'])
+ for j,c in enumerate(r['costs']):
+  status=('reported_value' if j==0 and i<10 else statuses[(i+j)%len(statuses)]);c['status']=status
+  if status in ('reported_value','reported_zero'):
+   total=Decimal('0.00') if status=='reported_zero' else Decimal(100000+i*1000+j*100)
+   per=(total/Decimal(r['complex']['floorArea']['value'])).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
+   c['amountTotal']={'value':f'{total:.2f}','unit':'KRW'};c['amountPerArea']={'value':f'{per:.2f}','unit':'KRW/m2'}
+  else:c['amountTotal']=None;c['amountPerArea']=None
+ projection={k:r[k] for k in ('kaptCode','identityScope','referenceMonth','complex','costs','freshness')};r['projectionSha256']=hashlib.sha256(apartments.canonical_bytes(projection)).hexdigest();apartments.validate_record(r);records.append(r)
+receipt['candidateRecordCount']=count;receipt['providerRowCount']=count*4;receipt['sourcePayloadBindings']={r['id']:r['sourcePayloadSha256'] for r in records}
+for value in receipt['sourceCounts'].values():value['providerRowCount']=count;value['candidateRecordCount']=count
+ap=root/version;co=root/(version+'-cohorts')
+for d in (ap,co):d.mkdir(mode=0o700)
+def emit(base,items):
+ for item in items:
+  p=base/item['path'];p.parent.mkdir(parents=True,exist_ok=True,mode=0o700);p.write_bytes(item['bytes']);p.chmod(0o600)
+emit(ap,apartments.build_candidate_files(records,receipt,version)); shard=(ap/'shards/0000.json').read_bytes();emit(co,apartment_cohorts.build_cohort_files(shard,expected_input_sha256=hashlib.sha256(shard).hexdigest()))
+`
+async function fixture(count=14,version='2026-12-01',hostile=false) {const temp=await mkdtemp(path.join(os.tmpdir(),'apartment-renderer-'));await chmod(temp,0o700);const result=spawnSync('python3',['-c',pythonFixture,temp,String(count),version,hostile?'hostile':'plain'],{cwd:root,encoding:'utf8',env:{...process.env,TMPDIR:temp}});assert.equal(result.status,0,result.stderr);return {temp,input:path.join(temp,version),cohort:path.join(temp,`${version}-cohorts`),output:path.join(temp,`${version}-rendered`)}}
+function cli(f,env=process.env,extra=[]){return spawnSync(process.execPath,['--experimental-strip-types','scripts/renderers/apartment.mjs','--input',f.input,'--cohort-input',f.cohort,'--output',f.output,'--generated-at',generatedAt,'--accept-synthetic-input',...extra],{cwd:root,encoding:'utf8',env,timeout:30000})}
+const fixedFailure=r=>assert.deepEqual([r.status,r.stdout,r.stderr],[1,'','apartment-renderer: rendering-failed\n'])
+async function files(base){const out=[];async function walk(rel=''){for(const e of await readdir(path.join(base,rel),{withFileTypes:true})){const n=rel?`${rel}/${e.name}`:e.name;if(e.isDirectory())await walk(n);else out.push(n)}}await walk();return out.sort()}
+async function snapshot(base){const out=new Map();for(const p of await files(base))out.set(p,await readFile(path.join(base,p)));return out}
+async function assertSnapshot(base,before){assert.deepEqual(await files(base),[...before.keys()]);for(const [p,b] of before)assert.equal((await readFile(path.join(base,p))).equals(b),true,p)}
+async function rewriteJson(file,mutate){const v=JSON.parse(await readFile(file));await mutate(v);await writeFile(file,`${JSON.stringify(sort(v))}\n`)}
+function sort(v){if(Array.isArray(v))return v.map(sort);if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().map(k=>[k,sort(v[k])]));return v}
+async function rejectMutation(mutate,count=14){const f=await fixture(count);try{await mutate(f);const a=await snapshot(f.input),c=await snapshot(f.cohort);fixedFailure(cli(f));await assert.rejects(lstat(f.output));await assertSnapshot(f.input,a);await assertSnapshot(f.cohort,c);assert.deepEqual((await readdir(f.temp)).filter(x=>x.startsWith('.apartment-')),[])}finally{await rm(f.temp,{recursive:true,force:true})}}
+
+test('apartment renderer module exports the frozen wire contract',()=>{assert.deepEqual(APARTMENT_RENDERER_CONTRACT,{apartmentInventory:['compilation/apartment-receipt.json','schemas/apartment-management-cost-v1.schema.json','search-index.json','shards/0000.json'],cohortInventory:['cohorts/apartment-cohorts.json','compilation/apartment-cohorts-receipt.json','schemas/apartment-comparable-cohorts-v1.schema.json'],pageReceipt:'verification/apartment-page-receipt.json',pageReceiptSchema:'apartment-page-receipt-v1',routePrefix:'pages/apartments/',generatorVersion:'apartment-renderer-v1'});assert.equal(typeof renderApartment,'function')})
+
+test('real Python candidates render exact pages, status semantics, cohort facts, and receipt',async()=>{const f=await fixture();try{const beforeA=await snapshot(f.input),beforeC=await snapshot(f.cohort),r=cli(f);assert.deepEqual([r.status,r.stdout,r.stderr],[0,'','']);const actual=await files(f.output),pageFiles=actual.filter(x=>x.startsWith('pages/apartments/'));assert.equal(pageFiles.length,14);assert.ok(actual.includes('verification/apartment-page-receipt.json'));for(const x of prohibited)assert.equal(actual.includes(x),false,x);await assertSnapshot(f.input,beforeA);await assertSnapshot(f.cohort,beforeC)
+ const html=(await Promise.all(pageFiles.map(p=>readFile(path.join(f.output,p),'utf8')))).join('\n');for(const s of ['합성 테스트 데이터 — 운영·실데이터가 아님','reported_zero','0원','0원/㎡','미공시','비공개','유효하지 않음','범위 초과','비교 조건','sampleSize','평균','중앙값','apartment-comparable-cohorts-v1.0.0','관리 품질·효율성·법적 적정성·추천/순위를 뜻하지 않음','세대·개인을 추론하지 않습니다','영구 canonical identity가 아님'])assert.ok(html.includes(s),s);for(const u of ['15058453','15057937','15059469','15059160'])assert.ok(html.includes(`https://www.data.go.kr/data/${u}/openapi.do`),u)
+ const receipt=JSON.parse(await readFile(path.join(f.output,APARTMENT_RENDERER_CONTRACT.pageReceipt)));assert.equal(receipt.schemaVersion,'apartment-page-receipt-v1');assert.equal(receipt.synthetic,true);assert.deepEqual(receipt.totals,{inputFiles:7,records:14,pages:14,htmlBytes:receipt.pages.reduce((n,p)=>n+p.htmlBytes,0),outputFiles:22});assert.equal(receipt.pages.length,14);assert.equal(receipt.cohort.publishableCohortCount,1);for(const p of receipt.pages){const body=await readFile(path.join(f.output,p.route));assert.equal(p.htmlSha256,sha(body));assert.equal(p.htmlBytes,body.length);assert.match(p.route,/^pages\/apartments\/kapt:SYNTH-RENDER-\d{4}:2026-10\/index\.html$/)}}finally{await rm(f.temp,{recursive:true,force:true})}})
+
+test('nine-member cohort is suppressed without borrowed statistics',async()=>{const f=await fixture(9,'nine');try{const r=cli(f);assert.equal(r.status,0,r.stderr);const html=(await readFile(path.join(f.output,'pages/apartments/kapt:SYNTH-RENDER-0000:2026-10/index.html'),'utf8'));assert.ok(html.includes('비교 표본 부족/제공하지 않음'));assert.doesNotMatch(html,/sampleSize|<th>평균<\/th>|<th>중앙값<\/th>/);const receipt=JSON.parse(await readFile(path.join(f.output,APARTMENT_RENDERER_CONTRACT.pageReceipt)));assert.deepEqual([receipt.cohort.publishableCohortCount,receipt.cohort.suppressedCount],[0,1])}finally{await rm(f.temp,{recursive:true,force:true})}})
+
+test('cross-root pin, mutable receipt/count/member/statistic, and index closure tampering fail before output',async t=>{
+ const cases=[
+  ['cross-root shard pin',f=>rewriteJson(path.join(f.cohort,'compilation/apartment-cohorts-receipt.json'),r=>{r.inputShardSha256='0'.repeat(64)})],
+  ['apartment receipt count',f=>rewriteJson(path.join(f.input,'compilation/apartment-receipt.json'),r=>{r.candidateRecordCount++})],
+  ['cohort receipt count',f=>rewriteJson(path.join(f.cohort,'compilation/apartment-cohorts-receipt.json'),r=>{r.inputRecordCount++})],
+  ['member id',f=>rewriteJson(path.join(f.cohort,'cohorts/apartment-cohorts.json'),d=>{d.cohorts[0].memberIds[0]='kapt:ORPHAN:2026-10'})],
+  ['statistic',f=>rewriteJson(path.join(f.cohort,'cohorts/apartment-cohorts.json'),d=>{d.cohorts[0].statistics[0].mean='999.99'})],
+  ['index id',f=>rewriteJson(path.join(f.input,'search-index.json'),d=>{d.records[0].id='kapt:ORPHAN:2026-10'})],
+ ]
+ for(const [name,fn] of cases)await t.test(name,()=>rejectMutation(fn))
+})
+
+test('generic and unsafe record IDs, duplicate members, unexpected files, modes, and links fail closed',async t=>{
+ for(const [name,fn] of [
+  ['unexpected file',f=>writeFile(path.join(f.input,'unexpected'),'x')],
+  ['permissive file',f=>chmod(path.join(f.input,'search-index.json'),0o644)],
+  ['symlink',async f=>{const p=path.join(f.input,'search-index.json'),b=await readFile(p);await rm(p);const o=path.join(f.temp,'outside');await writeFile(o,b);await symlink(o,p)}],
+  ['duplicate member',f=>rewriteJson(path.join(f.cohort,'cohorts/apartment-cohorts.json'),d=>{d.cohorts[0].memberIds[1]=d.cohorts[0].memberIds[0]})],
+  ['generic record',f=>rewriteJson(path.join(f.input,'shards/0000.json'),d=>{d.records[0]={id:'generic'}})],
+  ['unsafe id',f=>rewriteJson(path.join(f.input,'shards/0000.json'),d=>{d.records[0].id='../escape'})],
+ ])await t.test(name,()=>rejectMutation(fn))
+})
+
+test('CLI opt-in, collision preservation, exact idempotency, and write failure are deterministic',async()=>{const f=await fixture();try{let r=spawnSync(process.execPath,['--experimental-strip-types','scripts/renderers/apartment.mjs','--input',f.input,'--cohort-input',f.cohort,'--output',f.output,'--generated-at',generatedAt],{cwd:root,encoding:'utf8'});fixedFailure(r);r=cli(f,{...process.env,DATA_ATLAS_RENDERER_TEST_FAULT:'write'});fixedFailure(r);assert.deepEqual((await readdir(f.temp)).filter(x=>x.startsWith('.apartment-')),[]);r=cli(f);assert.equal(r.status,0,r.stderr);const first=await snapshot(f.output);r=cli(f);assert.equal(r.status,0,r.stderr);await assertSnapshot(f.output,first);await writeFile(path.join(f.output,'extra'),'foreign');const collision=await snapshot(f.output);fixedFailure(cli(f));await assertSnapshot(f.output,collision)}finally{await rm(f.temp,{recursive:true,force:true})}})
+
+test('all displayed strings are escaped and canonical URL encodes the safe record ID',async()=>{const f=await fixture(14,'hostile',true);try{const r=cli(f);assert.equal(r.status,0,r.stderr);const html=await readFile(path.join(f.output,'pages/apartments/kapt:SYNTH-RENDER-0000:2026-10/index.html'),'utf8');assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));assert.ok(html.includes('&lt;img src=x onerror=x&gt;'));assert.doesNotMatch(html,/<script|<img|"\s+onmouseover=/i);assert.ok(html.includes('https://www.breadlab.ai/apartments/kapt%3ASYNTH-RENDER-0000%3A2026-10/'))}finally{await rm(f.temp,{recursive:true,force:true})}})

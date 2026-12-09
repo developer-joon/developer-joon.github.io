@@ -33,7 +33,7 @@ def main() -> int:
         return EXIT_FAILURE
     source_name = os.path.basename(source)
     destination_name = os.path.basename(destination)
-    stage = re.fullmatch(r"\.(?:company-employment|certification)-stage-[a-f0-9]{32}", source_name)
+    stage = re.fullmatch(r"\.(?:company-employment|certification|apartment)-stage-[a-f0-9]{32}", source_name)
     certification_final = (
         re.fullmatch(r"\.certification-final-[a-f0-9]{32}", os.path.basename(os.path.dirname(source)))
         and os.path.dirname(os.path.dirname(source)) == os.path.dirname(destination)
@@ -44,7 +44,7 @@ def main() -> int:
         and os.path.dirname(source) == os.path.dirname(destination)
         and destination_name == "candidate-v1.json"
     )
-    probe = re.fullmatch(r"\.(company-employment|certification)-probe-source-([a-f0-9]{32})", source_name)
+    probe = re.fullmatch(r"\.(company-employment|certification|apartment)-probe-source-([a-f0-9]{32})", source_name)
     if not stage and not certification_final and not certification_descriptor and not probe:
         return EXIT_FAILURE
     if not certification_final and os.path.dirname(source) != os.path.dirname(destination):
