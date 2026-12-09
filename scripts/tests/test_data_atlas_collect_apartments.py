@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
+import copy
 
 from scripts.data_atlas import collect as collector
 from scripts.data_atlas.apartments import ApartmentAdapter, ADAPTER, LIVE_UNAVAILABLE_REASON, SOURCE_IDS
@@ -86,6 +87,73 @@ class ApartmentCollectorTests(unittest.TestCase):
         stderr=io.StringIO()
         with contextlib.redirect_stderr(stderr):self.assertEqual(collector.main(args),1)
         self.assertEqual(stderr.getvalue(),"data-atlas-collector: collection-failed\n")
+
+    def test_exact_provider_row_limit_accepts_metadata_arrays_larger_than_row_count(self):
+        result=collector.collect(self.args(),adapters={"apartments":ApartmentAdapter()},limits={"rows":4})
+        self.assertEqual(result["rowCount"],4)
+        self.assertEqual(json.loads((self.candidate/"compilation/apartment-receipt.json").read_text())["candidateRecordCount"],1)
+
+    def test_caller_row_limit_rejects_before_record_construction_or_normalizer(self):
+        value=json.loads(FIXTURE.read_text())
+        for source in SOURCE_IDS:
+            second=copy.deepcopy(value["sources"][source][0]);second["kaptCode"]="SYNTH-KAPT-0002"
+            value["sources"][source].append(second)
+        fixture=self.base/"two-rows-each.json";fixture.write_text(json.dumps(value))
+        args=self.args();args.fixture_input=str(fixture)
+        with mock.patch("scripts.data_atlas.apartments.validate_record",side_effect=AssertionError("record construction")) as construct, \
+             mock.patch.object(ApartmentAdapter,"normalize",side_effect=AssertionError("normalizer")) as normalize:
+            with self.assertRaises(collector.CollectionError):
+                collector.collect(args,adapters={"apartments":ApartmentAdapter()},limits={"rows":1})
+        construct.assert_not_called();normalize.assert_not_called()
+
+    def test_programmatic_mock_live_requires_explicit_test_transport_before_network_constructor(self):
+        adapter=ApartmentAdapter(mock_live=True)
+        with mock.patch.dict(os.environ,{"DATA_GO_KR_SERVICE_KEY":"mock-only-not-a-real-credential"}), \
+             mock.patch.object(collector.AdapterContext,"transport",side_effect=AssertionError("network constructor")) as constructor:
+            with self.assertRaises(collector.CollectionError):collector.collect(self.args("live"),adapters={"apartments":adapter})
+        constructor.assert_not_called()
+
+    def _rehash_receipt_descriptor(self,stage,relative):
+        receipt_path=stage/"compilation/apartment-receipt.json";receipt=json.loads(receipt_path.read_text());body=(stage/relative).read_bytes()
+        descriptor=next(item for item in receipt["files"] if item["path"]==relative)
+        descriptor["sha256"]=hashlib.sha256(body).hexdigest();descriptor["byteCount"]=len(body)
+        receipt_path.write_bytes((json.dumps(receipt,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode())
+
+    def _run_staged_mutation(self,mutate):
+        fired=False
+        def hook(event):
+            nonlocal fired
+            if event!="during_candidate_staging" or fired:return
+            stages=list(self.parent.glob(".stage-*"))
+            if not stages:return
+            stage=stages[0]
+            required=(stage/"compilation/apartment-receipt.json",stage/"search-index.json",stage/"shards/0000.json",stage/"schemas/apartment-management-cost-v1.schema.json")
+            if all(path.exists() for path in required):fired=True;mutate(stage)
+        with self.assertRaises(collector.CollectionError):collector.collect(self.args(),adapters={"apartments":ApartmentAdapter()},mutation_hook=hook)
+        self.assertTrue(fired);self.assertFalse(self.candidate.exists());self.assertFalse(self.receipt.exists())
+
+    def test_staged_candidate_exact_semantic_closure_mutation_matrix(self):
+        def schema(stage):
+            path=stage/"schemas/apartment-management-cost-v1.schema.json";path.write_bytes(b'{"type":"null"}\n');self._rehash_receipt_descriptor(stage,"schemas/apartment-management-cost-v1.schema.json")
+        def index_extra(stage):
+            path=stage/"search-index.json";value=json.loads(path.read_text());value["records"].append(copy.deepcopy(value["records"][0]));path.write_text(json.dumps(value));self._rehash_receipt_descriptor(stage,"search-index.json")
+        def index_route(stage):
+            path=stage/"search-index.json";value=json.loads(path.read_text());value["records"][0]["shard"]="shards/9999.json";path.write_text(json.dumps(value));self._rehash_receipt_descriptor(stage,"search-index.json")
+        def index_missing(stage):
+            path=stage/"search-index.json";value=json.loads(path.read_text());value["records"].clear();path.write_text(json.dumps(value));self._rehash_receipt_descriptor(stage,"search-index.json")
+        def index_duplicate_id(stage):
+            path=stage/"search-index.json";value=json.loads(path.read_text());value["records"].append(copy.deepcopy(value["records"][0]));path.write_text(json.dumps(value));self._rehash_receipt_descriptor(stage,"search-index.json")
+        def extra_shard(stage):(stage/"shards/9999.json").write_bytes(b'{}\n')
+        def missing_shard_record(stage):
+            path=stage/"shards/0000.json";value=json.loads(path.read_text());value["records"].clear();path.write_text(json.dumps(value));self._rehash_receipt_descriptor(stage,"shards/0000.json")
+        def source_digest(stage):
+            path=stage/"shards/0000.json";value=json.loads(path.read_text());value["records"][0]["sourcePayloadSha256"]="0"*64;path.write_text(json.dumps(value));self._rehash_receipt_descriptor(stage,"shards/0000.json")
+        def receipt(stage):
+            path=stage/"compilation/apartment-receipt.json";value=json.loads(path.read_text());value["sourceCounts"][SOURCE_IDS[0]]["payloadSha256"]="0"*64;value["providerRowCount"]+=1;value["candidateRecordCount"]+=1;value["files"][0]["recordCount"]+=1;value["inventoryTotals"]["files"]+=1;path.write_text(json.dumps(value))
+        for name,mutation in (("schema",schema),("index-extra",index_extra),("index-missing",index_missing),("index-duplicate-id",index_duplicate_id),("index-route",index_route),("extra-shard",extra_shard),("missing-shard-record",missing_shard_record),("source-digest",source_digest),("receipt",receipt)):
+            with self.subTest(name=name):
+                self._run_staged_mutation(mutation)
+                (self.raw/"apartments").mkdir(exist_ok=True)
 
 
 if __name__=="__main__":unittest.main()

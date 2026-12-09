@@ -15,6 +15,7 @@ import errno
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -30,6 +31,7 @@ from typing import Any, Callable, Mapping
 from .http_transport import (
     CONNECT_TIMEOUT,
     READ_TIMEOUT,
+    ROWS,
     PinnedHTTPSConnection,
     TransportError,
     bounded_json_loads,
@@ -258,6 +260,8 @@ class AdapterContext:
     accept_synthetic_input: bool = False
     source_observed_at: str | None = None
     decoded_bytes_limit: int | None = field(default=None, repr=False)
+    effective_row_limit: int | None = field(default=None, repr=False)
+    transport_injected: bool = field(default=False, repr=False)
     generated_at: str | None = None
     source_registry: str | None = None
     source_registry_sha256: str | None = None
@@ -402,7 +406,9 @@ def _bytes_descriptor(item: Any, *, candidate: bool, raw_index: int = 0) -> tupl
 
 def _actual_candidate_rows(relative: str, body: bytes, max_rows: int) -> int:
     if relative.endswith(".json"):
-        value = bounded_json_loads(body, max_rows=max_rows)
+        metadata_json = (relative in {"manifest.json", "compilation/lineage-receipt.json", "compilation/certification-receipt.json", "compilation/apartment-receipt.json", "verification/receipt.json", "verification/candidate-v1.json"}
+                         or relative.startswith("schemas/"))
+        value = bounded_json_loads(body, max_rows=ROWS if metadata_json else max_rows)
         if relative == "shards/0000.json" and isinstance(value, dict) and isinstance(value.get("records"), list):
             return len(value["records"])
         if (relative in {"manifest.json", "search-index.json", "compilation/lineage-receipt.json", "compilation/certification-receipt.json", "compilation/apartment-receipt.json", "verification/receipt.json",
@@ -951,12 +957,28 @@ def _reject_credentials(value: Any, secrets: tuple[bytes, ...]) -> None:
             _reject_credentials(item, secrets)
 
 
+def _invoke_staged_verifier(verifier: Callable[..., Any], stage: Path, context: AdapterContext) -> None:
+    """Pass context when supported without breaking the legacy one-arg hook."""
+    try:
+        signature = inspect.signature(verifier)
+        signature.bind(stage, context)
+    except (TypeError, ValueError):
+        try:
+            inspect.signature(verifier).bind(stage)
+        except (TypeError, ValueError):
+            raise CollectionError("invalid service adapter") from None
+        verifier(stage)
+    else:
+        verifier(stage, context)
+
+
 def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | None = None,
             limits: Mapping[str, int] | None = None,
             rename_noreplace: Callable[[Path, Path], None] = _rename_noreplace,
             receipt_rename_noreplace: Callable[[Path, Path], None] = _rename_noreplace,
             mutation_hook: Callable[[str], None] | None = None):
     """Collect one service using an explicitly injected, registered adapter."""
+    transport_injected = transport_factory is not None
     if transport_factory is None:
         transport_factory = PinnedHTTPSConnection
     started = _timestamp()
@@ -993,6 +1015,8 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         _connect_timeout=validated_limits["connect_timeout"],
         _read_timeout=validated_limits["read_timeout"],
         decoded_bytes_limit=validated_limits["decoded_bytes"],
+        effective_row_limit=validated_limits["rows"],
+        transport_injected=transport_injected,
         generated_at=getattr(args, "generated_at", None),
         source_registry=args.source_registry,
         source_registry_sha256=registry_pin,
@@ -1140,7 +1164,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
             if not callable(staged_verifier):
                 raise CollectionError("invalid service adapter")
             try:
-                staged_verifier(candidate_stage)
+                _invoke_staged_verifier(staged_verifier, candidate_stage, context)
             except (KeyboardInterrupt, SystemExit):
                 raise
             except BaseException:

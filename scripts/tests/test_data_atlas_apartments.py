@@ -8,8 +8,10 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import jsonschema
+from scripts.data_atlas import apartments as apartment_module
 
 from scripts.data_atlas.apartments import (
     ADAPTER, ApartmentError, SOURCE_IDS, build_candidate_files, canonical_bytes,
@@ -251,6 +253,54 @@ class ApartmentCompilerTests(unittest.TestCase):
         stderr=io.StringIO()
         with contextlib.redirect_stderr(stderr):self.assertEqual(main(args),1)
         self.assertEqual(stderr.getvalue(),"apartments: compilation-failed\n");self.assertNotIn("sentinel",stderr.getvalue());self.assertEqual(list(parent.iterdir()),[])
+
+    def test_fixture_byte_ceiling_is_applied_before_json_parse_or_payload_hashing(self):
+        size=FIXTURE.stat().st_size
+        with mock.patch.object(apartment_module.json,"loads",wraps=apartment_module.json.loads) as loads, \
+             mock.patch.object(apartment_module.hashlib,"sha256",wraps=apartment_module.hashlib.sha256) as digest:
+            apartment_module.load_fixture(FIXTURE,True,decoded_bytes_limit=size)
+            self.assertTrue(loads.called)
+            self.assertFalse(digest.called,"fixture parsing must not hash source payloads")
+        with mock.patch.object(apartment_module.json,"loads",side_effect=AssertionError("json parse")), \
+             mock.patch.object(apartment_module.hashlib,"sha256",side_effect=AssertionError("payload hash")):
+            with self.assertRaises(ApartmentError):
+                apartment_module.load_fixture(FIXTURE,True,decoded_bytes_limit=size-1)
+        value=self.value()
+        for source in SOURCE_IDS:
+            second=copy.deepcopy(value["sources"][source][0]);second["kaptCode"]="SYNTH-KAPT-0002";value["sources"][source].append(second)
+        oversized=self.fixture_file(value)
+        with mock.patch.object(apartment_module.json,"loads",side_effect=AssertionError("json parse")) as loads:
+            with self.assertRaises(ApartmentError):apartment_module.load_fixture(oversized,True,row_limit=1)
+        loads.assert_not_called()
+
+    def test_apartment_source_authority_is_fixed_projection_not_mutable_registry_consensus(self):
+        original=json.loads(REGISTRY.read_text())
+        mutations=(
+            lambda s:s.update(officialDatasetId="self-consistent-other-dataset"),
+            lambda s:s["endpoints"][0].update(url="https://apis.data.go.kr/changed/operation"),
+            lambda s:s["license"].update(type="broader mutable grant"),
+            lambda s:s["reviewSeal"].update(requestSha256="0"*64,decisionSha256="1"*64),
+        )
+        for mutation in mutations:
+            changed=copy.deepcopy(original)
+            target=next(s for s in changed["sources"] if s["sourceId"]==SOURCE_IDS[0])
+            mutation(target)
+            body=(json.dumps(changed,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode()
+            path=self.fixture_file(changed);path.write_bytes(body)
+            pin=hashlib.sha256(body).hexdigest()
+            with self.subTest(mutation=mutation.__code__.co_firstlineno), self.assertRaises(ApartmentError):
+                compile_fixture(FIXTURE,"v",GENERATED,path,pin,accept_synthetic=True)
+
+    def test_use_approval_date_runtime_matches_contract_schema_grammar_and_calendar(self):
+        record=self.compile_value(self.value())[0][0]
+        validator=jsonschema.Draft202012Validator(contract_schema(),format_checker=jsonschema.FormatChecker())
+        for bad in ("20200102","2020-1-02","2020-01-2","2020-02-30","2021-02-29","2020-13-01"):
+            changed=copy.deepcopy(record);changed["complex"]["useApprovalDate"]=bad;self.rehash_projection(changed)
+            schema_rejects=bool(list(validator.iter_errors(changed)))
+            with self.subTest(date=bad), self.assertRaises(ApartmentError):validate_record(changed)
+            self.assertTrue(schema_rejects)
+        valid=copy.deepcopy(record);valid["complex"]["useApprovalDate"]="2020-02-29";self.rehash_projection(valid)
+        self.assertFalse(list(validator.iter_errors(valid)));validate_record(valid)
 
 
 if __name__ == "__main__": unittest.main()

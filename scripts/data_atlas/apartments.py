@@ -53,8 +53,11 @@ LIVE_UNAVAILABLE_REASON="collection-readiness-false"
 MAX_BYTES=16*1024*1024
 MAX_ROWS=1_000_000
 MAX_DEPTH=64
+SOURCE_POLICY_PATH=Path(__file__).resolve().parents[2]/"data/data-atlas/apartment-source-policy-v1.json"
+SOURCE_POLICY_SHA256="0ffda7fa24c4295a8f535d9f10b041dbaa4fa369633881b0bd79df4f3f363dc7"
 DATASET=re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 MONTH=re.compile(r"(\d{4})-(0[1-9]|1[0-2])\Z")
+CALENDAR_DATE=re.compile(r"\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\Z")
 DECIMAL2=re.compile(r"(?:0|[1-9]\d*)\.\d{2}\Z")
 RFC3339=re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)\Z")
 GEN_KST=re.compile(r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?\+09:00\Z")
@@ -112,13 +115,40 @@ def _validate_month_time(month,generated_at):
     if generated<_timestamp_key(closed,"month closure"):raise ApartmentError("open reference month")
     return threshold,generated
 
-def _read_json(path:Path):
+def _preflight_total_array_items(data,row_limit):
+    frames=[];quoted=False;escaped=False;total=0
+    for byte in data:
+        if quoted:
+            if escaped:escaped=False
+            elif byte==0x5c:escaped=True
+            elif byte==0x22:quoted=False
+            continue
+        if byte==0x22:
+            if frames and frames[-1][0]=="[":frames[-1][2]=True
+            quoted=True
+        elif byte in (0x5b,0x7b):
+            if frames and frames[-1][0]=="[":frames[-1][2]=True
+            frames.append([chr(byte),0,False])
+        elif byte in (0x5d,0x7d):
+            expected="[" if byte==0x5d else "{"
+            if not frames or frames[-1][0]!=expected:raise ApartmentError("invalid fixture")
+            kind,count,has_value=frames.pop()
+            if kind=="[":
+                total+=count+(1 if has_value else 0)
+                if total>row_limit:raise ApartmentError("invalid fixture rows")
+        elif byte==0x2c and frames and frames[-1][0]=="[":
+            if frames[-1][2]:frames[-1][1]+=1;frames[-1][2]=False
+        elif frames and frames[-1][0]=="[" and byte not in b" \t\r\n:,":frames[-1][2]=True
+
+def _read_json(path:Path,byte_limit=MAX_BYTES,row_limit=None):
+    if isinstance(byte_limit,bool) or not isinstance(byte_limit,int) or not 0<byte_limit<=MAX_BYTES:raise ApartmentError("invalid byte limit")
     fd=None
     try:
         fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC);info=os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size>MAX_BYTES:raise ApartmentError("invalid fixture")
-        data=os.read(fd,MAX_BYTES+1)
+        if not stat.S_ISREG(info.st_mode) or info.st_size>byte_limit:raise ApartmentError("invalid fixture")
+        data=os.read(fd,byte_limit+1)
         if len(data)!=info.st_size or data.startswith(b"\xef\xbb\xbf"):raise ApartmentError("invalid fixture")
+        if row_limit is not None:_preflight_total_array_items(data,row_limit)
         depth=0;quoted=False;escaped=False
         for byte in data:
             if quoted:
@@ -151,13 +181,34 @@ def _validate_source_authority(sources):
         if not isinstance(source,dict) or not isinstance(source.get("sourceId"),str) or source["sourceId"] in by_id:raise ApartmentError("apartment source authority rejected")
         by_id[source["sourceId"]]=source
     if tuple(sorted(by_id))!=SOURCE_IDS:raise ApartmentError("apartment source authority rejected")
+    try:
+        policy_bytes=SOURCE_POLICY_PATH.read_bytes()
+        if hashlib.sha256(policy_bytes).hexdigest()!=SOURCE_POLICY_SHA256:raise ApartmentError("apartment source authority rejected")
+        policy=json.loads(policy_bytes.decode("utf-8","strict"))
+    except ApartmentError:raise
+    except (OSError,UnicodeError,json.JSONDecodeError):raise ApartmentError("apartment source authority rejected") from None
+    _exact(policy,{"schemaVersion","sources"},"apartment source policy")
+    if policy["schemaVersion"]!="apartment-source-policy-v1" or not isinstance(policy["sources"],list):raise ApartmentError("apartment source authority rejected")
+    policy_keys={"sourceId","service","officialDatasetId","endpoints","status","licenseType","permissions","reviewRuleVersion","requestSha256","snapshotSha256","decisionSha256","termsBodySha256","notes"}
+    expected={}
+    for item in policy["sources"]:
+        if not isinstance(item,dict) or set(item)!=policy_keys or not isinstance(item["sourceId"],str) or item["sourceId"] in expected:raise ApartmentError("apartment source authority rejected")
+        expected[item["sourceId"]]=item
+    if tuple(expected)!=SOURCE_IDS or len(expected)!=4:raise ApartmentError("apartment source authority rejected")
     for source_id in SOURCE_IDS:
-        source=by_id[source_id];seal=source.get("reviewSeal");permissions=seal.get("permissions") if isinstance(seal,dict) else None
-        if (source.get("service")!=SERVICE or source.get("status")!="approved" or not isinstance(source.get("endpoints"),list)
-                or not source["endpoints"] or not isinstance(permissions,dict)
-                or permissions!={"storeRaw":True,"quote":False,"summarize":True,"normalize":True,"derive":True,"redistribute":True}
-                or not isinstance(seal.get("notes"),str) or "collection readiness remains false" not in seal["notes"]):
-            raise ApartmentError("apartment source authority rejected")
+        source=by_id[source_id];seal=source.get("reviewSeal");license_value=source.get("license")
+        if not isinstance(seal,dict) or not isinstance(license_value,dict) or not isinstance(source.get("endpoints"),list):raise ApartmentError("apartment source authority rejected")
+        endpoints=[]
+        for endpoint in source["endpoints"]:
+            if not isinstance(endpoint,dict) or set(endpoint)!={"url","credentialEnv","maxRequestsPerMinute","maxPageSize"}:raise ApartmentError("apartment source authority rejected")
+            endpoints.append({"url":endpoint["url"],"method":"GET","credentialEnv":endpoint["credentialEnv"]})
+        projection={"sourceId":source_id,"service":source.get("service"),"officialDatasetId":source.get("officialDatasetId"),
+                    "endpoints":endpoints,"status":source.get("status"),"licenseType":license_value.get("type"),
+                    "permissions":seal.get("permissions"),"reviewRuleVersion":seal.get("reviewRuleVersion"),
+                    "requestSha256":seal.get("requestSha256"),"snapshotSha256":seal.get("snapshotSha256"),
+                    "decisionSha256":seal.get("decisionSha256"),"termsBodySha256":seal.get("terms",{}).get("bodySha256") if isinstance(seal.get("terms"),dict) else None,
+                    "notes":seal.get("notes")}
+        if projection!=expected.get(source_id):raise ApartmentError("apartment source authority rejected")
     return tuple(by_id[source_id] for source_id in SOURCE_IDS)
 
 def _load_source_authority(path,pin):
@@ -165,8 +216,10 @@ def _load_source_authority(path,pin):
     except CollectionError:raise ApartmentError("apartment source authority rejected") from None
     return _validate_source_authority([x for x in registry["sources"] if x["service"]==SERVICE])
 
-def load_fixture(path:Path,accept_synthetic=False):
-    value=_read_json(path);_exact(value,FIXTURE_KEYS,"fixture")
+def load_fixture(path:Path,accept_synthetic=False,*,decoded_bytes_limit=MAX_BYTES,row_limit=MAX_ROWS):
+    if isinstance(decoded_bytes_limit,bool) or not isinstance(decoded_bytes_limit,int) or decoded_bytes_limit<=0:raise ApartmentError("invalid byte limit")
+    if isinstance(row_limit,bool) or not isinstance(row_limit,int) or not 0<row_limit<=MAX_ROWS:raise ApartmentError("invalid fixture rows")
+    value=_read_json(path,min(decoded_bytes_limit,MAX_BYTES),row_limit);_exact(value,FIXTURE_KEYS,"fixture")
     if (value["schemaVersion"]!="apartment-management-cost-fixture-v1" or value["fixtureKind"]!="synthetic-golden"
             or value["mode"]!="synthetic" or value["unitContract"]!=UNIT_CONTRACT or value["freshnessContract"]!=FRESHNESS_CONTRACT):raise ApartmentError("invalid fixture")
     _text(value["scopeText"],"scope",2000)
@@ -176,7 +229,7 @@ def load_fixture(path:Path,accept_synthetic=False):
     total=0
     for source in SOURCE_IDS:
         rows=value["sources"][source]
-        if not isinstance(rows,list) or total>MAX_ROWS-len(rows):raise ApartmentError("invalid fixture rows")
+        if not isinstance(rows,list) or total>row_limit-len(rows):raise ApartmentError("invalid fixture rows")
         total+=len(rows)
     return value
 
@@ -200,7 +253,9 @@ def _normalize(value,dataset_version,generated_at):
         for name in ("name","region","heatingType"):_text(basic[name],name,256)
         _integer(basic["householdCount"],"household count",0,1_000_000)
         floor=_decimal(basic["floorArea"],"floor area",positive=True)
-        try:date.fromisoformat(basic["useApprovalDate"])
+        try:
+            if not isinstance(basic["useApprovalDate"],str) or CALENDAR_DATE.fullmatch(basic["useApprovalDate"]) is None:raise ValueError()
+            date.fromisoformat(basic["useApprovalDate"])
         except (TypeError,ValueError):raise ApartmentError("invalid use approval date") from None
         observations=[]
         for source in SOURCE_IDS:
@@ -262,7 +317,7 @@ def contract_schema():
         ]}
     complex_props={"name":_string_schema(256),"region":_string_schema(256),"householdCount":{"type":"integer","minimum":0,"maximum":1_000_000},
                    "floorArea":{"type":"object","properties":{"value":_string_schema(64,positive_pattern),"unit":{"const":"m2"}},"required":["value","unit"],"additionalProperties":False},
-                   "heatingType":_string_schema(256),"useApprovalDate":_string_schema(10,r"^\d{4}-\d{2}-\d{2}$")}
+                   "heatingType":_string_schema(256),"useApprovalDate":{**_string_schema(10,r"^\d{4}-\d{2}-\d{2}$"),"format":"date"}}
     props={"schemaVersion":{"const":"apartment-management-cost-v1"},"id":_string_schema(128),"recordState":{"const":"in_scope"},
            "sourceRefs":{"type":"array","prefixItems":[{"const":x} for x in SOURCE_IDS],"items":False,"minItems":4,"maxItems":4},
            "sourceObservedAt":_string_schema(40,KST_TIMESTAMP_PATTERN),"sourcePayloadSha256":_string_schema(64,r"^[a-f0-9]{64}$"),"projectionSha256":_string_schema(64,r"^[a-f0-9]{64}$"),
@@ -291,7 +346,9 @@ def validate_record(record):
     _exact(complex_value["floorArea"],{"value","unit"},"floor area")
     if complex_value["floorArea"]["unit"]!="m2":raise ApartmentError("invalid floor area unit")
     floor=_decimal(complex_value["floorArea"]["value"],"floor area",positive=True)
-    try:date.fromisoformat(complex_value["useApprovalDate"])
+    try:
+        if not isinstance(complex_value["useApprovalDate"],str) or CALENDAR_DATE.fullmatch(complex_value["useApprovalDate"]) is None:raise ValueError()
+        date.fromisoformat(complex_value["useApprovalDate"])
     except (TypeError,ValueError):raise ApartmentError("invalid use approval date") from None
     if not isinstance(record["costs"],list) or len(record["costs"])!=3:raise ApartmentError("invalid costs")
     cost_observation_keys=[]
@@ -318,9 +375,28 @@ def validate_record(record):
     if record["projectionSha256"]!=hashlib.sha256(canonical_bytes(projection)).hexdigest():raise ApartmentError("projection hash mismatch")
     return record
 
-def compile_fixture(path,dataset_version,generated_at,source_registry,source_registry_sha256,accept_synthetic=False):
+def _derive_payload_bindings(sources,records):
+    bindings={};indexed={}
+    for source in SOURCE_IDS:
+        rows={}
+        for row in sources[source]:
+            if not isinstance(row,dict):raise ApartmentError("invalid source payload binding")
+            key=(row.get("kaptCode"),row.get("referenceMonth"))
+            if key in rows:raise ApartmentError("invalid source payload binding")
+            rows[key]=row
+        indexed[source]=rows
+    for record in records:
+        key=(record["kaptCode"],record["referenceMonth"]);payload_hashes={}
+        for source in SOURCE_IDS:
+            row=indexed[source].get(key)
+            if row is None:raise ApartmentError("invalid source payload binding")
+            payload_hashes[source]=hashlib.sha256(canonical_bytes({"rows":[row]})).hexdigest()
+        bindings[record["id"]]=hashlib.sha256(canonical_bytes(payload_hashes)).hexdigest()
+    return bindings
+
+def compile_fixture(path,dataset_version,generated_at,source_registry,source_registry_sha256,accept_synthetic=False,*,decoded_bytes_limit=MAX_BYTES,row_limit=MAX_ROWS):
     _load_source_authority(source_registry,source_registry_sha256)
-    value=load_fixture(Path(path),accept_synthetic)
+    value=load_fixture(Path(path),accept_synthetic,decoded_bytes_limit=decoded_bytes_limit,row_limit=row_limit)
     if value["generatedAt"]!=generated_at:raise ApartmentError("fixture generation mismatch")
     records=_normalize(value,dataset_version,generated_at)
     payloads=[];counts={}
@@ -329,9 +405,10 @@ def compile_fixture(path,dataset_version,generated_at,source_registry,source_reg
         payloads.append({"content":body,"sourceId":source,"pageIdentity":f"{source}:{digest}","rowCount":len(value["sources"][source])})
         keys={(row["kaptCode"],row["referenceMonth"]) for row in value["sources"][source]}
         counts[source]={"providerRowCount":len(value["sources"][source]),"candidateRecordCount":sum((r["kaptCode"],r["referenceMonth"]) in keys for r in records),"payloadSha256":digest,"quarantinedCount":0}
+    bindings=_derive_payload_bindings(value["sources"],records)
     receipt={"schemaVersion":"apartment-compilation-receipt-v1","mode":"synthetic","scopeText":value["scopeText"],"generatedAt":generated_at,"datasetVersion":dataset_version,"generatorVersion":"apartments-v1","generatorCommit":_commit(),
              "authorizedSources":list(SOURCE_IDS),"sourceCounts":counts,"providerRowCount":sum(len(value["sources"][x]) for x in SOURCE_IDS),"candidateRecordCount":len(records),
-             "unitContract":dict(UNIT_CONTRACT),"freshnessContract":dict(FRESHNESS_CONTRACT),"operationalBlockers":["collection readiness false","credential unavailable","live response schema unvalidated","operation and population closure unvalidated","kaptCode lifecycle unvalidated"]}
+             "sourcePayloadBindings":bindings,"unitContract":dict(UNIT_CONTRACT),"freshnessContract":dict(FRESHNESS_CONTRACT),"operationalBlockers":["collection readiness false","credential unavailable","live response schema unvalidated","operation and population closure unvalidated","kaptCode lifecycle unvalidated"]}
     return records,receipt,payloads
 
 def _commit():
@@ -365,16 +442,22 @@ class ApartmentAdapter:
     def preflight(self,context):
         _validate_source_authority(context.sources)
         if context.mode=="live" and not self._mock_live:raise ApartmentError("apartment live collection unavailable")
+        if context.mode=="live" and self._mock_live and context.transport_injected is not True:raise ApartmentError("mock live requires injected transport")
     def fixture(self,context):
-        records,receipt,payloads=compile_fixture(Path(context.fixture_input),context.dataset_version,context.generated_at,context.source_registry,context.source_registry_sha256,context.accept_synthetic_input)
+        records,receipt,payloads=compile_fixture(Path(context.fixture_input),context.dataset_version,context.generated_at,context.source_registry,context.source_registry_sha256,context.accept_synthetic_input,
+                                                 decoded_bytes_limit=context.decoded_bytes_limit,row_limit=context.effective_row_limit)
         return self._result(records,receipt,payloads,context)
     def live(self,context):
         if not self._mock_live:raise ApartmentError("apartment live collection unavailable")
-        sources={};payloads=[];aggregate_bytes=0
+        sources={};payloads=[];aggregate_bytes=0;aggregate_rows=0
         byte_limit=context.decoded_bytes_limit
+        row_limit=context.effective_row_limit
         if isinstance(byte_limit,bool) or not isinstance(byte_limit,int) or byte_limit<=0:raise ApartmentError("invalid aggregate byte limit")
+        if isinstance(row_limit,bool) or not isinstance(row_limit,int) or not 0<row_limit<=MAX_ROWS:raise ApartmentError("invalid aggregate row limit")
         by_id={x["sourceId"]:x for x in context.sources}
         for source_id in SOURCE_IDS:
+            if aggregate_rows>=row_limit:raise ApartmentError("aggregate row limit exceeded")
+            if aggregate_bytes>=byte_limit:raise ApartmentError("aggregate response limit exceeded")
             endpoint=by_id[source_id]["endpoints"][0]["url"]
             def request():
                 transport=context.transport(source_id,endpoint);response=transport.request(endpoint,content_types={"application/json"})
@@ -383,30 +466,72 @@ class ApartmentAdapter:
             body=context.fetch_page(request,source_id)
             if not isinstance(body,bytes) or aggregate_bytes>byte_limit-len(body):raise ApartmentError("aggregate response limit exceeded")
             aggregate_bytes+=len(body)
-            try:parsed=bounded_json_loads(body,max_rows=MAX_ROWS)
+            try:parsed=bounded_json_loads(body,max_rows=row_limit-aggregate_rows,max_bytes=min(byte_limit-aggregate_bytes+len(body),MAX_BYTES))
             except Exception:raise ApartmentError("invalid mock live response") from None
             _exact(parsed,{"rows"},"mock live envelope")
             if not isinstance(parsed["rows"],list):raise ApartmentError("invalid mock live rows")
+            if aggregate_rows>row_limit-len(parsed["rows"]):raise ApartmentError("aggregate row limit exceeded")
+            aggregate_rows+=len(parsed["rows"])
             sources[source_id]=parsed["rows"];canonical=canonical_bytes({"rows":parsed["rows"]});digest=hashlib.sha256(canonical).hexdigest()
             payloads.append({"content":canonical,"sourceId":source_id,"pageIdentity":f"{source_id}:{digest}","rowCount":len(parsed["rows"])})
         envelope=_envelope_from_rows(sources,context.generated_at);records=_normalize(envelope,context.dataset_version,context.generated_at)
         counts={source:{"providerRowCount":len(sources[source]),"candidateRecordCount":len(records),"payloadSha256":hashlib.sha256(canonical_bytes({"rows":sources[source]})).hexdigest(),"quarantinedCount":0} for source in SOURCE_IDS}
-        receipt={"schemaVersion":"apartment-compilation-receipt-v1","mode":"mock-live","scopeText":envelope["scopeText"],"generatedAt":context.generated_at,"datasetVersion":context.dataset_version,"generatorVersion":"apartments-v1","generatorCommit":_commit(),"authorizedSources":list(SOURCE_IDS),"sourceCounts":counts,"providerRowCount":sum(len(x) for x in sources.values()),"candidateRecordCount":len(records),"unitContract":dict(UNIT_CONTRACT),"freshnessContract":dict(FRESHNESS_CONTRACT),"operationalBlockers":["production live adapter remains disabled"]}
+        bindings=_derive_payload_bindings(sources,records)
+        receipt={"schemaVersion":"apartment-compilation-receipt-v1","mode":"mock-live","scopeText":envelope["scopeText"],"generatedAt":context.generated_at,"datasetVersion":context.dataset_version,"generatorVersion":"apartments-v1","generatorCommit":_commit(),"authorizedSources":list(SOURCE_IDS),"sourceCounts":counts,"providerRowCount":sum(len(x) for x in sources.values()),"candidateRecordCount":len(records),"sourcePayloadBindings":bindings,"unitContract":dict(UNIT_CONTRACT),"freshnessContract":dict(FRESHNESS_CONTRACT),"operationalBlockers":["production live adapter remains disabled"]}
         return self._result(records,receipt,payloads,context)
     def _result(self,records,receipt,payloads,context):
         context._apartment_records=records;context._apartment_receipt=receipt
         summaries=[{"sourceId":source,"declaredTotal":sum(p["rowCount"] for p in payloads if p["sourceId"]==source),"rowCount":sum(p["rowCount"] for p in payloads if p["sourceId"]==source),"pageCount":sum(1 for p in payloads if p["sourceId"]==source),"paginationClosure":True,"pageIdentities":[p["pageIdentity"] for p in payloads if p["sourceId"]==source]} for source in SOURCE_IDS]
         return {"rawPayloads":payloads,"pageCount":len(payloads),"rowCount":sum(p["rowCount"] for p in payloads),"candidateRecordCount":len(records),"sources":summaries}
-    def normalize(self,raw_result,context):return build_candidate_files(context._apartment_records,context._apartment_receipt,context.dataset_version)
-    def verify_staged_candidate(self,stage):
-        receipt=json.loads(_read_regular(stage/"compilation/apartment-receipt.json"));expected={"schemas/apartment-management-cost-v1.schema.json":("json-schema-v1",0),"search-index.json":("search-index-v1",receipt["candidateRecordCount"]),"shards/0000.json":("shard-v1",receipt["candidateRecordCount"])}
-        if receipt.get("receiptExclusion")!="compilation/apartment-receipt.json" or [x.get("path") for x in receipt.get("files",[])]!=sorted(expected):raise ApartmentError("candidate inventory mismatch")
+    def normalize(self,raw_result,context):
+        files=build_candidate_files(context._apartment_records,context._apartment_receipt,context.dataset_version)
+        context._apartment_expected_private=next(item["bytes"] for item in files if item["path"]=="compilation/apartment-receipt.json")
+        return files
+    def verify_staged_candidate(self,stage,context=None):
+        if context is None or not isinstance(getattr(context,"_apartment_expected_private",None),bytes):raise ApartmentError("missing apartment verification authority")
+        byte_limit=min(context.decoded_bytes_limit,MAX_BYTES);row_limit=min(context.effective_row_limit,MAX_ROWS)
+        expected_paths={"compilation/apartment-receipt.json","schemas/apartment-management-cost-v1.schema.json","search-index.json","shards/0000.json"}
+        expected_dirs={".","compilation","schemas","shards"};actual_paths=set();actual_dirs={"."};entries=0;total_bytes=0
+        for entry in stage.rglob("*"):
+            entries+=1
+            if entries>16:raise ApartmentError("candidate inventory mismatch")
+            info=entry.lstat();relative=entry.relative_to(stage).as_posix()
+            if stat.S_ISLNK(info.st_mode):raise ApartmentError("candidate inventory mismatch")
+            if stat.S_ISDIR(info.st_mode):
+                if stat.S_IMODE(info.st_mode)!=0o700:raise ApartmentError("candidate inventory mismatch")
+                actual_dirs.add(relative)
+            elif stat.S_ISREG(info.st_mode):
+                if stat.S_IMODE(info.st_mode)!=0o600 or info.st_size>byte_limit:raise ApartmentError("candidate inventory mismatch")
+                total_bytes+=info.st_size
+                if total_bytes>byte_limit:raise ApartmentError("candidate inventory mismatch")
+                actual_paths.add(relative)
+            else:raise ApartmentError("candidate inventory mismatch")
+        if actual_paths!=expected_paths or actual_dirs!=expected_dirs:raise ApartmentError("candidate inventory mismatch")
+        bodies={path:_read_regular(stage/path,byte_limit) for path in expected_paths}
+        if bodies["compilation/apartment-receipt.json"]!=context._apartment_expected_private:raise ApartmentError("compilation receipt authority mismatch")
+        if bodies["schemas/apartment-management-cost-v1.schema.json"]!=canonical_bytes(contract_schema()):raise ApartmentError("contract schema mismatch")
+        try:
+            receipt=bounded_json_loads(bodies["compilation/apartment-receipt.json"],max_rows=MAX_ROWS,max_bytes=byte_limit)
+            index=bounded_json_loads(bodies["search-index.json"],max_rows=row_limit,max_bytes=byte_limit)
+            shard=bounded_json_loads(bodies["shards/0000.json"],max_rows=row_limit,max_bytes=byte_limit)
+        except Exception:raise ApartmentError("invalid candidate JSON") from None
+        _exact(shard,{"schemaVersion","service","datasetVersion","shard","records"},"apartment shard")
+        if shard["schemaVersion"]!="shard-v1" or shard["service"]!=SERVICE or shard["datasetVersion"]!=context.dataset_version or shard["shard"]!="0000" or not isinstance(shard["records"],list):raise ApartmentError("invalid apartment shard")
+        records=shard["records"]
+        if len(records)!=receipt["candidateRecordCount"] or not records:raise ApartmentError("invalid apartment shard count")
+        ids=[]
+        for record in records:
+            validate_record(record);ids.append(record["id"])
+            if receipt["sourcePayloadBindings"].get(record["id"])!=record["sourcePayloadSha256"]:raise ApartmentError("source payload binding mismatch")
+        if len(ids)!=len(set(ids)) or set(receipt["sourcePayloadBindings"])!=set(ids):raise ApartmentError("invalid apartment record identities")
+        expected_index={"schemaVersion":"search-index-v1","service":SERVICE,"datasetVersion":context.dataset_version,"records":[{"id":r["id"],"shard":"shards/0000.json","label":r["complex"]["name"],"searchTokens":sorted({r["complex"]["name"],r["kaptCode"]})} for r in records]}
+        if index!=expected_index:raise ApartmentError("search index closure mismatch")
+        expected_descriptors={"schemas/apartment-management-cost-v1.schema.json":("json-schema-v1",0),"search-index.json":("search-index-v1",len(records)),"shards/0000.json":("shard-v1",len(records))}
+        if receipt.get("receiptExclusion")!="compilation/apartment-receipt.json" or [item.get("path") for item in receipt.get("files",[])]!=sorted(expected_descriptors):raise ApartmentError("candidate inventory mismatch")
         for item in receipt["files"]:
-            body=_read_regular(stage/item["path"]);version,count=expected[item["path"]]
-            if item!={"path":item["path"],"schemaVersion":version,"sha256":hashlib.sha256(body).hexdigest(),"byteCount":len(body),"recordCount":count}:raise ApartmentError("candidate inventory mismatch")
-        shard=json.loads(_read_regular(stage/"shards/0000.json"))
-        if not isinstance(shard,dict) or not isinstance(shard.get("records"),list):raise ApartmentError("invalid apartment shard")
-        for record in shard["records"]:validate_record(record)
+            path=item["path"];version,count=expected_descriptors[path];body=bodies[path]
+            if item!={"path":path,"schemaVersion":version,"sha256":hashlib.sha256(body).hexdigest(),"byteCount":len(body),"recordCount":count}:raise ApartmentError("candidate inventory mismatch")
+        if receipt.get("inventoryTotals")!={"files":3,"candidateRecords":len(records),"searchRecords":len(records),"schemas":1}:raise ApartmentError("candidate inventory mismatch")
 
 ADAPTER=ApartmentAdapter();ADAPTERS[SERVICE]=ADAPTER
 
@@ -418,12 +543,13 @@ def _parser():
     parser.add_argument("--dataset-version",required=True);parser.add_argument("--generated-at",required=True);parser.add_argument("--output-parent",type=Path,required=True);parser.add_argument("--accept-synthetic",action="store_true")
     return parser
 
-def _read_regular(path):
+def _read_regular(path,byte_limit=MAX_BYTES):
+    if isinstance(byte_limit,bool) or not isinstance(byte_limit,int) or not 0<byte_limit<=MAX_BYTES:raise ApartmentError("invalid candidate file")
     fd=None
     try:
         fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC);info=os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size>MAX_BYTES:raise ApartmentError("invalid candidate file")
-        data=os.read(fd,MAX_BYTES+1)
+        if not stat.S_ISREG(info.st_mode) or info.st_size>byte_limit:raise ApartmentError("invalid candidate file")
+        data=os.read(fd,byte_limit+1)
         if len(data)!=info.st_size:raise ApartmentError("invalid candidate file")
         return data
     except OSError:raise ApartmentError("invalid candidate file") from None
