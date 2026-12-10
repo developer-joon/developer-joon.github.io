@@ -185,9 +185,13 @@ def _validate_source(value: Any) -> None:
     _integer(license_value["rawRetentionDays"], 0, 3650, "retention")
     if license_value["correctionUrl"] is not None:
         _https_url(license_value["correctionUrl"], "correction URL")
-    if not isinstance(value["status"], str) or value["status"] != "approved":
+    if not isinstance(value["status"], str) or value["status"] not in {"research", "approved", "blocked", "retired"}:
         raise CollectionError("invalid source status")
-    _validate_seal(value["reviewSeal"])
+    if value["status"] == "research":
+        if value["reviewSeal"] is not None:
+            raise CollectionError("invalid source status")
+    else:
+        _validate_seal(value["reviewSeal"])
 
 
 def _load_registry(path: str, expected_sha256: str | None = None) -> dict[str, Any]:
@@ -1000,8 +1004,11 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
             raise CollectionError("candidate output parent required")
     raw_root, raw_target, candidate, receipt_path, repo = _prepare_paths(args)
     registry = _load_registry(args.source_registry, registry_pin)
-    service_sources = [item for item in registry["sources"] if item["service"] == args.service]
-    if not service_sources or any(item["status"] != "approved" for item in service_sources):
+    service_sources = [
+        item for item in registry["sources"]
+        if item["service"] == args.service and item["status"] == "approved"
+    ]
+    if not service_sources:
         raise CollectionError("service sources are not fully approved")
     context = AdapterContext(
         args.service, args.mode, args.dataset_version, tuple(service_sources),

@@ -164,6 +164,21 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaisesRegex(CollectionError, "invalid endpoints"):
             _load_registry(str(self.registry))
 
+    def test_blocked_unrelated_source_does_not_disable_approved_service(self):
+        blocked = source("blocked", extra={
+            "sourceId": "source-b",
+            "service": "medical-costs",
+        })
+        self.write_registry([source(), blocked])
+
+        loaded = _load_registry(str(self.registry))
+        self.assertEqual([item["sourceId"] for item in loaded["sources"]], ["source-a", "source-b"])
+
+        adapter = Adapter()
+        receipt = collect(self.args(), adapters={SERVICE: adapter})
+        self.assertEqual(receipt["sourceIds"], ["source-a"])
+        self.assertEqual([item["sourceId"] for item in adapter.contexts[0].sources], ["source-a"])
+
     def test_success_writes_exact_verified_inventories_and_receipt_last(self):
         adapter = Adapter()
         with mock.patch.dict(os.environ, {"DATA_ATLAS_KEY": SECRET}):

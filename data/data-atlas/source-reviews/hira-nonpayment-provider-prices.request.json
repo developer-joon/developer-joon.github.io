@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "hira-nonpayment-provider-prices",
+  "locator": "https://www.data.go.kr/data/15001700/openapi.do",
+  "snapshotSha256": "f6386685afe25661d8d61931b4459783c80e7f64025671337950c6f6b77cc502",
+  "observedAt": "2026-12-11T08:09:28+09:00",
+  "implementerActor": "conan-hira-source-preparer",
+  "reviewRuleVersion": "source-review-v1",
+  "status": "draft"
+}
