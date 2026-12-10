@@ -80,8 +80,10 @@ function fixture(id = 'quality-source') {
   const terms = join(root, 'snapshots', 'terms.bin')
   const request = join(mini, requestRelative(id))
   const decision = join(root, 'decisions', `${id}.json`)
-  writeFileSync(snapshot, 'official snapshot')
-  writeFileSync(terms, 'official terms')
+  writeFileSync(snapshot, 'official snapshot', { mode: 0o600 })
+  writeFileSync(terms, 'official terms', { mode: 0o600 })
+  chmodSync(snapshot, 0o600)
+  chmodSync(terms, 0o600)
   writeFileSync(registry, JSON.stringify({ schemaVersion: 'source-registry-v1', sources: [source(id)] }, null, 2) + '\n')
   const env = {
     ...process.env,

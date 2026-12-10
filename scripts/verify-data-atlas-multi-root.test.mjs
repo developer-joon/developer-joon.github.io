@@ -72,8 +72,10 @@ function fixture() {
     const terms = join(root, 'snapshots', `terms-${suffix}.bin`)
     const request = join(mini, `data/data-atlas/source-reviews/${id}.request.json`)
     const decision = join(root, 'decisions', `${id}.json`)
-    writeFileSync(snapshot, `snapshot-${suffix}`)
-    writeFileSync(terms, `terms-${suffix}`)
+    writeFileSync(snapshot, `snapshot-${suffix}`, { mode: 0o600 })
+    writeFileSync(terms, `terms-${suffix}`, { mode: 0o600 })
+    chmodSync(snapshot, 0o600)
+    chmodSync(terms, 0o600)
     const requestValue = {
       schemaVersion: 'source-review-request-v1',
       sourceId: id,
@@ -221,6 +223,10 @@ test('terms evidence inventory rejects changed duplicate symlink special oversiz
     }],
     ['recursive directory', f => mkdirSync(join(f.roots[0], 'snapshots', 'nested'))],
     ['hidden surprise', f => writeFileSync(join(f.roots[0], 'snapshots', '.hidden'), 'x')],
+    ['public source snapshot', f => chmodSync(f.records['sealed-a'].snapshot, 0o644)],
+    ['public terms snapshot', f => chmodSync(f.records['sealed-a'].terms, 0o644)],
+    ['hardlinked source snapshot', f => linkSync(f.records['sealed-a'].snapshot, join(f.dir, 'outside-source-link'))],
+    ['hardlinked terms snapshot', f => linkSync(f.records['sealed-a'].terms, join(f.dir, 'outside-terms-link'))],
     ['public custody directory', f => chmodSync(f.roots[0], 0o755)],
   ]
   for (const [label, mutate] of cases) withFixture(f => {

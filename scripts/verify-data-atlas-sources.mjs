@@ -102,7 +102,10 @@ function streamHash(path, cap) {
   const fd = openSync(path, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK)
   try {
     const stat = fstatSync(fd)
-    if (!stat.isFile()) throw Error('snapshot inventory entry must be a regular file')
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() ||
+        (stat.mode & 0o077) !== 0) {
+      throw Error('invalid snapshot inventory entry')
+    }
     if (stat.size > cap) throw Error('snapshot inventory entry exceeds size limit')
     const digest = createHash('sha256')
     const chunk = Buffer.alloc(64 * 1024)
