@@ -681,24 +681,34 @@ harness는 `--base-url`, 반복 가능한 `--allowed-request-host`, test query/r
 - Create: `scripts/prune-data-atlas-versions.mjs`
 - Create: tests for workflow definition and pruning
 
-workflow는 collector candidate와 external receipt를 artifact로 남기되 repository 또는 Pages에 자동 write/deploy하지 않는다. 공개 승격은 publisher를 별도 승인해 실행한다. 서비스별 schedule, 재시도 3회, 연속 2회 실패, stale 경보, 최근 3개 공개 버전 보존을 테스트한다. 비밀은 source별 최소 API key만 사용한다.
+workflow는 pre-render collector candidate, collection receipt, sanitized status만 repository-access Actions artifact로 남기며 repository 또는 Pages에 자동 write/deploy하지 않는다. 이 public repository의 Actions artifact는 owner-private custody가 아니다. raw provider response는 ephemeral runner workspace에만 두고 업로드하지 않으며, 승인된 external owner-private custody integration이 생기기 전에는 durable retention을 금지한다. 공개 승격은 publisher를 별도 승인해 실행한다. 비밀은 collection step에서 source별 최소 API key만 사용한다.
 
-workflow matrix의 각 service는 다음 명령만 실행한다. `DATASET_VERSION`과 `RUN_ROOT`는 workflow run ID와 source observation date로 만든 고정 workspace이며 repository 밖이다.
+schedule events는 future wiring을 위한 inert placeholder이며 live collection을 실행하지 않는다. manual `readiness_approved` 입력도 adapter의 code preflight를 우회하지 못한다. 현재 certifications와 apartments는 credential/provider-schema/transport/population-closure evidence 및 code-level adapter readiness가 없어 blocked이며 operationally runnable하지 않다. `company-employment`는 private identity-ledger provisioning 전까지 workflow target에서 제외하고, `support-programs`와 `medical-costs`도 adapter가 없어 제외한다.
+
+정확히 3회의 attempt는 서로 격리된 아래 경로를 사용한다.
+
+- `$RUN_ROOT/attempts/N/run/raw/$SERVICE/` — ephemeral, upload 금지
+- `$RUN_ROOT/attempts/N/candidates/$DATASET_VERSION/` — candidate upload 대상
+- `$RUN_ROOT/attempts/N/run/collection-receipt.json` — receipt upload 대상
+- `$RUN_ROOT/run-status.json` — sanitized status upload 대상
+
+각 attempt는 production collector CLI에 registry digest와 output parent를 명시한다.
 
 ```bash
 python3 -m scripts.data_atlas.collect \
-  --service "${{ matrix.service }}" \
-  --mode live \
+  --service "$SERVICE" --mode live \
   --source-registry data/data-atlas/sources.json \
+  --source-registry-sha256 "$SOURCE_REGISTRY_SHA256" \
   --dataset-version "$DATASET_VERSION" \
-  --raw-root "$RUN_ROOT/raw" \
-  --candidate "$RUN_ROOT/candidate" \
-  --receipt "$RUN_ROOT/collection-receipt.json"
-
-node scripts/verify-data-atlas-artifacts.mjs "$RUN_ROOT/candidate"
+  --raw-root "$RUN_ROOT/attempts/$N/run/raw" \
+  --candidate "$RUN_ROOT/attempts/$N/candidates/$DATASET_VERSION" \
+  --output-parent "$RUN_ROOT/attempts/$N/candidates" \
+  --receipt "$RUN_ROOT/attempts/$N/run/collection-receipt.json"
 ```
 
-workflow는 `$RUN_ROOT/raw`, candidate, collection receipt를 private Actions artifact로 업로드하고 source registry의 retention 기간을 적용한다. `git add`, publisher, Pages deploy는 실행하지 않는다.
+collector 내부에서 service adapter의 `verify_staged_candidate`가 staged candidate를 raw/candidate/receipt commit 전에 검증한다. collector exit 0이 collection-candidate verification boundary다. 이 pre-render candidate에는 candidate-v1/finalization authority가 없으므로 final artifact verifier를 실행하지 않는다. workflow upload는 candidate/receipt/status only이며 raw를 포함하지 않는다.
+
+public retention은 directory 이름의 lexical order가 아니라 각 immutable version의 production `manifest.json`에 있는 `generatedAt` chronology를 사용하고, 동률은 `datasetVersion`으로 결정한다. 모든 version의 manifest는 production schema와 service/version/path binding을 통과해야 하며 하나라도 missing/malformed이면 삭제 전에 fail closed한다. 그 순서의 latest three와 active pointer의 `current`/`previous`를 보존하고, dry-run 검토 후에만 `--apply`한다.
 
 **Commit:** `ops: add data atlas collection runbook`
 

@@ -1,0 +1,101 @@
+{
+  "name": "Collect Data Atlas candidates",
+  "on": {
+    "schedule": [
+      { "cron": "17 2 * * *" },
+      { "cron": "31 3 * * 1" },
+      { "cron": "47 4 2 * *" }
+    ],
+    "workflow_dispatch": {
+      "inputs": {
+        "service": {
+          "description": "Future service target (live code preflight remains authoritative)",
+          "required": true,
+          "type": "choice",
+          "options": ["certifications", "apartments"]
+        },
+        "observation_date": {
+          "description": "Validated source observation date (YYYY-MM-DD, UTC)",
+          "required": true,
+          "type": "string"
+        },
+        "readiness_approved": {
+          "description": "Readiness acknowledgement only; cannot bypass adapter code preflight",
+          "required": true,
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "jobs": {
+    "collect": {
+      "if": "github.event_name == 'workflow_dispatch' && inputs.readiness_approved == true",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 45,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": "${{ inputs.service == 'certifications' && fromJSON('[{\"service\":\"certifications\",\"secret_name\":\"DATA_GO_KR_SERVICE_KEY\",\"stale_after_days\":8}]') || fromJSON('[{\"service\":\"apartments\",\"secret_name\":\"DATA_GO_KR_SERVICE_KEY\",\"stale_after_days\":35}]') }}"
+        }
+      },
+      "steps": [
+        {
+          "name": "Establish private run root",
+          "shell": "bash",
+          "env": { "DATA_ATLAS_SERVICE": "${{ matrix.service }}" },
+          "run": "set -euo pipefail\numask 077\n[[ \"$RUNNER_TEMP\" = /* && \"$GITHUB_RUN_ID\" =~ ^[0-9]+$ ]]\nRUNNER_TEMP_CANONICAL=\"$(realpath \"$RUNNER_TEMP\")\"\n[[ \"$RUNNER_TEMP_CANONICAL\" == \"$RUNNER_TEMP\" ]]\nRUN_ROOT=\"$RUNNER_TEMP_CANONICAL/data-atlas/$GITHUB_RUN_ID/$DATA_ATLAS_SERVICE\"\nmkdir -p \"$RUN_ROOT\"\nchmod 700 \"$RUN_ROOT\"\n[[ \"$(realpath \"$RUN_ROOT\")\" == \"$RUN_ROOT\" && ! -L \"$RUN_ROOT\" ]]\nprintf 'RUN_ROOT=%s\\n' \"$RUN_ROOT\" >> \"$GITHUB_ENV\"\n"
+        },
+        {
+          "name": "Check out collector code",
+          "uses": "actions/checkout@v4",
+          "with": { "persist-credentials": false }
+        },
+        {
+          "name": "Validate observation and prepare collection",
+          "id": "setup",
+          "shell": "bash",
+          "env": {
+            "DATA_ATLAS_SERVICE": "${{ matrix.service }}",
+            "STALE_AFTER_DAYS": "${{ matrix.stale_after_days }}",
+            "OBSERVATION_DATE_INPUT": "${{ inputs.observation_date }}"
+          },
+          "run": "scripts/prepare-data-atlas-run.sh"
+        },
+        {
+          "name": "Collect and verify candidate",
+          "id": "collect",
+          "shell": "bash",
+          "env": { "SOURCE_API_KEY": "${{ secrets[matrix.secret_name] }}" },
+          "run": "set -euo pipefail\numask 077\n[[ -n \"$SOURCE_API_KEY\" ]] || { echo 'required source credential is unavailable' >&2; exit 1; }\ncase \"${{ matrix.service }}\" in\n  certifications|apartments) export DATA_GO_KR_SERVICE_KEY=\"$SOURCE_API_KEY\" ;;\n  *) exit 1 ;;\nesac\nunset SOURCE_API_KEY\nexport DATA_ATLAS_SERVICE=\"${{ matrix.service }}\"\nexport COLLECTION_MODE=live\nscripts/run-data-atlas-collection-attempts.sh\n"
+        },
+        {
+          "name": "Record operator status",
+          "if": "always()",
+          "shell": "bash",
+          "env": {
+            "DATA_ATLAS_SERVICE": "${{ matrix.service }}",
+            "STALE_AFTER_DAYS": "${{ matrix.stale_after_days }}",
+            "COLLECTION_OUTCOME": "${{ steps.collect.outcome }}"
+          },
+          "run": "set -euo pipefail\n# run-status contains consecutiveFailureAlertAfter 2 and staleAfterDays.\nscripts/record-data-atlas-run-status.sh\nprintf '### Data Atlas collection: %s\\n\\n- Service: `%s`\\n- Observation date: `%s`\\n- Stale after: `%s days`\\n- Alert threshold: `two consecutive failures` (future operator policy)\\n- Candidate, receipt, and sanitized status follow repository artifact access; raw responses were not uploaded.\\n- No publication or deployment occurred.\\n' \"$COLLECTION_OUTCOME\" '${{ matrix.service }}' '${{ inputs.observation_date }}' '${{ matrix.stale_after_days }}' >> \"$GITHUB_STEP_SUMMARY\"\n"
+        },
+        {
+          "name": "Upload sanitized collection evidence",
+          "if": "always()",
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "data-atlas-${{ matrix.service }}-${{ github.run_id }}-${{ inputs.observation_date }}",
+            "path": "${{ env.RUN_ROOT }}/attempts/*/candidates/**\n${{ env.RUN_ROOT }}/attempts/*/run/collection-receipt.json\n${{ env.RUN_ROOT }}/run-status.json",
+            "if-no-files-found": "error",
+            "retention-days": 30,
+            "compression-level": 6
+          }
+        }
+      ]
+    }
+  }
+}
