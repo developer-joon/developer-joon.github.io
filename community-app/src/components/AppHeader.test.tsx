@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, AuthProvider, type AuthClient, type AuthContextValue } from '../auth/AuthProvider'
 import { DEFAULT_AUTH_PROVIDER } from '../auth/providers'
+import { dataAtlasRouteMatrix } from '../test/dataAtlasRouteMatrix'
 import { AppHeader } from './AppHeader'
 import { CommunityActions } from './CommunityActions'
 
@@ -98,12 +99,16 @@ function globalShell() {
 
 describe('AppHeader global shell', () => {
   it('matches the Jekyll brand and exact global navigation order', () => {
+    window.history.replaceState({}, '', '/community/')
     render(<AuthContext.Provider value={authValue()}><AppHeader /></AuthContext.Provider>)
 
     const { header, navigation } = globalShell()
     expect(within(header).getByRole('link', { name: 'Ria & Seoa PaPa' })).toHaveAttribute('href', '/')
     expect(within(navigation).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual(readJekyllMenuLinks())
-    expect(within(navigation).getAllByRole('link', { name: 'Benefit Atlas' })).toHaveLength(1)
+    const dataAtlasLink = within(navigation).getByRole('link', { name: 'Data Atlas' })
+    expect(within(navigation).getAllByRole('link', { name: 'Data Atlas' })).toHaveLength(1)
+    expect(dataAtlasLink).toHaveAttribute('href', '/data/')
+    expect(dataAtlasLink).not.toHaveAttribute('target')
     expect(within(navigation).getByRole('link', { name: 'app: kkorinote' })).toHaveAttribute('href', '/kkorinote/')
     expect(within(navigation).getByRole('link', { name: 'app: nextick' })).toHaveAttribute('href', '/nextick/')
     expect(within(navigation).getByRole('link', { name: 'Community' })).toHaveAttribute('aria-current', 'page')
@@ -113,23 +118,19 @@ describe('AppHeader global shell', () => {
     expect(within(menuList).getAllByRole('listitem')).toHaveLength(8)
   })
 
-  it.each([
-    '/community/benefits',
-    '/community/benefits/',
-    '/community/benefits/company/',
-  ])('marks the Benefit Atlas menu item current on %s', (pathname) => {
+  it.each(dataAtlasRouteMatrix)(
+    'renders Data Atlas=$dataAtlasCurrent and Community=$communityCurrent on $pathname',
+    ({ pathname, dataAtlasCurrent, communityCurrent }) => {
     window.history.replaceState({}, '', pathname)
     render(<AuthContext.Provider value={authValue()}><AppHeader /></AuthContext.Provider>)
 
     const navigation = screen.getByRole('navigation', { name: '주요 메뉴' })
-    expect(within(navigation).getByRole('link', { name: 'Benefit Atlas' })).toHaveAttribute('aria-current', 'page')
-    expect(within(navigation).getByRole('link', { name: 'Community' })).not.toHaveAttribute('aria-current')
-  })
-
-  it('does not mark the canonical benefit link current for a lookalike prefix', () => {
-    window.history.replaceState({}, '', '/community/benefits-extra')
-    render(<AuthContext.Provider value={authValue()}><AppHeader /></AuthContext.Provider>)
-    expect(screen.getByRole('link', { name: 'Benefit Atlas' })).not.toHaveAttribute('aria-current')
+    const dataAtlasLink = within(navigation).getByRole('link', { name: 'Data Atlas' })
+    const communityLink = within(navigation).getByRole('link', { name: 'Community' })
+    if (dataAtlasCurrent) expect(dataAtlasLink).toHaveAttribute('aria-current', 'page')
+    else expect(dataAtlasLink).not.toHaveAttribute('aria-current')
+    if (communityCurrent) expect(communityLink).toHaveAttribute('aria-current', 'page')
+    else expect(communityLink).not.toHaveAttribute('aria-current')
   })
 
   it('keeps account controls and identity outside the global header and navigation', () => {

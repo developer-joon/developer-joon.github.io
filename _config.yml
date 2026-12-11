@@ -15,6 +15,7 @@ author:
 exclude:
   - .dockerignore
   - community-app
+  - data
   - docs
   - scripts
   - supabase

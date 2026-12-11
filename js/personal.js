@@ -152,10 +152,10 @@
 
 		// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - Active links
 
-		// Switch active link states
-		$('.active-link').removeClass('active-link');
-
-		$('a[href="' + navTarget + '"]').addClass('active-link');
+		// Apply settings-derived current link states
+		if (window.applyMenuCurrentState) {
+			window.applyMenuCurrentState(document);
+		}
 
 
 

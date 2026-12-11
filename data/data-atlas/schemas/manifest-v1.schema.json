@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "manifest-v1"
+    },
+    "service": {
+      "type": "string",
+      "enum": [
+        "company-employment",
+        "certifications",
+        "apartments",
+        "support-programs",
+        "medical-costs"
+      ]
+    },
+    "datasetVersion": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "generatedAt": {
+      "type": "string",
+      "maxLength": 40,
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+    },
+    "sourceObservedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 40,
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sources": {
+      "minItems": 1,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+      }
+    },
+    "scopeText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+    },
+    "coverage": {
+      "minItems": 0,
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+      }
+    },
+    "exclusions": {
+      "minItems": 0,
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+      }
+    },
+    "freshnessPolicy": {
+      "type": "object",
+      "properties": {
+        "staleAfterDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3650
+        },
+        "expireAfterDays": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 3650
+        }
+      },
+      "required": [
+        "staleAfterDays",
+        "expireAfterDays"
+      ],
+      "additionalProperties": false
+    },
+    "releaseState": {
+      "type": "string",
+      "enum": [
+        "available",
+        "unavailable",
+        "corrupt"
+      ]
+    },
+    "freshnessState": {
+      "type": "string",
+      "enum": [
+        "fresh",
+        "stale",
+        "expired"
+      ]
+    },
+    "recordCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "schemaSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "generatorVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+    },
+    "generatorCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "previousDatasetVersion": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "files": {
+      "maxItems": 10000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?![\\s\\S]*[\\u0000-\\u001F\\u007F])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "byteCount": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "recordCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "schemaVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "byteCount",
+          "recordCount",
+          "schemaVersion"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "pages": {
+      "maxItems": 10000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^(?!\\/)(?!.*[\\\\%?#])(?![\\s\\S]*[\\u0000-\\u001F\\u007F])(?!(?:.*\\/)?(?:\\.|\\.\\.)(?:\\/|$))(?!.*\\/\\/).+$"
+          },
+          "datasetVersion": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "recordId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+          },
+          "recordSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "htmlSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "path",
+          "datasetVersion",
+          "recordId",
+          "recordSha256",
+          "htmlSha256"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "service",
+    "datasetVersion",
+    "generatedAt",
+    "sourceObservedAt",
+    "sources",
+    "scopeText",
+    "coverage",
+    "exclusions",
+    "freshnessPolicy",
+    "releaseState",
+    "freshnessState",
+    "recordCount",
+    "schemaSha256",
+    "generatorVersion",
+    "generatorCommit",
+    "previousDatasetVersion",
+    "files",
+    "pages"
+  ],
+  "additionalProperties": false,
+  "$id": "https://breadlab.dev/data-atlas/schemas/manifest-v1.schema.json",
+  "title": "manifest-v1"
+}

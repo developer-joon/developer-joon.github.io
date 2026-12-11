@@ -11,6 +11,7 @@ cleanup() {
 trap cleanup EXIT
 printf 'time: "%s"\n' "$site_build_time" > "$build_time_config"
 
+bundle exec ruby scripts/verify-jekyll-menu-render.rb
 node --test scripts/community-snapshots.test.mjs
 
 npm --prefix community-app ci
@@ -23,6 +24,8 @@ JEKYLL_ENV=production bundle exec jekyll build --config _config.yml,"$build_time
 rm -rf _site/community
 mkdir -p _site/community
 cp -a community-app/dist/. _site/community/
+
+node scripts/assemble-data-atlas.mjs
 
 install_benefits_shell() {
   local source="$1"
@@ -62,6 +65,9 @@ case "${COMMUNITY_SNAPSHOT_MODE:-fixture}" in
     ;;
 esac
 
+node scripts/install-data-atlas-pages.mjs --site-root "$repo_root/_site" --source-registry data/data-atlas/sources.json
+node --test scripts/install-data-atlas-pages.test.mjs
+node --test scripts/assemble-data-atlas.test.mjs
 node --test scripts/verify-site.test.mjs
 node --test scripts/verify-seo-artifact.test.mjs
 node scripts/verify-site.mjs _site

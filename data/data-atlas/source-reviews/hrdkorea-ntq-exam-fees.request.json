@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "hrdkorea-ntq-exam-fees",
+  "locator": "https://www.data.go.kr/data/15003029/openapi.do",
+  "snapshotSha256": "d26a0423727566a3e82bda0fd02ddcbf2c63a916e71aba53f615af23e8df03d4",
+  "observedAt": "2026-12-06T17:39:59+09:00",
+  "implementerActor": "conan-certification-source-preparer",
+  "reviewRuleVersion": "source-review-v1",
+  "status": "draft"
+}

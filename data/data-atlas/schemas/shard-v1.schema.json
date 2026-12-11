@@ -1,0 +1,580 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "shard-v1"
+    },
+    "service": {
+      "type": "string",
+      "enum": [
+        "company-employment",
+        "certifications",
+        "apartments",
+        "support-programs",
+        "medical-costs"
+      ]
+    },
+    "datasetVersion": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "shard": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+    },
+    "records": {
+      "type": "array",
+      "maxItems": 1000000,
+      "items": {
+        "$ref": "#/$defs/public-object-12"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "service",
+    "datasetVersion",
+    "shard",
+    "records"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "public-value-0": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "public-object-0": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-0"
+      }
+    },
+    "public-array-0": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-0"
+      }
+    },
+    "public-value-1": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-0"
+        },
+        {
+          "$ref": "#/$defs/public-object-0"
+        }
+      ]
+    },
+    "public-object-1": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-1"
+      }
+    },
+    "public-array-1": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-1"
+      }
+    },
+    "public-value-2": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-1"
+        },
+        {
+          "$ref": "#/$defs/public-object-1"
+        }
+      ]
+    },
+    "public-object-2": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-2"
+      }
+    },
+    "public-array-2": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-2"
+      }
+    },
+    "public-value-3": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-2"
+        },
+        {
+          "$ref": "#/$defs/public-object-2"
+        }
+      ]
+    },
+    "public-object-3": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-3"
+      }
+    },
+    "public-array-3": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-3"
+      }
+    },
+    "public-value-4": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-3"
+        },
+        {
+          "$ref": "#/$defs/public-object-3"
+        }
+      ]
+    },
+    "public-object-4": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-4"
+      }
+    },
+    "public-array-4": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-4"
+      }
+    },
+    "public-value-5": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-4"
+        },
+        {
+          "$ref": "#/$defs/public-object-4"
+        }
+      ]
+    },
+    "public-object-5": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-5"
+      }
+    },
+    "public-array-5": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-5"
+      }
+    },
+    "public-value-6": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-5"
+        },
+        {
+          "$ref": "#/$defs/public-object-5"
+        }
+      ]
+    },
+    "public-object-6": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-6"
+      }
+    },
+    "public-array-6": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-6"
+      }
+    },
+    "public-value-7": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-6"
+        },
+        {
+          "$ref": "#/$defs/public-object-6"
+        }
+      ]
+    },
+    "public-object-7": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-7"
+      }
+    },
+    "public-array-7": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-7"
+      }
+    },
+    "public-value-8": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-7"
+        },
+        {
+          "$ref": "#/$defs/public-object-7"
+        }
+      ]
+    },
+    "public-object-8": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-8"
+      }
+    },
+    "public-array-8": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-8"
+      }
+    },
+    "public-value-9": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-8"
+        },
+        {
+          "$ref": "#/$defs/public-object-8"
+        }
+      ]
+    },
+    "public-object-9": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-9"
+      }
+    },
+    "public-array-9": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-9"
+      }
+    },
+    "public-value-10": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-9"
+        },
+        {
+          "$ref": "#/$defs/public-object-9"
+        }
+      ]
+    },
+    "public-object-10": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-10"
+      }
+    },
+    "public-array-10": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-10"
+      }
+    },
+    "public-value-11": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-10"
+        },
+        {
+          "$ref": "#/$defs/public-object-10"
+        }
+      ]
+    },
+    "public-object-11": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-11"
+      }
+    },
+    "public-array-11": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/public-value-11"
+      }
+    },
+    "public-value-12": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 10000
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/public-array-11"
+        },
+        {
+          "$ref": "#/$defs/public-object-11"
+        }
+      ]
+    },
+    "public-object-12": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?!_)(?!(?:__[pP][rR][oO][tT][oO]__|[pP][rR][oO][tT][oO][tT][yY][pP][eE]|[cC][oO][nN][sS][tT][rR][uU][cC][tT][oO][rR]|[pP][aA][sS][sS][wW][oO][rR][dD]|[pP][aA][sS][sS][wW][dD]|[sS][eE][cC][rR][eE][tT]|[tT][oO][kK][eE][nN]|[aA][pP][iI]\\-[kK][eE][yY]|[aA][pP][iI]_[kK][eE][yY]|[aA][pP][iI][kK][eE][yY]|[aA][uU][tT][hH][oO][rR][iI][zZ][aA][tT][iI][oO][nN]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][rR][iI][vV][aA][tT][eE]\\-[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE]_[kK][eE][yY]|[pP][rR][iI][vV][aA][tT][eE][kK][eE][yY])$)[\\s\\S]{1,128}$"
+      },
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/public-value-12"
+      }
+    }
+  },
+  "$id": "https://breadlab.dev/data-atlas/schemas/shard-v1.schema.json",
+  "title": "shard-v1"
+}

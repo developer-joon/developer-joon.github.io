@@ -135,7 +135,7 @@ test('adds the exact canonical benefits route inventory once and never adds bene
     await writeJson(ctx.fixture, [page([])])
     assert.equal(run(ctx).status, 0)
     const xml = await readFile(ctx.sitemap, 'utf8')
-    for (const canonical of ['https://breadlab.ai/benefits/', 'https://breadlab.ai/benefits/company/']) {
+    for (const canonical of ['https://www.breadlab.ai/benefits/', 'https://www.breadlab.ai/benefits/company/']) {
       assert.equal(xml.split(`<loc>${canonical}</loc>`).length - 1, 1)
     }
     assert.doesNotMatch(xml, /benefits-root/)

@@ -1,0 +1,881 @@
+{
+  "schemaVersion": "source-registry-v1",
+  "sources": [
+    {
+      "sourceId": "bizinfo-support-program-announcements",
+      "service": "support-programs",
+      "officialDatasetId": "15157820",
+      "provider": "중소벤처기업부",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15157820/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/1421000/bizinfo",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 100
+        }
+      ],
+      "collection": {
+        "pagination": "page",
+        "closure": "total-count",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공누리 제3유형; unchanged minimal metadata redistribution only; transformation blocked",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 중소벤처기업부, 「중소벤처기업부_중소기업 지원사업 공고 조회 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15157820/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15157820/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/bizinfo-support-program-announcements.request.json",
+        "requestSha256": "7f0c299084ded25fb9afb7565bda6e4875f41dc83676ef4b74fb129996c3108a",
+        "snapshotSha256": "44787e8e878e7628bfa49ffd5b79887f992efa04cbb52b83fcd96fdf31065c17",
+        "decisionSha256": "598088daf77c565169f639b5e05fec8859add3fcae26dfb56e011f0f4d0bebe7",
+        "reviewerActor": "conan-bizinfo-rights-reviewer",
+        "decidedAt": "2026-12-10T04:23:46+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": false,
+          "normalize": false,
+          "derive": false,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://www.data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-10T04:20:23+09:00",
+          "bodySha256": "56a928f5a0a08aba943d21841c7e02c5d703a1057c34995a254f3df8bde788db"
+        },
+        "attribution": "출처: 중소벤처기업부, 「중소벤처기업부_중소기업 지원사업 공고 조회 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15157820/openapi.do)",
+        "notes": "Bounded operational approval only. KOGL Type 3 permits attributed commercial sharing only while the work remains unchanged; it does not authorize modification or derivative works. storeRaw permits exact responses solely in owner-private, access-controlled custody for at most 30 days for audit/collection processing, not public raw-response republication. redistribute is limited to attributed links and unchanged minimal factual metadata: source record ID, canonical announcement URL, exact source timestamps/date strings, and exact responsible/performing agency names. No reformatting or semantic rewriting is approved. Exclude announcement titles and prose, descriptions/summaries, application-method text, source or generated hashtags/tags, inferred categories, translated or normalized values, eligibility interpretations, and derived open/closed/current status. Exclude every contact field, including inquiry/editor/administrator data, and all attachment/file names, paths, URLs, bytes, and print files. Third-party announcement content requires separate rightsholder authority. Credential availability and collection readiness are independent and remain blocked: no credential or live API response was verified; population, page/total-count closure, freshness, schema, and closed-announcement coverage are unproved. Changed terms, fields, output scope, or modification theory requires fresh independent review."
+      }
+    },
+    {
+      "sourceId": "hira-nonpayment-item-codes",
+      "service": "medical-costs",
+      "officialDatasetId": "15001700",
+      "provider": "건강보험심사평가원",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15001700/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/B551182/nonPaymentDamtInfoService/getNonPaymentItemCodeList2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 100
+        }
+      ],
+      "collection": {
+        "pagination": "page",
+        "closure": "total-count",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공누리 제1유형; bounded HIRA-authored factual taxonomy redistribution approved",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 건강보험심사평가원, 「건강보험심사평가원_비급여진료비정보조회서비스」, 공공데이터포털 (https://www.data.go.kr/data/15001700/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15001700/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/hira-nonpayment-item-codes.request.json",
+        "requestSha256": "04af9217b0bb48fea1e0371f7355a2646beeb2bfbd6e42f4bdf92b58f6ab439d",
+        "snapshotSha256": "f6386685afe25661d8d61931b4459783c80e7f64025671337950c6f6b77cc502",
+        "decisionSha256": "bb1a6c340c4b9015cb3cd2fc3fd832f5a6a105b48d729ae2d289ecd35c6add9e",
+        "reviewerActor": "conan-hira-rights-reviewer",
+        "decidedAt": "2026-12-11T08:17:23+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://www.data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-11T08:09:28+09:00",
+          "bodySha256": "eba5255fc86ee6f5bef17478047a21fbac499af5a44620c84cdcd3c8209a66e2"
+        },
+        "attribution": "출처: 건강보험심사평가원, 「건강보험심사평가원_비급여진료비정보조회서비스」, 공공데이터포털 (https://www.data.go.kr/data/15001700/openapi.do)",
+        "notes": "Bounded operational approval, not a legal-certainty opinion. It applies only to HIRA-authored, post-February-2016 factual taxonomy returned by getNonPaymentItemCodeList2: standard nonpayment item codes, classification codes and names, item names, and applicability start/end dates. The catalog assigns KOGL Type 1 and HIRA’s public-data notice permits commercial reuse and transformation; attribution is mandatory. Because catalog metadata also flags third-party rights, this approval excludes provider-submitted data, every provider-price operation, commentary or other free text, catalog prose, reference documents, logos and UI assets, and any field whose HIRA authorship is not established. quote=false: no verbatim prose reuse. storeRaw=true permits exact responses only in owner-private, access-controlled custody for at most 30 days for audit and processing; it does not permit public raw-response redistribution. redistribute=true is limited to attributed normalized factual taxonomy and attributed derivatives within this scope. Applicability dates must not be interpreted for current-status claims until their grammar and sentinel semantics are verified. Collection readiness and publication readiness remain separate and are not approved by this decision."
+      }
+    },
+    {
+      "sourceId": "hira-nonpayment-provider-prices",
+      "service": "medical-costs",
+      "officialDatasetId": "15001700",
+      "provider": "건강보험심사평가원",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15001700/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/B551182/nonPaymentDamtInfoService/getNonPaymentItemHospDtlList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 100
+        },
+        {
+          "url": "https://apis.data.go.kr/B551182/nonPaymentDamtInfoService/getNonPaymentItemHospList2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 100
+        }
+      ],
+      "collection": {
+        "pagination": "page",
+        "closure": "total-count",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공누리 제1유형; third-party provider-price rights unresolved; redistribution blocked",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 건강보험심사평가원, 「건강보험심사평가원_비급여진료비정보조회서비스」, 공공데이터포털 (https://www.data.go.kr/data/15001700/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15001700/openapi.do"
+      },
+      "status": "blocked",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/hira-nonpayment-provider-prices.request.json",
+        "requestSha256": "c56354b29aebe24883e91f9ece8a73ccd237bc8edb94c2b3d3fa3c1d19d334be",
+        "snapshotSha256": "f6386685afe25661d8d61931b4459783c80e7f64025671337950c6f6b77cc502",
+        "decisionSha256": "6cbbac10879b4cd43a88d27fd959faa1a6ab1f92fee7faf07d0861d01877f13a",
+        "reviewerActor": "conan-hira-rights-reviewer",
+        "decidedAt": "2026-12-11T08:17:14+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": false,
+          "normalize": false,
+          "derive": false,
+          "redistribute": false
+        },
+        "terms": {
+          "url": "https://www.data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-11T08:09:28+09:00",
+          "bodySha256": "eba5255fc86ee6f5bef17478047a21fbac499af5a44620c84cdcd3c8209a66e2"
+        },
+        "attribution": "출처: 건강보험심사평가원, 「건강보험심사평가원_비급여진료비정보조회서비스」, 공공데이터포털 (https://www.data.go.kr/data/15001700/openapi.do)",
+        "notes": "Blocked for the post-February-2016 provider-price operations getNonPaymentItemHospDtlList and getNonPaymentItemHospList2. The catalog labels dataset 15001700 as KOGL Type 1 but also expressly states that third-party rights are included. The portal policy requires valid authorization from the relevant rightsholder for third-party material. No retained evidence establishes that HIRA holds, or that reporting providers granted, transformation and public-redistribution rights for provider-reported provider names, item names, applicability dates, or reported prices/ranges. The operation description saying the service returns information that does not violate copyright is descriptive and is not a rightsholder grant; HIRA’s generic public-data guidance does not cure that source-specific gap. Raw API responses may be stored only in owner-private custody for at most 30 days and may not be published. URLs, contacts, prose/free text, logos/UI assets, patient-level data, and raw-response downloads remain excluded. Collection readiness is separate and remains false; this decision authorizes no credential lookup or API collection. Fresh source-specific authority from HIRA and/or the reporting providers is required before quotation, summarization, normalization, derivation, or redistribution."
+      }
+    },
+    {
+      "sourceId": "hrdkorea-ntq-exam-fees",
+      "service": "certifications",
+      "officialDatasetId": "15003029",
+      "provider": "한국산업인력공단",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15003029/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://openapi.q-net.or.kr/api/service/rest/InquiryTestInformationNTQSVC/getFeeList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가기술자격 종목별 시험정보」, 공공데이터포털 (https://www.data.go.kr/data/15003029/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15003029/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/hrdkorea-ntq-exam-fees.request.json",
+        "requestSha256": "6066125de3ad96a1e7a3350fa1130fa4553de8568c27f35ad30e0c1b2ae24719",
+        "snapshotSha256": "d26a0423727566a3e82bda0fd02ddcbf2c63a916e71aba53f615af23e8df03d4",
+        "decisionSha256": "d2ce41e03518686e782d4ea4c58a8220c44027fc0be9e1da8433a2a3363dbccf",
+        "reviewerActor": "conan-certification-rights-reviewer",
+        "decidedAt": "2026-12-06T17:49:57+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+          "observedAt": "2026-12-06T17:39:59+09:00",
+          "bodySha256": "9052ee67aa81fd039240341793888ac7d00c79c6d0bd54248a957545327a3da1"
+        },
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가기술자격 종목별 시험정보」, 공공데이터포털 (https://www.data.go.kr/data/15003029/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the official catalog identifies 한국산업인력공단 as provider and labels the dataset “이용허락범위 제한 없음”; the linked official policy supports commercial/noncommercial use and transformation of unrestricted public data, subject to separately identified third-party rights. No third-party work is identified in the factual fee fields. storeRaw=true is limited to owner-restricted, non-public API-response retention for at most 30 days; summarize/normalize/derive/redistribute=true cover validated fee amounts/stage labels, search/detail/comparison pages, and comparisons with the stated attribution. quote=false: the unstructured contents text is parsing input only and must not be published as a quote; no catalog prose, original/reference file, raw response, or logo republication. No credentials or personal/contact data. Records must bind by jmCd to qualgbcd=T metadata; exclude 국가전문자격, 과정평가형자격, and 일학습병행자격. Operational blockers: serviceKey access was absent; the catalog documents HTTP while the registry HTTPS route is unverified; contents has an unstructured sample (“1차:18800, 2차: 20200”) but does not establish that those labels always mean written/practical or provide an effective date/history. Reject unknown grammar rather than infer stage meaning, and do not publish until current response semantics are validated."
+      }
+    },
+    {
+      "sourceId": "hrdkorea-ntq-exam-schedules",
+      "service": "certifications",
+      "officialDatasetId": "15003029",
+      "provider": "한국산업인력공단",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15003029/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://openapi.q-net.or.kr/api/service/rest/InquiryTestInformationNTQSVC/getJMList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 100
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가기술자격 종목별 시험정보」, 공공데이터포털 (https://www.data.go.kr/data/15003029/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15003029/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/hrdkorea-ntq-exam-schedules.request.json",
+        "requestSha256": "c76e7cdbf66cbddbe6e63f004a4337f5a5fb859aea1af999d869ebc49203d6e6",
+        "snapshotSha256": "8b1ceae5f8b4dfb0c6b21982a490d39a2192da57bc7463f2c9675f6c2b77b3c3",
+        "decisionSha256": "9e4af80608536752c2234e7f0143336b91217ea06eaba07b22391d12d057f2f4",
+        "reviewerActor": "conan-certification-rights-reviewer",
+        "decidedAt": "2026-12-06T17:49:57+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+          "observedAt": "2026-12-06T17:39:59+09:00",
+          "bodySha256": "9052ee67aa81fd039240341793888ac7d00c79c6d0bd54248a957545327a3da1"
+        },
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가기술자격 종목별 시험정보」, 공공데이터포털 (https://www.data.go.kr/data/15003029/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the official catalog identifies 한국산업인력공단 as provider and labels the dataset “이용허락범위 제한 없음”; the linked official policy supports commercial/noncommercial use and transformation of unrestricted public data, subject to separately identified third-party rights. No third-party work is identified in the factual schedule fields. storeRaw=true is limited to owner-restricted, non-public API-response retention for at most 30 days; summarize/normalize/derive/redistribute=true cover only normalized dates/stages, search/detail/comparison pages, update/correction lineage, and comparisons with the stated attribution. quote=false: do not republish catalog prose, notices, original/reference files, raw responses, or logos. No credentials or personal/contact data. Records must bind by jmCd to the qualgbcd=T metadata population; exclude 국가전문자격, 과정평가형자격, and 일학습병행자격. The approved endpoint output is current-year item schedules only, not grade-level schedules or linked notices. Operational blockers: serviceKey access was absent; the catalog documents HTTP while the registry HTTPS route is unverified; current-year closure and interview-only stage mapping remain unvalidated. The catalog documents getJMList and its listed written/practical fields, but publication must reject unknown stages and disclose item/region changes until acquisition semantics are verified."
+      }
+    },
+    {
+      "sourceId": "hrdkorea-ntq-qualification-metadata",
+      "service": "certifications",
+      "officialDatasetId": "15003024",
+      "provider": "한국산업인력공단",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15003024/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://openapi.q-net.or.kr/api/service/rest/InquiryListNationalQualifcationSVC/getList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 2,
+          "maxPageSize": 10000
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가자격 종목 목록 정보」, 공공데이터포털 (https://www.data.go.kr/data/15003024/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15003024/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/hrdkorea-ntq-qualification-metadata.request.json",
+        "requestSha256": "7e82c670fe7e1170f1099478d8457b7fa4fbfe2d5c504502d20b2ef58a778df8",
+        "snapshotSha256": "9feee7520663210cc8eb1008f29a4cc0b2cf904fdfd3e713358bcd86e1da8e7c",
+        "decisionSha256": "6cd11b0c111c42047c19af6377a4a5eeaa717bba697e639b8a2b5b628d4d3e12",
+        "reviewerActor": "conan-certification-rights-reviewer",
+        "decidedAt": "2026-12-06T17:49:57+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+          "observedAt": "2026-12-06T17:39:59+09:00",
+          "bodySha256": "9052ee67aa81fd039240341793888ac7d00c79c6d0bd54248a957545327a3da1"
+        },
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가자격 종목 목록 정보」, 공공데이터포털 (https://www.data.go.kr/data/15003024/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the official dataset catalog identifies 한국산업인력공단 as provider and labels this dataset “이용허락범위 제한 없음”; the linked official portal policy describes unrestricted public-data use, including commercial/noncommercial use and transformation, while preserving the caveat that separately identified third-party rights require permission. For this factual code/name dataset no third-party work is identified. Therefore storeRaw=true is limited to owner-restricted, non-public API-response retention for at most 30 days; summarize/normalize/derive/redistribute=true cover only normalized factual records, search/detail/comparison pages, filtering, and comparisons with the stated attribution. quote=false: no catalog prose, response prose, logo, or original/reference file may be republished. No public raw-response download, credential, personal/contact data, or official-logo use. Scope is strictly qualgbcd=T (국가기술자격); reject qualgbcd=S (국가전문자격) and exclude 과정평가형자격 and 일학습병행자격. Operational blockers remain: serviceKey access was absent; the catalog documents an HTTP endpoint while the registry HTTPS route is unverified; no effective-date/history fields are documented and single-response population closure is untested. Acquisition/publication must wait for transport, authentication, schema, and closure validation; these blockers do not expand this rights decision."
+      }
+    },
+    {
+      "sourceId": "hrdkorea-ntq-qualification-statistics",
+      "service": "certifications",
+      "officialDatasetId": "15089380",
+      "provider": "한국산업인력공단",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15089380/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://openapi.q-net.or.kr/api/service/rest/InquiryQualPassRateSVC/getList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 100
+        }
+      ],
+      "collection": {
+        "pagination": "page",
+        "closure": "total-count",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_연도별 회별 국가기술자격 합격률」, 공공데이터포털 (https://www.data.go.kr/data/15089380/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15089380/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/hrdkorea-ntq-qualification-statistics.request.json",
+        "requestSha256": "c621233c554843d4f7c9faa98004e72e5a0dccc4ef4c161d11cf9c94209b0cf2",
+        "snapshotSha256": "fc16af2c06806f9bfc1c8d763155f1f3a5e60b59bb7dee06ecfe23620590de7d",
+        "decisionSha256": "d400d7802a4284a77376292c15e3e0149827ebd3c05c0aca9c3cb2b1dfdc674e",
+        "reviewerActor": "conan-certification-rights-reviewer",
+        "decidedAt": "2026-12-06T17:49:57+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+          "observedAt": "2026-12-06T17:39:59+09:00",
+          "bodySha256": "9052ee67aa81fd039240341793888ac7d00c79c6d0bd54248a957545327a3da1"
+        },
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_연도별 회별 국가기술자격 합격률」, 공공데이터포털 (https://www.data.go.kr/data/15089380/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the official catalog identifies 한국산업인력공단 as provider and labels the dataset “이용허락범위 제한 없음”; the linked official policy supports commercial/noncommercial use and transformation of unrestricted public data, subject to separately identified third-party rights. No third-party work is identified in these factual aggregate statistics. storeRaw=true is limited to owner-restricted, non-public API-response retention for at most 30 days; summarize/normalize/derive/redistribute=true cover annual/session examinee counts, passer counts, supplied or transparently recomputed rates, search/detail/comparison pages, aggregation, and comparisons with attribution. quote=false: no catalog prose, yearbook/original file, raw response, or logo republication. No credentials or personal/contact data. Scope is 국가기술자격 only and must use validated technical grade codes; exclude 국가전문자격, 과정평가형자격, and 일학습병행자격. recptNoCnt is documented as 응시자수, not application count; application-count output is not authorized as an evidenced field from this endpoint. Operational blockers: serviceKey access was absent; catalog HTTP versus unverified registry HTTPS; earliest supported year and grade-code closure are undocumented; response lacks jmCd, so stable qualification binding is unresolved; zero-denominator, rounding, correction, and annual-aggregation semantics require validation. Do not publish name-only joins or application counts."
+      }
+    },
+    {
+      "sourceId": "kapt-apartment-basic-information-api",
+      "service": "apartments",
+      "officialDatasetId": "15058453",
+      "provider": "국토교통부",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15058453/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusBassInfoV5",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptBasisInfoServiceV5/getAphusDtlInfoV5",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 이용정책; bounded normalized redistribution approved",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택 기본 정보제공 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15058453/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15058453/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/kapt-apartment-basic-information-api.request.json",
+        "requestSha256": "501cb800d05b1725dd9b64f960bc8afb2bf28e81b28b18a638ee81b54a84ff42",
+        "snapshotSha256": "3c26bca0ab3d76ddf523d36edde4ac3ee56e67eb86b6f4010299677a3dd990c8",
+        "decisionSha256": "d5e9f48fb21861a176e189230277a99a23edda58f88ecb3cdb3d2b66671df8a5",
+        "reviewerActor": "conan-kapt-rights-reviewer",
+        "decidedAt": "2026-12-09T19:33:23+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-09T19:32:05+09:00",
+          "bodySha256": "d61ab8f6dd2fb45c7503221281afb37adfd7c1775e21f625e980a3082aeabfba"
+        },
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택 기본 정보제공 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15058453/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the retained official catalog snapshot identifies 국토교통부 as provider and labels this API “이용허락범위 제한 없음”; the retained official portal policy supports commercial/noncommercial use and transformation for unrestricted public data while requiring separate permission for identified third-party rights. No third-party work is identified in the approved factual fields. storeRaw=true is limited to owner-private, non-public API-response retention for at most 30 days. quote=false: do not republish raw-response downloads, catalog prose, portal or K-apt UI HTML, images, logos, credentials, contact-person data, or personal/household data. summarize/normalize/derive/redistribute=true apply only to the bounded normalized factual output stated here, with the required attribution. No legal, data-quality, compliance, value, efficiency, savings, fairness, or recommendation inference. Preserve 0, missing, withheld, and invalid as distinct states. Approved fields are normalized complex-level identifiers and non-personal factual attributes documented by the basic/detail operations, such as kaptCode, complex name and address, housing/sale/heating types, building/register area, building and household counts, management method and staffing counts, facilities, structure, and nearby-facility facts. Exclude phone, fax, URL, contractor names or other contractor free text, and every personal or contact field unless separately reviewed. Stable kaptCode lifecycle, field units, live response schema, exact operation closure, correction semantics, and collection-population closure remain operational blockers; collection readiness remains false pending a credential and live schema probe."
+      }
+    },
+    {
+      "sourceId": "kapt-common-management-cost-api",
+      "service": "apartments",
+      "officialDatasetId": "15057937",
+      "provider": "국토교통부",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15057937/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpCleaningCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpClothingCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpConsignManageFeeInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpDisasterPreventionCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpDisinfectionCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpEduTraingCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpElevatorMntncCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpEtcCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpFacilityMntncCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpGuardCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpHomeNetworkMntncCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpLaborCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpOfcrkCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpRepairsCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpSafetyCheckUpCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpTaxdueInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptCmnuseManageCostServiceV3/getHsmpVhcleMntncCostInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 이용정책; bounded normalized redistribution approved",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(공용관리비)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15057937/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15057937/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/kapt-common-management-cost-api.request.json",
+        "requestSha256": "7f3412c213802661309bc85a4dddda9a8aac28339fc231d028cc3bca75a8f92f",
+        "snapshotSha256": "ea08ef86ba00aeb8148ebda62f769cd8453ba5f6bf7f581fdd28b3cdac8e7a4b",
+        "decisionSha256": "068883f2b16f1565d64dcc91b0a9ca2e4bf0ea6d2592669d800988a1522db0a5",
+        "reviewerActor": "conan-kapt-rights-reviewer",
+        "decidedAt": "2026-12-09T19:33:23+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-09T19:32:05+09:00",
+          "bodySha256": "d61ab8f6dd2fb45c7503221281afb37adfd7c1775e21f625e980a3082aeabfba"
+        },
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(공용관리비)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15057937/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the retained official catalog snapshot identifies 국토교통부 as provider and labels this API “이용허락범위 제한 없음”; the retained official portal policy supports commercial/noncommercial use and transformation for unrestricted public data while requiring separate permission for identified third-party rights. No third-party work is identified in the approved factual fields. storeRaw=true is limited to owner-private, non-public API-response retention for at most 30 days. quote=false: do not republish raw-response downloads, catalog prose, portal or K-apt UI HTML, images, logos, credentials, contact-person data, or personal/household data. summarize/normalize/derive/redistribute=true apply only to the bounded normalized factual output stated here, with the required attribution. No legal, data-quality, compliance, value, efficiency, savings, fairness, or recommendation inference. Preserve 0, missing, withheld, and invalid as distinct states. Approved fields are complex-level aggregated monthly common-management cost facts from the listed operations, including documented cost categories and transparently computed complex-level comparisons or aggregates; no person, unit, household, vendor, employee, or transaction-level output is approved. Stable kaptCode lifecycle, period and monetary/unit semantics, live response schema, exact operation closure across all listed categories, correction semantics, and collection-population closure remain operational blockers; collection readiness remains false pending a credential and live schema probe."
+      }
+    },
+    {
+      "sourceId": "kapt-individual-usage-cost-api",
+      "service": "apartments",
+      "officialDatasetId": "15059469",
+      "provider": "국토교통부",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15059469/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpBuildingInsuranceFeeInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpDomesticWasteFeeInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpElectionOrpnsInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpElectricityCostInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpGasRentalFeeInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpHeatCostInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpHotWaterCostInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpMovingInRepresentationMtgInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpWaterCostInfoV2",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptIndvdlzManageCostServiceV3/getHsmpWaterPurifierTankFeeInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 이용정책; bounded normalized redistribution approved",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(개별사용료)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059469/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15059469/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/kapt-individual-usage-cost-api.request.json",
+        "requestSha256": "9ade2373436eab419f3d7c7b666a705e3762f6eb8d42edba59271332a73657c9",
+        "snapshotSha256": "0905bdd4e52313f3327a681838710a912fcdc6a47197fdac831704497839ae89",
+        "decisionSha256": "93bf0463db9a3189da7103d261cb667d0f77b095817b9f4839989569e0ea3011",
+        "reviewerActor": "conan-kapt-rights-reviewer",
+        "decidedAt": "2026-12-09T19:33:23+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-09T19:32:05+09:00",
+          "bodySha256": "d61ab8f6dd2fb45c7503221281afb37adfd7c1775e21f625e980a3082aeabfba"
+        },
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(개별사용료)정보제공서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059469/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the retained official catalog snapshot identifies 국토교통부 as provider and labels this API “이용허락범위 제한 없음”; the retained official portal policy supports commercial/noncommercial use and transformation for unrestricted public data while requiring separate permission for identified third-party rights. No third-party work is identified in the approved factual fields. storeRaw=true is limited to owner-private, non-public API-response retention for at most 30 days. quote=false: do not republish raw-response downloads, catalog prose, portal or K-apt UI HTML, images, logos, credentials, contact-person data, or personal/household data. summarize/normalize/derive/redistribute=true apply only to the bounded normalized factual output stated here, with the required attribution. No legal, data-quality, compliance, value, efficiency, savings, fairness, or recommendation inference. Preserve 0, missing, withheld, and invalid as distinct states. Despite the catalog name, approved fields are complex-level aggregated monthly charge/usage-cost facts only from the listed heating, hot-water, gas, electricity, water, waste, representative-meeting, building-insurance, election-committee, and septic-tank operations; no apartment-unit, resident, payer, meter, household, claim, or other individual-level output is approved. Stable kaptCode lifecycle, period and monetary/consumption-unit semantics, live response schema, exact operation closure across all listed categories, correction semantics, and collection-population closure remain operational blockers; collection readiness remains false pending a credential and live schema probe."
+      }
+    },
+    {
+      "sourceId": "kapt-long-term-repair-reserve-api",
+      "service": "apartments",
+      "officialDatasetId": "15059160",
+      "provider": "국토교통부",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15059160/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/1613000/AptRepairsCostServiceV3/getHsmpAccumulationTariffInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptRepairsCostServiceV3/getHsmpMonthFeeInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptRepairsCostServiceV3/getHsmpMonthRetalFeeInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        },
+        {
+          "url": "https://apis.data.go.kr/1613000/AptRepairsCostServiceV3/getHsmpReserveBalanceInfoV3",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "공공데이터포털 이용정책; bounded normalized redistribution approved",
+        "termsUrl": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(장기수선충당금)정보서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059160/openapi.do)",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://www.data.go.kr/data/15059160/openapi.do"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/kapt-long-term-repair-reserve-api.request.json",
+        "requestSha256": "80eb58e6f450947bcf2ccac3e64b7b58ce7f3a90b9693d8f44519312654133cc",
+        "snapshotSha256": "d44db17ab3e5469564bd39271deada729133bfa177246160b92152ee941c13d4",
+        "decisionSha256": "9fe218bc5677fdd59d7052edf41fd83f4cb0214415cf46231765070d39860f9d",
+        "reviewerActor": "conan-kapt-rights-reviewer",
+        "decidedAt": "2026-12-09T19:33:23+09:00",
+        "reviewRuleVersion": "source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://data.go.kr/ugs/selectPortalPolicyView.do?polId=POL_00000015",
+          "observedAt": "2026-12-09T19:32:05+09:00",
+          "bodySha256": "d61ab8f6dd2fb45c7503221281afb37adfd7c1775e21f625e980a3082aeabfba"
+        },
+        "attribution": "출처: 국토교통부, 「국토교통부_공동주택관리비(장기수선충당금)정보서비스」, 공공데이터포털 (https://www.data.go.kr/data/15059160/openapi.do)",
+        "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the retained official catalog snapshot identifies 국토교통부 as provider and labels this API “이용허락범위 제한 없음”; the retained official portal policy supports commercial/noncommercial use and transformation for unrestricted public data while requiring separate permission for identified third-party rights. No third-party work is identified in the approved factual fields. storeRaw=true is limited to owner-private, non-public API-response retention for at most 30 days. quote=false: do not republish raw-response downloads, catalog prose, portal or K-apt UI HTML, images, logos, credentials, contact-person data, or personal/household data. summarize/normalize/derive/redistribute=true apply only to the bounded normalized factual output stated here, with the required attribution. No legal, data-quality, compliance, value, efficiency, savings, fairness, or recommendation inference. Preserve 0, missing, withheld, and invalid as distinct states. Approved fields are complex-level aggregated long-term-repair-reserve facts only from the listed monthly usage, reserve balance, accumulation-rate, and monthly assessment operations, plus transparent normalized aggregates; no household, unit, payer, contractor, invoice, or transaction-level output is approved. Do not characterize amounts as legal sufficiency, financial health, compliance, expected liability, or investment advice. Stable kaptCode lifecycle, period, percentage and monetary/unit semantics, live response schema, exact operation closure, correction semantics, and collection-population closure remain operational blockers; collection readiness remains false pending a credential and live schema probe."
+      }
+    },
+    {
+      "sourceId": "opendart-employees",
+      "service": "company-employment",
+      "officialDatasetId": "opendart-empSttus",
+      "provider": "금융감독원 전자공시시스템 OpenDART",
+      "canonicalDocumentUrl": "https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS002&apiId=2019011",
+      "endpoints": [
+        {
+          "url": "https://opendart.fss.or.kr/api/empSttus.json",
+          "credentialEnv": "OPENDART_API_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 1000
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
+      },
+      "license": {
+        "type": "OpenDART terms; bounded normalized redistribution approved",
+        "termsUrl": "https://opendart.fss.or.kr/intro/terms.do",
+        "attribution": "금융감독원 전자공시시스템 OpenDART 직원 현황",
+        "rawRetentionDays": 30,
+        "correctionUrl": "https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS001&apiId=2019001"
+      },
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/opendart-employees.request.json",
+        "requestSha256": "1466f0e8b6d71c27dec6fe2f18a82308d5c2cd98e2a206002af46d771595d180",
+        "snapshotSha256": "6ea18c6f8687ce19009f720fd784bf74ec1ba8a4d1c9c9a4a9e76cac955582b3",
+        "decisionSha256": "5ca5f16204bf21dff65121578f9927d4f55ab36cc00efaac07effea1943e8d95",
+        "reviewerActor": "conan-rights-reviewer",
+        "decidedAt": "2026-12-06T07:18:30+09:00",
+        "reviewRuleVersion": "data-atlas-source-review-v1",
+        "permissions": {
+          "storeRaw": true,
+          "quote": false,
+          "summarize": true,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://opendart.fss.or.kr/intro/terms.do",
+          "observedAt": "2026-12-06T07:18:30+09:00",
+          "bodySha256": "fa3929a8b3dd50b7e0a64774ed840235749dde32dcbcdb54ab121b3a4656fbe9"
+        },
+        "attribution": "금융감독원 전자공시시스템 OpenDART 직원 현황",
+        "notes": "BOUNDARY: Approval is limited to this product’s normalized/derived OpenDART employee metrics and records. It relies on the official service description permitting anyone to freely extract and use desired report materials and on the user’s attestation that public redistribution of normalized employee data presents no issue and that this intended use was declared in the accepted API application. Raw API responses may be retained only in restricted repository-external custody for no more than the registry’s 30 days. Do not publish or share the API key, full raw API-response downloads, or filing originals; quote permission is false because quotation is not needed. Public output must carry the stated attribution, preserve rcept_no and source-report links plus correction lineage, and disclose that submitters are responsible and FSS does not guarantee accuracy or completeness. jan_salary_am is per-employee average salary, not an individual salary or starting salary. Re-review if terms, declared intended use, output scope, or registry retention changes. This decision does not validate the credential."
+      }
+    }
+  ]
+}

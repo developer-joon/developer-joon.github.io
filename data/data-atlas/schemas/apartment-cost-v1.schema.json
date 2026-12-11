@@ -1,0 +1,482 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "apartment-cost-v1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+    },
+    "recordState": {
+      "type": "string",
+      "enum": [
+        "in_scope",
+        "out_of_scope",
+        "not_collected",
+        "not_reported"
+      ]
+    },
+    "sourceRefs": {
+      "minItems": 0,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+      }
+    },
+    "sourceObservedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 40,
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sourcePayloadSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "projectionSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "licenseRefs": {
+      "minItems": 0,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+      }
+    },
+    "apartmentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+    },
+    "region": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+    },
+    "referenceMonth": {
+      "type": "string",
+      "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+    },
+    "householdCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "floorArea": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100000
+    },
+    "heatingType": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+    },
+    "useApprovalDate": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+    },
+    "costs": {
+      "minItems": 1,
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+          },
+          "amountTotal": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "const": "reported_value"
+                  },
+                  "value": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "unit": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                  },
+                  "sourceRefs": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    }
+                  }
+                },
+                "required": [
+                  "status",
+                  "value",
+                  "unit",
+                  "sourceRefs"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "const": "reported_zero"
+                  },
+                  "value": {
+                    "type": "number",
+                    "const": 0
+                  },
+                  "unit": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                  },
+                  "sourceRefs": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    }
+                  }
+                },
+                "required": [
+                  "status",
+                  "value",
+                  "unit",
+                  "sourceRefs"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "missing",
+                      "withheld",
+                      "invalid"
+                    ]
+                  },
+                  "value": {
+                    "type": "null"
+                  },
+                  "unit": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "sourceRefs": {
+                    "minItems": 0,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    }
+                  }
+                },
+                "required": [
+                  "status",
+                  "value",
+                  "unit",
+                  "sourceRefs"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "amountPerArea": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "const": "reported_value"
+                  },
+                  "value": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "unit": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                  },
+                  "sourceRefs": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    }
+                  }
+                },
+                "required": [
+                  "status",
+                  "value",
+                  "unit",
+                  "sourceRefs"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "const": "reported_zero"
+                  },
+                  "value": {
+                    "type": "number",
+                    "const": 0
+                  },
+                  "unit": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                  },
+                  "sourceRefs": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    }
+                  }
+                },
+                "required": [
+                  "status",
+                  "value",
+                  "unit",
+                  "sourceRefs"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "missing",
+                      "withheld",
+                      "invalid"
+                    ]
+                  },
+                  "value": {
+                    "type": "null"
+                  },
+                  "unit": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "sourceRefs": {
+                    "minItems": 0,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+                    }
+                  }
+                },
+                "required": [
+                  "status",
+                  "value",
+                  "unit",
+                  "sourceRefs"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "amountTotal",
+          "amountPerArea"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "cohort": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+        },
+        "householdBand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+        },
+        "areaBand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+        },
+        "heatingType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+        },
+        "month": {
+          "type": "string",
+          "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+        },
+        "algorithmVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?!\\s)(?![\\s\\S]*\\s$)[\\s\\S]+$"
+        },
+        "sampleSize": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "median": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "region",
+        "householdBand",
+        "areaBand",
+        "heatingType",
+        "month",
+        "algorithmVersion",
+        "sampleSize",
+        "median"
+      ],
+      "additionalProperties": false
+    },
+    "comparison": {
+      "type": "string",
+      "enum": [
+        "below_median",
+        "at_median",
+        "above_median",
+        "insufficient_sample"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "recordState",
+    "sourceRefs",
+    "sourceObservedAt",
+    "sourcePayloadSha256",
+    "projectionSha256",
+    "licenseRefs",
+    "apartmentId",
+    "name",
+    "region",
+    "referenceMonth",
+    "householdCount",
+    "floorArea",
+    "heatingType",
+    "useApprovalDate",
+    "costs",
+    "cohort",
+    "comparison"
+  ],
+  "additionalProperties": false,
+  "$id": "https://breadlab.dev/data-atlas/schemas/apartment-cost-v1.schema.json",
+  "title": "apartment-cost-v1"
+}

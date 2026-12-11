@@ -73,8 +73,8 @@ describe('public benefits entry boundary', () => {
 
   it('gives canonical shells exact production metadata and public entry only', () => {
     for (const [path, title, canonical] of [
-      ['benefits-root/index.html', '기업 복지 검색 · Breadlab', 'https://breadlab.ai/benefits/'],
-      ['benefits-root/company/index.html', '기업 복지 상세 · Breadlab', 'https://breadlab.ai/benefits/company/'],
+      ['benefits-root/index.html', '기업 복지 검색 · Breadlab', 'https://www.breadlab.ai/benefits/'],
+      ['benefits-root/company/index.html', '기업 복지 상세 · Breadlab', 'https://www.breadlab.ai/benefits/company/'],
     ]) {
       const html = source(path)
       expect(html.match(/<title>/g)).toHaveLength(1)

@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 
 import { createHash, randomUUID } from 'node:crypto'
-import { spawn, spawnSync } from 'node:child_process'
-import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { chmod, mkdtemp, open, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { validateOperatorBenefitV3ReleaseDescriptorShape, verifyOperatorBenefitV3ReleaseDescriptor } from './operator-benefit-v3-release-descriptor.mjs'
+import { bindReproducibleSite } from './data-atlas-build-provenance.mjs'
+import { LOW_END_MOBILE_PROFILE, PERFORMANCE_BUDGETS, siteSnapshotForRelease } from './verify-data-atlas-performance.mjs'
+import { resolveRepositoryHead } from './resolve-repository-head.mjs'
 
 const MODES = new Set(['local', 'development', 'production-readiness'])
 const SHA256 = /^[a-f0-9]{64}$/
@@ -47,6 +50,11 @@ const CHILD_ENV_ALLOWLIST = Object.freeze([
   'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME',
   'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH',
 ])
+const SOURCE_CUSTODY_ENV = Object.freeze([
+  'DATA_ATLAS_REVIEW_ROOTS_JSON',
+  'DATA_ATLAS_REVIEW_ROOT',
+])
+const SOURCE_CUSTODY_ENV_LIMIT = 64 * 1024
 const HOSTED_LOCAL_ENV = [
   'SUPABASE_URL',
   'SUPABASE_PUBLISHABLE_KEY',
@@ -90,6 +98,18 @@ export function buildChildEnvironment(parentEnvironment = {}, stepEnvironment = 
     }
     child.BENEFITS_CHROMIUM = browser
   }
+  if (stepName === 'verify-data-atlas-source-decisions') {
+    const supplied = SOURCE_CUSTODY_ENV.filter(name => Object.hasOwn(parentEnvironment, name))
+    if (supplied.length !== 1) {
+      throw new Error('source custody environment requires exactly one DATA_ATLAS_REVIEW_ROOTS_JSON or DATA_ATLAS_REVIEW_ROOT variable')
+    }
+    const name = supplied[0]
+    const value = parentEnvironment[name]
+    if (typeof value !== 'string' || value.length < 1 || value.length > SOURCE_CUSTODY_ENV_LIMIT || /[\u0000-\u001f\u007f]/.test(value)) {
+      throw new Error(`${name} custody environment must be a bounded non-empty primitive string without control characters`)
+    }
+    child[name] = value
+  }
   return child
 }
 
@@ -106,21 +126,50 @@ export function projectFingerprint(url) {
 function parseArgv(argv) {
   let mode = 'local'
   let evidencePath
+  let siteRoot
   const seen = new Set()
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index]
-    if (flag !== '--mode' && flag !== '--evidence') throw new Error(`unsupported release option: ${flag}`)
+    if (flag !== '--mode' && flag !== '--evidence' && flag !== '--site-root') throw new Error(`unsupported release option: ${flag}`)
     if (seen.has(flag)) throw new Error(`duplicate release option: ${flag}`)
     seen.add(flag)
     const value = argv[index + 1]
     if (value === undefined || value.startsWith('--')) throw new Error(`${flag} requires a value`)
     index += 1
     if (flag === '--mode') mode = value
-    else evidencePath = value
+    else if (flag === '--evidence') evidencePath = value
+    else siteRoot = value
   }
   if (!MODES.has(mode)) throw new Error(`unsupported release mode: ${mode}`)
   if (!evidencePath) throw new Error('--evidence must select an output outside the repository')
-  return { mode, evidencePath }
+  if (!siteRoot) throw new Error('--site-root is required for every release mode')
+  return { mode, evidencePath, siteRoot }
+}
+
+function validateSiteRoot(siteRoot, context) {
+  if (typeof siteRoot !== 'string' || !path.isAbsolute(siteRoot) || path.normalize(siteRoot) !== siteRoot) {
+    throw new Error('site root must be a canonical absolute path')
+  }
+  const parsed = path.parse(siteRoot)
+  let current = parsed.root
+  for (const component of siteRoot.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, component)
+    let entry
+    try { entry = context.lstatSync(current) } catch (error) {
+      if (error?.code === 'ENOENT') throw new Error('site root must be an existing directory')
+      throw error
+    }
+    if (entry.isSymbolicLink()) throw new Error('site root must have no symlink components')
+    if (!entry.isDirectory()) throw new Error('site root must be an existing directory')
+  }
+  const canonical = context.realpathSync(siteRoot)
+  if (canonical !== siteRoot) throw new Error('site root must resolve to one canonical root')
+  const repository = context.realpathSync(context.repoRoot)
+  const relative = path.relative(repository, canonical)
+  if (relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))) {
+    throw new Error('site root must resolve outside the repository')
+  }
+  return canonical
 }
 
 function requiredNodeVersion(packageJson) {
@@ -228,6 +277,38 @@ function validateInputEvidencePath(evidencePath, name, context) {
   }
 }
 
+function validateTrustedHandoffRoot(env, context) {
+  const handoffRoot = env.OPERATOR_PRIORITY_HANDOFF_ROOT
+  if (typeof handoffRoot !== 'string' || !path.isAbsolute(handoffRoot)
+    || path.normalize(handoffRoot) !== handoffRoot) {
+    throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must be a canonical absolute path')
+  }
+  const parsed = path.parse(handoffRoot)
+  let current = parsed.root
+  let rootStat
+  for (const component of handoffRoot.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, component)
+    try { rootStat = context.lstatSync(current) } catch (error) {
+      if (error?.code === 'ENOENT') throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must be an existing directory')
+      throw error
+    }
+    if (rootStat.isSymbolicLink()) throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must have no symlink components')
+    if (!rootStat.isDirectory()) throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must be an existing directory')
+  }
+  const canonical = context.realpathSync(handoffRoot)
+  if (canonical !== handoffRoot) throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must resolve to one canonical root')
+  rootStat ??= context.lstatSync(handoffRoot)
+  if (rootStat.uid !== process.getuid() || (rootStat.mode & 0o777) !== 0o700) {
+    throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must be current-UID-owned mode 0700')
+  }
+  const repository = context.realpathSync(context.repoRoot)
+  const relative = path.relative(repository, canonical)
+  if (relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))) {
+    throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must resolve outside the repository')
+  }
+  return canonical
+}
+
 function parseFingerprint(value, name) {
   if (!SHA256.test(value ?? '')) throw new Error(`${name} must be a lowercase SHA-256 fingerprint`)
   return value
@@ -248,8 +329,159 @@ function fingerprintInput(env, prefix) {
   throw new Error(`${fingerprintName} is required`)
 }
 
+export function validateReleaseOptions(options, context) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new Error('release options must be an object')
+  }
+  if (!MODES.has(options.mode)) throw new Error(`unsupported release mode: ${options.mode}`)
+
+  const commonKeys = ['evidencePath', 'mode', 'requiredNodeVersion', 'siteRoot']
+  const modeKeys = {
+    local: commonKeys,
+    development: [...commonKeys, 'projectFingerprint'],
+    'production-readiness': [
+      ...commonKeys,
+      'developmentProjectFingerprint',
+      'productionProjectFingerprint',
+      'localE2eEvidencePath',
+      'developmentCloudIntegrationEvidencePath',
+      'productionBackupEvidencePath',
+      'v3ReleaseDescriptorPath',
+      'v3ReleaseDescriptorSha256',
+      'v3ReleaseDescriptor',
+      'repoRoot',
+    ],
+  }
+  if (JSON.stringify(Object.keys(options).sort()) !== JSON.stringify(modeKeys[options.mode].sort())) {
+    throw new Error(`${options.mode} release options must contain exact keys`)
+  }
+
+  const required = requiredNodeVersion(context.packageJson)
+  if (context.nodeVersion !== required || options.requiredNodeVersion !== required) {
+    throw new Error(`release gate requires Node ${required} exactly; received ${context.nodeVersion}`)
+  }
+  if (typeof options.evidencePath !== 'string' || !path.isAbsolute(options.evidencePath)
+    || path.normalize(options.evidencePath) !== options.evidencePath) {
+    throw new Error('evidence output must be a canonical absolute path')
+  }
+  const canonicalEvidencePath = validateEvidencePath(options.evidencePath, context)
+  if (canonicalEvidencePath !== options.evidencePath) {
+    throw new Error('evidence output must be a canonical path with no symlinked parent components')
+  }
+  const validated = {
+    mode: options.mode,
+    evidencePath: canonicalEvidencePath,
+    requiredNodeVersion: required,
+    siteRoot: validateSiteRoot(options.siteRoot, context),
+  }
+
+  const modeEnvironment = context.env ?? {}
+  rejectPrivilegedEnvironment(modeEnvironment)
+  if (options.mode === 'local') {
+    const configured = HOSTED_LOCAL_ENV.find(name => modeEnvironment[name])
+    if (configured) throw new Error(`local mode rejects hosted Supabase configuration: ${configured}`)
+  }
+
+  if (options.mode === 'development') {
+    if (!modeEnvironment.DEVELOPMENT_SUPABASE_URL) {
+      throw new Error('DEVELOPMENT_SUPABASE_URL is required in development mode')
+    }
+    if (modeEnvironment.ALLOW_DEVELOPMENT_CLOUD_READS !== '1') {
+      throw new Error('development mode requires ALLOW_DEVELOPMENT_CLOUD_READS=1')
+    }
+    const expectedFingerprint = projectFingerprint(modeEnvironment.DEVELOPMENT_SUPABASE_URL)
+    validated.projectFingerprint = parseFingerprint(options.projectFingerprint, 'development project fingerprint')
+    if (validated.projectFingerprint !== expectedFingerprint) {
+      throw new Error('development project fingerprint must match the trusted environment identity')
+    }
+    const productionFingerprints = []
+    if (modeEnvironment.PRODUCTION_SUPABASE_URL) {
+      productionFingerprints.push(projectFingerprint(modeEnvironment.PRODUCTION_SUPABASE_URL))
+    }
+    if (modeEnvironment.PRODUCTION_PROJECT_FINGERPRINT) {
+      productionFingerprints.push(parseFingerprint(
+        modeEnvironment.PRODUCTION_PROJECT_FINGERPRINT,
+        'PRODUCTION_PROJECT_FINGERPRINT',
+      ))
+    }
+    if (productionFingerprints.includes(validated.projectFingerprint)) {
+      throw new Error('development Supabase project must differ from production')
+    }
+  }
+
+  if (options.mode === 'production-readiness') {
+    if (modeEnvironment.ALLOW_PRODUCTION_READINESS !== '1') {
+      throw new Error('production readiness requires ALLOW_PRODUCTION_READINESS=1')
+    }
+    const expectedDevelopmentFingerprint = fingerprintInput(modeEnvironment, 'DEVELOPMENT')
+    const expectedProductionFingerprint = fingerprintInput(modeEnvironment, 'PRODUCTION')
+    validated.developmentProjectFingerprint = parseFingerprint(
+      options.developmentProjectFingerprint,
+      'development project fingerprint',
+    )
+    validated.productionProjectFingerprint = parseFingerprint(
+      options.productionProjectFingerprint,
+      'production project fingerprint',
+    )
+    if (validated.developmentProjectFingerprint !== expectedDevelopmentFingerprint
+      || validated.productionProjectFingerprint !== expectedProductionFingerprint) {
+      throw new Error('production readiness project fingerprints must match the trusted environment identities')
+    }
+    if (validated.developmentProjectFingerprint === validated.productionProjectFingerprint) {
+      throw new Error('development and production project fingerprints must be distinct')
+    }
+    const trustedHandoffRoot = validateTrustedHandoffRoot(modeEnvironment, context)
+    const inputSpecs = [
+      ['localE2eEvidencePath', 'LOCAL_E2E_EVIDENCE_PATH'],
+      ['developmentCloudIntegrationEvidencePath', 'DEVELOPMENT_CLOUD_INTEGRATION_EVIDENCE_PATH'],
+      ['productionBackupEvidencePath', 'PRODUCTION_BACKUP_EVIDENCE_PATH'],
+      ['v3ReleaseDescriptorPath', 'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH'],
+    ]
+    const boundInputs = new Map()
+    for (const [key, label] of inputSpecs) {
+      if (typeof options[key] !== 'string' || !path.isAbsolute(options[key]) || path.normalize(options[key]) !== options[key]) {
+        throw new Error(`${label} evidence path must be a canonical absolute path`)
+      }
+      const input = validateInputEvidencePath(options[key], label, context)
+      if (input.path !== options[key]) throw new Error(`${label} evidence path must be canonical`)
+      validated[key] = input.path
+      boundInputs.set(input.path, input.contents)
+    }
+    if (validated.v3ReleaseDescriptorPath !== path.join(trustedHandoffRoot, 'release', 'descriptor.json')) {
+      throw new Error('selected v3 release descriptor must use the fixed handoff leaf')
+    }
+    if (validated.evidencePath === validated.localE2eEvidencePath
+      || validated.evidencePath === validated.developmentCloudIntegrationEvidencePath
+      || validated.evidencePath === validated.productionBackupEvidencePath
+      || validated.evidencePath === validated.v3ReleaseDescriptorPath) {
+      throw new Error('selected output evidence must differ from production-readiness input evidence paths')
+    }
+    validated.v3ReleaseDescriptorSha256 = parseFingerprint(
+      options.v3ReleaseDescriptorSha256,
+      'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256',
+    )
+    const descriptorBytes = boundInputs.get(validated.v3ReleaseDescriptorPath)
+    if (createHash('sha256').update(descriptorBytes).digest('hex') !== validated.v3ReleaseDescriptorSha256) {
+      throw new Error('selected v3 release descriptor pin mismatch')
+    }
+    let descriptor
+    try { descriptor = JSON.parse(descriptorBytes) } catch { throw new Error('selected v3 release evidence must be valid JSON') }
+    validateV3ReleaseEvidence(descriptor)
+    if (JSON.stringify(options.v3ReleaseDescriptor) !== JSON.stringify(descriptor)) {
+      throw new Error('selected v3 release descriptor does not match its approved bytes')
+    }
+    validated.v3ReleaseDescriptor = descriptor
+    const canonicalRepo = context.realpathSync(context.repoRoot)
+    if (options.repoRoot !== canonicalRepo) throw new Error('production readiness repository root must match the trusted repository')
+    validated.repoRoot = canonicalRepo
+    readinessInputBindings.set(validated, boundInputs)
+  }
+
+  return deepFreeze(validated)
+}
+
 export function parseReleaseOptions(argv, env, context) {
-  const { mode, evidencePath } = parseArgv(argv)
+  const { mode, evidencePath, siteRoot } = parseArgv(argv)
   rejectPrivilegedEnvironment(env)
 
   const required = requiredNodeVersion(context.packageJson)
@@ -257,6 +489,8 @@ export function parseReleaseOptions(argv, env, context) {
   const evidence = validateEvidencePath(evidencePath, context)
 
   const options = { mode, evidencePath: evidence, requiredNodeVersion: required }
+  const canonicalSiteRoot = validateSiteRoot(siteRoot, context)
+  options.siteRoot = canonicalSiteRoot
   if (mode === 'local') {
     const configured = HOSTED_LOCAL_ENV.find((name) => env[name])
     if (configured) throw new Error(`local mode rejects hosted Supabase configuration: ${configured}`)
@@ -302,7 +536,6 @@ export function parseReleaseOptions(argv, env, context) {
       'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH',
       context,
     )
-    if(typeof env.OPERATOR_PRIORITY_HANDOFF_ROOT!=='string'||!path.isAbsolute(env.OPERATOR_PRIORITY_HANDOFF_ROOT)||selectedV3.path!==path.join(realpathSync(env.OPERATOR_PRIORITY_HANDOFF_ROOT),'release','descriptor.json'))throw new Error('selected v3 release descriptor must use the fixed handoff leaf')
     const selectedV3Pin=parseFingerprint(env.OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256,'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256')
     if(createHash('sha256').update(selectedV3.contents).digest('hex')!==selectedV3Pin)throw new Error('selected v3 release descriptor pin mismatch')
     let selectedV3Evidence
@@ -323,11 +556,15 @@ export function parseReleaseOptions(argv, env, context) {
     ]))
   }
 
-  return deepFreeze(options)
+  return validateReleaseOptions(options, { ...context, env })
 }
 
 function step(name, command, args, environment = {}) {
   return { name, command, args, environment }
+}
+
+function timedStep(name, command, args) {
+  return { ...step(name, command, args), timeoutMs: 120_000 }
 }
 
 const RELEASE_DIRECTORY_PREFIX = 'breadlab-community-release-'
@@ -651,6 +888,32 @@ function localCoreSteps(workspace) {
   ]
 }
 
+const DATA_ATLAS_SITE_STEPS = new Set([
+  'verify-data-atlas-immutable-artifacts',
+  'verify-data-atlas-active-pages',
+  'verify-data-atlas-seo',
+  'verify-data-atlas-privacy',
+  'verify-data-atlas-performance',
+  'scan-data-atlas-secrets',
+])
+
+const DATA_ATLAS_STEPS = new Set([
+  'verify-data-atlas-source-decisions',
+  ...DATA_ATLAS_SITE_STEPS,
+])
+
+function dataAtlasPreflightSteps(siteRoot) {
+  return [
+    timedStep('verify-data-atlas-source-decisions', 'node', ['scripts/verify-data-atlas-sources.mjs', 'data/data-atlas/sources.json']),
+    timedStep('verify-data-atlas-immutable-artifacts', 'node', ['scripts/verify-data-atlas-performance.mjs', '--artifacts', siteRoot]),
+    timedStep('verify-data-atlas-active-pages', 'node', ['scripts/verify-data-atlas-performance.mjs', '--active-pages', siteRoot]),
+    timedStep('verify-data-atlas-seo', 'node', ['scripts/verify-data-atlas-performance.mjs', '--seo', siteRoot]),
+    timedStep('verify-data-atlas-privacy', 'node', ['scripts/verify-data-atlas-performance.mjs', '--privacy', siteRoot]),
+    timedStep('verify-data-atlas-performance', 'node', ['scripts/verify-data-atlas-performance.mjs', siteRoot]),
+    timedStep('scan-data-atlas-secrets', 'node', ['scripts/verify-data-atlas-performance.mjs', '--secrets', siteRoot]),
+  ]
+}
+
 export function buildReleasePlan(
   options,
   workspace = workspacePaths(path.join(process.env.TMPDIR || tmpdir(), `${RELEASE_DIRECTORY_PREFIX}${randomUUID()}`)),
@@ -665,10 +928,13 @@ export function buildReleasePlan(
       step('development-integration', 'node', ['scripts/development-integration-sentinel.mjs']),
     ]
   } else if (options.mode === 'production-readiness') {
-    steps = [{ name: 'validate-production-readiness-evidence', kind: 'internal' }]
+    const build = localCoreSteps(workspace)
+    const required = new Set(['repository-preflight', 'build-site-a', 'build-site-b', 'verify-site-a', 'verify-site-b', 'verify-site-reproducibility'])
+    steps = [...build.filter(item => required.has(item.name)), { name: 'validate-production-readiness-evidence', kind: 'internal' }]
   } else {
     throw new Error(`unsupported release mode: ${options.mode}`)
   }
+  steps = [...dataAtlasPreflightSteps(options.siteRoot), ...steps]
   return deepFreeze({ mode: options.mode, evidencePath: options.evidencePath, workspace, steps })
 }
 
@@ -684,6 +950,8 @@ const EVIDENCE_KEYS = [
   'developmentProjectFingerprint',
   'productionProjectFingerprint',
   'artifactManifest',
+  'dataAtlasArtifact',
+  'dataAtlasChecks',
   'databaseTests',
   'readinessEvidence',
   'steps',
@@ -692,6 +960,7 @@ const EVIDENCE_KEYS = [
 const STEP_EVIDENCE_KEYS = ['name', 'status', 'startedAt', 'finishedAt', 'durationMs'].sort()
 const FAILURE_EVIDENCE_KEYS = ['step', 'kind', 'message'].sort()
 const ARTIFACT_MANIFEST_KEYS = ['sha256', 'fileCount'].sort()
+const DATA_ATLAS_ARTIFACT_KEYS = ['sha256', 'fileCount', 'directoryCount'].sort()
 const DATABASE_TESTS_KEYS = ['steps', 'total'].sort()
 const DATABASE_TEST_KEYS = ['name', 'count'].sort()
 const READINESS_COMMON_KEYS = ['schemaVersion', 'type', 'mode', 'status', 'revision', 'finishedAt']
@@ -722,6 +991,75 @@ function validTime(value) {
   return !Number.isNaN(milliseconds) && new Date(milliseconds).toISOString() === value
 }
 
+const DATA_ATLAS_CHECK_KEYS = ['provenance', 'sourceDecisions', 'immutableArtifacts', 'activePages', 'seo', 'privacy', 'performance', 'secrets'].sort()
+const SERVICE_NAME = /^(?:company-employment|certifications|apartments|support-programs|medical-costs)$/
+const boundedCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 20_000
+function assertSiteBinding(report, label) {
+  if (!SHA256.test(report.siteSha256 ?? '') || !boundedCount(report.fileCount) || report.fileCount < 1 || !boundedCount(report.directoryCount) || report.directoryCount < 1) throw new Error(`${label} report has an invalid site binding`)
+}
+function validateServiceRows(rows, keys, label) {
+  if (!Array.isArray(rows) || rows.length < 1 || rows.length > 5) throw new Error(`${label} service report is invalid`)
+  const names = new Set()
+  for (const row of rows) {
+    exactKeys(row, keys, label)
+    if (!SERVICE_NAME.test(row.service ?? '') || names.has(row.service) || typeof row.datasetVersion !== 'string' || row.datasetVersion.length > 128) throw new Error(`${label} service binding is invalid`)
+    names.add(row.service)
+  }
+}
+function validateDataAtlasChecks(checks, revision, artifact, releaseStatus, artifactManifest) {
+  if (checks === null) {
+    if (releaseStatus === 'passed') throw new Error('passed release evidence requires complete Data Atlas checks')
+    return
+  }
+  exactKeys(checks, DATA_ATLAS_CHECK_KEYS, 'Data Atlas checks')
+  const provenance = checks.provenance
+  exactKeys(provenance, ['status', 'revision', 'payloadSha256', 'payloadFileCount', 'payloadDirectoryCount', 'manifestSha256'].sort(), 'Data Atlas provenance')
+  if (releaseStatus !== 'passed' || provenance.manifestSha256 !== artifactManifest?.sha256 || provenance.status !== 'passed' || provenance.revision !== revision || !SHA256.test(provenance.payloadSha256 ?? '') || !boundedCount(provenance.payloadFileCount) || !boundedCount(provenance.payloadDirectoryCount) || !SHA256.test(provenance.manifestSha256 ?? '')
+    || provenance.payloadSha256 !== artifact?.sha256 || provenance.payloadFileCount !== artifact?.fileCount || provenance.payloadDirectoryCount !== artifact?.directoryCount) throw new Error('Data Atlas provenance is invalid')
+  const source = checks.sourceDecisions
+  exactKeys(source, ['status', 'registrySha256', 'sourceCount', 'approvedCount'].sort(), 'Data Atlas source decisions')
+  if (source.status !== 'passed' || !SHA256.test(source.registrySha256 ?? '') || !boundedCount(source.sourceCount) || !boundedCount(source.approvedCount) || source.approvedCount > source.sourceCount) throw new Error('Data Atlas source decision result is invalid')
+  const immutable = checks.immutableArtifacts
+  exactKeys(immutable, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'services'].sort(), 'Data Atlas immutable artifacts')
+  assertSiteBinding(immutable, 'Data Atlas immutable artifacts')
+  validateServiceRows(immutable.services, ['service', 'datasetVersion', 'pointerSha256', 'manifestSha256', 'verifierReceiptSha256', 'pageReceiptsSha256', 'pages', 'records'].sort(), 'Data Atlas immutable artifact')
+  for (const row of immutable.services) if (![row.pointerSha256, row.manifestSha256, row.verifierReceiptSha256, row.pageReceiptsSha256].every(value => SHA256.test(value ?? '')) || !boundedCount(row.pages) || !boundedCount(row.records)) throw new Error('Data Atlas immutable artifact details are invalid')
+  const active = checks.activePages
+  exactKeys(active, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'services', 'pages'].sort(), 'Data Atlas active pages')
+  assertSiteBinding(active, 'Data Atlas active pages')
+  validateServiceRows(active.services, ['service', 'datasetVersion', 'pages'].sort(), 'Data Atlas active pages')
+  if (!boundedCount(active.pages) || active.services.some(row => !boundedCount(row.pages)) || active.services.reduce((sum, row) => sum + row.pages, 0) !== active.pages) throw new Error('Data Atlas active page counts are invalid')
+  const serviceBindings = rows => rows.map(({ service, datasetVersion, pages }) => ({ service, datasetVersion, pages })).sort((a, b) => a.service.localeCompare(b.service))
+  if (JSON.stringify(serviceBindings(immutable.services)) !== JSON.stringify(serviceBindings(active.services))) throw new Error('Data Atlas active pages do not match immutable artifacts')
+  const seo = checks.seo
+  exactKeys(seo, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'services', 'pages', 'indexable'].sort(), 'Data Atlas SEO')
+  assertSiteBinding(seo, 'Data Atlas SEO')
+  if (![seo.services, seo.pages, seo.indexable].every(boundedCount) || seo.services !== immutable.services.length || seo.pages !== active.pages || seo.indexable > seo.pages) throw new Error('Data Atlas SEO result is invalid')
+  for (const [key, label] of [['privacy', 'privacy'], ['secrets', 'secret']]) {
+    const report = checks[key]
+    exactKeys(report, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'checkedFiles'].sort(), `Data Atlas ${label}`)
+    assertSiteBinding(report, `Data Atlas ${label}`)
+    if (report.status !== 'passed' || !boundedCount(report.checkedFiles) || report.checkedFiles !== artifact?.fileCount) throw new Error(`Data Atlas ${label} result is invalid`)
+  }
+  const performance = checks.performance
+  exactKeys(performance, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'services', 'versions', 'budgets', 'gzip', 'browser'].sort(), 'Data Atlas performance')
+  assertSiteBinding(performance, 'Data Atlas performance')
+  if (performance.services !== immutable.services.length || performance.versions !== immutable.services.length || JSON.stringify(performance.budgets) !== JSON.stringify(PERFORMANCE_BUDGETS)) throw new Error('Data Atlas performance summary is invalid')
+  exactKeys(performance.gzip, ['searchIndexes', 'resultShards', 'detailRecords', 'hubJavaScript'].sort(), 'Data Atlas gzip')
+  for (const values of Object.values(performance.gzip)) if (!Array.isArray(values) || values.length > 20_000 || values.some(value => !boundedCount(value))) throw new Error('Data Atlas gzip samples are invalid')
+  exactKeys(performance.browser, ['profile', 'samples'].sort(), 'Data Atlas browser performance')
+  if (JSON.stringify(performance.browser.profile) !== JSON.stringify(LOW_END_MOBILE_PROFILE)) throw new Error('Data Atlas browser profile is invalid')
+  exactKeys(performance.browser.samples, ['initialInteractionMs', 'searchLatencyMs', 'peakHeapBytes', 'sampledPeakHeapBytes', 'heapSampleIntervalMs', 'artifactRequestPaths'].sort(), 'Data Atlas browser samples')
+  const samples = performance.browser.samples
+  if (![samples.initialInteractionMs, samples.searchLatencyMs, samples.peakHeapBytes, samples.sampledPeakHeapBytes, samples.heapSampleIntervalMs].every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)
+    || samples.heapSampleIntervalMs <= 0 || samples.heapSampleIntervalMs > 10
+    || !Array.isArray(samples.artifactRequestPaths) || samples.artifactRequestPaths.length < 1 || samples.artifactRequestPaths.length > 2
+    || samples.artifactRequestPaths.some(value => typeof value !== 'string' || value.startsWith('/') || value.includes('?') || value.includes('#') || value.includes('..'))
+    || samples.initialInteractionMs > PERFORMANCE_BUDGETS.initialInteractionMs || samples.searchLatencyMs > PERFORMANCE_BUDGETS.searchLatencyMs
+    || Math.max(samples.peakHeapBytes, samples.sampledPeakHeapBytes) > PERFORMANCE_BUDGETS.peakHeapBytes) throw new Error('Data Atlas browser samples exceed budget')
+  for (const report of [immutable, active, seo, checks.privacy, performance, checks.secrets]) if (report.status !== 'passed' || report.siteSha256 !== artifact?.sha256 || report.fileCount !== artifact?.fileCount || report.directoryCount !== artifact?.directoryCount) throw new Error('Data Atlas stage reports must bind the exact same site artifact')
+}
+
 export function validateV3ReleaseEvidence(evidence){
   try{return validateOperatorBenefitV3ReleaseDescriptorShape(evidence)}catch{throw new Error('v3 release gate rejected')}
 }
@@ -732,9 +1070,46 @@ export function validateSelectedV3Release(options,evidence){
   return validateV3ReleaseEvidence(evidence)
 }
 
+function validateCanonicalEvidenceSteps(evidence) {
+  const canonical = buildReleasePlan({ mode: evidence.mode, siteRoot: '/canonical-site', evidencePath: '/canonical-evidence' }).steps.map(({ name }) => name)
+  const observed = evidence.steps.map(({ name }) => name)
+  const cleanupAllowed = evidence.mode === 'local' || evidence.mode === 'development'
+  const hasCleanup = observed.at(-1) === 'cleanup-local-supabase'
+  if (hasCleanup && !cleanupAllowed) throw new Error('release evidence canonical step sequence forbids cleanup in this mode')
+  const executed = hasCleanup ? observed.slice(0, -1) : observed
+  if (hasCleanup && executed.length <= DATA_ATLAS_STEPS.size) throw new Error('cleanup evidence is allowed only after the existing release gate starts')
+  if (executed.some((name, index) => name !== canonical[index]) || executed.length > canonical.length) {
+    throw new Error('release evidence must contain the canonical step sequence')
+  }
+  const executedRows = hasCleanup ? evidence.steps.slice(0, -1) : evidence.steps
+  const failedIndexes = executedRows.flatMap((row, index) => row.status === 'failed' ? [index] : [])
+  if (evidence.status === 'passed') {
+    const expected = cleanupAllowed ? [...canonical, 'cleanup-local-supabase'] : canonical
+    if (JSON.stringify(observed) !== JSON.stringify(expected) || evidence.steps.some(row => row.status !== 'passed')) {
+      throw new Error('passed release evidence must contain the exact canonical step sequence')
+    }
+    return
+  }
+  if (failedIndexes.length > 1 || (failedIndexes.length === 1 && failedIndexes[0] !== executedRows.length - 1)) {
+    throw new Error('failed release evidence must be an exact executed prefix ending at the failed step')
+  }
+  if (executedRows.some((row, index) => row.status !== (index === failedIndexes[0] ? 'failed' : 'passed'))) {
+    throw new Error('failed release evidence step statuses are not canonical')
+  }
+  const cleanup = hasCleanup ? evidence.steps.at(-1) : null
+  if (cleanup && !['passed', 'failed'].includes(cleanup.status)) throw new Error('cleanup evidence status is invalid')
+  const primaryStep = failedIndexes.length === 1 ? executedRows.at(-1).name : cleanup?.status === 'failed' ? cleanup.name : null
+  if (primaryStep !== null && evidence.failure.step !== primaryStep) throw new Error('failure evidence must identify the canonical failed step')
+  if (primaryStep === null) {
+    if (executed.length !== 0 || !canonical.includes(evidence.failure.step)) {
+      throw new Error('failed release evidence must identify a canonical pre-execution step')
+    }
+  }
+}
+
 export function validateEvidence(evidence) {
   exactKeys(evidence, EVIDENCE_KEYS, 'release')
-  if (evidence.schemaVersion !== 2) throw new Error('release evidence schemaVersion must be 2')
+  if (evidence.schemaVersion !== 3) throw new Error('release evidence schemaVersion must be 3')
   if (!RUN_ID.test(evidence.runId)) throw new Error('release evidence runId must be a UUID')
   if (!REVISION.test(evidence.revision)) throw new Error('release evidence revision must be a full lowercase Git revision')
   if (!MODES.has(evidence.mode)) throw new Error('release evidence mode is invalid')
@@ -768,6 +1143,20 @@ export function validateEvidence(evidence) {
       throw new Error('release evidence artifactManifest is invalid')
     }
   }
+  if (evidence.dataAtlasArtifact !== null) {
+    exactKeys(evidence.dataAtlasArtifact, DATA_ATLAS_ARTIFACT_KEYS, 'Data Atlas artifact')
+    if (!SHA256.test(evidence.dataAtlasArtifact.sha256)
+      || !Number.isSafeInteger(evidence.dataAtlasArtifact.fileCount)
+      || evidence.dataAtlasArtifact.fileCount < 1
+      || !Number.isSafeInteger(evidence.dataAtlasArtifact.directoryCount)
+      || evidence.dataAtlasArtifact.directoryCount < 1) {
+      throw new Error('release evidence dataAtlasArtifact is invalid')
+    }
+  }
+  if (evidence.status === 'passed' && evidence.dataAtlasArtifact === null) {
+    throw new Error('passed Data Atlas release evidence requires an artifact binding')
+  }
+  validateDataAtlasChecks(evidence.dataAtlasChecks, evidence.revision, evidence.dataAtlasArtifact, evidence.status, evidence.artifactManifest)
   if (evidence.databaseTests !== null) {
     exactKeys(evidence.databaseTests, DATABASE_TESTS_KEYS, 'database tests')
     if (!Array.isArray(evidence.databaseTests.steps) || evidence.databaseTests.steps.length === 0) {
@@ -838,6 +1227,7 @@ export function validateEvidence(evidence) {
       throw new Error('failure evidence values are invalid')
     }
   }
+  validateCanonicalEvidenceSteps(evidence)
   return evidence
 }
 
@@ -879,7 +1269,7 @@ async function readBoundedFile(filesystem, filePath, limit) {
   }
 }
 
-function validateManifestBytes(contents) {
+export function validateManifestBytes(contents) {
   let text
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(contents)
@@ -908,7 +1298,16 @@ function validateManifestBytes(contents) {
   return lines.length
 }
 
-function validateReadinessInput(evidence, expected, revision, now) {
+// Compare the two bounded build manifests and derive only public metadata.
+export function parseReproducibilityManifests(first, second) {
+  const firstBytes = Buffer.from(first)
+  const secondBytes = Buffer.from(second)
+  if (!firstBytes.equals(secondBytes)) throw new Error('reproducibility manifests do not match')
+  const fileCount = validateManifestBytes(firstBytes)
+  return { sha256: createHash('sha256').update(firstBytes).digest('hex'), fileCount }
+}
+
+export function validateReadinessInput(evidence, expected, revision, now) {
   exactKeys(evidence, expected.keys, expected.label)
   if (evidence.schemaVersion !== 1) throw new Error(`${expected.label} evidence schemaVersion must be 1`)
   if (evidence.type !== expected.type) throw new Error(`${expected.label} evidence type must be ${expected.type}`)
@@ -931,7 +1330,7 @@ function validateReadinessInput(evidence, expected, revision, now) {
   }
 }
 
-async function validateProductionReadinessEvidence(options, filesystem, revision, now, verifyV3Descriptor=verifyOperatorBenefitV3ReleaseDescriptor) {
+async function validateProductionReadinessEvidence(options, filesystem, revision, now) {
   if (typeof filesystem.readFile !== 'function') {
     throw new ReleaseFailure('validate-production-readiness-evidence', 'evidence', 'production-readiness filesystem must provide readFile')
   }
@@ -1004,7 +1403,7 @@ async function validateProductionReadinessEvidence(options, filesystem, revision
     const selected=JSON.parse(selectedBytes.toString('utf8'))
     validateV3ReleaseEvidence(selected)
     if(JSON.stringify(selected)!==JSON.stringify(options.v3ReleaseDescriptor))throw new Error('selected v3 release descriptor changed')
-    await verifyV3Descriptor({descriptorPath:options.v3ReleaseDescriptorPath,descriptorSha256:options.v3ReleaseDescriptorSha256,repoRoot:options.repoRoot,head:revision})
+    await verifyOperatorBenefitV3ReleaseDescriptor({descriptorPath:options.v3ReleaseDescriptorPath,descriptorSha256:options.v3ReleaseDescriptorSha256,repoRoot:options.repoRoot,head:revision})
   } catch(error) {
     throw new ReleaseFailure('validate-production-readiness-evidence','evidence',error.message)
   }
@@ -1014,6 +1413,7 @@ async function validateProductionReadinessEvidence(options, filesystem, revision
 function safeFailure(step, result) {
   const sentinel = step.args.find((value) => /sentinel\.mjs$/.test(value))
   const subject = sentinel ?? step.name
+  if (result?.timedOut) return new ReleaseFailure(step.name, 'timeout', `${subject} exceeded its bounded timeout`)
   const exit = Number.isInteger(result?.code) ? `exit code ${result.code}` : `signal ${result?.signal ?? 'unknown'}`
   return new ReleaseFailure(step.name, sentinel ? 'sentinel' : 'command', `${subject} failed with ${exit}`)
 }
@@ -1089,7 +1489,7 @@ function validateMandatoryOrderedTranscript(stepName, result, streamValues) {
   }
 }
 
-function databaseTestCount(stepName, result) {
+export function databaseTestCount(stepName, result) {
   const streamValues = ['stdout', 'stderr'].map((name) => {
     const value = String(result?.[name] ?? '')
     const metadata = result?.streamMetadata?.[name]
@@ -1253,7 +1653,7 @@ export function resolveBrowserExecutable(env = process.env) {
   return realpathSync(discovered)
 }
 
-function defaultExecutablePreflight(plan, repoRoot, env = process.env) {
+export function defaultExecutablePreflight(plan, repoRoot, env = process.env) {
   const executablePaths = env.PATH?.split(path.delimiter).filter(Boolean) ?? []
   const resolved = new Map()
 
@@ -1385,6 +1785,10 @@ async function runHostedProbes(options, dependencies) {
 
 function defaultRunner(repoRoot, signal, spawnImplementation = spawn, killGraceMs = 2_000, parentEnvironment = process.env) {
   return (releaseStep, { ignoreAbort = false } = {}) => new Promise((resolve, reject) => {
+    if (releaseStep.timeoutMs !== undefined && (!Number.isSafeInteger(releaseStep.timeoutMs) || releaseStep.timeoutMs < 1 || releaseStep.timeoutMs > 10 * 60_000)) {
+      reject(new Error('release step timeout is invalid'))
+      return
+    }
     const activeSignal = ignoreAbort ? undefined : signal
     const useProcessGroup = process.platform !== 'win32'
     const child = spawnImplementation(releaseStep.command, releaseStep.args, {
@@ -1403,6 +1807,8 @@ function defaultRunner(repoRoot, signal, spawnImplementation = spawn, killGraceM
     let transcriptTruncated = false
     const transcriptEvents = []
     let escalation
+    let timeout
+    let timedOut = false
     let settled = false
     const append = (current, chunk) => {
       const next = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
@@ -1447,6 +1853,7 @@ function defaultRunner(repoRoot, signal, spawnImplementation = spawn, killGraceM
       if (settled) return
       settled = true
       if (escalation && !useProcessGroup) clearTimeout(escalation)
+      if (timeout) clearTimeout(timeout)
       activeSignal?.removeEventListener('abort', abort)
       callback()
     }
@@ -1465,10 +1872,14 @@ function defaultRunner(repoRoot, signal, spawnImplementation = spawn, killGraceM
       }, killGraceMs)
     }
     activeSignal?.addEventListener('abort', abort, { once: true })
+    if (releaseStep.timeoutMs !== undefined) {
+      timeout = setTimeout(() => { timedOut = true; abort() }, releaseStep.timeoutMs)
+    }
     child.once('error', (error) => finish(() => reject(error)))
     child.once('close', (code, childSignal) => finish(() => resolve({
       code,
       signal: childSignal,
+      timedOut,
       stdout: stdout.toString('utf8'),
       stderr: stderr.toString('utf8'),
       streamMetadata: {
@@ -1485,7 +1896,14 @@ function defaultRunner(repoRoot, signal, spawnImplementation = spawn, killGraceM
   })
 }
 
-async function atomicReplace(evidencePath, contents, filesystem) {
+// Execute one supplied command with the same capture and cancellation rules as the gate.
+// This does not construct a release plan or authorize publication.
+export function runReleaseCommand(releaseStep, { repoRoot, signal, spawnImplementation = spawn, killGraceMs = 2_000, parentEnvironment = process.env, ignoreAbort = false } = {}) {
+  return defaultRunner(repoRoot, signal, spawnImplementation, killGraceMs, parentEnvironment)(releaseStep, { ignoreAbort })
+}
+
+export async function atomicReplaceBytes(evidencePath, contents, filesystem) {
+  if (!(contents instanceof Uint8Array)) throw new TypeError('atomic replacement contents must be bytes')
   const temporary = path.join(path.dirname(evidencePath), `.${path.basename(evidencePath)}.${randomUUID()}.tmp`)
   try {
     await filesystem.writeFile(temporary, contents, { mode: 0o600, flag: 'wx', flush: true })
@@ -1502,10 +1920,11 @@ async function atomicReplace(evidencePath, contents, filesystem) {
 
 async function publishEvidence(evidencePath, evidence, filesystem) {
   validateEvidence(evidence)
-  await atomicReplace(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`, filesystem)
+  await atomicReplaceBytes(evidencePath, Buffer.from(`${JSON.stringify(evidence, null, 2)}\n`), filesystem)
 }
 
-export async function runReleaseGate(options, dependencies = {}) {
+async function runReleaseGateCore(options, dependencies = {}) {
+  if (dependencies.plan !== undefined) throw new Error('caller-controlled release plan is forbidden')
   const scratchRoot = path.resolve(
     dependencies.scratchRoot ?? process.env.TMPDIR ?? tmpdir(),
   )
@@ -1516,6 +1935,11 @@ export async function runReleaseGate(options, dependencies = {}) {
   if (!REVISION.test(revision ?? '')) throw new Error('runReleaseGate requires a full lowercase Git revision')
   const started = timestamp(clock)
   const runId = randomUUID()
+  const buildPlan = dependencies.buildPlan ?? buildReleasePlan
+  buildPlan(
+    options,
+    workspacePaths(path.join(scratchRoot, `${RELEASE_DIRECTORY_PREFIX}${runId}-planned`)),
+  )
 
   const inputEvidencePaths = [
     options.localE2eEvidencePath,
@@ -1527,9 +1951,9 @@ export async function runReleaseGate(options, dependencies = {}) {
     throw new Error('selected output evidence must differ from production-readiness input evidence paths')
   }
   try {
-    await atomicReplace(
+    await atomicReplaceBytes(
       options.evidencePath,
-      '{"schemaVersion":0,"status":"invalidated"}\n',
+      Buffer.from('{"schemaVersion":0,"status":"invalidated"}\n'),
       filesystem,
     )
   } catch {
@@ -1549,11 +1973,6 @@ export async function runReleaseGate(options, dependencies = {}) {
     )
   }
 
-  const ownedWorkspace =
-    !dependencies.plan && (options.mode === 'local' || options.mode === 'development')
-      ? await createReleaseWorkspace(scratchRoot, runId)
-      : undefined
-  const plan = dependencies.plan ?? buildReleasePlan(options, ownedWorkspace)
   const parentEnvironment = dependencies.parentEnvironment ?? process.env
   const usesDefaultRunner = dependencies.runner === undefined
   const runner = dependencies.runner ?? defaultRunner(
@@ -1563,16 +1982,35 @@ export async function runReleaseGate(options, dependencies = {}) {
     dependencies.killGraceMs,
     parentEnvironment,
   )
+  const injectedExecutablePreflight = dependencies.executablePreflight
+  let ownedWorkspace
+  let plan
+  try {
+    ownedWorkspace = await createReleaseWorkspace(scratchRoot, runId)
+    plan = buildPlan(options, ownedWorkspace)
+  } catch (error) {
+    if (ownedWorkspace) {
+      try {
+        await cleanupReleaseWorkspace(ownedWorkspace, scratchRoot)
+      } catch (cleanupError) {
+        throw new Error(`${error.message}; cleanup also failed: ${cleanupError.message}`, { cause: error })
+      }
+    }
+    throw error
+  }
   const executablePreflight =
-    dependencies.executablePreflight ??
+    injectedExecutablePreflight ??
     (() => defaultExecutablePreflight(plan, repoRoot, parentEnvironment))
 
   const steps = []
   let artifactManifest = null
+  let dataAtlasArtifact = null
+  const dataAtlasChecks = {}
   let readinessEvidence = null
   const databaseTestSteps = []
   let primaryFailure
   let cleanupFailure
+  let existingGateStarted = false
   let resolvedExecutables
 
   if (usesDefaultRunner) {
@@ -1592,11 +2030,12 @@ export async function runReleaseGate(options, dependencies = {}) {
         throw new ReleaseFailure(releaseStep.name, 'signal', `release gate aborted by ${dependencies.signal.reason ?? 'signal'}`)
       }
       if (releaseStep.kind === 'internal') {
-        if (releaseStep.name !== 'validate-production-readiness-evidence') {
+        if (releaseStep.name === 'validate-production-readiness-evidence') {
+          result = await validateProductionReadinessEvidence(options, filesystem, revision, stepStarted)
+          readinessEvidence = result.readinessEvidence
+        } else {
           throw new ReleaseFailure(releaseStep.name, 'configuration', `unsupported internal release step: ${releaseStep.name}`)
         }
-        result = await validateProductionReadinessEvidence(options, filesystem, revision, stepStarted, dependencies.verifyV3Descriptor)
-        readinessEvidence = result.readinessEvidence
       } else {
         const resolvedStep = {
           ...releaseStep,
@@ -1616,6 +2055,29 @@ export async function runReleaseGate(options, dependencies = {}) {
         throw new ReleaseFailure(releaseStep.name, 'signal', `release gate aborted by ${dependencies.signal.reason ?? 'signal'}`)
       }
       if (result?.code !== 0) throw safeFailure(releaseStep, result)
+      if (DATA_ATLAS_STEPS.has(releaseStep.name)) {
+        let report = result.report
+        if (!report) {
+          try { report = JSON.parse(result.stdout?.trim() ?? '') } catch {
+            throw new ReleaseFailure(releaseStep.name, 'evidence', 'Data Atlas check output is not valid JSON')
+          }
+        }
+        const snapshot = await siteSnapshotForRelease(options.siteRoot)
+        const observed = { sha256: snapshot.siteSha256, fileCount: snapshot.fileCount, directoryCount: snapshot.directoryCount }
+        if (dataAtlasArtifact !== null && JSON.stringify(dataAtlasArtifact) !== JSON.stringify(observed)) throw new ReleaseFailure(releaseStep.name, 'evidence', 'site artifact changed between Data Atlas checks')
+        dataAtlasArtifact = observed
+        if (DATA_ATLAS_SITE_STEPS.has(releaseStep.name) && (report?.siteSha256 !== observed.sha256 || report?.fileCount !== observed.fileCount || report?.directoryCount !== observed.directoryCount)) throw new ReleaseFailure(releaseStep.name, 'evidence', 'Data Atlas check output lacks the exact artifact binding')
+        const key = ({
+          'verify-data-atlas-source-decisions': 'sourceDecisions',
+          'verify-data-atlas-immutable-artifacts': 'immutableArtifacts',
+          'verify-data-atlas-active-pages': 'activePages',
+          'verify-data-atlas-seo': 'seo',
+          'verify-data-atlas-privacy': 'privacy',
+          'verify-data-atlas-performance': 'performance',
+          'scan-data-atlas-secrets': 'secrets',
+        })[releaseStep.name]
+        dataAtlasChecks[key] = report
+      }
       if (releaseStep.name === 'repository-preflight' && result.stdout?.trim()) {
         throw new ReleaseFailure(releaseStep.name, 'preflight', 'repository-preflight requires a clean Git working tree')
       }
@@ -1645,20 +2107,17 @@ export async function runReleaseGate(options, dependencies = {}) {
         } catch {
           throw new ReleaseFailure(releaseStep.name, 'evidence', 'reproducibility manifests could not be read')
         }
-        const firstBytes = Buffer.from(first)
-        const secondBytes = Buffer.from(second)
-        if (!firstBytes.equals(secondBytes)) {
-          throw new ReleaseFailure(releaseStep.name, 'evidence', 'reproducibility manifests do not match')
-        }
-        let fileCount
         try {
-          fileCount = validateManifestBytes(firstBytes)
+          artifactManifest = parseReproducibilityManifests(first, second)
         } catch (error) {
           throw new ReleaseFailure(releaseStep.name, 'evidence', error.message)
         }
-        artifactManifest = {
-          sha256: createHash('sha256').update(firstBytes).digest('hex'),
-          fileCount,
+        const payloadBinding = await bindReproducibleSite(plan.workspace.siteA, options.siteRoot)
+        dataAtlasChecks.provenance = {
+          status: 'passed',
+          revision,
+          ...payloadBinding,
+          manifestSha256: artifactManifest.sha256,
         }
       }
       if (!ignoreAbort && dependencies.signal?.aborted) {
@@ -1682,23 +2141,27 @@ export async function runReleaseGate(options, dependencies = {}) {
 
   try {
     if (primaryFailure) throw primaryFailure
-    for (const releaseStep of plan.steps) await execute(releaseStep)
+    for (const releaseStep of plan.steps) {
+      if (!DATA_ATLAS_STEPS.has(releaseStep.name)) existingGateStarted = true
+      await execute(releaseStep)
+    }
     validateSelectedV3Release(options,options.v3ReleaseDescriptor)
   } catch (error) {
     primaryFailure = error
   } finally {
-    if (options.mode === 'local' || options.mode === 'development') {
+    if ((options.mode === 'local' || options.mode === 'development')
+      && (!options.siteRoot || existingGateStarted)) {
       try {
         await execute(cleanupStep(), { ignoreAbort: true })
       } catch (error) {
         cleanupFailure = error
       }
-      if (ownedWorkspace) {
-        try {
-          await cleanupReleaseWorkspace(ownedWorkspace, scratchRoot)
-        } catch (error) {
-          cleanupFailure ??= new ReleaseFailure('cleanup-release-artifacts', 'cleanup', 'cleanup-release-artifacts could not be completed')
-        }
+    }
+    if (ownedWorkspace) {
+      try {
+        await cleanupReleaseWorkspace(ownedWorkspace, scratchRoot)
+      } catch (error) {
+        cleanupFailure ??= new ReleaseFailure('cleanup-release-artifacts', 'cleanup', 'cleanup-release-artifacts could not be completed')
       }
     }
   }
@@ -1706,7 +2169,7 @@ export async function runReleaseGate(options, dependencies = {}) {
   const failure = primaryFailure ?? cleanupFailure
   const finished = timestamp(clock)
   const evidence = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     runId,
     revision,
     mode: options.mode,
@@ -1717,6 +2180,8 @@ export async function runReleaseGate(options, dependencies = {}) {
     developmentProjectFingerprint: options.developmentProjectFingerprint ?? options.projectFingerprint ?? null,
     productionProjectFingerprint: options.productionProjectFingerprint ?? null,
     artifactManifest,
+    dataAtlasArtifact,
+    dataAtlasChecks: !failure && Object.keys(dataAtlasChecks).length === DATA_ATLAS_CHECK_KEYS.length ? dataAtlasChecks : null,
     databaseTests: databaseTestSteps.length > 0
       ? {
           steps: databaseTestSteps,
@@ -1738,7 +2203,7 @@ export async function runReleaseGate(options, dependencies = {}) {
   return evidence
 }
 
-export async function runReleaseGateWithSignals(options, dependencies = {}, signalTarget = process) {
+async function runReleaseGateWithSignalsCore(options, dependencies, signalTarget = process) {
   const controller = new AbortController()
   const handlers = new Map()
   for (const signal of ['SIGINT', 'SIGTERM']) {
@@ -1749,10 +2214,59 @@ export async function runReleaseGateWithSignals(options, dependencies = {}, sign
     signalTarget.on(signal, handler)
   }
   try {
-    return await runReleaseGate(options, { ...dependencies, signal: controller.signal })
+    return await runReleaseGateCore(options, { ...dependencies, signal: controller.signal })
   } finally {
     for (const [signal, handler] of handlers) signalTarget.removeListener(signal, handler)
   }
+}
+
+function trustedReleaseDependencies(signal) {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  let revision
+  try {
+    revision = resolveRepositoryHead(repoRoot)
+  } catch (error) {
+    throw new Error('unable to determine release Git revision from trusted repository metadata', { cause: error })
+  }
+  if (!REVISION.test(revision)) throw new Error('unable to determine release Git revision from trusted repository metadata')
+  return {
+    repoRoot,
+    revision,
+    signal,
+    developmentUrl: process.env.DEVELOPMENT_SUPABASE_URL,
+    fetch: globalThis.fetch,
+  }
+}
+
+function trustedReleaseOptionsContext() {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  let packageJson
+  try {
+    packageJson = JSON.parse(readFileSync(path.join(repoRoot, 'community-app/package.json'), 'utf8'))
+  } catch (error) {
+    throw new Error('unable to read the trusted release package configuration', { cause: error })
+  }
+  return {
+    repoRoot,
+    nodeVersion: process.versions.node,
+    packageJson,
+    env: process.env,
+    lstatSync,
+    realpathSync,
+    accessSync,
+  }
+}
+
+export async function runReleaseGate(options) {
+  if (arguments.length !== 1) throw new Error('runReleaseGate does not accept caller-controlled dependencies')
+  const validatedOptions = validateReleaseOptions(options, trustedReleaseOptionsContext())
+  return runReleaseGateCore(validatedOptions, trustedReleaseDependencies())
+}
+
+export async function runReleaseGateWithSignals(options) {
+  if (arguments.length !== 1) throw new Error('runReleaseGateWithSignals does not accept caller-controlled dependencies')
+  const validatedOptions = validateReleaseOptions(options, trustedReleaseOptionsContext())
+  return runReleaseGateWithSignalsCore(validatedOptions, trustedReleaseDependencies(), process)
 }
 
 async function main() {
@@ -1766,14 +2280,7 @@ async function main() {
     realpathSync,
     accessSync,
   })
-  const revisionResult = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', shell: false })
-  if (revisionResult.status !== 0) throw new Error('unable to determine release Git revision')
-  await runReleaseGateWithSignals(options, {
-    repoRoot,
-    revision: revisionResult.stdout.trim(),
-    developmentUrl: process.env.DEVELOPMENT_SUPABASE_URL,
-    fetch: globalThis.fetch,
-  })
+  await runReleaseGateWithSignals(options)
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

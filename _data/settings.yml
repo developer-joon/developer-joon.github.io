@@ -15,9 +15,25 @@ menu_settings:
     - title: "Community"
       url: "/community/"
       no_ajax: true
-    - title: "Benefit Atlas"
-      url: "/community/benefits/"
+      current_paths:
+        - "/community"
+      current_prefixes:
+        - "/community/"
+      current_exclude_paths:
+        - "/community/benefits"
+      current_exclude_prefixes:
+        - "/community/benefits/"
+    - title: "Data Atlas"
+      url: "/data/"
       no_ajax: true
+      current_paths:
+        - "/data"
+        - "/benefits"
+        - "/community/benefits"
+      current_prefixes:
+        - "/data/"
+        - "/benefits/"
+        - "/community/benefits/"
     - title: "app: kkorinote"
       url: "/kkorinote/"
       no_ajax: true

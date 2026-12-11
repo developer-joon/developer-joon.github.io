@@ -1,8 +1,9 @@
 /// <reference types="node" />
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { dataAtlasRouteMatrix } from '../test/dataAtlasRouteMatrix'
 
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8')
 
@@ -29,6 +30,92 @@ const communityCss = read('src/styles/community.css')
 const benefitsCss = read('src/styles/benefits.css')
 const jekyllHeaderScss = read('../_sass/_includes/_header.scss')
 const jekyllSettings = read('../_data/settings.yml')
+const jekyllHeader = read('../_includes/header.html')
+const jekyllLayout = read('../_layouts/default.html')
+const personalSource = read('../js/personal.js')
+const personalProduction = read('../js/personal-min.js')
+const menuCurrentPath = resolve(process.cwd(), '../js/menu-current.js')
+const menuCurrentSource = existsSync(menuCurrentPath) ? readFileSync(menuCurrentPath, 'utf8') : ''
+
+type MenuCurrentPolicy = {
+  paths: string[]
+  prefixes: string[]
+  excludePaths: string[]
+  excludePrefixes: string[]
+}
+
+type JekyllMenuItem = MenuCurrentPolicy & {
+  title: string
+  url: string
+}
+
+function readJekyllMenuItems(): JekyllMenuItem[] {
+  const menuBlock = jekyllSettings.match(/^menu_settings:\n {2}menu_items:\n(?<items>(?: {4}.*\n|\s*\n)*)/mu)?.groups?.items
+  if (!menuBlock) throw new Error('menu_settings.menu_items not found')
+
+  const itemMatches = [...menuBlock.matchAll(/^ {4}- title: ["'](?<title>[^"']+)["']\n(?<body>(?: {6}.*\n|\s*\n)*)/gmu)]
+  const values = (body: string, key: 'current_paths' | 'current_prefixes' | 'current_exclude_paths' | 'current_exclude_prefixes') => {
+    const block = body.match(new RegExp(`^ {6}${key}:\\n(?<values>(?: {8}- ["'][^"']+["']\\n)+)`, 'mu'))?.groups?.values
+    return block
+      ? [...block.matchAll(/^ {8}- ["'](?<value>[^"']+)["']$/gmu)].map((match) => match.groups!.value)
+      : []
+  }
+
+  return itemMatches.map((match) => {
+    const title = match.groups!.title
+    const body = match.groups!.body
+    const url = body.match(/^ {6}url: ["'](?<value>[^"']+)["']$/mu)?.groups?.value
+    if (!url) throw new Error(`${title} menu URL not found`)
+    return {
+      title,
+      url,
+      paths: values(body, 'current_paths'),
+      prefixes: values(body, 'current_prefixes'),
+      excludePaths: values(body, 'current_exclude_paths'),
+      excludePrefixes: values(body, 'current_exclude_prefixes'),
+    }
+  })
+}
+
+function readJekyllCurrentPolicy(title: string) {
+  const item = readJekyllMenuItems().find((candidate) => candidate.title === title)
+  if (!item) throw new Error(`${title} menu item not found`)
+  return item
+}
+
+function policyMatches(policy: MenuCurrentPolicy, pathname: string) {
+  const included = policy.paths.includes(pathname)
+    || policy.prefixes.some((prefix) => pathname.slice(0, prefix.length) === prefix)
+  const excluded = policy.excludePaths.includes(pathname)
+    || policy.excludePrefixes.some((prefix) => pathname.slice(0, prefix.length) === prefix)
+  return included && !excluded
+}
+
+function renderJekyllMenuFixture() {
+  const root = document.createElement('nav')
+  for (const item of readJekyllMenuItems()) {
+    const link = document.createElement('a')
+    link.className = 'menu__list__item__link'
+    link.href = item.url
+    link.textContent = item.title
+    link.dataset.currentPaths = JSON.stringify(item.paths)
+    link.dataset.currentPrefixes = JSON.stringify(item.prefixes)
+    link.dataset.currentExcludePaths = JSON.stringify(item.excludePaths)
+    link.dataset.currentExcludePrefixes = JSON.stringify(item.excludePrefixes)
+    root.append(link)
+  }
+  return root
+}
+
+function installMenuCurrentRuntime() {
+  delete (window as Window & { applyMenuCurrentState?: unknown }).applyMenuCurrentState
+  Function('window', 'document', menuCurrentSource)(window, document)
+  const runtime = (window as Window & {
+    applyMenuCurrentState?: (root: ParentNode) => void
+  }).applyMenuCurrentState
+  expect(runtime, 'menu-current.js must expose window.applyMenuCurrentState').toBeTypeOf('function')
+  return runtime!
+}
 const entryHtml = [
   'index.html',
   'write/index.html',
@@ -661,9 +748,115 @@ describe('shared shell contract', () => {
     }
   })
 
-  it('exposes the benefits explorer in the Jekyll menu with full-document navigation', () => {
-    expect(jekyllSettings).toMatch(/- title: "Benefit Atlas"\s+url: "\/community\/benefits\/"\s+no_ajax: true/)
-    expect(jekyllSettings).not.toContain('- title: "기업 복지 탐색기"')
+  it('exposes one authoritative Data Atlas Jekyll item with full-document navigation', () => {
+    expect(jekyllSettings.match(/- title: "Data Atlas"/g)).toHaveLength(1)
+    expect(jekyllSettings).toMatch(/- title: "Data Atlas"\s+url: "\/data\/"\s+no_ajax: true/)
+    expect(jekyllSettings).not.toContain('- title: "Benefit Atlas"')
+  })
+
+  it.each(dataAtlasRouteMatrix)(
+    'applies both configured Jekyll menu policies to $pathname',
+    ({ pathname, dataAtlasCurrent, communityCurrent }) => {
+      expect(policyMatches(readJekyllCurrentPolicy('Data Atlas'), pathname)).toBe(dataAtlasCurrent)
+      expect(policyMatches(readJekyllCurrentPolicy('Community'), pathname)).toBe(communityCurrent)
+    },
+  )
+
+  it('executes the settings-derived browser policy across the shared route matrix', () => {
+    const root = renderJekyllMenuFixture()
+    const runtime = installMenuCurrentRuntime()
+    const dataAtlas = [...root.querySelectorAll('a')].find((link) => link.textContent === 'Data Atlas')!
+    const community = [...root.querySelectorAll('a')].find((link) => link.textContent === 'Community')!
+
+    for (const { pathname, dataAtlasCurrent, communityCurrent } of dataAtlasRouteMatrix) {
+      document.body.dataset.pageUrl = pathname
+      runtime(root)
+
+      expect(dataAtlas.classList.contains('active-link'), pathname).toBe(dataAtlasCurrent)
+      expect(dataAtlas.getAttribute('aria-current'), pathname).toBe(dataAtlasCurrent ? 'page' : null)
+      expect(community.classList.contains('active-link'), pathname).toBe(communityCurrent)
+      expect(community.getAttribute('aria-current'), pathname).toBe(communityCurrent ? 'page' : null)
+    }
+  })
+
+  it('recomputes current state without stale links and preserves exact-link fallback', () => {
+    const root = renderJekyllMenuFixture()
+    const runtime = installMenuCurrentRuntime()
+    const link = (title: string) => [...root.querySelectorAll('a')].find((candidate) => candidate.textContent === title)!
+
+    document.body.dataset.pageUrl = '/data/company'
+    runtime(root)
+    expect(link('Data Atlas')).toHaveAttribute('aria-current', 'page')
+    expect(link('Community')).not.toHaveAttribute('aria-current')
+
+    document.body.dataset.pageUrl = '/community/posts/example'
+    runtime(root)
+    expect(link('Data Atlas')).not.toHaveAttribute('aria-current')
+    expect(link('Community')).toHaveAttribute('aria-current', 'page')
+
+    document.body.dataset.pageUrl = '/about'
+    runtime(root)
+    expect(link('Community')).not.toHaveAttribute('aria-current')
+    expect(link('About')).toHaveClass('active-link')
+    expect(link('About')).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('falls back to window.location only when body data-page-url is missing', () => {
+    const root = renderJekyllMenuFixture()
+    const runtime = installMenuCurrentRuntime()
+    const about = [...root.querySelectorAll('a')].find((candidate) => candidate.textContent === 'About')!
+
+    document.body.removeAttribute('data-page-url')
+    window.history.replaceState(null, '', '/about')
+    runtime(root)
+
+    expect(about).toHaveClass('active-link')
+    expect(about).toHaveAttribute('aria-current', 'page')
+    window.history.replaceState(null, '', '/')
+  })
+
+  it('emits the settings policy for the runtime and loads it before the production navigation asset', () => {
+    for (const attribute of [
+      'data-current-paths',
+      'data-current-prefixes',
+      'data-current-exclude-paths',
+      'data-current-exclude-prefixes',
+    ]) {
+      expect(jekyllHeader).toContain(attribute)
+    }
+    expect(jekyllHeader).toMatch(/\| jsonify \| escape/)
+    expect(jekyllLayout).toContain("'/js/menu-current.js' | relative_url")
+    expect(jekyllLayout.indexOf("'/js/menu-current.js' | relative_url"))
+      .toBeLessThan(jekyllLayout.indexOf("'/js/personal-min.js' | relative_url"))
+  })
+
+  it('delegates initial and AJAX menu state to the tested runtime in source and production assets', () => {
+    for (const asset of [personalSource, personalProduction]) {
+      expect(asset).toContain('applyMenuCurrentState')
+      expect(asset).not.toMatch(/active-link[^\n]{0,160}removeClass|removeClass\(["']active-link["']\)/)
+      expect(asset.match(/applyMenuCurrentState\(document\)/g)).toHaveLength(1)
+      expect(asset).not.toMatch(/applyMenuCurrentState\(document\s*,/)
+    }
+  })
+
+  it('generically consumes configured current paths and dynamically sized prefixes', () => {
+    expect(jekyllHeader).toContain('item.current_paths')
+    expect(jekyllHeader).toContain('item.current_prefixes')
+    expect(jekyllHeader).toContain('item.current_exclude_paths')
+    expect(jekyllHeader).toContain('item.current_exclude_prefixes')
+    expect(jekyllHeader).toContain('item.url == page.url')
+    expect(jekyllHeader).toMatch(/assign prefix_size = prefix \| size/)
+    expect(jekyllHeader).toMatch(/slice: 0, prefix_size/)
+    expect(jekyllHeader).not.toMatch(/slice:\s*0,\s*\d+/)
+    expect(jekyllHeader).not.toMatch(/Benefit Atlas|menu_title|menu_url/)
+  })
+
+  it('uses settings labels and URLs without the old Benefit Atlas rewrite exception', () => {
+    expect(jekyllHeader).toContain('href="{{ item.url | relative_url }}"')
+    expect(jekyllHeader).toContain('{{ item.title }}')
+    expect(jekyllHeader).not.toContain("{% if item.title == 'Benefit Atlas' %}")
+    expect(jekyllHeader).not.toContain("{% assign menu_title = 'Benefits' %}")
+    expect(jekyllHeader).not.toContain("{% assign menu_url = '/benefits/' %}")
   })
 
   it('keeps the Benefit Atlas hero full bleed with the shared responsive inner wrap', () => {

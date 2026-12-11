@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "opendart-employees",
+  "locator": "https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS002&apiId=2019011",
+  "snapshotSha256": "6ea18c6f8687ce19009f720fd784bf74ec1ba8a4d1c9c9a4a9e76cac955582b3",
+  "observedAt": "2026-12-06T05:49:20+09:00",
+  "implementerActor": "conan-implementer",
+  "reviewRuleVersion": "data-atlas-source-review-v1",
+  "status": "draft"
+}

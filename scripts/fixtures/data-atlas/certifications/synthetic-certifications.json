@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "certifications-fixture-v1",
+  "fixtureKind": "synthetic",
+  "mode": "synthetic",
+  "scopeText": "Synthetic mechanism fixture only; not real data.",
+  "generatedAt": "2026-12-07T00:00:00Z",
+  "sources": {
+    "hrdkorea-ntq-exam-fees": [{"qualificationId":"T100","stage":"written","amount":"20000","sourceObservedAt":"2026-12-01T00:00:00Z"}],
+    "hrdkorea-ntq-exam-schedules": [
+      {"qualificationId":"T100","year":2026,"round":1,"stage":"written","registrationStart":"2026-01-01","registrationEnd":"2026-01-05","examStart":"2026-02-01","examEnd":"2026-02-01","resultDate":"2026-02-15","sourceObservedAt":"2026-12-01T00:00:00Z"},
+      {"qualificationId":"T100","year":2026,"round":1,"stage":"practical","registrationStart":"2026-03-01","registrationEnd":"2026-03-05","examStart":"2026-04-01","examEnd":"2026-04-05","resultDate":"2026-04-20","sourceObservedAt":"2026-12-01T00:00:00Z"},
+      {"qualificationId":"T100","year":2027,"round":2,"stage":"interview","registrationStart":"2027-05-01","registrationEnd":"2027-05-05","examStart":"2027-06-01","examEnd":"2027-06-01","resultDate":"2027-06-20","sourceObservedAt":"2026-12-06T00:00:00Z"}
+    ],
+    "hrdkorea-ntq-qualification-metadata": [{"qualificationId":"T100","name":"Synthetic Data Technician","grade":"technical","jobField":"Synthetic IT","officialUrl":"https://example.go.kr/qualification/T100","sourceObservedAt":"2026-12-01T00:00:00Z"}],
+    "hrdkorea-ntq-qualification-statistics": [
+      {"qualificationId":"T100","year":2025,"round":1,"stage":"written","examinees":"100","passed":"50","passRate":"50.0","sourceObservedAt":"2026-01-01T00:00:00Z"},
+      {"qualificationId":"T100","year":2025,"round":2,"stage":"practical","examinees":"0","passed":"0","passRate":null,"sourceObservedAt":"2026-01-01T00:00:00Z"}
+    ]
+  }
+}

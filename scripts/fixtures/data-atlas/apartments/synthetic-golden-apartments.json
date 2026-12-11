@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "apartment-management-cost-fixture-v1",
+  "fixtureKind": "synthetic-golden",
+  "mode": "synthetic",
+  "scopeText": "Synthetic golden K-apt-shaped complex-level aggregates for tests only; not real production data.",
+  "generatedAt": "2026-12-01T00:00:00+09:00",
+  "unitContract": {
+    "totalUnit": "KRW",
+    "areaUnit": "m2",
+    "perAreaUnit": "KRW/m2",
+    "decimalScale": 2,
+    "rounding": "ROUND_HALF_UP",
+    "equation": "amountPerArea=amountTotal/floorArea"
+  },
+  "freshnessContract": {
+    "zone": "Asia/Seoul",
+    "freshThrough": "first-day-of-second-following-month-at-00:00:00+09:00-inclusive"
+  },
+  "sources": {
+    "kapt-apartment-basic-information-api": [
+      {
+        "kaptCode": "SYNTH-KAPT-0001",
+        "referenceMonth": "2026-10",
+        "name": "Synthetic Golden Apartments",
+        "region": "Synthetic Seoul",
+        "householdCount": 10,
+        "floorArea": "1000.00",
+        "heatingType": "district",
+        "useApprovalDate": "2020-01-02",
+        "sourceObservedAt": "2026-11-15T12:00:00+09:00"
+      }
+    ],
+    "kapt-common-management-cost-api": [
+      {
+        "kaptCode": "SYNTH-KAPT-0001",
+        "referenceMonth": "2026-10",
+        "kind": "common-management",
+        "status": "reported_value",
+        "amountTotal": "100000.00",
+        "amountPerArea": "100.00",
+        "sourceObservedAt": "2026-11-20T12:00:00+09:00"
+      }
+    ],
+    "kapt-individual-usage-cost-api": [
+      {
+        "kaptCode": "SYNTH-KAPT-0001",
+        "referenceMonth": "2026-10",
+        "kind": "individual-usage",
+        "status": "reported_zero",
+        "amountTotal": "0.00",
+        "amountPerArea": "0.00",
+        "sourceObservedAt": "2026-11-21T12:00:00+09:00"
+      }
+    ],
+    "kapt-long-term-repair-reserve-api": [
+      {
+        "kaptCode": "SYNTH-KAPT-0001",
+        "referenceMonth": "2026-10",
+        "kind": "long-term-repair-reserve",
+        "status": "missing",
+        "amountTotal": null,
+        "amountPerArea": null,
+        "sourceObservedAt": "2026-11-22T12:00:00+09:00"
+      }
+    ]
+  }
+}

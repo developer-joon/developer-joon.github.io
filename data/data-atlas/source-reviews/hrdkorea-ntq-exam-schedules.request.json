@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "hrdkorea-ntq-exam-schedules",
+  "locator": "https://www.data.go.kr/data/15003029/openapi.do",
+  "snapshotSha256": "8b1ceae5f8b4dfb0c6b21982a490d39a2192da57bc7463f2c9675f6c2b77b3c3",
+  "observedAt": "2026-12-06T17:39:59+09:00",
+  "implementerActor": "conan-certification-source-preparer",
+  "reviewRuleVersion": "source-review-v1",
+  "status": "draft"
+}
