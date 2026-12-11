@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "scripts/fixtures/data-atlas/certifications/synthetic-certifications.json"
 SCHEMA = ROOT / "data/data-atlas/schemas/certification-v1.schema.json"
 REGISTRY = ROOT / "data/data-atlas/sources.json"
-REGISTRY_SHA256 = "be9f002f1211984f9ca92345464446c13ff1cb3fbff00266128be19cb7bdc393"
+REGISTRY_SHA256 = "4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66"
 SOURCE_IDS = ["hrdkorea-ntq-exam-fees", "hrdkorea-ntq-exam-schedules", "hrdkorea-ntq-qualification-metadata", "hrdkorea-ntq-qualification-statistics"]
 
 

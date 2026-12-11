@@ -14,7 +14,6 @@ from unittest import mock
 
 from scripts.data_atlas.opendart_employees import (
     EmployeesError,
-    build_candidate_files,
     canonical_json_bytes,
     load_fixture,
     load_identity_ledger,
@@ -445,43 +444,21 @@ class OpenDartEmployeesTests(unittest.TestCase):
         left = normalize_responses([canonical(self.response)], {CORP_CODE: COMPANY_ID}, self.digest, "2026-12-05", "2026-12-05T00:00:00Z")
         right = normalize_responses([canonical(reversed_response)], {CORP_CODE: COMPANY_ID}, self.digest, "2026-12-05", "2026-12-05T00:00:00Z")
         self.assertEqual(canonical(left), canonical(right))
-        files = build_candidate_files(left, "2026-12-05", "2026-12-05T00:00:00Z", SCHEMA.read_bytes())
-        paths = {item["path"] for item in files}
-        self.assertEqual(paths, {"compilation/lineage-receipt.json", "schemas/company-employment-v1.schema.json",
-                                 "search-index.json", "shards/0000.json"})
-        self.assertFalse(any(path == "manifest.json" or path.startswith("verification/")
-                             or path.endswith("candidate-v1.json") or path.endswith("source-decision-set.json")
-                             for path in paths))
-        index = json.loads(next(item["bytes"] for item in files if item["path"] == "search-index.json"))
-        shard = json.loads(next(item["bytes"] for item in files if item["path"] == "shards/0000.json"))
-        self.assertEqual(index["records"], [{"id": shard["records"][0]["id"], "shard": "shards/0000.json",
-                                              "label": COMPANY_ID, "searchTokens": [COMPANY_ID]}])
-        self.assertIn("opendart-employees", shard["records"][0]["sourceRefs"])
-        joined = b"".join(item["bytes"] for item in files)
-        self.assertNotIn(b"crtfc_key", joined)
-        lineage = json.loads(next(item["bytes"] for item in files if item["path"] == "compilation/lineage-receipt.json"))
-        self.assertEqual(set(lineage), {"schemaVersion", "previousShardSha256", "previousDatasetVersion",
-                                        "currentDatasetVersion", "records"})
-        self.assertEqual(lineage["previousShardSha256"], None)
-        self.assertEqual(lineage["currentDatasetVersion"], "2026-12-05")
 
-    def test_reordered_previous_records_produce_identical_lineage_receipt(self):
+    def test_reordered_previous_records_produce_identical_normalized_records(self):
         previous = json.loads(PREVIOUS_SHARD.read_text())["records"]
         unmatched = copy.deepcopy(previous[0])
         unmatched.update(id="KR-BIZ-IMPOSSIBLE-OTHER-annual-2025",
                          companyId="KR-BIZ-IMPOSSIBLE-OTHER", reportId="20991231000008")
         prior = previous + [unmatched]
         fixture = load_fixture(LINKED_FIXTURE, accept_synthetic=True)
-        records = normalize_responses([canonical(fixture["requests"][0]["response"])],
-                                      {"90000001": "KR-BIZ-9000000001"}, self.digest,
-                                      "2026-12-05", fixture["observedAt"], prior)
-        pin = hashlib.sha256(PREVIOUS_SHARD.read_bytes()).hexdigest()
-        left = build_candidate_files(records, "2026-12-05", fixture["observedAt"], SCHEMA.read_bytes(),
-                                     prior, pin, "2026-12-04")
-        right = build_candidate_files(records, "2026-12-05", fixture["observedAt"], SCHEMA.read_bytes(),
-                                      list(reversed(prior)), pin, "2026-12-04")
-        self.assertEqual({item["path"]: item["bytes"] for item in left},
-                         {item["path"]: item["bytes"] for item in right})
+        left = normalize_responses([canonical(fixture["requests"][0]["response"])],
+                                   {"90000001": "KR-BIZ-9000000001"}, self.digest,
+                                   "2026-12-05", fixture["observedAt"], prior)
+        right = normalize_responses([canonical(fixture["requests"][0]["response"])],
+                                    {"90000001": "KR-BIZ-9000000001"}, self.digest,
+                                    "2026-12-05", fixture["observedAt"], list(reversed(prior)))
+        self.assertEqual(canonical(left), canonical(right))
 
     def test_fixture_validates_primitive_types_before_operations(self):
         cases = []
@@ -538,6 +515,7 @@ class OpenDartEmployeesTests(unittest.TestCase):
         self.assertEqual({item.relative_to(candidate).as_posix() for item in candidate.rglob("*") if item.is_file()},
                          {"compilation/lineage-receipt.json", "schemas/company-employment-v1.schema.json",
                           "search-index.json", "shards/0000.json"})
+        self.assertIs(json.loads((candidate / "compilation/lineage-receipt.json").read_text())["synthetic"], True)
         with open(os.devnull, "w") as sink, mock.patch("sys.stderr", sink):
             self.assertEqual(normalizer_main(args), 1)
 

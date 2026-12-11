@@ -18,13 +18,13 @@ type ExpectedRouteMetadata = {
 const expectedRouteMetadata = {
   '/benefits/': {
     input: './benefits-root/index.html',
-    canonical: 'https://breadlab.ai/benefits/',
+    canonical: 'https://www.breadlab.ai/benefits/',
     robots: 'index,follow',
     observedRobots: 'index,follow',
   },
   '/benefits/company/': {
     input: './benefits-root/company/index.html',
-    canonical: 'https://breadlab.ai/benefits/company/',
+    canonical: 'https://www.breadlab.ai/benefits/company/',
     robots: 'noindex,follow',
     observedRobots: 'index,follow',
   },

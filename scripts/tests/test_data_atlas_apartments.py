@@ -21,7 +21,7 @@ from scripts.data_atlas.apartments import (
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "scripts/fixtures/data-atlas/apartments/synthetic-golden-apartments.json"
 REGISTRY = ROOT / "data/data-atlas/sources.json"
-REGISTRY_SHA256 = "79b420d9740cb5bde407262600d206f46089ece34fb9214b404846862436b679"
+REGISTRY_SHA256 = "4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66"
 GENERATED = "2026-12-01T00:00:00+09:00"
 
 

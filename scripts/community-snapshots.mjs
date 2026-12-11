@@ -18,8 +18,8 @@ const POST_KEYS = ['author', 'body_markdown', 'created_at', 'id', 'tags', 'title
 const AUTHOR_KEYS = ['display_name', 'login']
 const TAG_KEYS = ['id', 'label', 'slug']
 const CANONICAL_PUBLIC_ROUTES = [
-  `${SITE_ORIGIN.replace('www.', '')}/benefits/`,
-  `${SITE_ORIGIN.replace('www.', '')}/benefits/company/`,
+  `${SITE_ORIGIN}/benefits/`,
+  `${SITE_ORIGIN}/benefits/company/`,
 ]
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const CANONICAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { canonicalJsonBytes } from '../verify-data-atlas-artifacts.mjs'
 import { renderCertification, renderOfficialHref, resolveRepositoryHead, walkBoundedInventory } from './certification.mjs'
+import { classifyIndexablePolicyOnly, verifyDetailDocument } from '../verify-data-atlas-seo.mjs'
 
 const root = path.resolve(import.meta.dirname, '../..')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -21,7 +22,7 @@ async function fixture(version = '2026-12-07') {
   const parent = path.join(temp, 'candidates/certifications')
   await mkdir(parent, { recursive: true, mode: 0o700 })
   const args = ['scripts/data_atlas/certifications.py', '--fixture', 'scripts/fixtures/data-atlas/certifications/synthetic-certifications.json',
-    '--source-registry', 'data/data-atlas/sources.json', '--source-registry-sha256', 'be9f002f1211984f9ca92345464446c13ff1cb3fbff00266128be19cb7bdc393',
+    '--source-registry', 'data/data-atlas/sources.json', '--source-registry-sha256', '4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66',
     '--dataset-version', version, '--generated-at', generatedAt, '--output-parent', parent, '--accept-synthetic']
   const compiled = spawnSync('python3', args, { cwd: root, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8' })
   assert.equal(compiled.status, 0, compiled.stderr)
@@ -310,6 +311,13 @@ test('renders exact pre-final tree, truthful content, and a bounded page receipt
     assert.deepEqual(receipt.inputs.map(x=>x.path),['compilation/certification-receipt.json','schemas/certification-v1.schema.json','search-index.json','shards/0000.json'])
     assert.deepEqual(receipt.pages[0],{recordId:'T100',qualificationId:'T100',route:'pages/certifications/T100/index.html',recordSha256:sha(canonicalJsonBytes(JSON.parse(await readFile(path.join(f.input,'shards/0000.json'))).records[0])),htmlSha256:sha(htmlBytes),htmlBytes:htmlBytes.length})
     assert.deepEqual(receipt.totals,{inputFiles:4,records:1,pages:1,htmlBytes:htmlBytes.length,outputFiles:6})
+    const record=JSON.parse(await readFile(path.join(f.input,'shards/0000.json'))).records[0]
+    const registry=JSON.parse(await readFile(path.join(root,'data/data-atlas/sources.json'))),sources=new Map(registry.sources.map(value=>[value.sourceId,value]))
+    const manifest={service:'certifications',datasetVersion:path.basename(f.input),releaseState:'unavailable',freshnessState:'fresh',sourceObservedAt:record.sourceObservedAt,sources:record.sourceRefs,scopeText:'국가기술자격 시험 일정, 수수료 및 시험 통계',exclusions:['국가전문자격·과정평가형·일학습병행','추정 값·원문 인용·공식 로고']}
+    const page={path:receipt.pages[0].route,datasetVersion:manifest.datasetVersion,recordId:record.id,recordSha256:receipt.pages[0].recordSha256,htmlSha256:receipt.pages[0].htmlSha256}
+    const descriptor={path:page.path,schemaVersion:'page-html-v1',sha256:page.htmlSha256,byteCount:htmlBytes.length}
+    assert.equal(classifyIndexablePolicyOnly({manifest,record,sources}),false)
+    assert.doesNotThrow(()=>verifyDetailDocument({htmlBytes,route:'/data/certifications/T100/',canonical:'https://www.breadlab.ai/data/certifications/T100/',service:'certifications',manifest,record,page,descriptor,sources,indexable:false}))
   }finally{await rm(f.temp,{recursive:true,force:true})}
 })
 
@@ -318,7 +326,7 @@ test('escapes text, encodes URL context, and distinguishes zero from unavailable
     await rewriteCandidate(f,async(shard,index)=>{const r=shard.records[0];r.name='<script>alert(1)</script>';index.records[0].label=r.name;r.grade='" onmouseover="x';r.officialUrl='https://example.go.kr/cert/T100?a=%22%26b%3Dx';r.fees=[{...r.fees[0],amount:{status:'reported_zero',value:0,unit:'KRW',sourceRefs:r.fees[0].amount.sourceRefs}},{stage:'practical',amount:{status:'missing',value:null,unit:null,sourceRefs:r.fees[0].amount.sourceRefs},sourceRefs:r.fees[0].sourceRefs,sourceObservedAt:r.fees[0].sourceObservedAt},{stage:'interview',amount:{status:'withheld',value:null,unit:null,sourceRefs:r.fees[0].amount.sourceRefs},sourceRefs:r.fees[0].sourceRefs,sourceObservedAt:r.fees[0].sourceObservedAt}]})
     await rewriteCompilationReceipt(f,receipt=>{receipt.sourceCounts[receiptSources[0]].providerRowCount=3;receipt.sourceCounts[receiptSources[0]].partitionCount=3})
     const result=render(f.input,f.output);assert.equal(result.status,0,result.stderr);const html=await readFile(path.join(f.output,'pages/certifications/T100/index.html'),'utf8')
-    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));assert.doesNotMatch(html,/<script| onmouseover="/i)
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));assert.match(html,/<script data-data-atlas-robots-policy>/);assert.doesNotMatch(html.replace(/<script data-data-atlas-robots-policy>[\s\S]*?<\/script>/,''),/<script| onmouseover="/i)
     for(const x of ['0원','미공시','비공개'])assert.ok(html.includes(x),x)
   }finally{await rm(f.temp,{recursive:true,force:true})}
 })

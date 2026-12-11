@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -135,6 +136,61 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         self.assertEqual([(item["id"], item["shard"]) for item in index["records"]],
                          [(item["id"], "shards/0000.json") for item in shard["records"]])
 
+        lineage = json.loads((self.candidate / "compilation/lineage-receipt.json").read_text())
+        self.assertIs(lineage["synthetic"], True)
+        rendered = self.parent / f"{VERSION}-rendered"
+        shutil.rmtree(rendered, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, rendered, ignore_errors=True)
+        completed = subprocess.run([
+            "node", "scripts/renderers/company_employment.mjs", "--input", str(self.candidate),
+            "--output", str(rendered), "--generated-at", "2026-12-06T00:00:00Z",
+            "--previous-dataset-version", "none",
+        ], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        self.assertEqual((completed.returncode, completed.stdout, completed.stderr), (0, "", ""))
+        manifest = json.loads((rendered / "manifest.json").read_text())
+        self.assertEqual(manifest["releaseState"], "unavailable")
+        html = (rendered / manifest["pages"][0]["path"]).read_text()
+        self.assertIn('<meta name="robots" content="noindex,follow">', html)
+        self.assertFalse((rendered / "sitemap.xml").exists())
+
+    def test_compiler_provenance_is_adapter_owned_and_cannot_be_replayed(self):
+        sources = tuple(item for item in json.loads(REGISTRY.read_text())["sources"]
+                        if item["service"] == SERVICE and item["status"] == "approved")
+        context = collector.AdapterContext(
+            service=SERVICE, mode="fixture", dataset_version=VERSION, sources=sources,
+            identity_ledger=str(self.ledger_path), identity_ledger_sha256=self.pin,
+            fixture_input=str(FIXTURE), accept_synthetic_input=True,
+            decoded_bytes_limit=32 * 1024 * 1024,
+        )
+        raw_result = ADAPTER.fixture(context)
+
+        production_ledger = self.base / "production-ledger.json"
+        production_bytes = canonical(clean_ledger(ledger(mode="production")))
+        production_ledger.write_bytes(production_bytes)
+        context.mode = "live"
+        context.identity_ledger = str(production_ledger)
+        context.identity_ledger_sha256 = hashlib.sha256(production_bytes).hexdigest()
+        with self.assertRaisesRegex(EmployeesError, "collection provenance mismatch"):
+            ADAPTER.normalize(raw_result, context)
+
+        context.mode = "fixture"
+        context.identity_ledger = str(self.ledger_path)
+        context.identity_ledger_sha256 = self.pin
+        with self.assertRaisesRegex(EmployeesError, "collection provenance mismatch"):
+            ADAPTER.normalize(dict(raw_result), context)
+
+    def test_no_api_or_cli_argument_can_relabel_fixture_provenance(self):
+        from scripts.data_atlas import opendart_employees
+
+        self.assertFalse(hasattr(opendart_employees, "build_candidate_files"))
+        for option in ("--synthetic", "--provenance", "--collection-origin"):
+            with self.subTest(option=option):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    self.assertEqual(collector.main(self.cli("fixture", accept=True) + [option, "false"]), 1)
+                self.assertEqual(stderr.getvalue(), "data-atlas-collector: collection-failed\n")
+                self.assertFalse(self.candidate.exists())
+
     def test_live_cli_validates_production_ledger_before_credential_and_makes_exact_request(self):
         self.write_ledger(clean_ledger(ledger(mode="production")))
         with mock.patch.dict(os.environ, {"OPENDART_API_KEY": SECRET}), \
@@ -156,6 +212,8 @@ class CompanyEmploymentCollectorTests(unittest.TestCase):
         self.assertNotIn(SECRET, repr(json.loads(self.receipt.read_text())))
         raw = next((self.raw / SERVICE / VERSION).iterdir()).read_bytes()
         self.assertEqual(raw, FakeTransport.body)
+        lineage = json.loads((self.candidate / "compilation/lineage-receipt.json").read_text())
+        self.assertIs(lineage["synthetic"], False)
 
     def test_live_attempt_lifecycle_retries_status_read_and_closes_every_attempt(self):
         good = FakeTransport.body

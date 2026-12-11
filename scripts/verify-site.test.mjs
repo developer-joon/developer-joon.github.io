@@ -120,8 +120,8 @@ async function makeValidArtifact() {
     await put(root, `community/benefits/${part}index.html`, `<title>${title} · Benefit Atlas</title><meta name="description" content="공개 근거"><link rel="canonical" href="https://www.breadlab.ai/community/benefits/${part}"><script type="module" src="/community/assets/benefits-main-Ab12Cd34.js"></script>`)
   }
   await put(root, 'community/benefits/directory/index.html', '<!doctype html><html lang="ko"><head><title>국내 기업 검색 · Benefit Atlas</title><meta name="description" content="공개 근거"><link rel="canonical" href="https://www.breadlab.ai/community/benefits/directory/"><script type="module" src="/community/assets/benefits-main-Ab12Cd34.js"></script></head><body><div id="app"></div></body></html>')
-  await put(root, 'benefits/index.html', '<!doctype html><html lang="ko"><head><title>기업 복지 검색 · Breadlab</title><link rel="canonical" href="https://breadlab.ai/benefits/"><script type="module" crossorigin src="/community/assets/benefits-main-Ab12Cd34.js"></script></head><body><div id="app"></div></body></html>')
-  await put(root, 'benefits/company/index.html', '<!doctype html><html lang="ko"><head><title>기업 복지 상세 · Breadlab</title><link rel="canonical" href="https://breadlab.ai/benefits/company/"><script type="module" crossorigin src="/community/assets/benefits-main-Ab12Cd34.js"></script></head><body><div id="app"></div></body></html>')
+  await put(root, 'benefits/index.html', '<!doctype html><html lang="ko"><head><title>기업 복지 검색 · Breadlab</title><link rel="canonical" href="https://www.breadlab.ai/benefits/"><script type="module" crossorigin src="/community/assets/benefits-main-Ab12Cd34.js"></script></head><body><div id="app"></div></body></html>')
+  await put(root, 'benefits/company/index.html', '<!doctype html><html lang="ko"><head><title>기업 복지 상세 · Breadlab</title><link rel="canonical" href="https://www.breadlab.ai/benefits/company/"><script type="module" crossorigin src="/community/assets/benefits-main-Ab12Cd34.js"></script></head><body><div id="app"></div></body></html>')
   await put(root, 'data/index.html', '<!doctype html><html lang="ko"><head><title>Data Atlas</title></head><body><div id="app"></div></body></html>')
   await put(root, snapshotPath, `<title>Published snapshot example | Breadlab 커뮤니티</title><link rel="canonical" href="${snapshotUrl}"><meta property="og:type" content="article"><meta property="og:url" content="${snapshotUrl}"><script type="application/ld+json">{"@type":"BlogPosting"}</script>`)
   await put(root, 'privacy.html', '<title>개인정보처리방침 – Ria & Seoa PaPa</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 Google OAuth 로그인은 Supabase Auth를 사용합니다. 안정적인 provider subject는 인증 계층에서만 사용하고 공개 프로필에는 개인정보가 아닌 결정적 로그인 이름, 최대 120자의 Google 표시 이름, 최대 2,048자의 HTTPS 프로필 이미지 URL, 사용자 ID와 로그인 세션 정보를 처리합니다. 이메일과 provider access token 또는 refresh token은 공개 프로필에 저장하지 않습니다. 처리 완료 후 최대 3년')
@@ -134,8 +134,8 @@ async function makeValidArtifact() {
     'https://www.breadlab.ai/lab/',
     'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm',
     'https://www.breadlab.ai/privacy',
-    'https://breadlab.ai/benefits/',
-    'https://breadlab.ai/benefits/company/',
+    'https://www.breadlab.ai/benefits/',
+    'https://www.breadlab.ai/benefits/company/',
     snapshotUrl,
   ].map((location) => `<loc>${location}</loc>`).join('\n'))
   for (const relativePath of [
@@ -706,7 +706,7 @@ test('rejects a missing canonical benefits route', async () => {
 
 test('rejects stale canonical metadata even when expected values appear outside head', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'benefits/index.html', '<!doctype html><html><head><title>stale</title><link rel="canonical" href="https://breadlab.ai/stale/"></head><body><!-- <title>기업 복지 검색 · Breadlab</title> --><link rel="canonical" href="https://breadlab.ai/benefits/"><script type="module" src="/community/assets/benefits-main-Ab12Cd34.js"></script></body></html>')
+    await put(root, 'benefits/index.html', '<!doctype html><html><head><title>stale</title><link rel="canonical" href="https://www.breadlab.ai/stale/"></head><body><!-- <title>기업 복지 검색 · Breadlab</title> --><link rel="canonical" href="https://www.breadlab.ai/benefits/"><script type="module" src="/community/assets/benefits-main-Ab12Cd34.js"></script></body></html>')
     const result = verify(root)
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /benefits\/index\.html has unexpected document title|missing canonical URL/)
@@ -717,7 +717,7 @@ test('rejects duplicate canonical title and link in the actual head', async () =
   await withArtifact(async (root) => {
     const route = path.join(root, 'benefits/index.html')
     const html = await readFile(route, 'utf8')
-    await writeFile(route, html.replace('</head>', '<title>기업 복지 검색 · Breadlab</title><link rel="canonical" href="https://breadlab.ai/benefits/"></head>'))
+    await writeFile(route, html.replace('</head>', '<title>기업 복지 검색 · Breadlab</title><link rel="canonical" href="https://www.breadlab.ai/benefits/"></head>'))
     const result = verify(root)
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /exactly one document title|canonical URL/)

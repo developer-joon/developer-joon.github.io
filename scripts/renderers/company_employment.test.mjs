@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { lstatSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,6 +11,8 @@ import test from 'node:test'
 import { canonicalJsonBytes, verifyDataAtlasArtifact } from '../verify-data-atlas-artifacts.mjs'
 import { renderCompanyEmployment, renderReportHref, resolveRepositoryHead, walkBoundedInventory } from './company_employment.mjs'
 import { manifestSchema } from '../../community-app/src/dataAtlas/contracts.ts'
+import { classifyIndexablePolicyOnly, verifyDataAtlasSeo, verifyDetailDocument } from '../verify-data-atlas-seo.mjs'
+import { withTemporaryExternalSourceCustody } from '../test-support/data-atlas-external-custody.mjs'
 
 const root = path.resolve(import.meta.dirname, '../..')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -47,6 +49,37 @@ async function fixture() {
     '--previous-employment-shard-sha256', sha(await readFile(previous)), '--output', input, '--accept-synthetic-input']
   const compiled = spawnSync('python3', args, { cwd: root, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8' })
   assert.equal(compiled.status, 0, compiled.stderr)
+  return { temp, input, output }
+}
+
+async function rendererOnlyLiveBoundaryFixture() {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'company-employment-renderer-live-boundary-'))
+  await chmod(temp, 0o700)
+  const input = path.join(temp, 'data-atlas-candidates/company-employment/2026-12-05')
+  const output = path.join(temp, 'data-atlas-candidates/company-employment/2026-12-05-rendered')
+  await mkdir(path.join(input, 'compilation'), { recursive: true, mode: 0o700 })
+  await mkdir(path.join(input, 'schemas'), { recursive: true, mode: 0o700 })
+  await mkdir(path.join(input, 'shards'), { recursive: true, mode: 0o700 })
+  const prior = JSON.parse(await readFile(path.join(root, 'scripts/fixtures/data-atlas/opendart/previous/synthetic-previous-employment-shard.json')))
+  const record = structuredClone(prior.records[0])
+  record.sourceRefs.sort()
+  record.projectionSha256 = sha(canonicalJsonBytes({ companyId: record.companyId, reportId: record.reportId,
+    correctedReportId: record.correctedReportId, employees: record.employees }))
+  const shard = { schemaVersion: 'shard-v1', service: 'company-employment', datasetVersion: '2026-12-05', shard: '0000', records: [record] }
+  const index = { schemaVersion: 'search-index-v1', service: 'company-employment', datasetVersion: '2026-12-05', records: [
+    { id: record.id, shard: 'shards/0000.json', label: record.companyId, searchTokens: [record.companyId] },
+  ] }
+  const lineage = { schemaVersion: 'company-employment-lineage-receipt-v1', synthetic: false,
+    previousShardSha256: null, previousDatasetVersion: null, currentDatasetVersion: '2026-12-05', records: [
+      { companyId: record.companyId, reportType: record.reportType, reportPeriodStart: record.reportPeriodStart,
+        reportPeriodEnd: record.reportPeriodEnd, currentReportId: record.reportId, previousReportId: null,
+        correctedReportId: record.correctedReportId },
+    ] }
+  await writeFile(path.join(input, 'shards/0000.json'), Buffer.concat([canonicalJsonBytes(shard), Buffer.from('\n')]))
+  await writeFile(path.join(input, 'search-index.json'), Buffer.concat([canonicalJsonBytes(index), Buffer.from('\n')]))
+  await writeFile(path.join(input, 'compilation/lineage-receipt.json'), Buffer.concat([canonicalJsonBytes(lineage), Buffer.from('\n')]))
+  await cp(path.join(root, 'data/data-atlas/schemas/company-employment-v1.schema.json'),
+    path.join(input, 'schemas/company-employment-v1.schema.json'))
   return { temp, input, output }
 }
 
@@ -199,8 +232,7 @@ test('production CLI renders the Task13a candidate into a deterministic finalize
     assert.deepEqual(manifest.sources, ['opendart-employees'])
     assert.equal(manifest.previousDatasetVersion, '2026-12-04')
     assert.equal(manifest.recordCount, 1)
-    assert.equal(manifest.releaseState, 'available')
-    assert.equal(manifest.freshnessState, 'fresh')
+    assert.equal(manifest.releaseState, 'unavailable')
     assert.match(manifest.generatorCommit, /^[a-f0-9]{64}$/)
     assert.equal(manifest.generatorCommit, sha(Buffer.from(independentlyReadHead(root), 'ascii')))
     const receipt = JSON.parse(await readFile(path.join(f.output, 'verification/receipt.json')))
@@ -210,6 +242,27 @@ test('production CLI renders the Task13a candidate into a deterministic finalize
     assert.equal(receipt.manifestSha256, sha(await readFile(path.join(f.output, 'manifest.json'))))
     assert.deepEqual(receipt.totals, { files: manifest.files.length, pages: 1, records: 1,
       bytes: manifest.files.reduce((sum, file) => sum + file.byteCount, 0) })
+    const registry = JSON.parse(await readFile(path.join(root, 'data/data-atlas/sources.json')))
+    const sources = new Map(registry.sources.map(value => [value.sourceId, value]))
+    const descriptor = manifest.files.find(file => file.path === manifest.pages[0].path)
+    const detailInput = bytes => ({
+      htmlBytes: bytes, route: '/benefits/company/KR-BIZ-9000000001/', canonical: 'https://www.breadlab.ai/benefits/company/KR-BIZ-9000000001/',
+      service: 'company-employment', manifest, record,
+      page: { ...manifest.pages[0], htmlSha256: sha(bytes) }, descriptor: { ...descriptor, sha256: sha(bytes), byteCount: bytes.length }, sources, indexable: false,
+    })
+    assert.doesNotThrow(() => verifyDetailDocument(detailInput(htmlBytes)))
+    for (const [label, mutate, expected] of [
+      ['missing robots', value => value.replace(/<meta name="robots"[^>]*>/, ''), /robots/i],
+      ['duplicate robots', value => value.replace('</head>', '<meta name="robots" content="noindex,follow"></head>'), /robots/i],
+      ['stale robots', value => value.replace('content="noindex,follow"', 'content="index,follow"'), /robots/i],
+      ['stale canonical', value => value.replace('https://www.breadlab.ai/benefits/company/KR-BIZ-9000000001/', 'https://www.breadlab.ai/benefits/company/stale/'), /canonical/i],
+      ['missing canonical', value => value.replace(/<link rel="canonical"[^>]*>/, ''), /canonical/i],
+      ['duplicate canonical', value => value.replace('</head>', '<link rel="canonical" href="https://www.breadlab.ai/benefits/company/KR-BIZ-9000000001/"></head>'), /canonical/i],
+      ['altered query policy', value => value.replace('location.search', 'location.search.slice(1)'), /query.*robots policy/i],
+    ]) {
+      const mutated = Buffer.from(mutate(htmlBytes.toString()))
+      assert.throws(() => verifyDetailDocument(detailInput(mutated)), expected, label)
+    }
 
     const parent = path.dirname(f.output)
     const decisionBytes = Buffer.from(`${JSON.stringify({ schemaVersion: 'source-decision-set-v1', service: 'company-employment', generatedAt,
@@ -224,7 +277,51 @@ test('production CLI renders the Task13a candidate into a deterministic finalize
       verifierReceiptPath: 'verification/receipt.json', verifierReceiptSha256: sha(receiptBytes), files: pins }
     await writeFile(path.join(parent, 'candidate-v1.json'), `${JSON.stringify(candidate)}\n`)
     assert.deepEqual(await verifyDataAtlasArtifact(f.output), receipt)
+    const boundLineage=path.join(f.output,'verification/lineage-receipt.json'),boundLineageBytes=await readFile(boundLineage)
+    const reboundLineage=JSON.parse(boundLineageBytes);reboundLineage.synthetic=false
+    await writeFile(boundLineage,Buffer.concat([canonicalJsonBytes(reboundLineage),Buffer.from('\n')]))
+    await assert.rejects(verifyDataAtlasArtifact(f.output),/candidate inventory hash mismatch/)
+    await writeFile(boundLineage,boundLineageBytes)
+    const site=path.join(f.temp,'site'),serviceRoot=path.join(site,'data-artifacts/company-employment'),versionRoot=path.join(serviceRoot,manifest.datasetVersion)
+    await mkdir(serviceRoot,{recursive:true});await cp(f.output,versionRoot,{recursive:true});await writeFile(path.join(versionRoot,'verification/candidate-v1.json'),Buffer.concat([canonicalJsonBytes(candidate),Buffer.from('\n')]))
+    const registryBytes=await readFile(path.join(root,'data/data-atlas/sources.json'));await writeFile(path.join(serviceRoot,'source-registry.json'),registryBytes)
+    const priorVersion=manifest.previousDatasetVersion,priorRoot=path.join(serviceRoot,priorVersion);await cp(f.output,priorRoot,{recursive:true})
+    for(const relative of ['search-index.json','shards/0000.json']){const target=path.join(priorRoot,relative),value=JSON.parse(await readFile(target));value.datasetVersion=priorVersion;await writeFile(target,`${JSON.stringify(value)}\n`)}
+    const priorLineagePath=path.join(priorRoot,'verification/lineage-receipt.json'),priorLineage=JSON.parse(await readFile(priorLineagePath));priorLineage.currentDatasetVersion=priorVersion;priorLineage.previousDatasetVersion=null;priorLineage.previousShardSha256=null;await writeFile(priorLineagePath,Buffer.concat([canonicalJsonBytes(priorLineage),Buffer.from('\n')]))
+    const priorManifest=structuredClone(manifest);priorManifest.datasetVersion=priorVersion;priorManifest.previousDatasetVersion=null;for(const page of priorManifest.pages)page.datasetVersion=priorVersion;for(const descriptor of priorManifest.files){const bytes=await readFile(path.join(priorRoot,descriptor.path));descriptor.sha256=sha(bytes);descriptor.byteCount=bytes.length}const priorManifestBytes=Buffer.from(`${JSON.stringify(priorManifest)}\n`);await writeFile(path.join(priorRoot,'manifest.json'),priorManifestBytes)
+    const priorReceipt=structuredClone(receipt);priorReceipt.datasetVersion=priorVersion;priorReceipt.manifestSha256=sha(priorManifestBytes);await writeFile(path.join(priorRoot,'verification/receipt.json'),`${JSON.stringify(priorReceipt)}\n`)
+    const priorCandidate=structuredClone(candidate);priorCandidate.datasetVersion=priorVersion;priorCandidate.manifestSha256=sha(priorManifestBytes);priorCandidate.verifierReceiptSha256=sha(await readFile(path.join(priorRoot,'verification/receipt.json')));for(const pin of priorCandidate.files)pin.sha256=sha(await readFile(path.join(priorRoot,pin.path)));await writeFile(path.join(priorRoot,'verification/candidate-v1.json'),Buffer.concat([canonicalJsonBytes(priorCandidate),Buffer.from('\n')]))
+    await writeFile(path.join(serviceRoot,'active.json'),Buffer.concat([canonicalJsonBytes({schemaVersion:'active-pointer-v1',service:'company-employment',generatedAt,current:{datasetVersion:manifest.datasetVersion,manifestUrl:`/data-artifacts/company-employment/${manifest.datasetVersion}/manifest.json`,manifestSha256:sha(manifestBytes)},previous:{datasetVersion:priorVersion,manifestUrl:`/data-artifacts/company-employment/${priorVersion}/manifest.json`,manifestSha256:sha(priorManifestBytes)}}),Buffer.from('\n')]))
+    const installed=path.join(site,'benefits/company/KR-BIZ-9000000001/index.html');await mkdir(path.dirname(installed),{recursive:true});await writeFile(installed,htmlBytes)
+    await writeFile(path.join(site,'sitemap.xml'),`<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>`)
+    assert.equal(classifyIndexablePolicyOnly({manifest,record,sources}),false)
+    await withTemporaryExternalSourceCustody(async()=>{
+      assert.deepEqual(await verifyDataAtlasSeo(site),{services:1,pages:1,indexable:0})
+      const installedRegistry=path.join(serviceRoot,'source-registry.json')
+      const inventedApartment=structuredClone(registry.sources.find(source=>source.sourceId==='kapt-apartment-basic-information-api'))
+      inventedApartment.sourceId='invented-apartment-source';inventedApartment.reviewSeal.requestPath='data/data-atlas/source-reviews/invented-apartment-source.request.json'
+      const custodyMutations=[
+        value=>{value.sources.push(inventedApartment);value.sources.sort((a,b)=>a.sourceId<b.sourceId?-1:a.sourceId>b.sourceId?1:0)},
+        value=>{value.sources.find(source=>source.sourceId==='opendart-employees').status='blocked'},
+        value=>{value.sources.find(source=>source.sourceId==='opendart-employees').reviewSeal.permissions.redistribute=false},
+        value=>{value.sources.find(source=>source.sourceId==='opendart-employees').reviewSeal.decisionSha256='0'.repeat(64)},
+      ]
+      for(const mutate of custodyMutations){const changed=structuredClone(registry);mutate(changed);await writeFile(installedRegistry,JSON.stringify(changed));await assert.rejects(verifyDataAtlasSeo(site),/installed source registry does not match externally verified tracked authority/)}
+      await writeFile(installedRegistry,registryBytes)
+    })
   } finally { await rm(f.temp, { recursive: true, force: true }) }
+})
+
+test('manually constructed renderer-only non-synthetic boundary remains available and indexable', async () => {
+  const f=await rendererOnlyLiveBoundaryFixture()
+  try {
+    renderCompanyEmployment({ input:f.input, output:f.output, generatedAt, previousDatasetVersion:null,
+      measurePerformance:()=>({ durationMs:1, peakMemoryBytes:1 }) })
+    const manifest=JSON.parse(await readFile(path.join(f.output,'manifest.json')))
+    const html=await readFile(path.join(f.output,manifest.pages[0].path),'utf8')
+    assert.equal(manifest.releaseState,'available')
+    assert.match(html,/<meta name="robots" content="index,follow">/)
+  } finally { await rm(f.temp,{recursive:true,force:true}) }
 })
 
 test('PATH-first fake git is never invoked and manifest binds the real repository HEAD', async () => {
@@ -266,7 +363,8 @@ test('renders value statuses distinctly and escapes all record and index text', 
     const html = await readFile(path.join(f.output, 'pages/benefits/company/KR-BIZ-9000000001/index.html'), 'utf8')
     assert.ok(html.includes('<h1>&lt;script&gt;alert(1)&lt;/script&gt;</h1>'))
     assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'))
-    assert.doesNotMatch(html, /<script|<img/i)
+    assert.match(html, /<script data-data-atlas-robots-policy>/)
+    assert.doesNotMatch(html.replace(/<script data-data-atlas-robots-policy>[\s\S]*?<\/script>/, ''), /<script|<img/i)
     for (const value of ['>0명<', '미공시', '비공개', '유효하지 않음']) assert.ok(html.includes(value), value)
   } finally { await rm(f.temp, { recursive: true, force: true }) }
 })
@@ -342,6 +440,8 @@ test('checked schema, lineage, index, shard, path types, and preparse budgets fa
     ['checked schema bytes', async f => writeFile(path.join(f.input, 'schemas/company-employment-v1.schema.json'), '{}\n')],
     ['missing lineage', async f => rm(path.join(f.input, 'compilation/lineage-receipt.json'))],
     ['lineage cross binding', async f => { const p=path.join(f.input,'compilation/lineage-receipt.json'); const v=JSON.parse(await readFile(p)); v.currentDatasetVersion='other'; await writeFile(p,`${JSON.stringify(v)}\n`) }],
+    ['lineage missing synthetic provenance', async f => { const p=path.join(f.input,'compilation/lineage-receipt.json'); const v=JSON.parse(await readFile(p)); delete v.synthetic; await writeFile(p,`${JSON.stringify(v)}\n`) }],
+    ['lineage synthetic provenance primitive', async f => { const p=path.join(f.input,'compilation/lineage-receipt.json'); const v=JSON.parse(await readFile(p)); v.synthetic='true'; await writeFile(p,`${JSON.stringify(v)}\n`) }],
     ['lineage record tamper', async f => { const p=path.join(f.input,'compilation/lineage-receipt.json'); const v=JSON.parse(await readFile(p)); v.records[0].currentReportId='tampered'; await writeFile(p,`${JSON.stringify(v)}\n`) }],
     ['lineage orphan', async f => { const p=path.join(f.input,'compilation/lineage-receipt.json'); const v=JSON.parse(await readFile(p)); v.records.push(structuredClone(v.records[0])); await writeFile(p,`${JSON.stringify(v)}\n`) }],
     ['index coverage', async f => { const p=path.join(f.input,'search-index.json'); const v=JSON.parse(await readFile(p)); v.records=[]; await writeFile(p,`${JSON.stringify(v)}\n`) }],

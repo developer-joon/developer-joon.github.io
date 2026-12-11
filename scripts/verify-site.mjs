@@ -1234,8 +1234,8 @@ async function main() {
     ],
     ['404.html', 'Page Not Found – Ria & Seoa PaPa', 'https://www.breadlab.ai/404.html'],
     ['community/benefits/directory/index.html', '국내 기업 검색 · Benefit Atlas', 'https://www.breadlab.ai/community/benefits/directory/'],
-    ['benefits/index.html', '기업 복지 검색 · Breadlab', 'https://breadlab.ai/benefits/'],
-    ['benefits/company/index.html', '기업 복지 상세 · Breadlab', 'https://breadlab.ai/benefits/company/'],
+    ['benefits/index.html', '기업 복지 검색 · Breadlab', 'https://www.breadlab.ai/benefits/'],
+    ['benefits/company/index.html', '기업 복지 상세 · Breadlab', 'https://www.breadlab.ai/benefits/company/'],
   ]
   for (const [relativePath, expectedTitle, canonical] of routeChecks) {
     const html = await readText(relativePath)
@@ -1506,8 +1506,8 @@ async function main() {
     'https://www.breadlab.ai/lab/',
     'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm',
     'https://www.breadlab.ai/privacy',
-    'https://breadlab.ai/benefits/',
-    'https://breadlab.ai/benefits/company/',
+    'https://www.breadlab.ai/benefits/',
+    'https://www.breadlab.ai/benefits/company/',
   ]) {
     if (!sitemapLocationSet.has(location)) fail(`sitemap.xml is missing key route: ${location}`)
   }

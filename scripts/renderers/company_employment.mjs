@@ -8,6 +8,7 @@ import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { companyEmploymentSchema, compareCodeUnits, manifestSchema, searchIndexSchema, shardSchema, verifierReceiptSchema } from '../../community-app/src/dataAtlas/contracts.ts'
 import { canonicalJsonBytes, validateCompanyEmploymentLineageReceipt } from '../verify-data-atlas-artifacts.mjs'
+import { renderDataAtlasSeoHead } from '../data-atlas-seo-policy.mjs'
 
 const SERVICE = 'company-employment'
 const SOURCE = 'opendart-employees'
@@ -299,24 +300,30 @@ function recordState(value) {
   return ({ in_scope: '수집 범위 내', out_of_scope: '수집 범위 밖', not_collected: '미수집', not_reported: '미공시' })[value]
 }
 
-function renderHtml(record, label) {
+function marked(field, kind) {
+  const attributes = (field.status === 'reported_value' || field.status === 'reported_zero')
+    ? ` data-atlas-core-value="${esc(field.value)}" data-unit="${esc(field.unit ?? '')}"` : ''
+  return `<td${attributes}>${shown(field, kind)}</td>`
+}
+
+function renderHtml(record, label, indexable) {
   const reportUrl = renderReportHref(record.reportId)
-  const rows = record.employees.map(row => `        <tr><td>${esc(row.businessSegment)}</td><td>${esc(row.gender)}</td><td>${esc(row.employmentType)}</td><td>${shown(row.employeeCount, 'people')}</td><td>${shown(row.averageTenureYears, 'years')}</td><td>${shown(row.annualPayroll, 'money')}</td><td>${shown(row.averageAnnualPay, 'money')}</td></tr>`).join('\n')
+  const rows = record.employees.map(row => `        <tr><td>${esc(row.businessSegment)}</td><td>${esc(row.gender)}</td><td>${esc(row.employmentType)}</td>${marked(row.employeeCount, 'people')}${marked(row.averageTenureYears, 'years')}${marked(row.annualPayroll, 'money')}${marked(row.averageAnnualPay, 'money')}</tr>`).join('\n')
   const correction = record.correctedReportId === null ? '정정 전 보고서 없음' : `정정 전 보고서: ${esc(record.correctedReportId)}`
   const unsupported = record.unsupportedFields.length ? record.unsupportedFields.map(value => `<li>${esc(value)}</li>`).join('') : '<li>없음</li>'
   return Buffer.from(`<!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(label)} 직원 현황</title><link rel="canonical" href="https://www.breadlab.ai/benefits/company/${encodeURIComponent(record.companyId)}/"></head>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(label)} 직원 현황</title>${renderDataAtlasSeoHead({ canonical: `https://www.breadlab.ai/benefits/company/${encodeURIComponent(record.companyId)}/`, indexable })}</head>
 <body><main>
   <h1>${esc(label)}</h1>
   <section aria-labelledby="report"><h2 id="report">기업 직원 현황</h2>
-    <dl><dt>기업 ID</dt><dd>${esc(record.companyId)}</dd><dt>보고서 유형</dt><dd>${esc(record.reportType)}</dd><dt>보고 기간</dt><dd>${esc(record.reportPeriodStart)} ~ ${esc(record.reportPeriodEnd)}</dd><dt>자료 관찰 시각·기준일</dt><dd>${esc(record.sourceObservedAt ?? '미수집')}</dd><dt>수집 상태</dt><dd>${recordState(record.recordState)}</dd></dl>
-    <p>출처: 금융감독원 전자공시시스템 OpenDART 직원 현황</p>
+    <dl><dt>기업 ID</dt><dd>${esc(record.companyId)}</dd><dt>보고서 유형</dt><dd>${esc(record.reportType)}</dd><dt>보고 기간</dt><dd>${esc(record.reportPeriodStart)} ~ ${esc(record.reportPeriodEnd)}</dd><dt>자료 관찰 시각·기준일</dt><dd><time data-atlas-observed-at="${esc(record.sourceObservedAt ?? '')}">${esc(record.sourceObservedAt ?? '미수집')}</time></dd><dt>수집 상태</dt><dd>${recordState(record.recordState)}</dd></dl>
+    <p data-atlas-source="opendart-employees"><a href="https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS002&amp;apiId=2019011">금융감독원 전자공시시스템 OpenDART 직원 현황</a></p>
     <p>접수번호 rcept_no: <a href="${reportUrl}">${esc(record.reportId)}</a></p><p>${correction}</p>
   </section>
   <section aria-labelledby="employees"><h2 id="employees">직원 현황</h2><table><thead><tr><th>사업부문</th><th>성별</th><th>고용 형태</th><th>직원 수</th><th>평균 근속연수</th><th>연간 급여 총액</th><th>1인 평균 급여액</th></tr></thead><tbody>
 ${rows}
   </tbody></table><p>평균 근속연수 단위는 년, 직원 수 단위는 명, 1인 평균 급여액 단위는 원입니다. 1인 평균 급여액은 개인 연봉이나 입사 초봉이 아닙니다.</p></section>
-  <section aria-labelledby="scope"><h2 id="scope">수집 범위</h2><p>OpenDART 사업보고서의 직원 현황 중 사업부문·성별·고용 형태, 직원 수, 평균 근속연수, 1인 평균 급여액을 표시합니다. 범위 밖 또는 미수집·미공시 값은 상태로 구분합니다.</p><h3>지원하지 않는 항목</h3><ul>${unsupported}</ul></section>
+  <section aria-labelledby="scope" data-atlas-scope><h2 id="scope">수집 범위</h2><p>OpenDART 사업보고서 직원 현황의 사업부문·성별·고용형태별 직원 수, 평균 근속연수, 급여 공시. 범위 밖 또는 미수집·미공시 값은 상태로 구분합니다.</p><h3>지원하지 않는 항목</h3><p>개인 연봉 및 입사 초봉. 정규직·계약직 세부 구분과 비고 등 unsupportedFields.</p><ul>${unsupported}</ul></section>
   <aside><p>본 페이지는 공시 제출인의 책임으로 제출된 내용을 정리한 것입니다. 금융감독원은 공시 내용의 정확성·완전성을 보증하지 않습니다.</p></aside>
 </main></body></html>`, 'utf8')
 }
@@ -421,7 +428,7 @@ export function renderCompanyEmployment({ input, output, generatedAt, previousDa
   for (const record of records) {
     if (usedCompanies.has(record.companyId)) fail(); usedCompanies.add(record.companyId)
     const relative = `pages/benefits/company/${record.companyId}/index.html`
-    const html = renderHtml(record, indexById.get(record.id).label)
+    const html = renderHtml(record, indexById.get(record.id).label, !lineage.synthetic)
     if (html.length > MAX_HTML || (htmlTotal += html.length) > MAX_TOTAL) fail()
     payloads.set(relative, html)
     pages.push({ path: relative, datasetVersion: inputVersion, recordId: record.id, recordSha256: digest(canonicalJsonBytes(record)), htmlSha256: digest(html) })
@@ -435,7 +442,7 @@ export function renderCompanyEmployment({ input, output, generatedAt, previousDa
     scopeText: 'OpenDART 사업보고서 직원 현황의 사업부문·성별·고용형태별 직원 수, 평균 근속연수, 급여 공시',
     coverage: ['사업부문·성별·고용형태별 직원 수', '평균 근속연수', '연간 급여 총액', '1인 평균 급여액'].sort(compareCodeUnits),
     exclusions: ['개인 연봉 및 입사 초봉', '정규직·계약직 세부 구분과 비고 등 unsupportedFields'].sort(compareCodeUnits),
-    freshnessPolicy: { staleAfterDays: STALE_DAYS, expireAfterDays: EXPIRE_DAYS }, releaseState: 'available',
+    freshnessPolicy: { staleAfterDays: STALE_DAYS, expireAfterDays: EXPIRE_DAYS }, releaseState: lineage.synthetic ? 'unavailable' : 'available',
     freshnessState: freshness(generatedAt, observed[0]), recordCount: records.length, schemaSha256: digest(schemaBytes),
     generatorVersion: VERSION, generatorCommit, previousDatasetVersion, files, pages,
   }

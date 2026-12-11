@@ -38,7 +38,7 @@ async function fixture(){
 
 async function prepare(f,version,previous='none'){
   const generatedAt='2026-12-07T00:00:00Z'
-  const compile=run(['python3','scripts/data_atlas/certifications.py','--fixture','scripts/fixtures/data-atlas/certifications/synthetic-certifications.json','--source-registry','data/data-atlas/sources.json','--source-registry-sha256','be9f002f1211984f9ca92345464446c13ff1cb3fbff00266128be19cb7bdc393','--dataset-version',version,'--generated-at',generatedAt,'--output-parent',f.compiledParent,'--accept-synthetic'],{TMPDIR:f.root});assert.equal(compile.status,0,compile.stderr)
+  const compile=run(['python3','scripts/data_atlas/certifications.py','--fixture','scripts/fixtures/data-atlas/certifications/synthetic-certifications.json','--source-registry','data/data-atlas/sources.json','--source-registry-sha256','4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66','--dataset-version',version,'--generated-at',generatedAt,'--output-parent',f.compiledParent,'--accept-synthetic'],{TMPDIR:f.root});assert.equal(compile.status,0,compile.stderr)
   const rendered=path.join(f.renderedParent,`${version}-rendered`),render=run([process.execPath,'scripts/renderers/certification.mjs','--input',path.join(f.compiledParent,version),'--output',rendered,'--generated-at',generatedAt,'--accept-synthetic-input']);assert.equal(render.status,0,render.stderr)
   const outputParent=path.join(f.finalParent,`${version}-package`);await mkdir(outputParent,{mode:0o700})
   const output=path.join(outputParent,version),argv=[process.execPath,cli,'--rendered',rendered,'--decision-set',f.decisionSet,'--source-registry',f.registryPath,'--output',output,'--previous-dataset-version',previous]
@@ -159,7 +159,7 @@ await test('descriptor commit race preserves a foreign marker and rolls back the
   const result=await running.result,after=await lstat(prepared.candidatePath);let artifactAbsent=false;try{await lstat(prepared.output)}catch(error){if(error.code!=='ENOENT')throw error;artifactAbsent=true}
   assert.deepEqual([result.status,result.signal,result.stdout,result.stderr,after.dev===before.dev&&after.ino===before.ino,(await readFile(prepared.candidatePath)).equals(foreign),artifactAbsent],[1,null,'','certification-finalizer: finalization-failed\n',true,true,true])
   await assertNoFinalizerResidue(prepared.outputParent)
-  await rm(prepared.candidatePath);const retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath})
+  await rm(prepared.candidatePath);const retry=run(prepared.argv);assert.deepEqual([retry.status,retry.stdout,retry.stderr],[0,'','']);await verifyDataAtlasArtifact(prepared.output,{candidatePath:prepared.candidatePath,sourceDecisionSetPath:f.decisionSet,sourceRegistryPath:f.registryPath});assert.equal(JSON.parse(await readFile(path.join(prepared.output,'manifest.json'))).releaseState,'unavailable')
 }finally{await f.cleanup()}})
 
 await test('descriptor commit collisions preserve file, directory, and symlink destinations exactly',async t=>{

@@ -125,8 +125,16 @@ test('accepts the complete fixed SEO artifact matrix and ignores inert decoys', 
     const result = run(root)
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /Verified SEO artifact: 13 routes, 7 JSON-LD documents, 14 graph entities/)
+    assert.match(result.stdout, /Data Atlas output absent; not certified/i)
   }, { decoys: true })
 })
+
+test('runs the Data Atlas gate when a data-artifacts authority is present', async () => withFixture(async root => {
+  await mkdir(path.join(root, 'data-artifacts'))
+  const result = run(root)
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Data Atlas SEO verification failed|service cardinality/i)
+}))
 
 for (const [label, relativePath, transform, expected] of [
   ['plaintext before the document', 'index.html', html => `<plaintext>${html}`, /unsupported plaintext/i],

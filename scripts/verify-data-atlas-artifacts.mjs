@@ -200,7 +200,7 @@ function parseWith(schema, value, label) {
 
 function equalPaths(left, right) { return left.length === right.length && left.every((value, index) => value === right[index]) }
 
-const LINEAGE_KEYS = ['schemaVersion', 'previousShardSha256', 'previousDatasetVersion', 'currentDatasetVersion', 'records']
+const LINEAGE_KEYS = ['schemaVersion', 'synthetic', 'previousShardSha256', 'previousDatasetVersion', 'currentDatasetVersion', 'records']
 const LINEAGE_RECORD_KEYS = ['companyId', 'reportType', 'reportPeriodStart', 'reportPeriodEnd', 'currentReportId', 'previousReportId', 'correctedReportId']
 const DATASET_VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const PIN = /^[a-f0-9]{64}$/
@@ -211,7 +211,8 @@ function exactKeys(value, keys) {
 
 export function validateCompanyEmploymentLineageReceipt(value, records, binding) {
   if (!exactKeys(value, LINEAGE_KEYS) || value.schemaVersion !== 'company-employment-lineage-receipt-v1' ||
-      !DATASET_VERSION.test(value.currentDatasetVersion ?? '') || !Array.isArray(value.records) || value.records.length > MAX_FILES) fail('company employment lineage receipt violates schema')
+      typeof value.synthetic !== 'boolean' || !DATASET_VERSION.test(value.currentDatasetVersion ?? '') ||
+      !Array.isArray(value.records) || value.records.length > MAX_FILES) fail('company employment lineage receipt violates schema')
   const previousNull = value.previousShardSha256 === null && value.previousDatasetVersion === null
   const previousPinned = typeof value.previousShardSha256 === 'string' && PIN.test(value.previousShardSha256) &&
     typeof value.previousDatasetVersion === 'string' && DATASET_VERSION.test(value.previousDatasetVersion)
@@ -419,7 +420,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     totals: { files: manifest.files.length, pages: manifest.pages.length, records: countedRecords, bytes: totalBytes },
   }
   if (JSON.stringify(receipt) !== JSON.stringify(expected)) fail('verifier receipt totals or binding mismatch')
-  return options.returnContext ? { receipt: expected, candidate, candidateBytes, manifest, manifestBytes, certificationProjection } : expected
+  return options.returnContext ? { receipt: expected, candidate, candidateBytes, manifest, manifestBytes, certificationProjection, records } : expected
 }
 
 export async function verifyDataAtlasActivePointer(serviceRoot, options = {}) {

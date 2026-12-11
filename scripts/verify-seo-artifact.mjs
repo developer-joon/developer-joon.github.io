@@ -578,6 +578,7 @@ async function main() {
     return
   }
   const root = path.resolve(process.argv[2])
+  let dataAtlasStatus = 'Data Atlas output absent; not certified'
   try {
     const rootStat = await lstat(root)
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error('site root must be a regular non-symlink directory')
@@ -631,6 +632,19 @@ async function main() {
         }
       }
     }
+
+    const dataAtlasRoot = path.join(root, 'data-artifacts')
+    let dataAtlasEntry = null
+    try { dataAtlasEntry = await lstat(dataAtlasRoot) } catch (error) { if (error.code !== 'ENOENT') fail(`cannot inspect Data Atlas authority: ${error.message}`) }
+    if (dataAtlasEntry) {
+      try {
+        const { verifyDataAtlasSeo } = await import('./verify-data-atlas-seo.mjs')
+        const result = await verifyDataAtlasSeo(root)
+        dataAtlasStatus = `Data Atlas certified: ${result.services} services, ${result.pages} detail pages, ${result.indexable} indexable`
+      } catch (error) {
+        fail(error.message)
+      }
+    }
   }
 
   if (errors.length > 0) {
@@ -644,7 +658,7 @@ async function main() {
     process.exitCode = 1
     return
   }
-  console.log(`Verified SEO artifact: ${ROUTES.length} routes, ${jsonDocuments} JSON-LD documents, ${graphEntities} graph entities in ${root}`)
+  console.log(`Verified SEO artifact: ${ROUTES.length} routes, ${jsonDocuments} JSON-LD documents, ${graphEntities} graph entities in ${root}\n${dataAtlasStatus}`)
 }
 
 await main()

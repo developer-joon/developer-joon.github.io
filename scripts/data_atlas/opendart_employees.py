@@ -644,12 +644,12 @@ def _descriptor(path, body, rows):
     return {"path": path, "bytes": body, "rows": rows}
 
 
-def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, observed_at: str | None,
-                          schema_bytes: bytes, previous_records: list[dict[str, Any]] | None = None,
-                          previous_shard_sha256: str | None = None,
-                          previous_dataset_version: str | None = None):
+def _build_candidate_files(records: list[dict[str, Any]], dataset_version: str, observed_at: str | None,
+                           schema_bytes: bytes, previous_records: list[dict[str, Any]] | None = None,
+                           previous_shard_sha256: str | None = None,
+                           previous_dataset_version: str | None = None, *, synthetic: bool):
     _year(dataset_version)
-    if not isinstance(records, list) or not records or not isinstance(schema_bytes, bytes):
+    if not isinstance(records, list) or not records or not isinstance(schema_bytes, bytes) or not isinstance(synthetic, bool):
         raise EmployeesError("invalid candidate input")
     if observed_at is not None:
         _timestamp(observed_at, "observed timestamp")
@@ -688,7 +688,7 @@ def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, o
             "previousReportId": None if prior is None else prior["reportId"],
             "correctedReportId": record["correctedReportId"],
         })
-    lineage = {"schemaVersion": "company-employment-lineage-receipt-v1",
+    lineage = {"schemaVersion": "company-employment-lineage-receipt-v1", "synthetic": synthetic,
                "previousShardSha256": previous_shard_sha256,
                "previousDatasetVersion": previous_dataset_version,
                "currentDatasetVersion": dataset_version, "records": lineage_records}
@@ -700,6 +700,22 @@ def build_candidate_files(records: list[dict[str, Any]], dataset_version: str, o
     }
     return [_descriptor(path, body, len(records) if path == shard_path else 0)
             for path, (body, _, _) in sorted(compiled.items(), key=lambda item: _utf16(item[0]))]
+
+
+def _build_fixture_candidate_files(records, dataset_version, observed_at, schema_bytes,
+                                   previous_records=None, previous_shard_sha256=None,
+                                   previous_dataset_version=None):
+    return _build_candidate_files(records, dataset_version, observed_at, schema_bytes,
+                                  previous_records, previous_shard_sha256, previous_dataset_version,
+                                  synthetic=True)
+
+
+def _build_live_candidate_files(records, dataset_version, observed_at, schema_bytes,
+                                previous_records=None, previous_shard_sha256=None,
+                                previous_dataset_version=None):
+    return _build_candidate_files(records, dataset_version, observed_at, schema_bytes,
+                                  previous_records, previous_shard_sha256, previous_dataset_version,
+                                  synthetic=False)
 
 
 def _response_byte_limit(context) -> int:
@@ -817,7 +833,8 @@ class OpenDartEmployeesAdapter:
             identity = _page_identity(request["corpCode"], year)
             payloads.append({"content": body, "sourceId": SOURCE_ID, "pageIdentity": identity,
                              "rowCount": page_rows})
-        return _raw_result(payloads, len(candidate_keys), page_limit=page_limit)
+        return _raw_result(payloads, len(candidate_keys), page_limit=page_limit,
+                           provenance=_FIXTURE_PROVENANCE)
 
     def live(self, context):
         identities, _ = self._identity(context)
@@ -873,9 +890,19 @@ class OpenDartEmployeesAdapter:
             payloads.append({"content": body, "sourceId": SOURCE_ID,
                              "pageIdentity": _page_identity(code, year),
                              "rowCount": page_rows})
-        return _raw_result(payloads, len(candidate_keys), page_limit=page_limit)
+        return _raw_result(payloads, len(candidate_keys), page_limit=page_limit,
+                           provenance=_LIVE_PROVENANCE)
 
     def normalize(self, raw_result, context):
+        if context.mode == "fixture":
+            expected = _FIXTURE_PROVENANCE
+        elif context.mode == "live":
+            expected = _LIVE_PROVENANCE
+        else:
+            raise EmployeesError("collection provenance mismatch")
+        provenance = getattr(raw_result, "_collection_provenance", None)
+        if provenance is not expected:
+            raise EmployeesError("collection provenance mismatch")
         identities, digest = self._identity(context)
         previous, previous_digest, previous_version = self._previous(context)
         records = normalize_responses([item["content"] for item in raw_result["rawPayloads"]], identities, digest,
@@ -883,15 +910,29 @@ class OpenDartEmployeesAdapter:
                                       max_rows=self._page_limit(context))
         repo = Path(__file__).resolve().parents[2]
         schema = (repo / "data/data-atlas/schemas/company-employment-v1.schema.json").read_bytes()
-        return build_candidate_files(records, context.dataset_version, context.source_observed_at, schema,
-                                     previous, previous_digest, previous_version)
+        builder = (_build_fixture_candidate_files if provenance is _FIXTURE_PROVENANCE
+                   else _build_live_candidate_files)
+        return builder(records, context.dataset_version, context.source_observed_at, schema,
+                       previous, previous_digest, previous_version)
 
 
 def _page_identity(code, year):
     return "opendart-employees:" + hashlib.sha256(f"{SOURCE_ID}\0{code}\0{year}\0{REPORT_CODE}".encode()).hexdigest()
 
 
-def _raw_result(payloads, candidate_record_count, *, page_limit=SERVICE_MAX_ROWS):
+class _CollectedResult(dict):
+    __slots__ = ("_collection_provenance",)
+
+    def __init__(self, value, provenance):
+        super().__init__(value)
+        self._collection_provenance = provenance
+
+
+_FIXTURE_PROVENANCE = object()
+_LIVE_PROVENANCE = object()
+
+
+def _raw_result(payloads, candidate_record_count, *, page_limit=SERVICE_MAX_ROWS, provenance=None):
     rows = 0
     for item in payloads:
         count = item.get("rowCount") if isinstance(item, dict) else None
@@ -900,10 +941,11 @@ def _raw_result(payloads, candidate_record_count, *, page_limit=SERVICE_MAX_ROWS
             raise EmployeesError("response row limit exceeded")
         rows += count
     identities = [item["pageIdentity"] for item in payloads]
-    return {"rawPayloads": payloads, "pageCount": len(payloads), "rowCount": rows,
-            "candidateRecordCount": candidate_record_count,
-            "sources": [{"sourceId": SOURCE_ID, "declaredTotal": rows, "rowCount": rows,
-                         "pageCount": len(payloads), "paginationClosure": True, "pageIdentities": identities}]}
+    value = {"rawPayloads": payloads, "pageCount": len(payloads), "rowCount": rows,
+             "candidateRecordCount": candidate_record_count,
+             "sources": [{"sourceId": SOURCE_ID, "declaredTotal": rows, "rowCount": rows,
+                          "pageCount": len(payloads), "paginationClosure": True, "pageIdentities": identities}]}
+    return _CollectedResult(value, provenance)
 
 
 ADAPTER = OpenDartEmployeesAdapter()
@@ -960,8 +1002,8 @@ def main(argv=None):
         records = normalize_responses([canonical_bytes(item["response"]) for item in fixture["requests"]], identities,
                                       digest, dataset_version, fixture["observedAt"], previous)
         schema = (Path(__file__).resolve().parents[2] / "data/data-atlas/schemas/company-employment-v1.schema.json").read_bytes()
-        files = build_candidate_files(records, dataset_version, fixture["observedAt"], schema,
-                                      previous, previous_digest, previous_version)
+        files = _build_fixture_candidate_files(records, dataset_version, fixture["observedAt"], schema,
+                                               previous, previous_digest, previous_version)
         stage = args.output.parent / f".stage-{uuid.uuid4().hex}"
         stage.mkdir(mode=0o700)
         try:
