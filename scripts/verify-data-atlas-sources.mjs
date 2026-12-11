@@ -17,6 +17,7 @@ import {
 } from './data-atlas-source-review.mjs'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+const VERIFIED_REGISTRY_DIGEST = Symbol('verified-registry-digest')
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 const MAX_SNAPSHOT_FILES = 256
 const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
@@ -200,10 +201,9 @@ export function verify(registryArgument) {
   if (registryArgument !== REGISTRY_REL) throw Error('invalid registry argument')
   repoCustody()
   const registryPath = join(REPO_ROOT, REGISTRY_REL)
-  const registry = validateRegistry(parse(
-    boundedRead(registryPath, 1048576, REPO_ROOT),
-    'registry',
-  ))
+  const registryBytes = boundedRead(registryPath, 1048576, REPO_ROOT)
+  const registry = validateRegistry(parse(registryBytes, 'registry'))
+  Object.defineProperty(registry, VERIFIED_REGISTRY_DIGEST, { value: hash(registryBytes) })
   const sealed = registry.sources.filter(source => source.status !== 'research')
   if (!sealed.length) return registry
   const roots = reviewRoots()
@@ -221,10 +221,19 @@ export function verify(registryArgument) {
   return registry
 }
 
+export function verifiedRegistrySha256(registry) {
+  const digest = registry?.[VERIFIED_REGISTRY_DIGEST]
+  if (!/^[a-f0-9]{64}$/u.test(digest ?? '')) throw Error('registry is not verified')
+  return digest
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     if (process.argv.length !== 3) throw Error('invalid arguments')
-    verify(process.argv[2])
+    const registry = verify(process.argv[2])
+    const registrySha256 = verifiedRegistrySha256(registry)
+    const approved = registry.sources.filter(source => source.status === 'approved').length
+    process.stdout.write(`${JSON.stringify({ status: 'passed', registrySha256, sourceCount: registry.sources.length, approvedCount: approved })}\n`)
   } catch {
     console.error('data-atlas-source-verifier: verification-failed')
     process.exitCode = 1

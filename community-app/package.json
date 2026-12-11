@@ -37,6 +37,7 @@
     "opendart-benefit:apply:dry-run": "node ../scripts/apply-opendart-benefit-directory.mjs --dry-run",
     "operator-benefit:apply:dry-run": "node ../scripts/apply-operator-benefit-import.mjs --dry-run",
     "operator-benefit:apply": "node ../scripts/apply-operator-benefit-import.mjs --apply",
+    "data-atlas:performance": "node ../scripts/verify-data-atlas-performance.mjs",
     "release:check": "node ../scripts/release-gate.mjs"
   },
   "dependencies": {
