@@ -554,5 +554,11 @@ describe('checked-in Draft 2020-12 schemas', () => {
 it('accepts versioned production staged metadata and an independent general calendar', async () => {
   const contracts = await import('./contracts')
   expect(contracts.certificationStagedMetadataSchema.parse({ schemaVersion: 'certification-staged-metadata-v1', id: `hrdkorea-15082998-${'a'.repeat(32)}`, identifierKind: 'derived-source-row-key-v1', name: '정보처리기사', qualificationType: '국가기술자격', seriesName: '정보기술', sourceRefs: ['hrdkorea-ntq-current-items-file'], sourceObservedAt: '2026-12-07T00:00:00Z', coverage: { metadata: 'collected', itemSchedules: 'not_collected', fees: 'not_collected', statistics: 'not_collected' } })).toHaveProperty('seriesName', '정보기술')
-  expect(contracts.certificationGeneralCalendarSchema.parse({ schemaVersion: 'certification-general-calendar-v1', year: 2026, binding: 'general-not-item-specific', sourceRefs: ['hrdkorea-ntq-general-schedule-2026'], sourceObservedAt: '2026-12-07T00:00:00Z', entries: [] })).toHaveProperty('binding', 'general-not-item-specific')
+  const phase = { registrationStart: null, registrationEnd: null, examStart: null, examEnd: null, resultDate: null }
+  const calendar = contracts.certificationGeneralCalendarSchema.parse({ schemaVersion: 'certification-general-calendar-v1', year: 2026, binding: 'general-not-item-specific', sourceRefs: ['hrdkorea-ntq-general-schedule-2026'], sourceObservedAt: '2026-12-07T00:00:00Z', entries: [
+    { description: '국가기술자격 기능사 (2026년도 제0회)', round: 0, qualificationTypeCode: 'T', qualificationTypeName: '국가기술자격', written: phase, practicalOrInterview: phase },
+    { description: '국가기술자격 기능사 (2026년도 제201회)', round: 201, qualificationTypeCode: 'T', qualificationTypeName: '국가기술자격', written: phase, practicalOrInterview: phase },
+  ] })
+  expect(calendar).toHaveProperty('binding', 'general-not-item-specific')
+  expect(calendar.entries.map((entry) => entry.round)).toEqual([0, 201])
 })

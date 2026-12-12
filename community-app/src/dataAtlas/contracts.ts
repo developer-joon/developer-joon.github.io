@@ -326,7 +326,7 @@ export const certificationStagedMetadataSchema = z.object({
 const calendarPhase = z.object({ registrationStart: date.nullable(), registrationEnd: date.nullable(), examStart: date.nullable(), examEnd: date.nullable(), resultDate: date.nullable() }).strict()
 export const certificationGeneralCalendarSchema = z.object({
   schemaVersion: z.literal('certification-general-calendar-v1'), year: z.literal(2026), binding: z.literal('general-not-item-specific'), sourceRefs: z.tuple([z.literal('hrdkorea-ntq-general-schedule-2026')]), sourceObservedAt: timestamp,
-  entries: z.array(z.object({ description: z.string().max(256), round: z.number().int().min(1).max(100), qualificationTypeCode: z.literal('T'), qualificationTypeName: z.literal('국가기술자격'), written: calendarPhase, practicalOrInterview: calendarPhase }).strict()).max(1000),
+  entries: z.array(z.object({ description: z.string().max(256), round: z.number().int().min(0).max(9999), qualificationTypeCode: z.literal('T'), qualificationTypeName: z.literal('국가기술자격'), written: calendarPhase, practicalOrInterview: calendarPhase }).strict()).max(1000),
 }).strict()
 export type CertificationStagedMetadata = z.infer<typeof certificationStagedMetadataSchema>
 export type CertificationGeneralCalendar = z.infer<typeof certificationGeneralCalendarSchema>
