@@ -203,8 +203,15 @@ def _freshness(observed,generated,stale,expire):
     state="fresh" if age<=stale*hour_ns else "stale" if age<=expire*hour_ns else "expired"
     return {"state":state,"staleAfterHours":stale,"expireAfterHours":expire}
 def _validate_dates(values):
-    actual=[x for x in values if x is not None]
-    if actual!=sorted(actual):raise CertificationError("invalid date order")
+    registration_start,registration_end,exam_start,exam_end,result_date=values
+    pairs=((registration_start,registration_end),(exam_start,exam_end))
+    if any(start is not None and end is not None and start>end for start,end in pairs):
+        raise CertificationError("invalid date order")
+    registration=[value for value in (registration_start,registration_end) if value is not None]
+    exams=[value for value in (exam_start,exam_end) if value is not None]
+    if registration and exams and max(registration)>min(exams):raise CertificationError("invalid date order")
+    # CBT results can be announced from the first exam day while the exam window continues.
+    if exam_start is not None and result_date is not None and result_date<exam_start:raise CertificationError("invalid date order")
 def _parse_json_bytes(data):
     def pairs(items):
         out={}

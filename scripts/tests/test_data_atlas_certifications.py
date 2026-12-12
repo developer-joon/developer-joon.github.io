@@ -216,7 +216,7 @@ class CertificationCompilerTests(unittest.TestCase):
 
     def test_general_schedule_preserves_provider_round_domain_and_distinct_date_variants(self):
         base={"description":"국가기술자격 기능사 (2026년도 제0회)","implYy":"2026","implSeq":"0","qualgbCd":"T","qualgbNm":"국가기술자격",
-              "docRegStartDt":"20260101","docRegEndDt":"20260102","docExamStartDt":"20260103","docExamEndDt":"20260104","docPassDt":"20260105",
+              "docRegStartDt":"20260101","docRegEndDt":"20260102","docExamStartDt":"20260103","docExamEndDt":"20260104","docPassDt":"20260103",
               "pracRegStartDt":"","pracRegEndDt":"","pracExamStartDt":"","pracExamEndDt":"","pracPassDt":""}
         rows=[base,{**base,"description":"국가기술자격 기술사 (2026년도 제140회)","implSeq":"140","docRegStartDt":"20260201","docRegEndDt":"20260202","docExamStartDt":"20260203","docExamEndDt":"20260204","docPassDt":"20260205"},
               {**base,"description":"국가기술자격 기능사 (2026년도 제201회)","implSeq":"201","docRegStartDt":"20260301","docRegEndDt":"20260302","docExamStartDt":"20260303","docExamEndDt":"20260304","docPassDt":"20260305"},
