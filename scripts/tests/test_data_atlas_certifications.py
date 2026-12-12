@@ -214,6 +214,19 @@ class CertificationCompilerTests(unittest.TestCase):
         self.assertNotIn("qualificationId",encoded);self.assertNotIn("jmCd",encoded);self.assertNotIn('"interview"',encoded)
         jsonschema.Draft202012Validator(json.loads(GENERAL_CALENDAR_SCHEMA.read_text()),format_checker=jsonschema.FormatChecker()).validate(calendar)
 
+    def test_general_schedule_preserves_provider_round_domain_and_distinct_date_variants(self):
+        base={"description":"국가기술자격 기능사 (2026년도 제0회)","implYy":"2026","implSeq":"0","qualgbCd":"T","qualgbNm":"국가기술자격",
+              "docRegStartDt":"20260101","docRegEndDt":"20260102","docExamStartDt":"20260103","docExamEndDt":"20260104","docPassDt":"20260105",
+              "pracRegStartDt":"","pracRegEndDt":"","pracExamStartDt":"","pracExamEndDt":"","pracPassDt":""}
+        rows=[base,{**base,"description":"국가기술자격 기술사 (2026년도 제140회)","implSeq":"140","docRegStartDt":"20260201","docRegEndDt":"20260202","docExamStartDt":"20260203","docExamEndDt":"20260204","docPassDt":"20260205"},
+              {**base,"description":"국가기술자격 기능사 (2026년도 제201회)","implSeq":"201","docRegStartDt":"20260301","docRegEndDt":"20260302","docExamStartDt":"20260303","docExamEndDt":"20260304","docPassDt":"20260305"},
+              {**base,"docRegStartDt":"20260401","docRegEndDt":"20260402","docExamStartDt":"20260403","docExamEndDt":"20260404","docPassDt":"20260405"}]
+        calendar=parse_general_schedule_rows(rows,"2026-12-01T00:00:00Z")
+        self.assertEqual([entry["round"] for entry in calendar["entries"]],[0,0,140,201])
+        jsonschema.Draft202012Validator(json.loads(GENERAL_CALENDAR_SCHEMA.read_text()),format_checker=jsonschema.FormatChecker()).validate(calendar)
+        with self.assertRaisesRegex(CertificationError,"duplicate general schedule row"):
+            parse_general_schedule_rows([base,copy.deepcopy(base)],"2026-12-01T00:00:00Z")
+
     def test_production_preflight_rejects_research_authority_before_metadata_input(self):
         registry=json.loads(REGISTRY.read_text())
         sources=copy.deepcopy([s for s in registry["sources"] if s["sourceId"] in PRODUCTION_SOURCE_IDS])

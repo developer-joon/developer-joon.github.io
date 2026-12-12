@@ -347,11 +347,11 @@ def parse_general_schedule_rows(rows,source_observed_at):
         if row["implYy"]!="2026" or row["qualgbCd"]!="T" or row["qualgbNm"]!="국가기술자격":raise CertificationError("excluded schedule population")
         try:round_number=int(row["implSeq"])
         except ValueError:raise CertificationError("invalid general schedule round") from None
-        if not 1<=round_number<=100 or str(round_number)!=row["implSeq"]:raise CertificationError("invalid general schedule round")
+        if not 0<=round_number<=9999 or str(round_number)!=row["implSeq"]:raise CertificationError("invalid general schedule round")
         written=[schedule_date(row[key],key) for key in ("docRegStartDt","docRegEndDt","docExamStartDt","docExamEndDt","docPassDt")]
         practical=[schedule_date(row[key],key) for key in ("pracRegStartDt","pracRegEndDt","pracExamStartDt","pracExamEndDt","pracPassDt")]
         _validate_dates(written);_validate_dates(practical)
-        identity=(round_number,row["description"])
+        identity=tuple(row[key] for key in sorted(keys))
         if identity in seen:raise CertificationError("duplicate general schedule row")
         seen.add(identity)
         def group(values):return {"registrationStart":values[0],"registrationEnd":values[1],"examStart":values[2],"examEnd":values[3],"resultDate":values[4]}
