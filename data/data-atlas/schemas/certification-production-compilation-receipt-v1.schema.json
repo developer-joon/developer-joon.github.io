@@ -23,6 +23,7 @@
           "required": [
             "providerRowCount",
             "candidateRecordCount",
+            "excludedProfessionalCount",
             "payloadSha256"
           ],
           "properties": {
@@ -31,6 +32,10 @@
               "minimum": 0
             },
             "candidateRecordCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "excludedProfessionalCount": {
               "type": "integer",
               "minimum": 0
             },

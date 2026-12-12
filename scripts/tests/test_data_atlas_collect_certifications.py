@@ -55,11 +55,13 @@ class CertificationCollectorTests(unittest.TestCase):
     def test_live_cli_accepts_independent_metadata_file_and_pin_options(self):
         args = self.cli()
         args[args.index("fixture")] = "live"
-        args += ["--metadata-input", str(self.base / "metadata.json"),
-                 "--metadata-input-sha256", "a" * 64]
+        args += ["--metadata-input", str(self.base / "metadata.csv"),
+                 "--metadata-input-sha256", "a" * 64,
+                 "--metadata-observed-at", "2026-01-01T00:00:00Z"]
         parsed = collector._parser().parse_args(args)
-        self.assertEqual(parsed.metadata_input, str(self.base / "metadata.json"))
+        self.assertEqual(parsed.metadata_input, str(self.base / "metadata.csv"))
         self.assertEqual(parsed.metadata_input_sha256, "a" * 64)
+        self.assertEqual(parsed.metadata_observed_at, "2026-01-01T00:00:00Z")
 
     def test_live_is_operationally_blocked_before_credential_or_transport(self):
         args=self.cli(); args[args.index("fixture") ]="live"
@@ -124,12 +126,12 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
             decision_path=self.authority/'decisions'/f'{sid}.json'; decision_path.write_text(json.dumps(decision)); decision_path.chmod(0o600)
             run('seal','--request',request,'--decision',str(decision_path),'--decision-sha256',sha(decision_path),'--registry','data/data-atlas/sources.json')
         self.pin=sha(self.registry)
-        self.metadata=self.base/'metadata.json'; self.metadata.write_text(json.dumps({'schemaVersion':'certification-production-metadata-input-v1','sourceId':PRODUCTION_SOURCE_IDS[0],'sourceObservedAt':'2026-01-01T00:00:00Z','rows':[{'자격구분코드':'T','자격구분명':'국가기술자격','계열명':'기술사','종목명':'시험'}]},ensure_ascii=False))
+        self.metadata=self.base/'metadata.csv'; self.metadata.write_bytes('자격구분코드,자격구분명,계열명,종목명\r\nT,국가기술자격,기술사,시험\r\nS,국가전문자격,전문,전문 시험\r\n'.encode('cp949'))
         self.metadata_pin=sha(self.metadata)
         run_root=self.base/'run'; run_root.mkdir(mode=0o700); self.raw=run_root/'raw'; self.raw.mkdir(mode=0o700); (self.raw/SERVICE).mkdir(mode=0o700)
         self.parent=self.base/'candidates'; self.parent.mkdir(mode=0o700)
         self.candidate=self.parent/VERSION; self.receipt=run_root/'collection-receipt.json'
-        self.args=collector._parser().parse_args(['--service',SERVICE,'--mode','live','--source-registry',str(self.registry),'--source-registry-sha256',self.pin,'--dataset-version',VERSION,'--raw-root',str(self.raw),'--candidate',str(self.candidate),'--output-parent',str(self.parent),'--receipt',str(self.receipt),'--metadata-input',str(self.metadata),'--metadata-input-sha256',self.metadata_pin,'--generated-at','2026-12-07T00:00:00Z'])
+        self.args=collector._parser().parse_args(['--service',SERVICE,'--mode','live','--source-registry',str(self.registry),'--source-registry-sha256',self.pin,'--dataset-version',VERSION,'--raw-root',str(self.raw),'--candidate',str(self.candidate),'--output-parent',str(self.parent),'--receipt',str(self.receipt),'--metadata-input',str(self.metadata),'--metadata-input-sha256',self.metadata_pin,'--metadata-observed-at','2026-01-01T00:00:00Z','--generated-at','2026-12-07T00:00:00Z'])
     def tearDown(self): shutil.rmtree(self.base,ignore_errors=True)
     def invoke(self,body=None):
         body=body or b'{"response":{"header":{"resultCode":"00"},"body":{"items":{},"totalCount":0}}}'
@@ -157,6 +159,9 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
         compilation=json.loads((self.candidate/'compilation/certification-receipt.json').read_text())
         schema=json.loads((ROOT/'data/data-atlas/schemas/certification-production-compilation-receipt-v1.schema.json').read_text())
         Draft202012Validator(schema).validate(compilation)
+        current=compilation['sourceCounts'][PRODUCTION_SOURCE_IDS[0]]
+        self.assertEqual((current['providerRowCount'],current['candidateRecordCount'],current['excludedProfessionalCount']),(2,1,1))
+        self.assertEqual(current['payloadSha256'],self.metadata_pin)
 
     def test_production_vertical_through_immutable_publisher(self):
         import subprocess
@@ -183,7 +188,11 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
         final_parent=self.base/'final'; final_parent.mkdir(mode=0o700)
         final=final_parent/VERSION
         run('node',ROOT/'scripts/finalize-certification-data-atlas-candidate.mjs','--rendered',rendered,'--decision-set',decision_set,'--source-registry',self.registry,'--output',final,'--previous-dataset-version','none')
-        self.assertEqual(json.loads((final/'manifest.json').read_text())['exclusions'], ['fees', 'item schedules', 'statistics'])
+        manifest=json.loads((final/'manifest.json').read_text())
+        self.assertEqual(manifest['exclusions'], ['fees', 'item schedules', 'statistics'])
+        self.assertEqual((manifest['sourceObservedAt'],manifest['freshnessState']),('2026-01-01T00:00:00Z','expired'))
+        projection=json.loads((final/'verification/certification.json').read_text())
+        self.assertEqual(projection['sourcePayloadPins'],[{'sourceId':PRODUCTION_SOURCE_IDS[0],'payloadSha256':self.metadata_pin}])
         run('node','--input-type=module','-e',"import {verifyDataAtlasArtifact} from './scripts/verify-data-atlas-artifacts.mjs'; await verifyDataAtlasArtifact(process.argv[1],{candidatePath:process.argv[2],sourceDecisionSetPath:process.argv[3],sourceRegistryPath:process.argv[4]})",final,final_parent/'candidate-v1.json',decision_set,self.registry)
         public=self.base/'public'; public.mkdir(mode=0o700); (public/SERVICE).mkdir(mode=0o700)
         publish_receipt=self.base/'publish-receipt.json'
@@ -196,18 +205,18 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
         self.assertEqual(len(json.loads((self.candidate/'calendar/general-2026.json').read_text())['entries']),1)
         self.assertIsNone(json.loads((self.candidate/'compilation/certification-receipt.json').read_text())['sourceCounts'][PRODUCTION_SOURCE_IDS[1]]['declaredTotal'])
         for data in [*map(str.encode,stderr),self.receipt.read_bytes(),publish_receipt.read_bytes(),*[p.read_bytes() for p in public.rglob('*') if p.is_file()]]:
+            self.assertNotIn(self.metadata.read_bytes(),data)
             for forbidden in [b'credential-sentinel',b'T100',b'legacy-value']:
                 self.assertNotIn(forbidden,data)
 
     def test_standalone_rejects_credential_in_metadata_and_candidate_before_writes(self):
         for location in ('metadata','candidate'):
             with self.subTest(location=location):
-                data=json.loads(self.metadata.read_text())
+                original_metadata=self.metadata.read_bytes()
                 if location=='metadata':
-                    data['rows'][0]['종목명']='credential-sentinel'
-                    self.metadata.write_text(json.dumps(data,ensure_ascii=False))
+                    self.metadata.write_bytes(original_metadata.replace('시험'.encode('cp949'),b'credential-sentinel'))
                 pin=hashlib.sha256(self.metadata.read_bytes()).hexdigest()
-                argv=['--metadata-input',str(self.metadata),'--metadata-input-sha256',pin,'--source-registry',str(self.registry),'--source-registry-sha256',self.pin,'--dataset-version',VERSION,'--generated-at','2026-12-07T00:00:00Z','--output-parent',str(self.parent)]
+                argv=['--metadata-input',str(self.metadata),'--metadata-input-sha256',pin,'--metadata-observed-at','2026-01-01T00:00:00Z','--source-registry',str(self.registry),'--source-registry-sha256',self.pin,'--dataset-version',VERSION,'--generated-at','2026-12-07T00:00:00Z','--output-parent',str(self.parent)]
                 original=self.module.ADAPTER.normalize
                 def normalize(raw,context):
                     files=original(raw,context)
@@ -220,8 +229,7 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
                 self.assertNotIn('credential-sentinel',stderr.getvalue())
                 self.assertEqual(list(self.parent.iterdir()),[])
                 if location=='metadata':
-                    data['rows'][0]['종목명']='시험'
-                    self.metadata.write_text(json.dumps(data,ensure_ascii=False))
+                    self.metadata.write_bytes(original_metadata)
 
     def test_custody_and_metadata_fail_before_sensitive_work(self):
         for mutation in ['missing-custody','wrong-custody','metadata-rewrite','source-set']:
@@ -237,14 +245,14 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
                     if key=='DATA_GO_KR_SERVICE_KEY':
                         credential_lookups.append(key); raise AssertionError('credential lookup')
                     return real_get(key, default)
-                with mock.patch.dict(os.environ,{**self.env,'DATA_GO_KR_SERVICE_KEY':'credential-sentinel'}), mock.patch.object(collector.os.environ,'get',side_effect=guarded_get), mock.patch.object(self.module,'_schedule_transport',side_effect=AssertionError('network')) as transport, mock.patch.object(collector.AdapterContext,'credential_for',side_effect=AssertionError('credential')) as credential, mock.patch.object(self.module,'_parse_json_bytes',side_effect=AssertionError('metadata parsed')) as parse:
+                with mock.patch.dict(os.environ,{**self.env,'DATA_GO_KR_SERVICE_KEY':'credential-sentinel'}), mock.patch.object(collector.os.environ,'get',side_effect=guarded_get), mock.patch.object(self.module,'_schedule_transport',side_effect=AssertionError('network')) as transport, mock.patch.object(collector.AdapterContext,'credential_for',side_effect=AssertionError('credential')) as credential, mock.patch.object(self.module.codecs,'decode',side_effect=AssertionError('metadata decoded')) as decode:
                     if mutation!='metadata-rewrite':
                         with mock.patch.object(self.module,'_read_regular',side_effect=AssertionError('metadata opened')) as opened:
                             with self.assertRaises(collector.CollectionError): collector.collect(self.args,adapters={SERVICE:self.module.ADAPTER})
                             opened.assert_not_called()
                     else:
                         with self.assertRaises(collector.CollectionError): collector.collect(self.args,adapters={SERVICE:self.module.ADAPTER})
-                    parse.assert_not_called(); transport.assert_not_called(); credential.assert_not_called(); self.assertEqual(credential_lookups,[])
+                    decode.assert_not_called(); transport.assert_not_called(); credential.assert_not_called(); self.assertEqual(credential_lookups,[])
                 self.assertFalse(self.candidate.exists()); self.assertFalse(self.receipt.exists())
                 decision.write_bytes(original); decision.chmod(0o600); self.metadata.write_bytes(metadata); self.registry.write_bytes(registry); self.args.source_registry_sha256=self.pin
 

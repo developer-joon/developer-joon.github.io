@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import codecs
+import csv
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import hmac
+import io
 import json
 import os
 from pathlib import Path
@@ -116,7 +119,7 @@ def _validate_production_authority(sources):
             raise CertificationError("production source authority rejected")
     return tuple(sources)
 
-def preflight_production(sources, metadata_input, metadata_input_sha256=None, source_registry=None, source_registry_sha256=None):
+def preflight_production(sources, metadata_input, metadata_input_sha256=None, source_registry=None, source_registry_sha256=None, metadata_observed_at=None):
     _validate_production_authority(sources)
     root=Path(__file__).resolve().parents[2]
     registry=root/"data/data-atlas/sources.json"
@@ -134,13 +137,8 @@ def preflight_production(sources, metadata_input, metadata_input_sha256=None, so
     if not isinstance(metadata_input_sha256,str) or not re.fullmatch(r"[a-f0-9]{64}",metadata_input_sha256):raise CertificationError("invalid production metadata input")
     try:
         data=_read_regular(Path(metadata_input))
-        if not hmac.compare_digest(hashlib.sha256(data).hexdigest(),metadata_input_sha256):raise ValueError()
-        value=_parse_json_bytes(data)
-        _exact(value,{"schemaVersion","sourceId","sourceObservedAt","rows"},"production metadata input")
-        if value["schemaVersion"]!="certification-production-metadata-input-v1" or value["sourceId"]!=CURRENT_ITEMS or not isinstance(value["rows"],list) or len(value["rows"])>MAX_ROWS:raise ValueError()
-        _timestamp(value["sourceObservedAt"],"source observation")
-        parse_current_metadata_rows(value["rows"],value["sourceObservedAt"])
-        return value,data
+        parsed=parse_current_metadata_csv_bytes(data,metadata_input_sha256,metadata_observed_at,row_limit=MAX_ROWS)
+        return parsed,data
     except Exception:raise CertificationError("invalid production metadata input") from None
 
 def canonical_bytes(value:Any)->bytes:
@@ -287,6 +285,39 @@ def parse_current_metadata_rows(rows,source_observed_at):
         if record_id in out:raise CertificationError("duplicate current metadata row")
         out[record_id]=record
     return [out[key] for key in sorted(out)]
+
+def parse_current_metadata_csv_bytes(data,expected_sha256,source_observed_at,*,row_limit=MAX_ROWS):
+    """Verify and normalize the official CP949 CSV without publishing raw rows."""
+    try:
+        if not isinstance(data,bytes) or not isinstance(expected_sha256,str) or not re.fullmatch(r"[a-f0-9]{64}",expected_sha256):raise ValueError()
+        payload_sha256=hashlib.sha256(data).hexdigest()
+        if not hmac.compare_digest(payload_sha256,expected_sha256):raise ValueError()
+        if data.startswith((b"\xef\xbb\xbf",b"\xff\xfe",b"\xfe\xff")):raise ValueError()
+        _timestamp(source_observed_at,"source observation")
+        if isinstance(row_limit,bool) or not isinstance(row_limit,int) or not 0<row_limit<=MAX_ROWS:raise ValueError()
+        text=codecs.decode(data,"cp949","strict")
+        reader=csv.reader(io.StringIO(text,newline=""),strict=True)
+        header=next(reader)
+        expected_header=["자격구분코드","자격구분명","계열명","종목명"]
+        if header!=expected_header:raise ValueError()
+        rows=[];seen=set();technical_names=set();excluded=0
+        valid_pairs={"T":"국가기술자격","S":"국가전문자격"}
+        for values in reader:
+            if len(rows)>=row_limit or len(values)!=4:raise ValueError()
+            row=dict(zip(expected_header,values,strict=True))
+            for value in values:_text(value,"current metadata field",256)
+            code,name=values[:2]
+            if valid_pairs.get(code)!=name:raise ValueError()
+            key=tuple(values)
+            if key in seen:raise ValueError()
+            seen.add(key);rows.append(row)
+            if code=="S":excluded+=1
+            elif row["종목명"] in technical_names:raise ValueError()
+            else:technical_names.add(row["종목명"])
+        records=parse_current_metadata_rows([row for row in rows if row["자격구분코드"]=="T"],source_observed_at)
+        return {"records":records,"sourceObservedAt":source_observed_at,"providerRowCount":len(rows),"candidateRecordCount":len(records),"excludedProfessionalCount":excluded,"payloadSha256":payload_sha256}
+    except CertificationError:raise
+    except (ValueError,UnicodeError,csv.Error,StopIteration):raise CertificationError("invalid production metadata input") from None
 
 def parse_general_schedule_rows(rows,source_observed_at):
     """Build an unbound 2026 grade-level calendar; blanks remain unavailable."""
@@ -505,13 +536,13 @@ def _schedule_envelope(body):
     except Exception:raise CertificationError("invalid schedule response") from None
 
 def _collect_production(context):
-    value,metadata_bytes=context._certification_metadata
-    _observed(value["sourceObservedAt"],context.generated_at)
-    records=parse_current_metadata_rows(value["rows"],value["sourceObservedAt"])
+    metadata,metadata_bytes=context._certification_metadata
+    _observed(metadata["sourceObservedAt"],context.generated_at)
+    records=metadata["records"]
     endpoint="https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList"
     credential=context.credential_for(GENERAL_SCHEDULE,endpoint)
     if not credential:raise CertificationError("schedule credential unavailable")
-    payloads=[{"content":metadata_bytes,"sourceId":CURRENT_ITEMS,"pageIdentity":"metadata:"+hashlib.sha256(metadata_bytes).hexdigest(),"rowCount":len(value["rows"])}]
+    payloads=[{"content":metadata_bytes,"sourceId":CURRENT_ITEMS,"pageIdentity":"metadata:"+metadata["payloadSha256"],"rowCount":metadata["providerRowCount"]}]
     rows=[];total=None;aggregate=len(metadata_bytes);observed=context.generated_at
     total_mode=None
     last_start=None
@@ -547,10 +578,10 @@ def _collect_production(context):
         elif len(batch)<50:break
     else:raise CertificationError("schedule closure rejected")
     calendar=parse_general_schedule_rows(rows,observed)
-    counts={CURRENT_ITEMS:{"providerRowCount":len(value["rows"]),"candidateRecordCount":len(records),"payloadSha256":hashlib.sha256(metadata_bytes).hexdigest()},GENERAL_SCHEDULE:{"providerRowCount":len(rows),"calendarEntryCount":len(calendar["entries"]),"payloadSha256":[hashlib.sha256(p["content"]).hexdigest() for p in payloads[1:]],"paginationClosure":True,"declaredTotal":total,"pageRowCounts":[p["rowCount"] for p in payloads[1:]],"closureKind":"total-count" if total is not None else "terminal-short-page"}}
+    counts={CURRENT_ITEMS:{"providerRowCount":metadata["providerRowCount"],"candidateRecordCount":len(records),"excludedProfessionalCount":metadata["excludedProfessionalCount"],"payloadSha256":metadata["payloadSha256"]},GENERAL_SCHEDULE:{"providerRowCount":len(rows),"calendarEntryCount":len(calendar["entries"]),"payloadSha256":[hashlib.sha256(p["content"]).hexdigest() for p in payloads[1:]],"paginationClosure":True,"declaredTotal":total,"pageRowCounts":[p["rowCount"] for p in payloads[1:]],"closureKind":"total-count" if total is not None else "terminal-short-page"}}
     receipt={"schemaVersion":"certification-compilation-receipt-v1","mode":"production","generatedAt":context.generated_at,"datasetVersion":context.dataset_version,"generatorVersion":"certifications-v1","generatorCommit":_commit(),"authorizedSources":list(PRODUCTION_SOURCE_IDS),"sourceCounts":counts,"candidateRecordCount":len(records),"calendarEntryCount":len(calendar["entries"]),"calendarPaginationClosure":True}
     context._certification_records=records;context._certification_calendar=calendar;context._certification_receipt=receipt
-    summaries=[{"sourceId":source,"declaredTotal":(total if source==GENERAL_SCHEDULE else len(value["rows"])),"rowCount":sum(p["rowCount"] for p in payloads if p["sourceId"]==source),"pageCount":sum(p["sourceId"]==source for p in payloads),"paginationClosure":True,"pageIdentities":[p["pageIdentity"] for p in payloads if p["sourceId"]==source]} for source in PRODUCTION_SOURCE_IDS]
+    summaries=[{"sourceId":source,"declaredTotal":(total if source==GENERAL_SCHEDULE else metadata["providerRowCount"]),"rowCount":sum(p["rowCount"] for p in payloads if p["sourceId"]==source),"pageCount":sum(p["sourceId"]==source for p in payloads),"paginationClosure":True,"pageIdentities":[p["pageIdentity"] for p in payloads if p["sourceId"]==source]} for source in PRODUCTION_SOURCE_IDS]
     return {"rawPayloads":payloads,"pageCount":len(payloads),"rowCount":sum(p["rowCount"] for p in payloads),"candidateRecordCount":len(records),"sources":summaries}
 
 class CertificationAdapter:
@@ -561,10 +592,10 @@ class CertificationAdapter:
         raise CertificationError("unknown certification source")
     def preflight(self,context):
         if context.mode=="live":
-            if not context.metadata_input or not context.metadata_input_sha256 or context.fixture_input or context.accept_synthetic_input:raise CertificationError("production metadata input required")
-            context._certification_metadata=preflight_production(context.sources,context.metadata_input,context.metadata_input_sha256,context.source_registry,context.source_registry_sha256)
+            if not context.metadata_input or not context.metadata_input_sha256 or not context.metadata_observed_at or context.fixture_input or context.accept_synthetic_input:raise CertificationError("production metadata input required")
+            context._certification_metadata=preflight_production(context.sources,context.metadata_input,context.metadata_input_sha256,context.source_registry,context.source_registry_sha256,context.metadata_observed_at)
         else:
-            if context.metadata_input or context.metadata_input_sha256:raise CertificationError("invalid fixture input")
+            if context.metadata_input or context.metadata_input_sha256 or context.metadata_observed_at:raise CertificationError("invalid fixture input")
             _validate_source_authority([source for source in context.sources if source.get("sourceId") in SOURCE_IDS])
     def fixture(self,context):
         records,receipt,payloads=compile_fixture(Path(context.fixture_input),context.dataset_version,context.generated_at,context.source_registry,context.source_registry_sha256,context.accept_synthetic_input)
@@ -604,6 +635,7 @@ def _parser():
     group.add_argument("--fixture",type=Path)
     group.add_argument("--metadata-input",type=Path)
     p.add_argument("--metadata-input-sha256")
+    p.add_argument("--metadata-observed-at")
     p.add_argument("--source-registry",type=Path,required=True)
     p.add_argument("--source-registry-sha256",required=True)
     p.add_argument("--dataset-version",required=True)
@@ -694,14 +726,14 @@ def main(argv=None):
         if not isinstance(a.dataset_version,str) or not DATASET.fullmatch(a.dataset_version):raise CertificationError("invalid dataset version")
         parent=_safe_output_parent(a.output_parent);output=parent/a.dataset_version
         if a.fixture:
-            if a.metadata_input_sha256:raise CertificationError("invalid arguments")
+            if a.metadata_input_sha256 or a.metadata_observed_at:raise CertificationError("invalid arguments")
             records,receipt,_=compile_fixture(a.fixture,a.dataset_version,a.generated_at,a.source_registry,a.source_registry_sha256,a.accept_synthetic)
             schema=(Path(__file__).resolve().parents[2]/"data/data-atlas/schemas/certification-v1.schema.json").read_bytes();files=build_candidate_files(records,receipt,a.dataset_version,schema)
         else:
-            if a.accept_synthetic or not a.metadata_input_sha256:raise CertificationError("invalid arguments")
+            if a.accept_synthetic or not a.metadata_input_sha256 or not a.metadata_observed_at:raise CertificationError("invalid arguments")
             registry=_load_registry(str(a.source_registry),a.source_registry_sha256)
             sources=_select_production_sources(registry["sources"])
-            context=AdapterContext(SERVICE,"live",a.dataset_version,sources,metadata_input=str(a.metadata_input),metadata_input_sha256=a.metadata_input_sha256,generated_at=a.generated_at,source_registry=str(a.source_registry),source_registry_sha256=a.source_registry_sha256,decoded_bytes_limit=MAX_BYTES,effective_row_limit=MAX_ROWS)
+            context=AdapterContext(SERVICE,"live",a.dataset_version,sources,metadata_input=str(a.metadata_input),metadata_input_sha256=a.metadata_input_sha256,metadata_observed_at=a.metadata_observed_at,generated_at=a.generated_at,source_registry=str(a.source_registry),source_registry_sha256=a.source_registry_sha256,decoded_bytes_limit=MAX_BYTES,effective_row_limit=MAX_ROWS)
             ADAPTER.preflight(context)
             key=os.environ.get("DATA_GO_KR_SERVICE_KEY")
             if not key:raise CertificationError("schedule credential unavailable")

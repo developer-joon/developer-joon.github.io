@@ -121,15 +121,17 @@ const certificationInputLabels=['compilation-receipt','page-0000','page-receipt'
 const certificationDecisionPin=z.strictObject({sourceId:z.enum([...certificationSources,'hrdkorea-ntq-current-items-file','hrdkorea-ntq-general-schedule-2026']),decisionSha256:sha256})
 const certificationInputInventoryPin=z.strictObject({path:z.union([z.enum([...certificationInputLabels,'calendar','calendar-page','schema-calendar']),z.string().regex(/^page-[0-9]{4}$/)]),sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
 const certificationPublicInventoryPin=z.strictObject({path,sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
-type CertificationProjectionWire={sources:string[],decisions:{sourceId:string,decisionSha256:string}[],inputInventory:{path:string,sha256:string,byteCount:number}[],publicInventory:{path:string,sha256:string,byteCount:number}[]}
+const certificationSourcePayloadPin=z.strictObject({sourceId:z.enum([...certificationSources,'hrdkorea-ntq-current-items-file']),payloadSha256:sha256})
+type CertificationProjectionWire={sources:string[],decisions:{sourceId:string,decisionSha256:string}[],sourcePayloadPins:{sourceId:string,payloadSha256:string}[],inputInventory:{path:string,sha256:string,byteCount:number}[],publicInventory:{path:string,sha256:string,byteCount:number}[]}
 export const certificationVerificationProjectionSchema=z.strictObject({
   schemaVersion:z.literal('certification-verification-projection-v1'),service:z.literal('certifications'),datasetVersion,generatedAt:timestamp,
   sources:sortedUnique(id,2,4),decisions:z.array(certificationDecisionPin).min(2).max(4),sourceDecisionSetSha256:sha256,sourceRegistrySha256:sha256,
   compilationReceiptSha256:sha256,pageReceiptSha256:sha256,records:z.number().int().positive().max(MAX_RECORDS),pages:z.number().int().positive().max(10_000),
+  sourcePayloadPins:z.array(certificationSourcePayloadPin).min(1).max(4),
   inputInventory:z.array(certificationInputInventoryPin).min(6).max(10010),publicInventory:z.array(certificationPublicInventoryPin).min(4).max(10_000),
 }).superRefine((v:CertificationProjectionWire,ctx:z.RefinementCtx)=>{
   const keyOf=(entry:{sourceId:string}|{path:string}):string=>'sourceId' in entry?entry.sourceId:entry.path
-  for(const field of ['decisions','inputInventory','publicInventory'] as const)for(let i=1;i<v[field].length;i++){
+  for(const field of ['decisions','sourcePayloadPins','inputInventory','publicInventory'] as const)for(let i=1;i<v[field].length;i++){
     const left=keyOf(v[field][i-1]),right=keyOf(v[field][i])
     if(compareCodeUnits(left,right)>=0)ctx.addIssue({code:'custom',message:`${field} sorted unique`,path:[field,i]})
   }

@@ -262,6 +262,7 @@ class AdapterContext:
     previous_employment_shard_sha256: str | None = None
     metadata_input: str | None = None
     metadata_input_sha256: str | None = None
+    metadata_observed_at: str | None = None
     fixture_input: str | None = None
     accept_synthetic_input: bool = False
     source_observed_at: str | None = None
@@ -1018,9 +1019,10 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         raise CollectionError("invalid collection selection")
     metadata_input = getattr(args, "metadata_input", None)
     metadata_pin = getattr(args, "metadata_input_sha256", None)
-    if args.mode == "fixture" and (metadata_input is not None or metadata_pin is not None):
+    metadata_observed_at = getattr(args, "metadata_observed_at", None)
+    if args.mode == "fixture" and (metadata_input is not None or metadata_pin is not None or metadata_observed_at is not None):
         raise CollectionError("invalid metadata input")
-    if args.service == "certifications" and args.mode == "live" and (not metadata_input or not metadata_pin):
+    if args.service == "certifications" and args.mode == "live" and (not metadata_input or not metadata_pin or not metadata_observed_at):
         raise CollectionError("production metadata input required")
     adapter = adapters.get(args.service)
     if adapter is None:
@@ -1046,6 +1048,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         previous_employment_shard_sha256=getattr(args, "previous_employment_shard_sha256", None),
         metadata_input=getattr(args, "metadata_input", None),
         metadata_input_sha256=getattr(args, "metadata_input_sha256", None),
+        metadata_observed_at=metadata_observed_at,
         fixture_input=getattr(args, "fixture_input", None),
         accept_synthetic_input=getattr(args, "accept_synthetic_input", False),
         _transport_factory=transport_factory,
@@ -1327,6 +1330,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--previous-employment-shard-sha256")
     parser.add_argument("--metadata-input")
     parser.add_argument("--metadata-input-sha256")
+    parser.add_argument("--metadata-observed-at")
     parser.add_argument("--fixture-input")
     parser.add_argument("--accept-synthetic-input", action="store_true")
     parser.add_argument("--accept-synthetic", action="store_true", dest="accept_synthetic_input")

@@ -16,7 +16,7 @@ import jsonschema
 from scripts.data_atlas import collect as collector
 from scripts.data_atlas.certifications import (
     CertificationError, build_candidate_files, canonical_bytes, compile_fixture, main,
-    load_fixture, parse_current_metadata_rows, parse_fee_rows, parse_general_schedule_rows,
+    load_fixture, parse_current_metadata_csv_bytes, parse_current_metadata_rows, parse_fee_rows, parse_general_schedule_rows,
     parse_metadata_rows, parse_schedule_rows, parse_statistics_rows, preflight_production,
     _select_production_sources,
 )
@@ -30,9 +30,64 @@ REGISTRY = ROOT / "data/data-atlas/sources.json"
 REGISTRY_SHA256 = "0aaafccf26041c2dfd32e3a57afaf20919d05302420556c59802553ce36fe208"
 SOURCE_IDS = ["hrdkorea-ntq-exam-fees", "hrdkorea-ntq-exam-schedules", "hrdkorea-ntq-qualification-metadata", "hrdkorea-ntq-qualification-statistics"]
 PRODUCTION_SOURCE_IDS = ["hrdkorea-ntq-current-items-file", "hrdkorea-ntq-general-schedule-2026"]
+OFFICIAL_METADATA = Path("/home/bread/.hermes/profiles/conan/reviews/data-atlas-hrdkorea-staged/evidence/metadata-15082998-download.bin")
+OFFICIAL_METADATA_SHA256 = "256691f1b8e1efd9e8b2be03e74b45f9cda550009a575182468c30ea372ce6a5"
+
+def empty_checked_production_metadata():
+    body=b'{}'
+    return ({"records":[],"sourceObservedAt":"2026-01-01T00:00:00Z","providerRowCount":0,"candidateRecordCount":0,"excludedProfessionalCount":0,"payloadSha256":hashlib.sha256(body).hexdigest()},body)
 
 
 class CertificationCompilerTests(unittest.TestCase):
+    def csv_bytes(self, rows, header=("자격구분코드", "자격구분명", "계열명", "종목명")):
+        import csv
+        text=io.StringIO(newline="")
+        writer=csv.writer(text,lineterminator="\r\n")
+        writer.writerow(header);writer.writerows(rows)
+        return text.getvalue().encode("cp949")
+
+    def parse_csv(self, data, pin=None, row_limit=10000):
+        pin=pin or hashlib.sha256(data).hexdigest()
+        return parse_current_metadata_csv_bytes(data,pin,"2026-06-22T00:00:00Z",row_limit=row_limit)
+
+    def test_checked_cp949_csv_transform_filters_professional_rows_and_preserves_original_digest(self):
+        data=self.csv_bytes([("S","국가전문자격","전문","전문 시험"),("T","국가기술자격","기사","정보처리기사"),("T","국가기술자격","기술사","정보관리기술사")])
+        result=self.parse_csv(data)
+        self.assertEqual({r["name"] for r in result["records"]},{"정보관리기술사","정보처리기사"})
+        self.assertEqual((result["providerRowCount"],result["candidateRecordCount"],result["excludedProfessionalCount"]),(3,2,1))
+        self.assertEqual(result["payloadSha256"],hashlib.sha256(data).hexdigest())
+
+    def test_checked_cp949_csv_rejects_rewrite_under_old_pin_before_decode(self):
+        data=self.csv_bytes([("T","국가기술자격","기사","정보처리기사")]);changed=bytearray(data);changed[-3]^=1
+        with mock.patch("scripts.data_atlas.certifications.codecs.decode",side_effect=AssertionError("decode reached")):
+            with self.assertRaisesRegex(CertificationError,"invalid production metadata input"):
+                self.parse_csv(bytes(changed),hashlib.sha256(data).hexdigest())
+
+    def test_checked_cp949_csv_rejects_schema_encoding_population_and_limit_mutations(self):
+        valid=("T","국가기술자격","기사","정보처리기사")
+        cases={
+            "wrong-header":self.csv_bytes([valid],("종목명","계열명","자격구분명","자격구분코드")),
+            "malformed-cp949":self.csv_bytes([valid])+b"\x81",
+            "duplicate-full-key":self.csv_bytes([valid,valid]),
+            "duplicate-t-name":self.csv_bytes([valid,("T","국가기술자격","기술사","정보처리기사")]),
+            "wrong-code-name":self.csv_bytes([("T","국가전문자격","기사","정보처리기사")]),
+            "blank-cell":self.csv_bytes([("T","국가기술자격","","정보처리기사")]),
+            "extra-field":self.csv_bytes([(*valid,"extra")]),
+            "bom":b"\xef\xbb\xbf"+self.csv_bytes([valid]),
+        }
+        for name,data in cases.items():
+            with self.subTest(name=name),self.assertRaises(CertificationError):self.parse_csv(data)
+        over=self.csv_bytes([valid,("S","국가전문자격","전문","전문 시험")])
+        with self.assertRaises(CertificationError):self.parse_csv(over,row_limit=1)
+
+    @unittest.skipUnless(OFFICIAL_METADATA.exists(),"private bounded official fixture unavailable")
+    def test_bounded_official_cp949_csv_fixture_has_expected_population_and_unique_records(self):
+        data=OFFICIAL_METADATA.read_bytes();result=self.parse_csv(data,OFFICIAL_METADATA_SHA256,row_limit=613)
+        self.assertEqual(len(data),24570)
+        self.assertEqual((result["providerRowCount"],result["candidateRecordCount"],result["excludedProfessionalCount"]),(613,513,100))
+        self.assertEqual(len({record["id"] for record in result["records"]}),513)
+        self.assertEqual(len({record["name"] for record in result["records"]}),513)
+
     def test_production_source_projection_requires_exact_approved_staged_set(self):
         sources=[s for s in json.loads(REGISTRY.read_text())["sources"] if s["service"]=="certifications"]
         for source in sources:
@@ -624,8 +679,7 @@ class ProductionTransportTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
         from scripts.data_atlas.certifications import _collect_production
-        metadata={"schemaVersion":"certification-production-metadata-input-v1","sourceId":PRODUCTION_SOURCE_IDS[0],"sourceObservedAt":"2026-01-01T00:00:00Z","rows":[]}
-        context=SimpleNamespace(sources=[{'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':'https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList','maxRequestsPerMinute':10}]}],_certification_metadata=(metadata,b'{}'),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda operation,*_:operation())
+        context=SimpleNamespace(sources=[{'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':'https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList','maxRequestsPerMinute':10}]}],_certification_metadata=empty_checked_production_metadata(),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda operation,*_:operation())
         def envelope(total):
             return json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{},'totalCount':total}}}).encode()
         with mock.patch('scripts.data_atlas.certifications._schedule_transport',return_value=envelope(0)):
@@ -645,7 +699,7 @@ class ProductionPaginationRegressionTests(unittest.TestCase):
         endpoint='https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList'
         source={'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':endpoint,'maxRequestsPerMinute':10}]}
         clock=[0.0]
-        context=SimpleNamespace(sources=[source],_certification_metadata=({'sourceObservedAt':'2026-01-01T00:00:00Z','rows':[]},b'{}'),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda f,*_:f(),_monotonic=lambda:clock[0],_sleep=lambda n:clock.__setitem__(0,clock[0]+n))
+        context=SimpleNamespace(sources=[source],_certification_metadata=empty_checked_production_metadata(),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda f,*_:f(),_monotonic=lambda:clock[0],_sleep=lambda n:clock.__setitem__(0,clock[0]+n))
         def envelope(n):return json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[{}]*n}}}}).encode()
         with mock.patch('scripts.data_atlas.certifications._schedule_transport',side_effect=[envelope(50),envelope(24)]), mock.patch('scripts.data_atlas.certifications.parse_general_schedule_rows',return_value={'entries':[{}]*74}):
             result=_collect_production(context)
@@ -661,7 +715,7 @@ class ProductionPaginationRegressionTests(unittest.TestCase):
         endpoint='https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList'
         source={'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':endpoint,'maxRequestsPerMinute':10}]}
         clock=[0.0]
-        context=SimpleNamespace(sources=[source],_certification_metadata=({'sourceObservedAt':'2026-01-01T00:00:00Z','rows':[]},b'{}'),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda f,*_:f(),_monotonic=lambda:clock[0],_sleep=lambda n:clock.__setitem__(0,clock[0]+n))
+        context=SimpleNamespace(sources=[source],_certification_metadata=empty_checked_production_metadata(),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda f,*_:f(),_monotonic=lambda:clock[0],_sleep=lambda n:clock.__setitem__(0,clock[0]+n))
         first=json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[{}]*50}}}}).encode()
         second=json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[{}]*24},'totalCount':74}}}).encode()
         with mock.patch('scripts.data_atlas.certifications._schedule_transport',side_effect=[first,second]), mock.patch('scripts.data_atlas.certifications.parse_general_schedule_rows',return_value={'entries':[]}):
@@ -673,7 +727,7 @@ class ProductionPaginationRegressionTests(unittest.TestCase):
         from scripts.data_atlas.collect import AdapterContext, HTTPStatusError
         source={"sourceId":PRODUCTION_SOURCE_IDS[1],"endpoints":[{"url":"https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList","maxRequestsPerMinute":10}],"collection":{"retryableStatuses":[429]}}
         context=AdapterContext('certifications','live','test',(source,),generated_at='2026-12-01T00:00:00Z',decoded_bytes_limit=100000,effective_row_limit=1000)
-        context._certification_metadata=({'sourceObservedAt':'2026-01-01T00:00:00Z','rows':[]},b'{}')
+        context._certification_metadata=empty_checked_production_metadata()
         context._credentials={(source['sourceId'],source['endpoints'][0]['url']):'secret-token'}
         clock=[0.0]; starts=[]
         context._monotonic=lambda:clock[0]

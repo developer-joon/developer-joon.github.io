@@ -32,7 +32,7 @@ const RENAME_HELPER=path.join(import.meta.dirname,'rename_noreplace.py')
 const digest=b=>createHash('sha256').update(b).digest('hex')
 const fail=()=>{throw new Error('rendering-failed')}
 
-function timestampNs(value){
+export function timestampNs(value){
   if(typeof value!=='string'||value.length>40)fail()
   const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value);if(!m)fail()
   const y=+m[1],mo=+m[2],d=+m[3],h=+m[4],mi=+m[5],s=+m[6],leap=y%4===0&&(y%100!==0||y%400===0),daysInMonth=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][mo-1]
@@ -202,7 +202,7 @@ export function certificationProductionReceiptValidator(receiptBytes, bytes, ver
   exactObject(r,['schemaVersion','mode','generatedAt','datasetVersion','generatorVersion','generatorCommit','authorizedSources','sourceCounts','candidateRecordCount','calendarEntryCount','calendarPaginationClosure','receiptExclusion','files','inventoryTotals'])
   if(r.schemaVersion!=='certification-compilation-receipt-v1'||r.mode!=='production'||r.generatedAt!==generatedAt||r.datasetVersion!==version||r.generatorVersion!=='certifications-v1'||(r.generatorCommit!==null&&!/^[a-f0-9]{40}$/.test(r.generatorCommit))||r.receiptExclusion!=='compilation/certification-receipt.json'||r.candidateRecordCount!==records.length||r.calendarEntryCount!==calendar.entries.length||r.calendarPaginationClosure!==true)fail()
   exactStringArray(r.authorizedSources,PRODUCTION_SOURCES);exactObject(r.sourceCounts,PRODUCTION_SOURCES)
-  const m=exactObject(r.sourceCounts[PRODUCTION_SOURCES[0]],['providerRowCount','candidateRecordCount','payloadSha256']);boundedInteger(m.providerRowCount,records.length,1_000_000);if(m.candidateRecordCount!==records.length)fail();sha256(m.payloadSha256)
+  const m=exactObject(r.sourceCounts[PRODUCTION_SOURCES[0]],['providerRowCount','candidateRecordCount','excludedProfessionalCount','payloadSha256']);boundedInteger(m.providerRowCount,records.length,1_000_000);boundedInteger(m.excludedProfessionalCount,0,1_000_000);if(m.candidateRecordCount!==records.length||m.providerRowCount!==m.candidateRecordCount+m.excludedProfessionalCount)fail();sha256(m.payloadSha256)
   const c=exactObject(r.sourceCounts[PRODUCTION_SOURCES[1]],['providerRowCount','calendarEntryCount','payloadSha256','paginationClosure','declaredTotal','pageRowCounts','closureKind']);boundedInteger(c.providerRowCount,0,1_000_000);if(c.calendarEntryCount!==calendar.entries.length||c.paginationClosure!==true||!Array.isArray(c.payloadSha256)||!c.payloadSha256.length||!Array.isArray(c.pageRowCounts)||c.pageRowCounts.length!==c.payloadSha256.length||c.pageRowCounts.length>100)fail();c.payloadSha256.forEach(sha256);c.pageRowCounts.forEach(n=>boundedInteger(n,0,50));if(c.pageRowCounts.reduce((a,b)=>a+b,0)!==c.providerRowCount||c.pageRowCounts.slice(0,-1).some(n=>n!==50))fail();if(c.declaredTotal===null){if(c.closureKind!=='terminal-short-page'||c.pageRowCounts.at(-1)>=50)fail()}else{boundedInteger(c.declaredTotal,0,1_000_000);if(c.closureKind!=='total-count'||c.providerRowCount!==c.declaredTotal)fail()}
   const paths=PRODUCTION_EXPECTED.filter(p=>p!==r.receiptExclusion);if(!Array.isArray(r.files)||r.files.length!==paths.length)fail()
   const versions=['certification-general-calendar-v1','json-schema-v1','json-schema-v1','search-index-v1','shard-v1'],counts=[calendar.entries.length,0,0,records.length,records.length]
