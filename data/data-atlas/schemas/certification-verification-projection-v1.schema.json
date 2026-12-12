@@ -92,28 +92,43 @@
       "maxItems": 4,
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "sourceId": {
-            "type": "string",
-            "enum": [
-              "hrdkorea-ntq-exam-fees",
-              "hrdkorea-ntq-exam-schedules",
-              "hrdkorea-ntq-qualification-metadata",
-              "hrdkorea-ntq-qualification-statistics",
-              "hrdkorea-ntq-current-items-file"
-            ]
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "sourceId": {
+                "type": "string",
+                "enum": [
+                  "hrdkorea-ntq-exam-fees",
+                  "hrdkorea-ntq-exam-schedules",
+                  "hrdkorea-ntq-qualification-metadata",
+                  "hrdkorea-ntq-qualification-statistics",
+                  "hrdkorea-ntq-current-items-file"
+                ]
+              },
+              "payloadSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": ["sourceId", "payloadSha256"],
+            "additionalProperties": false
           },
-          "payloadSha256": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
+          {
+            "type": "object",
+            "properties": {
+              "sourceId": { "type": "string", "const": "hrdkorea-ntq-general-schedule-2026" },
+              "payloadSha256s": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "items": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+              }
+            },
+            "required": ["sourceId", "payloadSha256s"],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "sourceId",
-          "payloadSha256"
-        ],
-        "additionalProperties": false
+        ]
       }
     },
     "inputInventory": {

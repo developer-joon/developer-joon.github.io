@@ -198,7 +198,10 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
         self.assertEqual(manifest['exclusions'], ['fees', 'item schedules', 'statistics'])
         self.assertEqual((manifest['sourceObservedAt'],manifest['freshnessState']),('2026-01-01T00:00:00Z','expired'))
         projection=json.loads((final/'verification/certification.json').read_text())
-        self.assertEqual(projection['sourcePayloadPins'],[{'sourceId':PRODUCTION_SOURCE_IDS[0],'payloadSha256':self.metadata_pin}])
+        self.assertEqual(projection['sourcePayloadPins'],[
+            {'sourceId':PRODUCTION_SOURCE_IDS[0],'payloadSha256':self.metadata_pin},
+            {'sourceId':PRODUCTION_SOURCE_IDS[1],'payloadSha256s':[hashlib.sha256(body).hexdigest()]},
+        ])
         run('node','--input-type=module','-e',"import {verifyDataAtlasArtifact} from './scripts/verify-data-atlas-artifacts.mjs'; await verifyDataAtlasArtifact(process.argv[1],{candidatePath:process.argv[2],sourceDecisionSetPath:process.argv[3],sourceRegistryPath:process.argv[4]})",final,final_parent/'candidate-v1.json',decision_set,self.registry)
         public=self.base/'public'; public.mkdir(mode=0o700); (public/SERVICE).mkdir(mode=0o700)
         publish_receipt=self.base/'publish-receipt.json'

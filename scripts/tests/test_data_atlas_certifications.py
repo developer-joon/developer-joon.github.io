@@ -30,7 +30,8 @@ REGISTRY = ROOT / "data/data-atlas/sources.json"
 REGISTRY_SHA256 = "5efffc8fa65aecc9365405b0c2d9506ce6d2474ce693a56eb5288944bab9ba77"
 SOURCE_IDS = ["hrdkorea-ntq-exam-fees", "hrdkorea-ntq-exam-schedules", "hrdkorea-ntq-qualification-metadata", "hrdkorea-ntq-qualification-statistics"]
 PRODUCTION_SOURCE_IDS = ["hrdkorea-ntq-current-items-file", "hrdkorea-ntq-general-schedule-2026"]
-OFFICIAL_METADATA = Path("/home/bread/.hermes/profiles/conan/reviews/data-atlas-hrdkorea-staged/evidence/metadata-15082998-download.bin")
+OFFICIAL_METADATA_ENV = os.environ.get("DATA_ATLAS_OFFICIAL_METADATA_FIXTURE")
+OFFICIAL_METADATA = Path(OFFICIAL_METADATA_ENV).resolve() if OFFICIAL_METADATA_ENV else None
 OFFICIAL_METADATA_SHA256 = "256691f1b8e1efd9e8b2be03e74b45f9cda550009a575182468c30ea372ce6a5"
 
 def empty_checked_production_metadata():
@@ -80,8 +81,9 @@ class CertificationCompilerTests(unittest.TestCase):
         over=self.csv_bytes([valid,("S","국가전문자격","전문","전문 시험")])
         with self.assertRaises(CertificationError):self.parse_csv(over,row_limit=1)
 
-    @unittest.skipUnless(OFFICIAL_METADATA.exists(),"private bounded official fixture unavailable")
+    @unittest.skipUnless(OFFICIAL_METADATA is not None and OFFICIAL_METADATA.exists(),"private bounded official fixture unavailable")
     def test_bounded_official_cp949_csv_fixture_has_expected_population_and_unique_records(self):
+        assert OFFICIAL_METADATA is not None
         data=OFFICIAL_METADATA.read_bytes();result=self.parse_csv(data,OFFICIAL_METADATA_SHA256,row_limit=613)
         self.assertEqual(len(data),24570)
         self.assertEqual((result["providerRowCount"],result["candidateRecordCount"],result["excludedProfessionalCount"]),(613,513,100))

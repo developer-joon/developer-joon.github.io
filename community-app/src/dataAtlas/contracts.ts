@@ -121,8 +121,11 @@ const certificationInputLabels=['compilation-receipt','page-0000','page-receipt'
 const certificationDecisionPin=z.strictObject({sourceId:z.enum([...certificationSources,'hrdkorea-ntq-current-items-file','hrdkorea-ntq-general-schedule-2026']),decisionSha256:sha256})
 const certificationInputInventoryPin=z.strictObject({path:z.union([z.enum([...certificationInputLabels,'calendar','calendar-page','schema-calendar']),z.string().regex(/^page-[0-9]{4}$/)]),sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
 const certificationPublicInventoryPin=z.strictObject({path,sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
-const certificationSourcePayloadPin=z.strictObject({sourceId:z.enum([...certificationSources,'hrdkorea-ntq-current-items-file']),payloadSha256:sha256})
-type CertificationProjectionWire={sources:string[],decisions:{sourceId:string,decisionSha256:string}[],sourcePayloadPins:{sourceId:string,payloadSha256:string}[],inputInventory:{path:string,sha256:string,byteCount:number}[],publicInventory:{path:string,sha256:string,byteCount:number}[]}
+const certificationSourcePayloadPin=z.union([
+  z.strictObject({sourceId:z.enum([...certificationSources,'hrdkorea-ntq-current-items-file']),payloadSha256:sha256}),
+  z.strictObject({sourceId:z.literal('hrdkorea-ntq-general-schedule-2026'),payloadSha256s:z.array(sha256).min(1).max(100)}),
+])
+type CertificationProjectionWire={sources:string[],decisions:{sourceId:string,decisionSha256:string}[],sourcePayloadPins:({sourceId:string,payloadSha256:string}|{sourceId:string,payloadSha256s:string[]})[],inputInventory:{path:string,sha256:string,byteCount:number}[],publicInventory:{path:string,sha256:string,byteCount:number}[]}
 export const certificationVerificationProjectionSchema=z.strictObject({
   schemaVersion:z.literal('certification-verification-projection-v1'),service:z.literal('certifications'),datasetVersion,generatedAt:timestamp,
   sources:sortedUnique(id,2,4),decisions:z.array(certificationDecisionPin).min(2).max(4),sourceDecisionSetSha256:sha256,sourceRegistrySha256:sha256,
