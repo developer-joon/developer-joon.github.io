@@ -140,15 +140,38 @@ test('HRDKorea approved registry entries preserve corrections and exact authorit
   assert.doesNotThrow(() => validateRegistry(registry))
 })
 
-test('staged production sources are HTTPS-only research authorities and cannot inherit old seals', () => {
+test('staged production sources preserve independent exact authority pins', () => {
   const ids=['hrdkorea-ntq-current-items-file','hrdkorea-ntq-general-schedule-2026']
   const actual=registry.sources.filter(source=>ids.includes(source.sourceId))
   assert.deepEqual(actual.map(source=>source.sourceId),ids)
+  const expected={
+    'hrdkorea-ntq-current-items-file':{
+      requestSha256:'f7b7f4394532abaca1ab6eee30df4e5b6e91fa0a600de6d9cc009d3f566369a9',
+      snapshotSha256:'28bf3ac9e9ccd99444a62c6d74d51d20c24bce67824fd6cac26a989078e25eff',
+      decisionSha256:'c91f6ee200cbf285184102b97b7ba3d779ea40a4ca4873ad29a340d8a0c7186e',
+      permissions:{storeRaw:false,quote:false,summarize:false,normalize:true,derive:true,redistribute:true},
+    },
+    'hrdkorea-ntq-general-schedule-2026':{
+      requestSha256:'0e8c08829b79540b55758a23e004018d6e728f8c18ff0884cd6e6da1df0010e0',
+      snapshotSha256:'6d557059fa59334901cba3612c8831d021dccdc3447b1da4956fdd87d766e784',
+      decisionSha256:'5373a78c2163104b003bdcd9416a69a3d2fefd8004c9913a1e774bb0aab03a08',
+      permissions:{storeRaw:false,quote:false,summarize:false,normalize:true,derive:false,redistribute:true},
+    },
+  }
   for(const source of actual){
-    assert.equal(source.status,'research')
-    assert.equal(source.reviewSeal,null)
+    assert.equal(source.status,'approved')
+    assert.equal(source.license.type,'공공데이터포털 terms; bounded normalized redistribution approved')
     assert.match(source.canonicalDocumentUrl,/^https:\/\//)
     assert.ok(source.endpoints.every(endpoint=>/^https:\/\//.test(endpoint.url)))
+    assert.equal(source.reviewSeal.requestPath,`data/data-atlas/source-reviews/${source.sourceId}.request.json`)
+    for(const key of ['requestSha256','snapshotSha256','decisionSha256']) assert.equal(source.reviewSeal[key],expected[source.sourceId][key])
+    assert.equal(source.reviewSeal.reviewerActor,'conan-hrdkorea-rights-reviewer')
+    assert.equal(source.reviewSeal.decidedAt,'2026-12-12T08:00:21Z')
+    assert.equal(source.reviewSeal.reviewRuleVersion,'data-atlas-source-review-v1')
+    assert.deepEqual(source.reviewSeal.permissions,expected[source.sourceId].permissions)
+    assert.deepEqual(source.reviewSeal.terms,{url:'https://www.data.go.kr/ugs/selectPortalPolicyView.do',observedAt:'2026-12-12T07:58:23.581716Z',bodySha256:'2ca521818937a909abe8a9c5712d204648ca80ee478366bebd3c240547aae125'})
+    assert.equal(source.reviewSeal.attribution,source.license.attribution)
+    assert.ok(source.reviewSeal.notes.length>0)
   }
   assert.equal(actual[0].officialDatasetId,'15082998')
   assert.equal(actual[0].endpoints[0].credentialEnv,null)

@@ -198,17 +198,46 @@
       "collection": {
         "pagination": "none",
         "closure": "single-response",
-        "retryableStatuses": [429, 500, 502, 503, 504]
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
       },
       "license": {
-        "type": "research only; independent source review required",
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
         "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
         "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가자격 종목 목록 정보」, 공공데이터포털 (https://www.data.go.kr/data/15082998/fileData.do)",
         "rawRetentionDays": 0,
         "correctionUrl": "https://www.data.go.kr/data/15082998/fileData.do"
       },
-      "status": "research",
-      "reviewSeal": null
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/hrdkorea-ntq-current-items-file.request.json",
+        "requestSha256": "f7b7f4394532abaca1ab6eee30df4e5b6e91fa0a600de6d9cc009d3f566369a9",
+        "snapshotSha256": "28bf3ac9e9ccd99444a62c6d74d51d20c24bce67824fd6cac26a989078e25eff",
+        "decisionSha256": "c91f6ee200cbf285184102b97b7ba3d779ea40a4ca4873ad29a340d8a0c7186e",
+        "reviewerActor": "conan-hrdkorea-rights-reviewer",
+        "decidedAt": "2026-12-12T08:00:21Z",
+        "reviewRuleVersion": "data-atlas-source-review-v1",
+        "permissions": {
+          "storeRaw": false,
+          "quote": false,
+          "summarize": false,
+          "normalize": true,
+          "derive": true,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+          "observedAt": "2026-12-12T07:58:23.581716Z",
+          "bodySha256": "2ca521818937a909abe8a9c5712d204648ca80ee478366bebd3c240547aae125"
+        },
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가자격 종목 목록 정보」, 공공데이터포털 (https://www.data.go.kr/data/15082998/fileData.do)",
+        "notes": "Bounded operational redistribution approval, not legal advice. The retained official catalog identifies 한국산업인력공단 as provider, dataset 15082998, and labels it ‘이용허락범위 제한 없음’. The retained portal policy permits commercial/noncommercial use and transformation for unrestricted public data, while requiring separate permission for identified third-party rights. No third-party work is identified in the four factual CSV columns. Approval is limited to 자격구분코드, 자격구분명, 계열명, 종목명 from the exact retained CP949 CSV, filtered to rows where 자격구분코드=T and 자격구분명=국가기술자격. normalize permits decoding, validation, filtering, field renaming, and normalized factual records. derive permits only a stable ID computed from the exact factual row fields; redistribute permits only those attributed records and that ID. summarize=false and quote=false because no prose reuse or summary is necessary. storeRaw=false because registry rawRetentionDays is 0: do not retain or publish raw CSV/API payloads downstream. Exclude S/국가전문자격 rows, UI/catalog prose, logos and assets, contacts or personal data, neighboring datasets, auto-converted API operations, and any unsupported interpretation. Rights approval does not establish operational readiness; source-date semantics, correction/history behavior, duplicate/identity lifecycle, and the production acquisition path remain separate blockers."
+      }
     },
     {
       "sourceId": "hrdkorea-ntq-exam-fees",
@@ -343,17 +372,46 @@
       "collection": {
         "pagination": "page",
         "closure": "total-count",
-        "retryableStatuses": [429, 500, 502, 503, 504]
+        "retryableStatuses": [
+          429,
+          500,
+          502,
+          503,
+          504
+        ]
       },
       "license": {
-        "type": "research only; independent source review required",
+        "type": "공공데이터포털 terms; bounded normalized redistribution approved",
         "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
         "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가자격 시험일정 조회 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15074408/openapi.do)",
         "rawRetentionDays": 0,
         "correctionUrl": "https://www.data.go.kr/data/15074408/openapi.do"
       },
-      "status": "research",
-      "reviewSeal": null
+      "status": "approved",
+      "reviewSeal": {
+        "requestPath": "data/data-atlas/source-reviews/hrdkorea-ntq-general-schedule-2026.request.json",
+        "requestSha256": "0e8c08829b79540b55758a23e004018d6e728f8c18ff0884cd6e6da1df0010e0",
+        "snapshotSha256": "6d557059fa59334901cba3612c8831d021dccdc3447b1da4956fdd87d766e784",
+        "decisionSha256": "5373a78c2163104b003bdcd9416a69a3d2fefd8004c9913a1e774bb0aab03a08",
+        "reviewerActor": "conan-hrdkorea-rights-reviewer",
+        "decidedAt": "2026-12-12T08:00:21Z",
+        "reviewRuleVersion": "data-atlas-source-review-v1",
+        "permissions": {
+          "storeRaw": false,
+          "quote": false,
+          "summarize": false,
+          "normalize": true,
+          "derive": false,
+          "redistribute": true
+        },
+        "terms": {
+          "url": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+          "observedAt": "2026-12-12T07:58:23.581716Z",
+          "bodySha256": "2ca521818937a909abe8a9c5712d204648ca80ee478366bebd3c240547aae125"
+        },
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가자격 시험일정 조회 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15074408/openapi.do)",
+        "notes": "Bounded operational redistribution approval, not legal advice. The retained official catalog identifies 한국산업인력공단 as provider, dataset 15074408, and labels it ‘이용허락범위 제한 없음’. The retained portal policy permits commercial/noncommercial use and transformation for unrestricted public data, while requiring separate permission for identified third-party rights. No third-party work is identified in the approved factual schedule fields. Approval is limited to getQualExamSchdList records for implYy=2026, qualgbCd=T, and qualgbNm=국가기술자격: description, implYy, implSeq, qualgbCd, qualgbNm, docRegStartDt, docRegEndDt, docExamStartDt, docExamEndDt, docPassDt, pracRegStartDt, pracRegEndDt, pracExamStartDt, pracExamEndDt, and pracPassDt. normalize permits strict YYYYMMDD-to-YYYY-MM-DD conversion, documented field grouping/renaming, and blank date to null. redistribute permits only those attributed normalized fields. derive=false: no inferred or computed schedule fact is approved. Do not bind general rows to an item/jmCd, infer interview-only meaning, infer missing dates, or create current/open status. summarize=false and quote=false; storeRaw=false because registry rawRetentionDays is 0, so raw responses must not be retained or published downstream. Exclude result messages, credentials, contacts/personal data, reference documents, UI/catalog prose, logos/assets, other qualification types, years, operations, and neighboring datasets. Rights approval does not establish operational readiness; service-key approval, live schema/null semantics, pagination and total-count closure, correction/history behavior, and freshness remain separate blockers."
+      }
     },
     {
       "sourceId": "hrdkorea-ntq-qualification-metadata",
