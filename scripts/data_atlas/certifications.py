@@ -531,9 +531,16 @@ def _schedule_envelope(body):
                 return result
             obj={root.tag:convert(root)}
         else:obj=_parse_json_bytes(body)
-        response=obj["response"]; header=response["header"]; payload=response["body"]
+        if not isinstance(obj,dict):raise ValueError()
+        response=obj.get("response",obj)
+        if not isinstance(response,dict):raise ValueError()
+        header=response.get("header"); payload=response.get("body")
+        if not isinstance(header,dict) or not isinstance(payload,dict):raise ValueError()
         if str(header["resultCode"]) not in ("00","0000"):raise ValueError()
-        items=payload.get("items",{}); rows=items.get("item",[]) if isinstance(items,dict) else []
+        items=payload.get("items",[])
+        if isinstance(items,dict):rows=items.get("item",[])
+        elif isinstance(items,list):rows=items
+        else:raise ValueError()
         if isinstance(rows,dict):rows=[rows]
         if not isinstance(rows,list) or any(not isinstance(x,dict) for x in rows):raise ValueError()
         rows=[{k: ("" if v is None else str(v)) for k,v in row.items()} for row in rows]

@@ -135,7 +135,7 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
         self.args=collector._parser().parse_args(['--service',SERVICE,'--mode','live','--source-registry',str(self.registry),'--source-registry-sha256',self.pin,'--dataset-version',VERSION,'--raw-root',str(self.raw),'--candidate',str(self.candidate),'--output-parent',str(self.parent),'--receipt',str(self.receipt),'--metadata-input',str(self.metadata),'--metadata-input-sha256',self.metadata_pin,'--metadata-observed-at','2026-01-01T00:00:00Z','--generated-at','2026-12-07T00:00:00Z'])
     def tearDown(self): shutil.rmtree(self.base,ignore_errors=True)
     def invoke(self,body=None):
-        body=body or b'{"response":{"header":{"resultCode":"00"},"body":{"items":{},"totalCount":0}}}'
+        body=body or b'{"header":{"resultCode":"00"},"body":{"items":[],"totalCount":0}}'
         with mock.patch.dict(os.environ,{**self.env,'DATA_GO_KR_SERVICE_KEY':'credential-sentinel'}), mock.patch.object(self.module,'_schedule_transport',return_value=body) as transport:
             collector.collect(self.args,adapters={SERVICE:self.module.ADAPTER})
             self.last_schedule_url=transport.call_args.args[2]
@@ -155,7 +155,7 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
         for data in [stderr.getvalue().encode(),self.receipt.read_bytes(),*[p.read_bytes() for p in self.candidate.rglob('*') if p.is_file()]]:
             self.assertNotIn(b'credential-sentinel',data)
     def test_generic_collector_records_no_total_honestly(self):
-        body=b'{"response":{"header":{"resultCode":"00"},"body":{"items":{}}}}'
+        body=b'{"header":{"resultCode":"00"},"body":{"items":[]}}'
         self.invoke(body)
         receipt=json.loads(self.receipt.read_text())
         schedule=next(s for s in receipt['sources'] if s['sourceId']==PRODUCTION_SOURCE_IDS[1])
@@ -173,7 +173,7 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
         import subprocess
         row={key:'' for key in ('description','implYy','implSeq','qualgbCd','qualgbNm','docRegStartDt','docRegEndDt','docExamStartDt','docExamEndDt','docPassDt','pracRegStartDt','pracRegEndDt','pracExamStartDt','pracExamEndDt','pracPassDt')}
         row.update(description='일반 일정',implYy='2026',implSeq='1',qualgbCd='T',qualgbNm='국가기술자격')
-        body=json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[row]}}}},ensure_ascii=False).encode()
+        body=json.dumps({'header':{'resultCode':'00'},'body':{'items':[row]}},ensure_ascii=False).encode()
         self.invoke(body)
         env={**os.environ,**self.env,'DATA_ATLAS_NOW':'2026-12-07T01:00:00Z'}
         stderr=[]
@@ -228,7 +228,7 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
                     files=original(raw,context)
                     if location=='candidate':files[0]['bytes']+=b'credential-sentinel'
                     return files
-                body=b'{"response":{"header":{"resultCode":"00"},"body":{"items":{},"totalCount":0}}}'
+                body=b'{"header":{"resultCode":"00"},"body":{"items":[],"totalCount":0}}'
                 stderr=io.StringIO()
                 with mock.patch.dict(os.environ,{**self.env,'DATA_GO_KR_SERVICE_KEY':'credential-sentinel'}), mock.patch.object(self.module,'_schedule_transport',return_value=body), mock.patch.object(self.module.ADAPTER,'normalize',side_effect=normalize), contextlib.redirect_stderr(stderr):
                     self.assertEqual(self.module.main(argv),1)
