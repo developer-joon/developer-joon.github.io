@@ -22,7 +22,7 @@ async function fixture(version = '2026-12-07') {
   const parent = path.join(temp, 'candidates/certifications')
   await mkdir(parent, { recursive: true, mode: 0o700 })
   const args = ['scripts/data_atlas/certifications.py', '--fixture', 'scripts/fixtures/data-atlas/certifications/synthetic-certifications.json',
-    '--source-registry', 'data/data-atlas/sources.json', '--source-registry-sha256', '4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66',
+    '--source-registry', 'data/data-atlas/sources.json', '--source-registry-sha256', '0aaafccf26041c2dfd32e3a57afaf20919d05302420556c59802553ce36fe208',
     '--dataset-version', version, '--generated-at', generatedAt, '--output-parent', parent, '--accept-synthetic']
   const compiled = spawnSync('python3', args, { cwd: root, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8' })
   assert.equal(compiled.status, 0, compiled.stderr)

@@ -107,7 +107,7 @@ const expected = [
 ]
 
 test('HRDKorea approved registry entries preserve corrections and exact authority pins', () => {
-  const actual = registry.sources.filter(source => source.sourceId.startsWith('hrdkorea-'))
+  const actual = registry.sources.filter(source => Object.hasOwn(authorityPins, source.sourceId))
   assert.deepEqual(actual.map(({ status, reviewSeal, ...source }) => source), expected)
   for (const source of actual) {
     const pins = authorityPins[source.sourceId]
@@ -138,4 +138,22 @@ test('HRDKorea approved registry entries preserve corrections and exact authorit
     assert.ok(source.reviewSeal.notes.length > 0)
   }
   assert.doesNotThrow(() => validateRegistry(registry))
+})
+
+test('staged production sources are HTTPS-only research authorities and cannot inherit old seals', () => {
+  const ids=['hrdkorea-ntq-current-items-file','hrdkorea-ntq-general-schedule-2026']
+  const actual=registry.sources.filter(source=>ids.includes(source.sourceId))
+  assert.deepEqual(actual.map(source=>source.sourceId),ids)
+  for(const source of actual){
+    assert.equal(source.status,'research')
+    assert.equal(source.reviewSeal,null)
+    assert.match(source.canonicalDocumentUrl,/^https:\/\//)
+    assert.ok(source.endpoints.every(endpoint=>/^https:\/\//.test(endpoint.url)))
+  }
+  assert.equal(actual[0].officialDatasetId,'15082998')
+  assert.equal(actual[0].endpoints[0].credentialEnv,null)
+  assert.equal(actual[1].officialDatasetId,'15074408')
+  assert.equal(actual[1].endpoints[0].url,'https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList')
+  assert.equal(actual[1].endpoints[0].maxPageSize,50)
+  assert.doesNotThrow(()=>validateRegistry(registry))
 })

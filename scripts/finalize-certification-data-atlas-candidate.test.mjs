@@ -38,7 +38,7 @@ async function fixture(){
 
 async function prepare(f,version,previous='none'){
   const generatedAt='2026-12-07T00:00:00Z'
-  const compile=run(['python3','scripts/data_atlas/certifications.py','--fixture','scripts/fixtures/data-atlas/certifications/synthetic-certifications.json','--source-registry','data/data-atlas/sources.json','--source-registry-sha256','4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66','--dataset-version',version,'--generated-at',generatedAt,'--output-parent',f.compiledParent,'--accept-synthetic'],{TMPDIR:f.root});assert.equal(compile.status,0,compile.stderr)
+  const compile=run(['python3','scripts/data_atlas/certifications.py','--fixture','scripts/fixtures/data-atlas/certifications/synthetic-certifications.json','--source-registry','data/data-atlas/sources.json','--source-registry-sha256','0aaafccf26041c2dfd32e3a57afaf20919d05302420556c59802553ce36fe208','--dataset-version',version,'--generated-at',generatedAt,'--output-parent',f.compiledParent,'--accept-synthetic'],{TMPDIR:f.root});assert.equal(compile.status,0,compile.stderr)
   const rendered=path.join(f.renderedParent,`${version}-rendered`),render=run([process.execPath,'scripts/renderers/certification.mjs','--input',path.join(f.compiledParent,version),'--output',rendered,'--generated-at',generatedAt,'--accept-synthetic-input']);assert.equal(render.status,0,render.stderr)
   const outputParent=path.join(f.finalParent,`${version}-package`);await mkdir(outputParent,{mode:0o700})
   const output=path.join(outputParent,version),argv=[process.execPath,cli,'--rendered',rendered,'--decision-set',f.decisionSet,'--source-registry',f.registryPath,'--output',output,'--previous-dataset-version',previous]

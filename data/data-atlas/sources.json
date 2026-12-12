@@ -182,6 +182,35 @@
       }
     },
     {
+      "sourceId": "hrdkorea-ntq-current-items-file",
+      "service": "certifications",
+      "officialDatasetId": "15082998",
+      "provider": "한국산업인력공단",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15082998/fileData.do",
+      "endpoints": [
+        {
+          "url": "https://www.data.go.kr/data/15082998/fileData.do",
+          "credentialEnv": null,
+          "maxRequestsPerMinute": 2,
+          "maxPageSize": 613
+        }
+      ],
+      "collection": {
+        "pagination": "none",
+        "closure": "single-response",
+        "retryableStatuses": [429, 500, 502, 503, 504]
+      },
+      "license": {
+        "type": "research only; independent source review required",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가자격 종목 목록 정보」, 공공데이터포털 (https://www.data.go.kr/data/15082998/fileData.do)",
+        "rawRetentionDays": 0,
+        "correctionUrl": "https://www.data.go.kr/data/15082998/fileData.do"
+      },
+      "status": "research",
+      "reviewSeal": null
+    },
+    {
       "sourceId": "hrdkorea-ntq-exam-fees",
       "service": "certifications",
       "officialDatasetId": "15003029",
@@ -296,6 +325,35 @@
         "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가기술자격 종목별 시험정보」, 공공데이터포털 (https://www.data.go.kr/data/15003029/openapi.do)",
         "notes": "Bounded operational governance approval, not a legal-certainty opinion. Rights basis: the official catalog identifies 한국산업인력공단 as provider and labels the dataset “이용허락범위 제한 없음”; the linked official policy supports commercial/noncommercial use and transformation of unrestricted public data, subject to separately identified third-party rights. No third-party work is identified in the factual schedule fields. storeRaw=true is limited to owner-restricted, non-public API-response retention for at most 30 days; summarize/normalize/derive/redistribute=true cover only normalized dates/stages, search/detail/comparison pages, update/correction lineage, and comparisons with the stated attribution. quote=false: do not republish catalog prose, notices, original/reference files, raw responses, or logos. No credentials or personal/contact data. Records must bind by jmCd to the qualgbcd=T metadata population; exclude 국가전문자격, 과정평가형자격, and 일학습병행자격. The approved endpoint output is current-year item schedules only, not grade-level schedules or linked notices. Operational blockers: serviceKey access was absent; the catalog documents HTTP while the registry HTTPS route is unverified; current-year closure and interview-only stage mapping remain unvalidated. The catalog documents getJMList and its listed written/practical fields, but publication must reject unknown stages and disclose item/region changes until acquisition semantics are verified."
       }
+    },
+    {
+      "sourceId": "hrdkorea-ntq-general-schedule-2026",
+      "service": "certifications",
+      "officialDatasetId": "15074408",
+      "provider": "한국산업인력공단",
+      "canonicalDocumentUrl": "https://www.data.go.kr/data/15074408/openapi.do",
+      "endpoints": [
+        {
+          "url": "https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList",
+          "credentialEnv": "DATA_GO_KR_SERVICE_KEY",
+          "maxRequestsPerMinute": 10,
+          "maxPageSize": 50
+        }
+      ],
+      "collection": {
+        "pagination": "page",
+        "closure": "total-count",
+        "retryableStatuses": [429, 500, 502, 503, 504]
+      },
+      "license": {
+        "type": "research only; independent source review required",
+        "termsUrl": "https://www.data.go.kr/ugs/selectPortalPolicyView.do",
+        "attribution": "출처: 한국산업인력공단, 「한국산업인력공단_국가자격 시험일정 조회 서비스」, 공공데이터포털 (https://www.data.go.kr/data/15074408/openapi.do)",
+        "rawRetentionDays": 0,
+        "correctionUrl": "https://www.data.go.kr/data/15074408/openapi.do"
+      },
+      "status": "research",
+      "reviewSeal": null
     },
     {
       "sourceId": "hrdkorea-ntq-qualification-metadata",

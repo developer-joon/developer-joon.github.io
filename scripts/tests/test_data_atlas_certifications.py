@@ -15,16 +15,20 @@ import jsonschema
 
 from scripts.data_atlas import collect as collector
 from scripts.data_atlas.certifications import (
-    CertificationError, build_candidate_files, compile_fixture, main,
-    load_fixture, parse_fee_rows, parse_metadata_rows, parse_schedule_rows, parse_statistics_rows,
+    CertificationError, build_candidate_files, canonical_bytes, compile_fixture, main,
+    load_fixture, parse_current_metadata_rows, parse_fee_rows, parse_general_schedule_rows,
+    parse_metadata_rows, parse_schedule_rows, parse_statistics_rows, preflight_production,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "scripts/fixtures/data-atlas/certifications/synthetic-certifications.json"
 SCHEMA = ROOT / "data/data-atlas/schemas/certification-v1.schema.json"
+STAGED_METADATA_SCHEMA = ROOT / "data/data-atlas/schemas/certification-staged-metadata-v1.schema.json"
+GENERAL_CALENDAR_SCHEMA = ROOT / "data/data-atlas/schemas/certification-general-calendar-v1.schema.json"
 REGISTRY = ROOT / "data/data-atlas/sources.json"
-REGISTRY_SHA256 = "4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66"
+REGISTRY_SHA256 = "0aaafccf26041c2dfd32e3a57afaf20919d05302420556c59802553ce36fe208"
 SOURCE_IDS = ["hrdkorea-ntq-exam-fees", "hrdkorea-ntq-exam-schedules", "hrdkorea-ntq-qualification-metadata", "hrdkorea-ntq-qualification-statistics"]
+PRODUCTION_SOURCE_IDS = ["hrdkorea-ntq-current-items-file", "hrdkorea-ntq-general-schedule-2026"]
 
 
 class CertificationCompilerTests(unittest.TestCase):
@@ -98,6 +102,67 @@ class CertificationCompilerTests(unittest.TestCase):
         parsed=parse_schedule_rows([row], qualification_id="T100", source_observed_at="2026-01-01T00:00:00Z")
         self.assertEqual([x["stage"] for x in parsed], ["written","practical"])
 
+    def test_staged_metadata_uses_derived_identity_and_marks_partial_coverage(self):
+        rows=[{"자격구분코드":"T","자격구분명":"국가기술자격","계열명":"기사","종목명":"정보처리기사"}]
+        records=parse_current_metadata_rows(rows,"2026-06-22T00:00:00Z")
+        self.assertEqual(records,[{
+            "schemaVersion":"certification-staged-metadata-v1","id":records[0]["id"],
+            "identifierKind":"derived-source-row-key-v1","name":"정보처리기사","qualificationType":"국가기술자격","seriesName":"기사",
+            "sourceRefs":["hrdkorea-ntq-current-items-file"],"sourceObservedAt":"2026-06-22T00:00:00Z",
+            "coverage":{"metadata":"collected","itemSchedules":"not_collected","fees":"not_collected","statistics":"not_collected"},
+        }])
+        self.assertRegex(records[0]["id"],r"^hrdkorea-15082998-[a-f0-9]{32}$")
+        jsonschema.Draft202012Validator(json.loads(STAGED_METADATA_SCHEMA.read_text()),format_checker=jsonschema.FormatChecker()).validate(records[0])
+        with self.assertRaisesRegex(CertificationError,"excluded qualification population"):
+            parse_current_metadata_rows([{**rows[0],"자격구분코드":"S","자격구분명":"국가전문자격"}],"2026-06-22T00:00:00Z")
+
+    def test_general_schedule_preserves_blank_dates_as_unavailable_without_item_binding_or_interview_inference(self):
+        row={"description":"국가기술자격 기사 제1회","implYy":"2026","implSeq":"1","qualgbCd":"T","qualgbNm":"국가기술자격",
+             "docRegStartDt":"","docRegEndDt":"20260110","docExamStartDt":"20260201","docExamEndDt":"20260208","docPassDt":"20260313",
+             "pracRegStartDt":"20260316","pracRegEndDt":"20260317","pracExamStartDt":"20260321","pracExamEndDt":"20260324","pracPassDt":""}
+        calendar=parse_general_schedule_rows([row],"2026-12-01T00:00:00Z")
+        self.assertEqual(calendar["schemaVersion"],"certification-general-calendar-v1")
+        self.assertEqual(calendar["year"],2026)
+        self.assertIsNone(calendar["entries"][0]["written"]["registrationStart"])
+        self.assertIsNone(calendar["entries"][0]["practicalOrInterview"]["resultDate"])
+        encoded=json.dumps(calendar,ensure_ascii=False)
+        self.assertNotIn("qualificationId",encoded);self.assertNotIn("jmCd",encoded);self.assertNotIn('"interview"',encoded)
+        jsonschema.Draft202012Validator(json.loads(GENERAL_CALENDAR_SCHEMA.read_text()),format_checker=jsonschema.FormatChecker()).validate(calendar)
+
+    def test_production_preflight_rejects_research_authority_before_metadata_input(self):
+        registry=json.loads(REGISTRY.read_text())
+        sources=[s for s in registry["sources"] if s["sourceId"] in PRODUCTION_SOURCE_IDS]
+        with mock.patch("scripts.data_atlas.certifications._read_json",side_effect=AssertionError("metadata input read")):
+            with self.assertRaisesRegex(CertificationError,"production source authority rejected"):
+                preflight_production(sources,Path("/production-metadata-must-not-be-read"))
+        self.assertEqual([s["status"] for s in sources],["research","research"])
+        for source in sources:
+            self.assertTrue(source["canonicalDocumentUrl"].startswith("https://"))
+            self.assertTrue(all(endpoint["url"].startswith("https://") for endpoint in source["endpoints"]))
+
+    def test_production_preflight_accepts_only_sealed_exact_authorities_and_explicit_metadata_input(self):
+        registry=json.loads(REGISTRY.read_text())
+        sources=copy.deepcopy([s for s in registry["sources"] if s["sourceId"] in PRODUCTION_SOURCE_IDS])
+        for source in sources:
+            source["status"]="approved"
+            source["reviewSeal"]={"requestPath":f"data/data-atlas/source-reviews/{source['sourceId']}.request.json",
+                "requestSha256":"1"*64,"snapshotSha256":"2"*64,"decisionSha256":"3"*64,
+                "reviewerActor":"independent-test-reviewer","decidedAt":"2026-12-02T00:00:00Z","reviewRuleVersion":"source-review-v1",
+                "permissions":{"storeRaw":False,"quote":False,"summarize":True,"normalize":True,"derive":False,"redistribute":True},
+                "terms":{"url":"https://www.data.go.kr/ugs/selectPortalPolicyView.do","observedAt":"2026-12-01T00:00:00Z","bodySha256":"4"*64},
+                "attribution":source["license"]["attribution"],"notes":"Synthetic authority shape for preflight test only; not a production decision."}
+        rows=[]
+        value={"schemaVersion":"certification-production-metadata-input-v1","sourceId":PRODUCTION_SOURCE_IDS[0],"sourceObservedAt":"2026-06-22T00:00:00Z",
+               "sourcePayloadSha256":hashlib.sha256(canonical_bytes(rows)).hexdigest(),"rows":rows}
+        path=self.fixture_file(value)
+        self.assertEqual(preflight_production(sources,path),value)
+        bad_digest={**value,"sourcePayloadSha256":"0"*64}
+        with self.assertRaisesRegex(CertificationError,"invalid production metadata input"):
+            preflight_production(sources,self.fixture_file(bad_digest))
+        changed=copy.deepcopy(sources);changed[1]["endpoints"][0]["maxPageSize"]=51
+        with self.assertRaisesRegex(CertificationError,"production source authority rejected"):
+            preflight_production(changed,Path("/must-not-read"))
+
     def test_direct_cli_publishes_no_clobber_external_candidate(self):
         scratch=Path(os.environ.get("TMPDIR","/tmp")).resolve(); parent=Path(tempfile.mkdtemp(prefix="cert-output-",dir=scratch)); os.chmod(parent,0o700)
         output=parent/"2026-12-07-direct"
@@ -113,7 +178,7 @@ class CertificationCompilerTests(unittest.TestCase):
 
     def test_registry_pin_and_every_policy_field_are_authoritative_before_fixture(self):
         registry=json.loads(REGISTRY.read_text())
-        certification=[s for s in registry["sources"] if s["service"]=="certifications"]
+        certification=[s for s in registry["sources"] if s["sourceId"] in SOURCE_IDS]
         mutations=[
             lambda s: s[0]["reviewSeal"].__setitem__("decisionSha256","0"*64),
             lambda s: s[0]["reviewSeal"].__setitem__("requestSha256","0"*64),

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developer-joon.github.io/data/data-atlas/schemas/certification-general-calendar-v1.schema.json",
+  "title": "General national technical qualification calendar",
+  "$defs": {
+    "nullableDate": {
+      "oneOf": [
+        { "type": "string", "format": "date" },
+        { "type": "null" }
+      ]
+    },
+    "phase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registrationStart", "registrationEnd", "examStart", "examEnd", "resultDate"],
+      "properties": {
+        "registrationStart": { "$ref": "#/$defs/nullableDate" },
+        "registrationEnd": { "$ref": "#/$defs/nullableDate" },
+        "examStart": { "$ref": "#/$defs/nullableDate" },
+        "examEnd": { "$ref": "#/$defs/nullableDate" },
+        "resultDate": { "$ref": "#/$defs/nullableDate" }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "year", "binding", "sourceRefs", "sourceObservedAt", "entries"],
+  "properties": {
+    "schemaVersion": { "const": "certification-general-calendar-v1" },
+    "year": { "const": 2026 },
+    "binding": { "const": "general-not-item-specific" },
+    "sourceRefs": {
+      "type": "array",
+      "prefixItems": [{ "const": "hrdkorea-ntq-general-schedule-2026" }],
+      "items": false,
+      "minItems": 1,
+      "maxItems": 1
+    },
+    "sourceObservedAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+    "entries": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description", "round", "qualificationTypeCode", "qualificationTypeName", "written", "practicalOrInterview"],
+        "properties": {
+          "description": { "type": "string", "maxLength": 256 },
+          "round": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "qualificationTypeCode": { "const": "T" },
+          "qualificationTypeName": { "const": "국가기술자격" },
+          "written": { "$ref": "#/$defs/phase" },
+          "practicalOrInterview": { "$ref": "#/$defs/phase" }
+        }
+      }
+    }
+  }
+}

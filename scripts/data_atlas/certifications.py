@@ -12,6 +12,7 @@ import argparse
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -27,12 +28,14 @@ from jsonschema import Draft202012Validator, FormatChecker
 if __package__ in {None, ""}:
     ROOT=Path(__file__).resolve().parents[2]
     if str(ROOT) not in sys.path: sys.path.insert(0,str(ROOT))
-    from scripts.data_atlas.collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent
+    from scripts.data_atlas.collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent, _validate_source
 else:
-    from .collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent
+    from .collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent, _validate_source
 
 SERVICE="certifications"
 SOURCE_IDS=("hrdkorea-ntq-exam-fees","hrdkorea-ntq-exam-schedules","hrdkorea-ntq-qualification-metadata","hrdkorea-ntq-qualification-statistics")
+PRODUCTION_SOURCE_IDS=("hrdkorea-ntq-current-items-file","hrdkorea-ntq-general-schedule-2026")
+CURRENT_ITEMS,GENERAL_SCHEDULE=PRODUCTION_SOURCE_IDS
 METADATA,SCHEDULES,FEES,STATISTICS=SOURCE_IDS[2],SOURCE_IDS[1],SOURCE_IDS[0],SOURCE_IDS[3]
 SOURCE_BINDINGS={
     FEES:("15003029","https://openapi.q-net.or.kr/api/service/rest/InquiryTestInformationNTQSVC/getFeeList"),
@@ -76,7 +79,50 @@ def _validate_source_authority(sources):
 def _load_source_authority(path,sha256):
     try:value=_load_registry(str(path),sha256)
     except CollectionError:raise CertificationError("certification source authority rejected") from None
-    return _validate_source_authority([s for s in value["sources"] if s["service"]==SERVICE])
+    return _validate_source_authority([s for s in value["sources"] if s.get("sourceId") in SOURCE_IDS])
+
+def _validate_production_authority(sources):
+    expected={
+        CURRENT_ITEMS:("15082998","https://www.data.go.kr/data/15082998/fileData.do","https://www.data.go.kr/data/15082998/fileData.do",None,613),
+        GENERAL_SCHEDULE:("15074408","https://www.data.go.kr/data/15074408/openapi.do","https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList","DATA_GO_KR_SERVICE_KEY",50),
+    }
+    if not isinstance(sources,(list,tuple)) or [s.get("sourceId") if isinstance(s,dict) else None for s in sources]!=list(PRODUCTION_SOURCE_IDS):
+        raise CertificationError("production source authority rejected")
+    for source in sources:
+        dataset,document,endpoint,credential,page_size=expected[source["sourceId"]]
+        seal=source.get("reviewSeal")
+        if (source.get("service")!=SERVICE or source.get("officialDatasetId")!=dataset
+                or source.get("canonicalDocumentUrl")!=document or source.get("status")!="approved"
+                or not isinstance(source.get("endpoints"),list) or len(source["endpoints"])!=1
+                or source["endpoints"][0].get("url")!=endpoint
+                or source["endpoints"][0].get("credentialEnv")!=credential
+                or source["endpoints"][0].get("maxPageSize")!=page_size
+                or not document.startswith("https://") or not endpoint.startswith("https://")
+                or not isinstance(seal,dict) or not isinstance(seal.get("permissions"),dict)
+                or seal["permissions"].get("normalize") is not True
+                or seal["permissions"].get("redistribute") is not True):
+            raise CertificationError("production source authority rejected")
+        try:_validate_source(source)
+        except CollectionError:raise CertificationError("production source authority rejected") from None
+        if seal.get("attribution")!=source.get("license",{}).get("attribution"):
+            raise CertificationError("production source authority rejected")
+    return tuple(sources)
+
+def preflight_production(sources,metadata_input):
+    """Require independently approved exact authorities before reading production input."""
+    _validate_production_authority(sources)
+    value=_read_json(Path(metadata_input))
+    _exact(value,{"schemaVersion","sourceId","sourceObservedAt","sourcePayloadSha256","rows"},"production metadata input")
+    if value["schemaVersion"]!="certification-production-metadata-input-v1" or value["sourceId"]!=CURRENT_ITEMS:
+        raise CertificationError("invalid production metadata input")
+    _timestamp(value["sourceObservedAt"],"source observation")
+    rows=value["rows"]
+    digest=value["sourcePayloadSha256"]
+    if (not isinstance(rows,list) or len(rows)>MAX_ROWS or not isinstance(digest,str)
+            or not re.fullmatch(r"[a-f0-9]{64}",digest)
+            or not hmac.compare_digest(hashlib.sha256(canonical_bytes(rows)).hexdigest(),digest)):
+        raise CertificationError("invalid production metadata input")
+    return value
 
 def canonical_bytes(value:Any)->bytes:
     return (json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode()
@@ -191,6 +237,58 @@ def parse_metadata_rows(rows):
         if prior is not None and prior!=normalized:raise CertificationError("divergent qualification duplicate")
         out[row["jmcd"]]=normalized
     return [out[k] for k in sorted(out)]
+
+def parse_current_metadata_rows(rows,source_observed_at):
+    """Normalize the current bulk list without inventing provider item codes."""
+    _timestamp(source_observed_at,"source observation")
+    keys={"자격구분코드","자격구분명","계열명","종목명"};out={}
+    if not isinstance(rows,list):raise CertificationError("invalid current metadata")
+    for row in rows:
+        _exact(row,keys,"current metadata row")
+        for value in row.values():_text(value,"current metadata field",256)
+        if row["자격구분코드"]!="T" or row["자격구분명"]!="국가기술자격":
+            raise CertificationError("excluded qualification population")
+        identity=canonical_bytes([row["자격구분코드"],row["계열명"],row["종목명"]])
+        record_id="hrdkorea-15082998-"+hashlib.sha256(identity).hexdigest()[:32]
+        record={"schemaVersion":"certification-staged-metadata-v1","id":record_id,
+                "identifierKind":"derived-source-row-key-v1","name":row["종목명"],
+                "qualificationType":row["자격구분명"],"seriesName":row["계열명"],
+                "sourceRefs":[CURRENT_ITEMS],"sourceObservedAt":source_observed_at,
+                "coverage":{"metadata":"collected","itemSchedules":"not_collected","fees":"not_collected","statistics":"not_collected"}}
+        if record_id in out:raise CertificationError("duplicate current metadata row")
+        out[record_id]=record
+    return [out[key] for key in sorted(out)]
+
+def parse_general_schedule_rows(rows,source_observed_at):
+    """Build an unbound 2026 grade-level calendar; blanks remain unavailable."""
+    _timestamp(source_observed_at,"source observation")
+    keys={"description","implYy","implSeq","qualgbCd","qualgbNm","docRegStartDt","docRegEndDt","docExamStartDt","docExamEndDt","docPassDt","pracRegStartDt","pracRegEndDt","pracExamStartDt","pracExamEndDt","pracPassDt"}
+    if not isinstance(rows,list):raise CertificationError("invalid general schedule")
+    entries=[];seen=set()
+    def schedule_date(raw,label):
+        if raw=="":return None
+        _text(raw,label,8)
+        if not re.fullmatch(r"\d{8}",raw):raise CertificationError("invalid general schedule date")
+        try:return date(int(raw[:4]),int(raw[4:6]),int(raw[6:])).isoformat()
+        except ValueError:raise CertificationError("invalid general schedule date") from None
+    for row in rows:
+        _exact(row,keys,"general schedule row")
+        for value in row.values():
+            if not isinstance(value,str) or value!=value.strip() or "\0" in value:raise CertificationError("invalid general schedule field")
+        if row["implYy"]!="2026" or row["qualgbCd"]!="T" or row["qualgbNm"]!="국가기술자격":raise CertificationError("excluded schedule population")
+        try:round_number=int(row["implSeq"])
+        except ValueError:raise CertificationError("invalid general schedule round") from None
+        if not 1<=round_number<=100 or str(round_number)!=row["implSeq"]:raise CertificationError("invalid general schedule round")
+        written=[schedule_date(row[key],key) for key in ("docRegStartDt","docRegEndDt","docExamStartDt","docExamEndDt","docPassDt")]
+        practical=[schedule_date(row[key],key) for key in ("pracRegStartDt","pracRegEndDt","pracExamStartDt","pracExamEndDt","pracPassDt")]
+        _validate_dates(written);_validate_dates(practical)
+        identity=(round_number,row["description"])
+        if identity in seen:raise CertificationError("duplicate general schedule row")
+        seen.add(identity)
+        def group(values):return {"registrationStart":values[0],"registrationEnd":values[1],"examStart":values[2],"examEnd":values[3],"resultDate":values[4]}
+        entries.append({"description":row["description"],"round":round_number,"qualificationTypeCode":"T","qualificationTypeName":"국가기술자격","written":group(written),"practicalOrInterview":group(practical)})
+    entries.sort(key=lambda item:(item["round"],item["description"]))
+    return {"schemaVersion":"certification-general-calendar-v1","year":2026,"binding":"general-not-item-specific","sourceRefs":[GENERAL_SCHEDULE],"sourceObservedAt":source_observed_at,"entries":entries}
 
 def parse_schedule_rows(rows,qualification_id,source_observed_at):
     keys={"jmfldmm","implplannm","docregstartdt","docregenddt","docexamstartdt","docexamenddt","docpassdt","docsubmitstartdt","docsubmitenddt","pracregstartdt","pracregenddt","pracexamstartdt","pracexamenddt","pracpassstartdt","pracpassenddt","obligfldcd","obligfldnm","mdobligfldcd","mdobligfldnm"}
@@ -325,11 +423,15 @@ def build_candidate_files(records,receipt,dataset_version,schema_bytes):
 
 class CertificationAdapter:
     def source_status(self,source_id):
-        if source_id not in SOURCE_IDS:raise CertificationError("unknown certification source")
-        return {"sourceId":source_id,"registered":True,"operational":False,"reason":LIVE_UNAVAILABLE_REASON}
+        if source_id in SOURCE_IDS:return {"sourceId":source_id,"registered":True,"operational":False,"reason":LIVE_UNAVAILABLE_REASON}
+        if source_id in PRODUCTION_SOURCE_IDS:return {"sourceId":source_id,"registered":True,"operational":False,"reason":"independent-authority-required"}
+        raise CertificationError("unknown certification source")
     def preflight(self,context):
-        _validate_source_authority(context.sources)
-        if context.mode=="live":raise CertificationError("certification live collection unavailable")
+        if context.mode=="live":
+            production=[source for source in context.sources if source.get("sourceId") in PRODUCTION_SOURCE_IDS]
+            _validate_production_authority(production)
+            raise CertificationError("production metadata input required")
+        _validate_source_authority([source for source in context.sources if source.get("sourceId") in SOURCE_IDS])
     def fixture(self,context):
         records,receipt,payloads=compile_fixture(Path(context.fixture_input),context.dataset_version,context.generated_at,context.source_registry,context.source_registry_sha256,context.accept_synthetic_input)
         context._certification_records=records;context._certification_receipt=receipt

@@ -14,11 +14,12 @@ from scripts.data_atlas.certifications import ADAPTER, LIVE_UNAVAILABLE_REASON
 
 ROOT=Path(__file__).resolve().parents[2]
 REGISTRY=ROOT/"data/data-atlas/sources.json"
-REGISTRY_SHA256="4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66"
+REGISTRY_SHA256="0aaafccf26041c2dfd32e3a57afaf20919d05302420556c59802553ce36fe208"
 FIXTURE=ROOT/"scripts/fixtures/data-atlas/certifications/synthetic-certifications.json"
 SERVICE="certifications"
 VERSION="2026-12-07-collector"
 SOURCE_IDS=["hrdkorea-ntq-exam-fees","hrdkorea-ntq-exam-schedules","hrdkorea-ntq-qualification-metadata","hrdkorea-ntq-qualification-statistics"]
+PRODUCTION_SOURCE_IDS=["hrdkorea-ntq-current-items-file","hrdkorea-ntq-general-schedule-2026"]
 
 class CertificationCollectorTests(unittest.TestCase):
     def setUp(self):
@@ -42,7 +43,7 @@ class CertificationCollectorTests(unittest.TestCase):
         actual={p.relative_to(self.candidate).as_posix() for p in self.candidate.rglob("*") if p.is_file()}
         self.assertFalse(any("manifest" in p or "verification" in p or "candidate-v1" in p or "page" in p for p in actual))
     def test_permission_and_source_registry_mutations_fail_before_output(self):
-        registry=json.loads(REGISTRY.read_text()); certifications=[s for s in registry["sources"] if s["service"]==SERVICE]
+        registry=json.loads(REGISTRY.read_text()); certifications=[s for s in registry["sources"] if s["sourceId"] in SOURCE_IDS]
         cases=[]
         missing={"schemaVersion":"source-registry-v1","sources":certifications[1:]}; cases.append(missing)
         blocked=json.loads(json.dumps(certifications)); blocked[0]["reviewSeal"]["permissions"]["redistribute"]=False; cases.append({"schemaVersion":"source-registry-v1","sources":blocked})
@@ -66,5 +67,7 @@ class CertificationCollectorTests(unittest.TestCase):
         self.assertFalse(self.candidate.exists())
         for source_id in SOURCE_IDS:
             self.assertEqual(ADAPTER.source_status(source_id),{"sourceId":source_id,"registered":True,"operational":False,"reason":LIVE_UNAVAILABLE_REASON})
+        for source_id in PRODUCTION_SOURCE_IDS:
+            self.assertEqual(ADAPTER.source_status(source_id),{"sourceId":source_id,"registered":True,"operational":False,"reason":"independent-authority-required"})
 
 if __name__=="__main__": unittest.main()

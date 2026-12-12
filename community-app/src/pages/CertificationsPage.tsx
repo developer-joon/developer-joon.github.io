@@ -115,8 +115,12 @@ function CertificationCard({ record, today }: { record: Certification; today: st
             <p>{statistics.year}년 {statistics.round}회 {stageLabel[statistics.stage]} · {numberFact('응시자', statistics.examinees, '명')} · {numberFact('합격자', statistics.passed, '명')} · {numberFact('합격률', statistics.passRate, '%')}</p>
             <p>통계 신선도: {freshnessLabel[statistics.freshness.state]}</p>
           </>
-        ) : <p>응시자·합격자·합격률: 미공개</p>}
+        ) : <p>응시자·합격자·합격률: 수집하지 않음</p>}
         <p className="certification-card__caveat">과거 집계이며 개인의 향후 합격 가능성을 예측하거나 자격을 추천하지 않습니다.</p>
+      </section>
+      <section aria-label="응시료">
+        <h3>응시료</h3>
+        <p>{record.fees.length ? '수집된 응시료는 공식 안내에서 다시 확인해 주세요.' : '응시료: 수집하지 않음'}</p>
       </section>
     </article>
   )
@@ -183,7 +187,7 @@ export function CertificationsPage({ client, today: todayOverride }: Certificati
       <section className="certifications-hero community-wrap" aria-labelledby="certifications-title">
         <p className="data-atlas-eyebrow">DATA ATLAS · CERTIFICATIONS</p>
         <h1 id="certifications-title">국가기술자격 검색</h1>
-        <p>공식 출처에서 검증된 자격 종목, 시행 일정, 과거 합격 통계를 한곳에서 찾습니다.</p>
+        <p>공식 출처의 국가기술자격 종목 메타데이터를 검색합니다. 일정은 별도의 전체 달력으로 구분합니다.</p>
       </section>
 
       <section className="certifications-search community-wrap" aria-label="국가기술자격 검색 도구">
@@ -218,6 +222,8 @@ export function CertificationsPage({ client, today: todayOverride }: Certificati
           <p>출처 관찰일: {result.sourceObservedAt?.slice(0, 10) ?? '미공개'} · 데이터 버전: {result.datasetVersion} · 전체 신선도: {freshnessLabel[result.freshnessState]}</p>
           <ul>
             <li>시험 일정은 변경될 수 있으며 공식 링크의 안내가 우선합니다.</li>
+            <li>2026년 전체 일정 달력은 개별 종목 일정이 아니며 종목 상세에 연결하지 않습니다.</li>
+            <li>응시료와 합격 통계는 현재 수집하지 않습니다. 빈 값은 0원이나 통계 없음이라는 뜻이 아닙니다.</li>
             <li>합격률은 과거 집계이며 개인 확률·자격 품질·순위를 뜻하지 않습니다.</li>
           </ul>
         </aside>
