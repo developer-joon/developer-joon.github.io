@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Compile synthetic certification mechanisms; live routes remain blocked.
-
-Task 15 blockers are deliberate: provider HTTPS/authentication and response
-shapes are unvalidated, fee stage semantics are unstructured, and statistics
-lack a stable qualification code.  Live collection therefore fails before
-credential access or transport construction.
-"""
+"""Compile synthetic fixtures or verified production certification inputs."""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +15,10 @@ import shutil
 import stat
 import sys
 import uuid
+import subprocess
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
 from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -28,9 +26,9 @@ from jsonschema import Draft202012Validator, FormatChecker
 if __package__ in {None, ""}:
     ROOT=Path(__file__).resolve().parents[2]
     if str(ROOT) not in sys.path: sys.path.insert(0,str(ROOT))
-    from scripts.data_atlas.collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent, _validate_source
+    from scripts.data_atlas.collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent, _validate_source, HTTPStatusError, AdapterContext
 else:
-    from .collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent, _validate_source
+    from .collect import ADAPTERS, CollectionError, _load_registry, _rename_noreplace, _safe_output_parent, _validate_source, HTTPStatusError, AdapterContext
 
 SERVICE="certifications"
 SOURCE_IDS=("hrdkorea-ntq-exam-fees","hrdkorea-ntq-exam-schedules","hrdkorea-ntq-qualification-metadata","hrdkorea-ntq-qualification-statistics")
@@ -97,6 +95,7 @@ def _validate_production_authority(sources):
                 or source["endpoints"][0].get("url")!=endpoint
                 or source["endpoints"][0].get("credentialEnv")!=credential
                 or source["endpoints"][0].get("maxPageSize")!=page_size
+                or (source["sourceId"]==GENERAL_SCHEDULE and source["endpoints"][0].get("maxRequestsPerMinute")!=10)
                 or not document.startswith("https://") or not endpoint.startswith("https://")
                 or not isinstance(seal,dict) or not isinstance(seal.get("permissions"),dict)
                 or seal["permissions"].get("normalize") is not True
@@ -108,21 +107,32 @@ def _validate_production_authority(sources):
             raise CertificationError("production source authority rejected")
     return tuple(sources)
 
-def preflight_production(sources,metadata_input):
-    """Require independently approved exact authorities before reading production input."""
+def preflight_production(sources, metadata_input, metadata_input_sha256=None, source_registry=None, source_registry_sha256=None):
     _validate_production_authority(sources)
-    value=_read_json(Path(metadata_input))
-    _exact(value,{"schemaVersion","sourceId","sourceObservedAt","sourcePayloadSha256","rows"},"production metadata input")
-    if value["schemaVersion"]!="certification-production-metadata-input-v1" or value["sourceId"]!=CURRENT_ITEMS:
-        raise CertificationError("invalid production metadata input")
-    _timestamp(value["sourceObservedAt"],"source observation")
-    rows=value["rows"]
-    digest=value["sourcePayloadSha256"]
-    if (not isinstance(rows,list) or len(rows)>MAX_ROWS or not isinstance(digest,str)
-            or not re.fullmatch(r"[a-f0-9]{64}",digest)
-            or not hmac.compare_digest(hashlib.sha256(canonical_bytes(rows)).hexdigest(),digest)):
-        raise CertificationError("invalid production metadata input")
-    return value
+    root=Path(__file__).resolve().parents[2]
+    registry=root/"data/data-atlas/sources.json"
+    try:
+        if Path(source_registry).resolve()!=registry or not re.fullmatch(r"[a-f0-9]{64}",source_registry_sha256 or ""):
+            raise ValueError()
+        env={k:v for k,v in os.environ.items() if k!="DATA_GO_KR_SERVICE_KEY"}
+        result=subprocess.run(["node",str(root/"scripts/verify-data-atlas-sources.mjs"),"data/data-atlas/sources.json"],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=60,check=True)
+        verified=json.loads(result.stdout)
+        if verified.get("status")!="passed" or not hmac.compare_digest(verified.get("registrySha256", ""),source_registry_sha256):raise ValueError()
+        loaded=_load_registry(str(registry),source_registry_sha256)
+        actual=[s for s in loaded["sources"] if s.get("service")==SERVICE and s.get("status")=="approved"]
+        if actual!=list(sources):raise ValueError()
+    except Exception:raise CertificationError("production source authority rejected") from None
+    if not isinstance(metadata_input_sha256,str) or not re.fullmatch(r"[a-f0-9]{64}",metadata_input_sha256):raise CertificationError("invalid production metadata input")
+    try:
+        data=_read_regular(Path(metadata_input))
+        if not hmac.compare_digest(hashlib.sha256(data).hexdigest(),metadata_input_sha256):raise ValueError()
+        value=_parse_json_bytes(data)
+        _exact(value,{"schemaVersion","sourceId","sourceObservedAt","rows"},"production metadata input")
+        if value["schemaVersion"]!="certification-production-metadata-input-v1" or value["sourceId"]!=CURRENT_ITEMS or not isinstance(value["rows"],list) or len(value["rows"])>MAX_ROWS:raise ValueError()
+        _timestamp(value["sourceObservedAt"],"source observation")
+        parse_current_metadata_rows(value["rows"],value["sourceObservedAt"])
+        return value,data
+    except Exception:raise CertificationError("invalid production metadata input") from None
 
 def canonical_bytes(value:Any)->bytes:
     return (json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode()
@@ -179,6 +189,16 @@ def _freshness(observed,generated,stale,expire):
 def _validate_dates(values):
     actual=[x for x in values if x is not None]
     if actual!=sorted(actual):raise CertificationError("invalid date order")
+def _parse_json_bytes(data):
+    def pairs(items):
+        out={}
+        for k,v in items:
+            if k in out:raise CertificationError("invalid input")
+            out[k]=v
+        return out
+    if data.startswith(b"\xef\xbb\xbf"):raise CertificationError("invalid input")
+    return json.loads(data.decode("utf-8","strict"),object_pairs_hook=pairs)
+
 def _read_json(path:Path):
     fd=None
     try:
@@ -421,6 +441,109 @@ def build_candidate_files(records,receipt,dataset_version,schema_bytes):
     payloads["compilation/certification-receipt.json"]=(canonical_bytes(private),"certification-compilation-receipt-v1",0,0)
     return [{"path":path,"bytes":body,"rows":descriptor_rows} for path,(body,_version,descriptor_rows,_inventory_rows) in sorted(payloads.items())]
 
+def build_production_candidate_files(records, calendar, receipt, dataset_version):
+    root=Path(__file__).resolve().parents[2]/"data/data-atlas/schemas"
+    names=("certification-staged-metadata-v1", "certification-general-calendar-v1")
+    schemas=[(root/(name+".schema.json")).read_bytes() for name in names]
+    try:
+        for value,schema in [(r,schemas[0]) for r in records]+[(calendar,schemas[1])]:
+            Draft202012Validator(json.loads(schema),format_checker=FormatChecker()).validate(value)
+    except Exception:raise CertificationError("invalid production candidate") from None
+    shard={"schemaVersion":"shard-v1","service":SERVICE,"datasetVersion":dataset_version,"shard":"0000","records":records}
+    index={"schemaVersion":"search-index-v1","service":SERVICE,"datasetVersion":dataset_version,"records":[{"id":r["id"],"shard":"shards/0000.json","label":r["name"],"searchTokens":sorted(set([r["name"],r["seriesName"]]))} for r in records]}
+    payloads={"schemas/"+names[i]+".schema.json":(schemas[i],"json-schema-v1",0,0) for i in range(2)}
+    payloads.update({"search-index.json":(canonical_bytes(index),"search-index-v1",0,len(records)),"shards/0000.json":(canonical_bytes(shard),"shard-v1",len(records),len(records)),"calendar/general-2026.json":(canonical_bytes(calendar),"certification-general-calendar-v1",0,len(calendar["entries"]))})
+    private=dict(receipt);private["receiptExclusion"]="compilation/certification-receipt.json"
+    private["files"]=[{"path":path,"schemaVersion":version,"sha256":hashlib.sha256(body).hexdigest(),"byteCount":len(body),"recordCount":count} for path,(body,version,_,count) in sorted(payloads.items())]
+    private["inventoryTotals"]={"files":len(payloads),"candidateRecords":len(records),"searchRecords":len(records),"schemas":2}
+    payloads["compilation/certification-receipt.json"]=(canonical_bytes(private),"certification-compilation-receipt-v1",0,0)
+    return [{"path":path,"bytes":body,"rows":rows} for path,(body,_,rows,_) in sorted(payloads.items())]
+
+def _schedule_transport(context, endpoint, url):
+    response=context.transport(GENERAL_SCHEDULE,endpoint).request(url,content_types={"application/json","application/xml","text/xml"})
+    if response.status!=200:raise HTTPStatusError(response.status)
+    return response.body
+
+def _schedule_envelope(body):
+    try:
+        if body.lstrip().startswith(b"<"):
+            if b"<!" in body:raise ValueError()
+            root=ET.fromstring(body)
+            def convert(node):
+                children=list(node)
+                if not children:return node.text or ""
+                result={}
+                for child in children:
+                    key=child.tag; value=convert(child)
+                    if key in result:
+                        if not isinstance(result[key],list):result[key]=[result[key]]
+                        result[key].append(value)
+                    else:result[key]=value
+                return result
+            obj={root.tag:convert(root)}
+        else:obj=_parse_json_bytes(body)
+        response=obj["response"]; header=response["header"]; payload=response["body"]
+        if str(header["resultCode"]) not in ("00","0000"):raise ValueError()
+        items=payload.get("items",{}); rows=items.get("item",[]) if isinstance(items,dict) else []
+        if isinstance(rows,dict):rows=[rows]
+        if not isinstance(rows,list) or any(not isinstance(x,dict) for x in rows):raise ValueError()
+        rows=[{k: ("" if v is None else str(v)) for k,v in row.items()} for row in rows]
+        total=payload.get("totalCount")
+        if total is not None:
+            if isinstance(total,bool) or not str(total).isdigit():raise ValueError()
+            total=int(total)
+        return rows,total
+    except Exception:raise CertificationError("invalid schedule response") from None
+
+def _collect_production(context):
+    value,metadata_bytes=context._certification_metadata
+    _observed(value["sourceObservedAt"],context.generated_at)
+    records=parse_current_metadata_rows(value["rows"],value["sourceObservedAt"])
+    endpoint="https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList"
+    credential=context.credential_for(GENERAL_SCHEDULE,endpoint)
+    if not credential:raise CertificationError("schedule credential unavailable")
+    payloads=[{"content":metadata_bytes,"sourceId":CURRENT_ITEMS,"pageIdentity":"metadata:"+hashlib.sha256(metadata_bytes).hexdigest(),"rowCount":len(value["rows"])}]
+    rows=[];total=None;aggregate=len(metadata_bytes);observed=context.generated_at
+    total_mode=None
+    last_start=None
+    source=next(s for s in context.sources if s["sourceId"]==GENERAL_SCHEDULE)
+    rate=next(e["maxRequestsPerMinute"] for e in source["endpoints"] if e["url"]==endpoint)
+    interval=60.0/rate
+    monotonic=getattr(context,"_monotonic",time.monotonic); sleep=getattr(context,"_sleep",time.sleep)
+    def request(url):
+        nonlocal last_start
+        if last_start is not None:
+            while (delay := last_start+interval-monotonic())>0:sleep(delay)
+        last_start=monotonic()
+        return _schedule_transport(context,endpoint,url)
+    for page in range(1,101):
+        query=urllib.parse.urlencode({"serviceKey":credential,"numOfRows":50,"pageNo":page,"implYy":"2026","qualgbCd":"T"})
+        body=context.fetch_page(lambda:request(endpoint+"?"+query),GENERAL_SCHEDULE)
+        if not isinstance(body,bytes):raise CertificationError("invalid schedule response")
+        aggregate+=len(body)
+        if aggregate>min(MAX_BYTES,context.decoded_bytes_limit or MAX_BYTES) or credential.encode() in body:raise CertificationError("invalid schedule response")
+        batch,declared=_schedule_envelope(body)
+        if len(batch)>50 or len(rows)+len(batch)>min(MAX_ROWS,context.effective_row_limit or MAX_ROWS):raise CertificationError("schedule limit exceeded")
+        if declared is not None:
+            if total_mode is False or (total is not None and total!=declared):raise CertificationError("schedule closure rejected")
+            total_mode=True;total=declared
+        else:
+            if total_mode is True:raise CertificationError("schedule closure rejected")
+            total_mode=False
+        rows.extend(batch)
+        payloads.append({"content":body,"sourceId":GENERAL_SCHEDULE,"pageIdentity":f"schedule:{page}","rowCount":len(batch)})
+        if total is not None:
+            if len(rows)>total or (len(batch)<50 and len(rows)!=total):raise CertificationError("schedule closure rejected")
+            if len(rows)==total:break
+        elif len(batch)<50:break
+    else:raise CertificationError("schedule closure rejected")
+    calendar=parse_general_schedule_rows(rows,observed)
+    counts={CURRENT_ITEMS:{"providerRowCount":len(value["rows"]),"candidateRecordCount":len(records),"payloadSha256":hashlib.sha256(metadata_bytes).hexdigest()},GENERAL_SCHEDULE:{"providerRowCount":len(rows),"calendarEntryCount":len(calendar["entries"]),"payloadSha256":[hashlib.sha256(p["content"]).hexdigest() for p in payloads[1:]],"paginationClosure":True,"declaredTotal":total,"pageRowCounts":[p["rowCount"] for p in payloads[1:]],"closureKind":"total-count" if total is not None else "terminal-short-page"}}
+    receipt={"schemaVersion":"certification-compilation-receipt-v1","mode":"production","generatedAt":context.generated_at,"datasetVersion":context.dataset_version,"generatorVersion":"certifications-v1","generatorCommit":_commit(),"authorizedSources":list(PRODUCTION_SOURCE_IDS),"sourceCounts":counts,"candidateRecordCount":len(records),"calendarEntryCount":len(calendar["entries"]),"calendarPaginationClosure":True}
+    context._certification_records=records;context._certification_calendar=calendar;context._certification_receipt=receipt
+    summaries=[{"sourceId":source,"declaredTotal":(total if source==GENERAL_SCHEDULE else len(value["rows"])),"rowCount":sum(p["rowCount"] for p in payloads if p["sourceId"]==source),"pageCount":sum(p["sourceId"]==source for p in payloads),"paginationClosure":True,"pageIdentities":[p["pageIdentity"] for p in payloads if p["sourceId"]==source]} for source in PRODUCTION_SOURCE_IDS]
+    return {"rawPayloads":payloads,"pageCount":len(payloads),"rowCount":sum(p["rowCount"] for p in payloads),"candidateRecordCount":len(records),"sources":summaries}
+
 class CertificationAdapter:
     def source_status(self,source_id):
         if source_id in SOURCE_IDS:return {"sourceId":source_id,"registered":True,"operational":False,"reason":LIVE_UNAVAILABLE_REASON}
@@ -428,10 +551,11 @@ class CertificationAdapter:
         raise CertificationError("unknown certification source")
     def preflight(self,context):
         if context.mode=="live":
-            production=[source for source in context.sources if source.get("sourceId") in PRODUCTION_SOURCE_IDS]
-            _validate_production_authority(production)
-            raise CertificationError("production metadata input required")
-        _validate_source_authority([source for source in context.sources if source.get("sourceId") in SOURCE_IDS])
+            if not context.metadata_input or not context.metadata_input_sha256 or context.fixture_input or context.accept_synthetic_input:raise CertificationError("production metadata input required")
+            context._certification_metadata=preflight_production(context.sources,context.metadata_input,context.metadata_input_sha256,context.source_registry,context.source_registry_sha256)
+        else:
+            if context.metadata_input or context.metadata_input_sha256:raise CertificationError("invalid fixture input")
+            _validate_source_authority([source for source in context.sources if source.get("sourceId") in SOURCE_IDS])
     def fixture(self,context):
         records,receipt,payloads=compile_fixture(Path(context.fixture_input),context.dataset_version,context.generated_at,context.source_registry,context.source_registry_sha256,context.accept_synthetic_input)
         context._certification_records=records;context._certification_receipt=receipt
@@ -440,26 +564,36 @@ class CertificationAdapter:
             pages=[p for p in payloads if p["sourceId"]==s]; rows=sum(p["rowCount"] for p in pages)
             summaries.append({"sourceId":s,"declaredTotal":rows,"rowCount":rows,"pageCount":len(pages),"paginationClosure":True,"pageIdentities":[p["pageIdentity"] for p in pages]})
         return {"rawPayloads":payloads,"pageCount":len(payloads),"rowCount":sum(p["rowCount"] for p in payloads),"candidateRecordCount":len(records),"sources":summaries}
-    def live(self,context):raise CertificationError("certification live collection unavailable")
+    def live(self,context):return _collect_production(context)
     def normalize(self,raw_result,context):
+        if context.mode=="live":return build_production_candidate_files(context._certification_records,context._certification_calendar,context._certification_receipt,context.dataset_version)
         schema=(Path(__file__).resolve().parents[2]/"data/data-atlas/schemas/certification-v1.schema.json").read_bytes()
         return build_candidate_files(context._certification_records,context._certification_receipt,context.dataset_version,schema)
     def verify_staged_candidate(self,stage):
         receipt=json.loads(_read_regular(stage/"compilation/certification-receipt.json"))
         if receipt.get("receiptExclusion")!="compilation/certification-receipt.json" or not isinstance(receipt.get("files"),list):raise CertificationError("candidate inventory mismatch")
         expected={"schemas/certification-v1.schema.json":("json-schema-v1",0),"search-index.json":("search-index-v1",receipt["candidateRecordCount"]),"shards/0000.json":("shard-v1",receipt["candidateRecordCount"])}
+        schemas=1
+        if receipt.get("mode")=="production":
+            count=receipt.get("calendarEntryCount")
+            expected={"schemas/certification-staged-metadata-v1.schema.json":("json-schema-v1",0),"schemas/certification-general-calendar-v1.schema.json":("json-schema-v1",0),"search-index.json":("search-index-v1",receipt["candidateRecordCount"]),"shards/0000.json":("shard-v1",receipt["candidateRecordCount"]),"calendar/general-2026.json":("certification-general-calendar-v1",count)}
+            schemas=2
+        elif receipt.get("mode")!="synthetic":raise CertificationError("candidate inventory mismatch")
         if [item.get("path") for item in receipt["files"]]!=sorted(expected):raise CertificationError("candidate inventory mismatch")
         for item in receipt["files"]:
             path=item["path"];body=_read_regular(stage/path);version,count=expected[path]
             if item!={"path":path,"schemaVersion":version,"sha256":hashlib.sha256(body).hexdigest(),"byteCount":len(body),"recordCount":count}:raise CertificationError("candidate inventory mismatch")
-        if receipt.get("inventoryTotals")!={"files":3,"candidateRecords":receipt["candidateRecordCount"],"searchRecords":receipt["candidateRecordCount"],"schemas":1}:raise CertificationError("candidate inventory mismatch")
+        if receipt.get("inventoryTotals")!={"files":len(expected),"candidateRecords":receipt["candidateRecordCount"],"searchRecords":receipt["candidateRecordCount"],"schemas":schemas}:raise CertificationError("candidate inventory mismatch")
 ADAPTER=CertificationAdapter();ADAPTERS[SERVICE]=ADAPTER
 
 class _Parser(argparse.ArgumentParser):
     def error(self,message):raise CertificationError("invalid arguments")
 def _parser():
     p=_Parser(add_help=False,allow_abbrev=False,exit_on_error=False)
-    p.add_argument("--fixture",type=Path,required=True)
+    group=p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--fixture",type=Path)
+    group.add_argument("--metadata-input",type=Path)
+    p.add_argument("--metadata-input-sha256")
     p.add_argument("--source-registry",type=Path,required=True)
     p.add_argument("--source-registry-sha256",required=True)
     p.add_argument("--dataset-version",required=True)
@@ -549,8 +683,24 @@ def main(argv=None):
         a=_parser().parse_args(supplied)
         if not isinstance(a.dataset_version,str) or not DATASET.fullmatch(a.dataset_version):raise CertificationError("invalid dataset version")
         parent=_safe_output_parent(a.output_parent);output=parent/a.dataset_version
-        records,receipt,_=compile_fixture(a.fixture,a.dataset_version,a.generated_at,a.source_registry,a.source_registry_sha256,a.accept_synthetic)
-        schema=(Path(__file__).resolve().parents[2]/"data/data-atlas/schemas/certification-v1.schema.json").read_bytes();files=build_candidate_files(records,receipt,a.dataset_version,schema)
+        if a.fixture:
+            if a.metadata_input_sha256:raise CertificationError("invalid arguments")
+            records,receipt,_=compile_fixture(a.fixture,a.dataset_version,a.generated_at,a.source_registry,a.source_registry_sha256,a.accept_synthetic)
+            schema=(Path(__file__).resolve().parents[2]/"data/data-atlas/schemas/certification-v1.schema.json").read_bytes();files=build_candidate_files(records,receipt,a.dataset_version,schema)
+        else:
+            if a.accept_synthetic or not a.metadata_input_sha256:raise CertificationError("invalid arguments")
+            registry=_load_registry(str(a.source_registry),a.source_registry_sha256)
+            sources=tuple(x for x in registry["sources"] if x["service"]==SERVICE and x["status"]=="approved")
+            context=AdapterContext(SERVICE,"live",a.dataset_version,sources,metadata_input=str(a.metadata_input),metadata_input_sha256=a.metadata_input_sha256,generated_at=a.generated_at,source_registry=str(a.source_registry),source_registry_sha256=a.source_registry_sha256,decoded_bytes_limit=MAX_BYTES,effective_row_limit=MAX_ROWS)
+            ADAPTER.preflight(context)
+            key=os.environ.get("DATA_GO_KR_SERVICE_KEY")
+            if not key:raise CertificationError("schedule credential unavailable")
+            endpoint="https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList"
+            context._credentials={(GENERAL_SCHEDULE,endpoint):key}
+            raw=ADAPTER.live(context);files=ADAPTER.normalize(None,context)
+            from scripts.data_atlas.collect import _reject_credentials
+            _reject_credentials(raw,(key.encode(),))
+            _reject_credentials(files,(key.encode(),))
         if output.exists():
             if _same_tree(output,files):return 0
             raise CertificationError("output collision")

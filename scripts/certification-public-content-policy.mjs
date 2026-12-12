@@ -20,7 +20,7 @@ const UNSAFE_UNICODE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u20
 const URL = /https?:\/\/[^\s"'<>]+/giu
 const ASSIGNMENT = /([A-Za-z][A-Za-z0-9_.\- ]{1,63})\s*[:=]\s*([^\s,;<>"']+)/gu
 const PUBLIC_PATHS = new Set([
-  'manifest.json', 'search-index.json', 'schemas/certification-v1.schema.json',
+  'manifest.json', 'search-index.json', 'schemas/certification-v1.schema.json', 'schemas/certification-staged-metadata-v1.schema.json', 'schemas/certification-general-calendar-v1.schema.json', 'calendar/general-2026.json',
   'verification/candidate-v1.json', 'verification/certification.json', 'verification/receipt.json', 'verification/lineage-receipt.json',
 ])
 const SHARD_PATH = /^shards\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/u

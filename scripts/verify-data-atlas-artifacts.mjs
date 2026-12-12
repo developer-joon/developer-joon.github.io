@@ -7,7 +7,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import {
-  activePointerSchema, apartmentCostSchema, candidateSchema, certificationSchema, certificationVerificationProjectionSchema, companyEmploymentSchema,
+  activePointerSchema, apartmentCostSchema, candidateSchema, certificationSchema, certificationStagedMetadataSchema, certificationGeneralCalendarSchema, certificationVerificationProjectionSchema, companyEmploymentSchema,
   compareCodeUnits, manifestSchema, medicalCostSchema, searchIndexSchema, shardSchema,
   sourceDecisionSetSchema, supportProgramSchema, verifierReceiptSchema,
 } from '../community-app/src/dataAtlas/contracts.ts'
@@ -325,6 +325,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   let countedRecords = 0
   let totalBytes = 0
   let certificationProjection = null
+  const productionCertification = manifest.service === 'certifications' && manifest.files.some(file => file.path === 'schemas/certification-staged-metadata-v1.schema.json')
   for (const descriptor of manifest.files) {
     if (!safeRelative(descriptor.path)) fail('manifest file path is unsafe')
     const bytes = bytesByPath.get(descriptor.path)
@@ -338,7 +339,7 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
       actualCount = shard.records.length
       countedRecords += actualCount
       for (const record of shard.records) {
-        const serviceRecord = parseWith(RECORD_SCHEMA[SERVICE_SCHEMA[manifest.service]], record, 'service record')
+        const serviceRecord = parseWith(productionCertification ? certificationStagedMetadataSchema : RECORD_SCHEMA[SERVICE_SCHEMA[manifest.service]], record, 'service record')
         const id = serviceRecord.id
         if (records.has(id)) fail('duplicate record across shards')
         records.set(id, serviceRecord)
@@ -353,6 +354,11 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
         if (indexRecords.has(row.id)) fail('duplicate record across search indexes')
         indexRecords.set(row.id, row.shard)
       }
+    } else if (descriptor.schemaVersion === 'certification-general-calendar-v1') {
+      if (!productionCertification || descriptor.path !== 'calendar/general-2026.json') fail('unexpected calendar')
+      actualCount = parseWith(certificationGeneralCalendarSchema, parseJson(bytes, 'calendar'), 'calendar').entries.length
+    } else if (descriptor.schemaVersion === 'certification-calendar-page-html-v1') {
+      if (!productionCertification || descriptor.path !== 'pages/certifications/calendar/index.html') fail('unexpected calendar page')
     } else if (descriptor.schemaVersion === 'certification-verification-projection-v1') {
       if (certificationProjection !== null || manifest.service !== 'certifications') fail('orphan or duplicate certification verification projection')
       certificationProjection = parseWith(certificationVerificationProjectionSchema, parseJson(bytes, 'certification verification projection'), 'certification verification projection')
@@ -391,10 +397,16 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     validateCompanyEmploymentLineageReceipt(lineage, [...records.values()], manifest)
   } else if (hasLineage) fail('orphan company employment lineage receipt')
 
-  const schemaPath = `schemas/${SERVICE_SCHEMA[manifest.service]}.schema.json`
+  const checkedSchemaName = productionCertification ? 'certification-staged-metadata-v1' : SERVICE_SCHEMA[manifest.service]
+  if (productionCertification) {
+    const calendarSchema = bytesByPath.get('schemas/certification-general-calendar-v1.schema.json')
+    const checked = await readRegular(path.join(CHECKED_SCHEMA_ROOT, 'certification-general-calendar-v1.schema.json'), 'checked calendar schema')
+    if (!calendarSchema || !calendarSchema.equals(checked) || !bytesByPath.has('calendar/general-2026.json') || !bytesByPath.has('pages/certifications/calendar/index.html')) fail('production calendar inventory mismatch')
+  }
+  const schemaPath = `schemas/${checkedSchemaName}.schema.json`
   const schemaBytes = bytesByPath.get(schemaPath)
   if (!schemaBytes || digest(schemaBytes) !== manifest.schemaSha256) fail('checked service schema digest mismatch')
-  const checkedSchemaBytes = await readRegular(path.join(CHECKED_SCHEMA_ROOT, `${SERVICE_SCHEMA[manifest.service]}.schema.json`), 'checked service schema')
+  const checkedSchemaBytes = await readRegular(path.join(CHECKED_SCHEMA_ROOT, `${checkedSchemaName}.schema.json`), 'checked service schema')
   if (!schemaBytes.equals(checkedSchemaBytes)) fail('checked service schema bytes mismatch')
 
   const pagePaths = new Set()

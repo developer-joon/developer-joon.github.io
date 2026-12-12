@@ -288,3 +288,12 @@ describe('CertificationsPage', () => {
     }
   })
 })
+
+it('shows staged production data and a general calendar independently', async () => {
+  const staged = { schemaVersion: 'certification-staged-metadata-v1', id: `hrdkorea-15082998-${'a'.repeat(32)}`, identifierKind: 'derived-source-row-key-v1', name: '정보처리기사', qualificationType: '국가기술자격', seriesName: '정보기술', sourceRefs: ['hrdkorea-ntq-current-items-file'], sourceObservedAt: '2026-12-07T00:00:00Z', coverage: { metadata: 'collected', itemSchedules: 'not_collected', fees: 'not_collected', statistics: 'not_collected' } }
+  const calendar = { schemaVersion: 'certification-general-calendar-v1', year: 2026, binding: 'general-not-item-specific', sourceRefs: ['hrdkorea-ntq-general-schedule-2026'], sourceObservedAt: '2026-12-07T00:00:00Z', entries: [] }
+  render(<CertificationsPage client={client({ status: 'ready', query: '', totalMatches: 1, records: [staged], calendar, ...metadata } as unknown as CertificationsResult)} />)
+  expect(await screen.findByText('파생 식별자')).toBeInTheDocument()
+  expect(screen.getByText(/일반 일정/)).toBeInTheDocument()
+  expect(screen.getAllByText(/수집하지 않음|수집되지 않음/).length).toBeGreaterThan(0)
+})

@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import type { Certification, SourcedNumber } from '../dataAtlas/contracts'
+import type { Certification, CertificationStagedMetadata, SourcedNumber } from '../dataAtlas/contracts'
 import type { CertificationsClient, CertificationsResult } from '../dataAtlas/certificationsClient'
 
 interface CertificationsPageProps {
@@ -82,7 +82,7 @@ const scheduleHeading = {
   undated: '등록된 시험 일정 · 날짜 미공개',
 } as const
 
-function CertificationCard({ record, today }: { record: Certification; today: string }) {
+function LegacyCertificationCard({ record, today }: { record: Certification; today: string }) {
   const selectedSchedule = selectRelevantSchedule(record.schedulePartitions, today)
   const schedule = selectedSchedule?.partition
   const statistics = record.statisticsPartitions.at(-1)
@@ -124,6 +124,12 @@ function CertificationCard({ record, today }: { record: Certification; today: st
       </section>
     </article>
   )
+}
+
+function CertificationCard({ record, today }: { record: Certification | CertificationStagedMetadata; today: string }) {
+  if (record.schemaVersion === 'certification-v1') return <LegacyCertificationCard record={record} today={today} />
+  const href = safeDetailHref(record.id)
+  return <article className="certification-card"><header><p>{record.qualificationType} · {record.seriesName}</p><h2>{record.name}</h2><p><span>파생 식별자</span> {record.id}</p></header>{href && <a href={href}>상세 보기</a>}<p>종목별 시험 일정: 수집하지 않음</p><p>응시료: 수집하지 않음</p><p>합격 통계: 수집하지 않음</p><p>자료 관찰 시각: {record.sourceObservedAt}</p></article>
 }
 
 export function CertificationsPage({ client, today: todayOverride }: CertificationsPageProps) {
@@ -216,6 +222,7 @@ export function CertificationsPage({ client, today: todayOverride }: Certificati
         )}
       </section>
 
+      {(result?.status === 'ready' || result?.status === 'empty') && result.calendar && <section className="community-wrap" aria-label="일반 일정"><h2>2026년 일반 일정</h2><p>개별 종목에 연결되지 않은 전체 일정입니다.</p>{result.calendar.entries.map((entry, index) => <p key={index}>{entry.description} · {entry.round}회 · 필기 {entry.written.examStart ?? '미공개'} · 실기 {entry.practicalOrInterview.examStart ?? '미공개'}</p>)}</section>}
       {(result?.status === 'ready' || result?.status === 'empty') && (
         <aside className="certifications-limitations community-wrap" aria-labelledby="certifications-limitations-title">
           <h2 id="certifications-limitations-title">읽기 전에 확인하세요</h2>

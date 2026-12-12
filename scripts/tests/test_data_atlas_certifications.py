@@ -32,6 +32,18 @@ PRODUCTION_SOURCE_IDS = ["hrdkorea-ntq-current-items-file", "hrdkorea-ntq-genera
 
 
 class CertificationCompilerTests(unittest.TestCase):
+    def test_production_candidate_keeps_calendar_separate_and_searchable_metadata(self):
+        from scripts.data_atlas.certifications import build_production_candidate_files
+        rows=[{"자격구분코드":"T","자격구분명":"국가기술자격","계열명":"기술사","종목명":"시험"}]
+        records=parse_current_metadata_rows(rows,"2026-06-22T00:00:00Z")
+        calendar=parse_general_schedule_rows([],"2026-06-22T00:00:00Z")
+        files=build_production_candidate_files(records,calendar,{},"2026-12-07")
+        by_path={item["path"]:item["bytes"] for item in files}
+        self.assertIn("calendar/general-2026.json",by_path)
+        self.assertEqual(json.loads(by_path["shards/0000.json"])["records"],records)
+        self.assertIn("시험",json.loads(by_path["search-index.json"])["records"][0]["searchTokens"])
+        self.assertNotIn("schedulePartitions",records[0])
+
     def compile(self, fixture=FIXTURE, registry=REGISTRY, pin=REGISTRY_SHA256):
         return compile_fixture(fixture, "2026-12-07", "2026-12-07T00:00:00Z", registry, pin, accept_synthetic=True)
 
@@ -140,7 +152,7 @@ class CertificationCompilerTests(unittest.TestCase):
             self.assertTrue(source["canonicalDocumentUrl"].startswith("https://"))
             self.assertTrue(all(endpoint["url"].startswith("https://") for endpoint in source["endpoints"]))
 
-    def test_production_preflight_accepts_only_sealed_exact_authorities_and_explicit_metadata_input(self):
+    def test_production_preflight_rejects_fabricated_seal_without_external_custody(self):
         registry=json.loads(REGISTRY.read_text())
         sources=copy.deepcopy([s for s in registry["sources"] if s["sourceId"] in PRODUCTION_SOURCE_IDS])
         for source in sources:
@@ -151,17 +163,10 @@ class CertificationCompilerTests(unittest.TestCase):
                 "permissions":{"storeRaw":False,"quote":False,"summarize":True,"normalize":True,"derive":False,"redistribute":True},
                 "terms":{"url":"https://www.data.go.kr/ugs/selectPortalPolicyView.do","observedAt":"2026-12-01T00:00:00Z","bodySha256":"4"*64},
                 "attribution":source["license"]["attribution"],"notes":"Synthetic authority shape for preflight test only; not a production decision."}
-        rows=[]
-        value={"schemaVersion":"certification-production-metadata-input-v1","sourceId":PRODUCTION_SOURCE_IDS[0],"sourceObservedAt":"2026-06-22T00:00:00Z",
-               "sourcePayloadSha256":hashlib.sha256(canonical_bytes(rows)).hexdigest(),"rows":rows}
-        path=self.fixture_file(value)
-        self.assertEqual(preflight_production(sources,path),value)
-        bad_digest={**value,"sourcePayloadSha256":"0"*64}
-        with self.assertRaisesRegex(CertificationError,"invalid production metadata input"):
-            preflight_production(sources,self.fixture_file(bad_digest))
-        changed=copy.deepcopy(sources);changed[1]["endpoints"][0]["maxPageSize"]=51
-        with self.assertRaisesRegex(CertificationError,"production source authority rejected"):
-            preflight_production(changed,Path("/must-not-read"))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch("scripts.data_atlas.certifications._read_json", side_effect=AssertionError("metadata opened before custody verification")):
+                with self.assertRaises(CertificationError):
+                    preflight_production(sources, Path("/metadata-must-not-be-opened"))
 
     def test_direct_cli_publishes_no_clobber_external_candidate(self):
         scratch=Path(os.environ.get("TMPDIR","/tmp")).resolve(); parent=Path(tempfile.mkdtemp(prefix="cert-output-",dir=scratch)); os.chmod(parent,0o700)
@@ -586,3 +591,83 @@ class CertificationOutputParentPolicyTests(unittest.TestCase):
         self.assertEqual(outcomes, [collector.CollectionError, collector.CollectionError])
 
 if __name__ == "__main__": unittest.main()
+
+class ProductionTransportTests(unittest.TestCase):
+    def test_provider_envelopes_preserve_empty_dates(self):
+        from scripts.data_atlas.certifications import _schedule_envelope
+        xml=b'<response><header><resultCode>00</resultCode></header><body><items><item><docPassDt/></item></items><totalCount>1</totalCount></body></response>'
+        self.assertEqual(_schedule_envelope(xml), ([{'docPassDt': ''}], 1))
+        body=b'{"response":{"header":{"resultCode":"00"},"body":{"items":{"item":{"docPassDt":null}},"totalCount":1}}}'
+        self.assertEqual(_schedule_envelope(body), ([{'docPassDt': ''}], 1))
+        with self.assertRaises(CertificationError):
+            _schedule_envelope(body.replace(b'"00"', b'"99"'))
+
+    def test_schedule_closure_and_credential_echo_are_checked(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from scripts.data_atlas.certifications import _collect_production
+        metadata={"schemaVersion":"certification-production-metadata-input-v1","sourceId":PRODUCTION_SOURCE_IDS[0],"sourceObservedAt":"2026-01-01T00:00:00Z","rows":[]}
+        context=SimpleNamespace(sources=[{'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':'https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList','maxRequestsPerMinute':10}]}],_certification_metadata=(metadata,b'{}'),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda operation,*_:operation())
+        def envelope(total):
+            return json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{},'totalCount':total}}}).encode()
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',return_value=envelope(0)):
+            result=_collect_production(context)
+            self.assertTrue(result['sources'][1]['paginationClosure'])
+            self.assertEqual(context._certification_receipt['calendarEntryCount'],0)
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',return_value=envelope(1)):
+            with self.assertRaises(CertificationError):_collect_production(context)
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',return_value=b'secret-token'):
+            with self.assertRaises(CertificationError):_collect_production(context)
+
+class ProductionPaginationRegressionTests(unittest.TestCase):
+    def test_short_page_without_total_closes_and_records_counts(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from scripts.data_atlas.certifications import _collect_production
+        endpoint='https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList'
+        source={'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':endpoint,'maxRequestsPerMinute':10}]}
+        clock=[0.0]
+        context=SimpleNamespace(sources=[source],_certification_metadata=({'sourceObservedAt':'2026-01-01T00:00:00Z','rows':[]},b'{}'),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda f,*_:f(),_monotonic=lambda:clock[0],_sleep=lambda n:clock.__setitem__(0,clock[0]+n))
+        def envelope(n):return json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[{}]*n}}}}).encode()
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',side_effect=[envelope(50),envelope(24)]), mock.patch('scripts.data_atlas.certifications.parse_general_schedule_rows',return_value={'entries':[{}]*74}):
+            result=_collect_production(context)
+        closure=context._certification_receipt['sourceCounts'][PRODUCTION_SOURCE_IDS[1]]
+        self.assertEqual(closure['pageRowCounts'],[50,24])
+        self.assertIsNone(result['sources'][1]['declaredTotal'])
+        self.assertEqual(closure['closureKind'],'terminal-short-page')
+
+    def test_provider_total_mode_cannot_begin_after_an_unbounded_page(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from scripts.data_atlas.certifications import _collect_production
+        endpoint='https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList'
+        source={'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':endpoint,'maxRequestsPerMinute':10}]}
+        clock=[0.0]
+        context=SimpleNamespace(sources=[source],_certification_metadata=({'sourceObservedAt':'2026-01-01T00:00:00Z','rows':[]},b'{}'),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda f,*_:f(),_monotonic=lambda:clock[0],_sleep=lambda n:clock.__setitem__(0,clock[0]+n))
+        first=json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[{}]*50}}}}).encode()
+        second=json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[{}]*24},'totalCount':74}}}).encode()
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',side_effect=[first,second]), mock.patch('scripts.data_atlas.certifications.parse_general_schedule_rows',return_value={'entries':[]}):
+            with self.assertRaisesRegex(CertificationError,'schedule closure rejected'):_collect_production(context)
+
+    def test_attempts_are_spaced_and_no_total_is_recorded(self):
+        from unittest import mock
+        from scripts.data_atlas.certifications import _collect_production
+        from scripts.data_atlas.collect import AdapterContext, HTTPStatusError
+        source={"sourceId":PRODUCTION_SOURCE_IDS[1],"endpoints":[{"url":"https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList","maxRequestsPerMinute":10}],"collection":{"retryableStatuses":[429]}}
+        context=AdapterContext('certifications','live','test',(source,),generated_at='2026-12-01T00:00:00Z',decoded_bytes_limit=100000,effective_row_limit=1000)
+        context._certification_metadata=({'sourceObservedAt':'2026-01-01T00:00:00Z','rows':[]},b'{}')
+        context._credentials={(source['sourceId'],source['endpoints'][0]['url']):'secret-token'}
+        clock=[0.0]; starts=[]
+        context._monotonic=lambda:clock[0]
+        context._sleep=lambda seconds:clock.__setitem__(0,clock[0]+seconds)
+        def transport(*args):
+            starts.append(clock[0])
+            if len(starts)==1: raise HTTPStatusError(429)
+            return b'{"response":{"header":{"resultCode":"00"},"body":{"items":{}}}}'
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',side_effect=transport):
+            _collect_production(context)
+        self.assertEqual(starts,[0.0,6.0])
+        closure=context._certification_receipt['sourceCounts'][PRODUCTION_SOURCE_IDS[1]]
+        self.assertIsNone(closure['declaredTotal'])
+        self.assertEqual(closure['pageRowCounts'],[0])
+        self.assertEqual(closure['closureKind'],'terminal-short-page')

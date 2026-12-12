@@ -21,7 +21,7 @@
       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
     },
     "sources": {
-      "minItems": 4,
+      "minItems": 2,
       "maxItems": 4,
       "type": "array",
       "items": {
@@ -32,7 +32,7 @@
       }
     },
     "decisions": {
-      "minItems": 4,
+      "minItems": 2,
       "maxItems": 4,
       "type": "array",
       "items": {
@@ -44,7 +44,9 @@
               "hrdkorea-ntq-exam-fees",
               "hrdkorea-ntq-exam-schedules",
               "hrdkorea-ntq-qualification-metadata",
-              "hrdkorea-ntq-qualification-statistics"
+              "hrdkorea-ntq-qualification-statistics",
+              "hrdkorea-ntq-current-items-file",
+              "hrdkorea-ntq-general-schedule-2026"
             ]
           },
           "decisionSha256": {
@@ -87,20 +89,31 @@
     },
     "inputInventory": {
       "minItems": 6,
-      "maxItems": 6,
+      "maxItems": 10010,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "path": {
-            "type": "string",
-            "enum": [
-              "compilation-receipt",
-              "page-0000",
-              "page-receipt",
-              "schema",
-              "search-index",
-              "shard-0000"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "compilation-receipt",
+                  "page-0000",
+                  "page-receipt",
+                  "schema",
+                  "search-index",
+                  "shard-0000",
+                  "calendar",
+                  "calendar-page",
+                  "schema-calendar"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^page-[0-9]{4}$"
+              }
             ]
           },
           "sha256": {

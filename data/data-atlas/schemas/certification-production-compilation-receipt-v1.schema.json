@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Certification production compilation receipt",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": "certification-compilation-receipt-v1"
+    },
+    "mode": {
+      "const": "production"
+    },
+    "sourceCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hrdkorea-ntq-current-items-file",
+        "hrdkorea-ntq-general-schedule-2026"
+      ],
+      "properties": {
+        "hrdkorea-ntq-current-items-file": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "providerRowCount",
+            "candidateRecordCount",
+            "payloadSha256"
+          ],
+          "properties": {
+            "providerRowCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "candidateRecordCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "payloadSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "hrdkorea-ntq-general-schedule-2026": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "providerRowCount",
+            "calendarEntryCount",
+            "payloadSha256",
+            "paginationClosure",
+            "declaredTotal",
+            "pageRowCounts",
+            "closureKind"
+          ],
+          "properties": {
+            "providerRowCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "calendarEntryCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "payloadSha256": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "paginationClosure": {
+              "const": true
+            },
+            "declaredTotal": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "pageRowCounts": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 50
+              }
+            },
+            "closureKind": {
+              "enum": [
+                "total-count",
+                "terminal-short-page"
+              ]
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "declaredTotal": {
+                  "type": "integer"
+                },
+                "closureKind": {
+                  "const": "total-count"
+                }
+              }
+            },
+            {
+              "properties": {
+                "declaredTotal": {
+                  "type": "null"
+                },
+                "closureKind": {
+                  "const": "terminal-short-page"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "mode",
+    "sourceCounts"
+  ]
+}

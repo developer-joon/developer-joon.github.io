@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import { certificationSchema, compareCodeUnits, searchIndexSchema, shardSchema } from '../../community-app/src/dataAtlas/contracts.ts'
+import { certificationSchema, certificationStagedMetadataSchema, certificationGeneralCalendarSchema, compareCodeUnits, searchIndexSchema, shardSchema } from '../../community-app/src/dataAtlas/contracts.ts'
 import { canonicalJsonBytes } from '../verify-data-atlas-artifacts.mjs'
 import { resolveRepositoryHead, walkBoundedInventory } from './company_employment.mjs'
 import { renderDataAtlasSeoHead } from '../data-atlas-seo-policy.mjs'
@@ -15,6 +15,8 @@ export { resolveRepositoryHead, walkBoundedInventory }
 
 const SERVICE='certifications', VERSION='certification-renderer-v1'
 const EXPECTED=['compilation/certification-receipt.json','schemas/certification-v1.schema.json','search-index.json','shards/0000.json']
+const PRODUCTION_EXPECTED=['calendar/general-2026.json','compilation/certification-receipt.json','schemas/certification-general-calendar-v1.schema.json','schemas/certification-staged-metadata-v1.schema.json','search-index.json','shards/0000.json']
+const PRODUCTION_SOURCES=['hrdkorea-ntq-current-items-file','hrdkorea-ntq-general-schedule-2026']
 const EXPECTED_DIRS=['compilation','schemas','shards']
 const SOURCE_IDS=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-ntq-qualification-metadata','hrdkorea-ntq-qualification-statistics']
 const [FEES,SCHEDULES,METADATA,STATISTICS]=SOURCE_IDS
@@ -45,11 +47,11 @@ function timestampNs(value){
 function freshnessState(observedNs,generatedNs,stale,expire){const age=generatedNs-observedNs;if(age<0n)fail();const hour=3_600_000_000_000n;return age<=BigInt(stale)*hour?'fresh':age<=BigInt(expire)*hour?'stale':'expired'}
 function canonicalAbsolute(v){return typeof v==='string'&&path.isAbsolute(v)&&path.normalize(v)===v&&!v.includes('\\')&&!v.includes('\0')}
 function parseArgs(argv){
-  if(argv.length!==7||argv.filter(x=>x==='--accept-synthetic-input').length!==1)fail()
+  if(![6,7].includes(argv.length)||argv.filter(x=>x==='--accept-synthetic-input').length>1)fail()
   const args=argv.filter(x=>x!=='--accept-synthetic-input'),allowed=new Set(['--input','--output','--generated-at']),v={}
   for(let i=0;i<args.length;i+=2){if(!allowed.has(args[i])||Object.hasOwn(v,args[i])||!args[i+1])fail();v[args[i]]=args[i+1]}
   if(!canonicalAbsolute(v['--input'])||!canonicalAbsolute(v['--output']))fail();timestampNs(v['--generated-at'])
-  return{input:v['--input'],output:v['--output'],generatedAt:v['--generated-at']}
+  return{input:v['--input'],output:v['--output'],generatedAt:v['--generated-at'],acceptSynthetic:argv.includes('--accept-synthetic-input')}
 }
 function assertRealDirectory(target,privateMode=false){const p=path.parse(target);let cur=p.root;for(const part of target.slice(p.root.length).split(path.sep).filter(Boolean)){cur=path.join(cur,part);const s=lstatSync(cur);if(s.isSymbolicLink()||!s.isDirectory())fail()}if(privateMode&&(lstatSync(target).mode&0o777)!==0o700)fail()}
 function readRegular(target,cap=MAX_FILE){const before=lstatSync(target);if(before.isSymbolicLink()||!before.isFile()||before.size<=0||before.size>cap||(before.mode&0o777)!==0o600)fail();const fd=openSync(target,constants.O_RDONLY|constants.O_NOFOLLOW);try{const s=fstatSync(fd);if(!s.isFile()||s.dev!==before.dev||s.ino!==before.ino||s.size!==before.size)fail();return readFileSync(fd)}finally{closeSync(fd)}}
@@ -156,8 +158,11 @@ function atomicNoReplace(source,dest){try{const out=execFileSync('/usr/bin/pytho
 function expectedOutput(payloads){return [...payloads.keys()].sort(compareCodeUnits)}
 function verifyExisting(output,payloads){const inv=walkBoundedInventory(output,{maxEntries:20_100,maxDepth:16,maxTotalBytes:MAX_TOTAL});if(JSON.stringify(inv.files)!==JSON.stringify(expectedOutput(payloads)))fail();const dirs=new Set(['compilation','schemas','shards','pages','pages/certifications','verification']);for(const p of payloads.keys()){let d=path.posix.dirname(p);while(d!=='.'){dirs.add(d);d=path.posix.dirname(d)}}if(JSON.stringify(inv.directories)!==JSON.stringify([...dirs].sort(compareCodeUnits)))fail();if((lstatSync(output).mode&0o777)!==0o700)fail();for(const d of dirs)if((lstatSync(path.join(output,...d.split('/'))).mode&0o777)!==0o700)fail();for(const [p,b] of payloads)if(!readRegular(path.join(output,...p.split('/')),Math.max(MAX_FILE,MAX_HTML)).equals(b))fail();return true}
 
-export async function renderCertification({input,output,generatedAt}){
+export async function renderCertification({input,output,generatedAt,acceptSynthetic=false}){
   timestampNs(generatedAt);assertRealDirectory(input,true);assertRealDirectory(path.dirname(output),true);const version=path.basename(input);if(path.basename(output)!==`${version}-rendered`||path.relative(input,output)===''||!path.relative(input,output).startsWith('..')||!path.relative(output,input).startsWith('..'))fail()
+  const receiptMode=parseJson(readRegular(path.join(input,'compilation/certification-receipt.json'),2*1024*1024)).mode
+  if(receiptMode==='production')return renderProduction({input,output,generatedAt})
+  if(receiptMode!=='synthetic'||!acceptSynthetic)fail()
   const inv=walkBoundedInventory(input,{maxEntries:32,maxDepth:16,maxTotalBytes:MAX_INPUT_TOTAL});if(JSON.stringify(inv.files)!==JSON.stringify(EXPECTED)||JSON.stringify(inv.directories)!==JSON.stringify(EXPECTED_DIRS))fail();for(const d of EXPECTED_DIRS)if((lstatSync(path.join(input,d)).mode&0o777)!==0o700)fail()
   const bytesByPath=new Map(EXPECTED.map(p=>[p,readRegular(path.join(input,...p.split('/')),p===EXPECTED[0]?2*1024*1024:MAX_FILE)]));if(!bytesByPath.get(EXPECTED[1]).equals(readFileSync(CHECKED_SCHEMA)))fail()
   const rawShard=parseJson(bytesByPath.get(EXPECTED[3])),rawIndex=parseJson(bytesByPath.get(EXPECTED[2]));if(!Buffer.concat([canonicalJsonBytes(rawShard),Buffer.from('\n')]).equals(bytesByPath.get(EXPECTED[3]))||!Buffer.concat([canonicalJsonBytes(rawIndex),Buffer.from('\n')]).equals(bytesByPath.get(EXPECTED[2])))fail();const shardResult=shardSchema.safeParse(rawShard),indexResult=searchIndexSchema.safeParse(rawIndex);if(!shardResult.success||!indexResult.success)fail();const shard=shardResult.data,index=indexResult.data
@@ -191,5 +196,34 @@ export async function renderCertification({input,output,generatedAt}){
   }finally{process.removeListener('SIGINT',cleanup);process.removeListener('SIGTERM',cleanup);rmSync(stage,{recursive:true,force:true})}
   return receipt
 }
+
+export function certificationProductionReceiptValidator(receiptBytes, bytes, version, records, generatedAt, calendar) {
+  const r=parseJson(receiptBytes); safeScalars(r)
+  exactObject(r,['schemaVersion','mode','generatedAt','datasetVersion','generatorVersion','generatorCommit','authorizedSources','sourceCounts','candidateRecordCount','calendarEntryCount','calendarPaginationClosure','receiptExclusion','files','inventoryTotals'])
+  if(r.schemaVersion!=='certification-compilation-receipt-v1'||r.mode!=='production'||r.generatedAt!==generatedAt||r.datasetVersion!==version||r.generatorVersion!=='certifications-v1'||(r.generatorCommit!==null&&!/^[a-f0-9]{40}$/.test(r.generatorCommit))||r.receiptExclusion!=='compilation/certification-receipt.json'||r.candidateRecordCount!==records.length||r.calendarEntryCount!==calendar.entries.length||r.calendarPaginationClosure!==true)fail()
+  exactStringArray(r.authorizedSources,PRODUCTION_SOURCES);exactObject(r.sourceCounts,PRODUCTION_SOURCES)
+  const m=exactObject(r.sourceCounts[PRODUCTION_SOURCES[0]],['providerRowCount','candidateRecordCount','payloadSha256']);boundedInteger(m.providerRowCount,records.length,1_000_000);if(m.candidateRecordCount!==records.length)fail();sha256(m.payloadSha256)
+  const c=exactObject(r.sourceCounts[PRODUCTION_SOURCES[1]],['providerRowCount','calendarEntryCount','payloadSha256','paginationClosure','declaredTotal','pageRowCounts','closureKind']);boundedInteger(c.providerRowCount,0,1_000_000);if(c.calendarEntryCount!==calendar.entries.length||c.paginationClosure!==true||!Array.isArray(c.payloadSha256)||!c.payloadSha256.length||!Array.isArray(c.pageRowCounts)||c.pageRowCounts.length!==c.payloadSha256.length||c.pageRowCounts.length>100)fail();c.payloadSha256.forEach(sha256);c.pageRowCounts.forEach(n=>boundedInteger(n,0,50));if(c.pageRowCounts.reduce((a,b)=>a+b,0)!==c.providerRowCount||c.pageRowCounts.slice(0,-1).some(n=>n!==50))fail();if(c.declaredTotal===null){if(c.closureKind!=='terminal-short-page'||c.pageRowCounts.at(-1)>=50)fail()}else{boundedInteger(c.declaredTotal,0,1_000_000);if(c.closureKind!=='total-count'||c.providerRowCount!==c.declaredTotal)fail()}
+  const paths=PRODUCTION_EXPECTED.filter(p=>p!==r.receiptExclusion);if(!Array.isArray(r.files)||r.files.length!==paths.length)fail()
+  const versions=['certification-general-calendar-v1','json-schema-v1','json-schema-v1','search-index-v1','shard-v1'],counts=[calendar.entries.length,0,0,records.length,records.length]
+  r.files.forEach((d,i)=>{exactObject(d,FILE_DESCRIPTOR_KEYS);const b=bytes.get(paths[i]);if(d.path!==paths[i]||d.schemaVersion!==versions[i]||!b||d.sha256!==digest(b)||d.byteCount!==b.length||d.recordCount!==counts[i])fail()})
+  exactObject(r.inventoryTotals,INVENTORY_KEYS);if(r.inventoryTotals.files!==5||r.inventoryTotals.candidateRecords!==records.length||r.inventoryTotals.searchRecords!==records.length||r.inventoryTotals.schemas!==2||!Buffer.concat([canonicalJsonBytes(r),Buffer.from('\n')]).equals(receiptBytes))fail()
+  return Object.freeze({synthetic:false,receiptBytes})
+}
+function productionHtml(r,generatedAt){return Buffer.from(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(r.name)}</title>${renderDataAtlasSeoHead({canonical:`https://www.breadlab.ai/data/certifications/${encodeURIComponent(r.id)}/`,indexable:true})}</head><body><main><h1>${esc(r.name)}</h1><dl><dt>파생 식별자</dt><dd>${esc(r.id)}</dd><dt>자격 유형</dt><dd>${esc(r.qualificationType)}</dd><dt>계열</dt><dd>${esc(r.seriesName)}</dd><dt>자료 관찰 시각</dt><dd>${esc(r.sourceObservedAt)}</dd><dt>생성 시각</dt><dd>${esc(generatedAt)}</dd></dl><p>종목별 시험 일정: 수집하지 않음</p><p>수수료: 수집하지 않음</p><p>시험 통계: 수집하지 않음</p><section data-atlas-scope><h2>범위와 한계</h2><p>국가기술자격 종목 메타데이터</p></section></main></body></html>`)}
+async function renderProduction({input,output,generatedAt}) {
+  const version=path.basename(input),inv=walkBoundedInventory(input,{maxEntries:32,maxDepth:16,maxTotalBytes:MAX_INPUT_TOTAL}),dirs=['calendar','compilation','schemas','shards'];if(JSON.stringify(inv.files)!==JSON.stringify(PRODUCTION_EXPECTED)||JSON.stringify(inv.directories)!==JSON.stringify(dirs))fail();for(const d of dirs)if((lstatSync(path.join(input,d)).mode&0o777)!==0o700)fail()
+  const bytes=new Map(PRODUCTION_EXPECTED.map(p=>[p,readRegular(path.join(input,...p.split('/')))]));for(const n of ['certification-staged-metadata-v1','certification-general-calendar-v1'])if(!bytes.get(`schemas/${n}.schema.json`).equals(readFileSync(path.join(REPO,`data/data-atlas/schemas/${n}.schema.json`))))fail()
+  const parseCanonical=p=>{const v=parseJson(bytes.get(p));if(!Buffer.concat([canonicalJsonBytes(v),Buffer.from('\n')]).equals(bytes.get(p)))fail();safeScalars(v);return v}
+  const shard=shardSchema.parse(parseCanonical('shards/0000.json')),index=searchIndexSchema.parse(parseCanonical('search-index.json')),calendar=certificationGeneralCalendarSchema.parse(parseCanonical('calendar/general-2026.json'));if(shard.service!==SERVICE||index.service!==SERVICE||shard.datasetVersion!==version||index.datasetVersion!==version||shard.shard!=='0000'||!shard.records.length||shard.records.length>MAX_PAGES||shard.records.length!==index.records.length||timestampNs(calendar.sourceObservedAt)>timestampNs(generatedAt))fail()
+  const records=shard.records.map(v=>{const r=certificationStagedMetadataSchema.parse(v);if(timestampNs(r.sourceObservedAt)>timestampNs(generatedAt))fail();return r});records.forEach((r,i)=>{const row=index.records[i];if(row.id!==r.id||row.label!==r.name||row.shard!=='shards/0000.json')fail()})
+  certificationProductionReceiptValidator(bytes.get('compilation/certification-receipt.json'),bytes,version,records,generatedAt,calendar)
+  const payloads=new Map(bytes),pages=[];let htmlTotal=0;for(const r of records){const route=`pages/certifications/${r.id}/index.html`,html=productionHtml(r,generatedAt);htmlTotal+=html.length;payloads.set(route,html);pages.push({recordId:r.id,qualificationId:r.id,route,recordSha256:digest(canonicalJsonBytes(r)),htmlSha256:digest(html),htmlBytes:html.length})}pages.sort((a,b)=>compareCodeUnits(a.route,b.route))
+  const calendarRoute='pages/certifications/calendar/index.html',calendarHtml=Buffer.from(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>2026년 일반 일정</title></head><body><main><h1>2026년 일반 일정</h1><p>개별 종목에 연결되지 않은 전체 일정입니다.</p>${calendar.entries.map(e=>`<p>${esc(e.description)} · ${e.round}회 · 필기 ${esc(e.written.examStart??'미공개')} · 실기 ${esc(e.practicalOrInterview.examStart??'미공개')}</p>`).join('')}</main></body></html>`);payloads.set(calendarRoute,calendarHtml)
+  const inputs=PRODUCTION_EXPECTED.map(p=>({path:p,sha256:digest(bytes.get(p)),byteCount:bytes.get(p).length})),receipt={schemaVersion:'certification-page-receipt-v1',service:SERVICE,datasetVersion:version,generatedAt,generatorVersion:VERSION,generatorCommit:digest(Buffer.from(resolveRepositoryHead(REPO),'ascii')),synthetic:false,inputs,pages,calendarPage:{route:calendarRoute,htmlSha256:digest(calendarHtml),htmlBytes:calendarHtml.length},totals:{inputFiles:inputs.length,records:records.length,pages:pages.length,htmlBytes:htmlTotal,outputFiles:payloads.size+1}};payloads.set('verification/page-receipt.json',Buffer.from(`${JSON.stringify(receipt)}\n`))
+  try{lstatSync(output);return verifyExisting(output,payloads)}catch(e){if(e?.message==='rendering-failed'||e?.code!=='ENOENT')throw e}
+  const stage=path.join(path.dirname(output),`.certification-stage-${randomBytes(16).toString('hex')}`);mkdirSync(stage,{mode:0o700});try{for(const [p,b] of payloads)writeDurable(path.join(stage,...p.split('/')),b);fsyncDirs(stage);atomicNoReplace(stage,output)}finally{rmSync(stage,{recursive:true,force:true})}return receipt
+}
+
 async function main(){const o=parseArgs(process.argv.slice(2));await renderCertification(o)}
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){try{await main()}catch{process.stderr.write('certification-renderer: rendering-failed\n');process.exitCode=1}}

@@ -260,6 +260,8 @@ class AdapterContext:
     identity_ledger_sha256: str | None = None
     previous_employment_shard: str | None = None
     previous_employment_shard_sha256: str | None = None
+    metadata_input: str | None = None
+    metadata_input_sha256: str | None = None
     fixture_input: str | None = None
     accept_synthetic_input: bool = False
     source_observed_at: str | None = None
@@ -269,6 +271,8 @@ class AdapterContext:
     generated_at: str | None = None
     source_registry: str | None = None
     source_registry_sha256: str | None = None
+    _monotonic: Callable[[], float] = field(default=time.monotonic, repr=False)
+    _sleep: Callable[[float], None] = field(default=time.sleep, repr=False)
 
     def credential_for(self, source_id: str, endpoint: str) -> str | None:
         if not isinstance(source_id, str):
@@ -297,7 +301,7 @@ class AdapterContext:
         source = next((item for item in self.sources if item["sourceId"] == source_id), None)
         if source is None:
             raise CollectionError("unknown source")
-        return retry_page(operation, retryable_statuses=set(source["collection"]["retryableStatuses"]), max_attempts=max_attempts)
+        return retry_page(operation, retryable_statuses=set(source["collection"]["retryableStatuses"]), sleep=self._sleep, max_attempts=max_attempts)
 
 
 def _canonical_private_directory(path: Path, label: str) -> Path:
@@ -415,7 +419,7 @@ def _actual_candidate_rows(relative: str, body: bytes, max_rows: int) -> int:
         value = bounded_json_loads(body, max_rows=ROWS if metadata_json else max_rows)
         if relative == "shards/0000.json" and isinstance(value, dict) and isinstance(value.get("records"), list):
             return len(value["records"])
-        if (relative in {"manifest.json", "search-index.json", "compilation/lineage-receipt.json", "compilation/certification-receipt.json", "compilation/apartment-receipt.json", "verification/receipt.json",
+        if (relative in {"manifest.json", "search-index.json", "calendar/general-2026.json", "compilation/lineage-receipt.json", "compilation/certification-receipt.json", "compilation/apartment-receipt.json", "verification/receipt.json",
                          "verification/candidate-v1.json"}
                 or relative.startswith("schemas/")):
             return 0
@@ -989,6 +993,12 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
     if (not isinstance(args.service, str) or args.service not in SERVICES
             or not isinstance(args.mode, str) or args.mode not in {"fixture", "live"}):
         raise CollectionError("invalid collection selection")
+    metadata_input = getattr(args, "metadata_input", None)
+    metadata_pin = getattr(args, "metadata_input_sha256", None)
+    if args.mode == "fixture" and (metadata_input is not None or metadata_pin is not None):
+        raise CollectionError("invalid metadata input")
+    if args.service == "certifications" and args.mode == "live" and (not metadata_input or not metadata_pin):
+        raise CollectionError("production metadata input required")
     adapter = adapters.get(args.service)
     if adapter is None:
         raise CollectionError("service adapter is not registered")
@@ -1016,6 +1026,8 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
         identity_ledger_sha256=getattr(args, "identity_ledger_sha256", None),
         previous_employment_shard=getattr(args, "previous_employment_shard", None),
         previous_employment_shard_sha256=getattr(args, "previous_employment_shard_sha256", None),
+        metadata_input=getattr(args, "metadata_input", None),
+        metadata_input_sha256=getattr(args, "metadata_input_sha256", None),
         fixture_input=getattr(args, "fixture_input", None),
         accept_synthetic_input=getattr(args, "accept_synthetic_input", False),
         _transport_factory=transport_factory,
@@ -1103,6 +1115,8 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
                     or source_id in summary_by_id):
                 raise CollectionError("invalid source closure")
             for key in ("declaredTotal", "rowCount", "pageCount"):
+                if key == "declaredTotal" and summary[key] is None and args.service == "certifications" and source_id == "hrdkorea-ntq-general-schedule-2026":
+                    continue
                 _integer(summary[key], 0, validated_limits["pages" if key == "pageCount" else "rows"], "source count")
             identities = summary["pageIdentities"]
             valid_identities = (isinstance(identities, list)
@@ -1111,7 +1125,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
             if (summary["paginationClosure"] is not True or not valid_identities
                     or len(identities) != summary["pageCount"]
                     or len(set(identities)) != len(identities)
-                    or summary["declaredTotal"] != summary["rowCount"]):
+                    or (summary["declaredTotal"] is not None and summary["declaredTotal"] != summary["rowCount"])):
                 raise CollectionError("invalid source closure")
             if summary["pageCount"] == 0 and (summary["rowCount"] != 0 or source_rules[source_id] not in {"total-count", "next-cursor", "empty-page"}):
                 raise CollectionError("invalid zero-row closure")
@@ -1136,6 +1150,11 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
             source_rows[source_id] += rows
             if any(secret in body or secret in relative.encode("utf-8") for secret in secret_bytes):
                 raise CollectionError("credential echo rejected")
+        for source_id, summary in summary_by_id.items():
+            if summary["declaredTotal"] is None:
+                pages = [p for p in payloads if p["sourceId"] == source_id]
+                if not pages or len(pages) > 100 or any(p["rowCount"] != 50 for p in pages[:-1]) or not 0 <= pages[-1]["rowCount"] < 50:
+                    raise CollectionError("invalid source closure")
         if actual_pages != expected_pages or len(payloads) != raw_result["pageCount"]:
             raise CollectionError("invalid page closure")
         if any(source_rows[source_id] != summary_by_id[source_id]["rowCount"] for source_id in known_sources):
@@ -1288,6 +1307,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--identity-ledger-sha256")
     parser.add_argument("--previous-employment-shard")
     parser.add_argument("--previous-employment-shard-sha256")
+    parser.add_argument("--metadata-input")
+    parser.add_argument("--metadata-input-sha256")
     parser.add_argument("--fixture-input")
     parser.add_argument("--accept-synthetic-input", action="store_true")
     parser.add_argument("--accept-synthetic", action="store_true", dest="accept_synthetic_input")

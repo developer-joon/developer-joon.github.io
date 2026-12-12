@@ -118,15 +118,15 @@ export type Candidate = z.infer<typeof candidateSchema>
 
 const certificationSources=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-ntq-qualification-metadata','hrdkorea-ntq-qualification-statistics'] as const
 const certificationInputLabels=['compilation-receipt','page-0000','page-receipt','schema','search-index','shard-0000'] as const
-const certificationDecisionPin=z.strictObject({sourceId:z.enum(certificationSources),decisionSha256:sha256})
-const certificationInputInventoryPin=z.strictObject({path:z.enum(certificationInputLabels),sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
+const certificationDecisionPin=z.strictObject({sourceId:z.enum([...certificationSources,'hrdkorea-ntq-current-items-file','hrdkorea-ntq-general-schedule-2026']),decisionSha256:sha256})
+const certificationInputInventoryPin=z.strictObject({path:z.union([z.enum([...certificationInputLabels,'calendar','calendar-page','schema-calendar']),z.string().regex(/^page-[0-9]{4}$/)]),sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
 const certificationPublicInventoryPin=z.strictObject({path,sha256,byteCount:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})
 type CertificationProjectionWire={sources:string[],decisions:{sourceId:string,decisionSha256:string}[],inputInventory:{path:string,sha256:string,byteCount:number}[],publicInventory:{path:string,sha256:string,byteCount:number}[]}
 export const certificationVerificationProjectionSchema=z.strictObject({
   schemaVersion:z.literal('certification-verification-projection-v1'),service:z.literal('certifications'),datasetVersion,generatedAt:timestamp,
-  sources:sortedUnique(id,4,4),decisions:z.array(certificationDecisionPin).length(4),sourceDecisionSetSha256:sha256,sourceRegistrySha256:sha256,
+  sources:sortedUnique(id,2,4),decisions:z.array(certificationDecisionPin).min(2).max(4),sourceDecisionSetSha256:sha256,sourceRegistrySha256:sha256,
   compilationReceiptSha256:sha256,pageReceiptSha256:sha256,records:z.number().int().positive().max(MAX_RECORDS),pages:z.number().int().positive().max(10_000),
-  inputInventory:z.array(certificationInputInventoryPin).length(6),publicInventory:z.array(certificationPublicInventoryPin).min(4).max(10_000),
+  inputInventory:z.array(certificationInputInventoryPin).min(6).max(10010),publicInventory:z.array(certificationPublicInventoryPin).min(4).max(10_000),
 }).superRefine((v:CertificationProjectionWire,ctx:z.RefinementCtx)=>{
   const keyOf=(entry:{sourceId:string}|{path:string}):string=>'sourceId' in entry?entry.sourceId:entry.path
   for(const field of ['decisions','inputInventory','publicInventory'] as const)for(let i=1;i<v[field].length;i++){
@@ -315,3 +315,16 @@ export const schemaDocuments=Object.fromEntries(Object.entries(schemaMap).map(([
   document.$schema='https://json-schema.org/draft/2020-12/schema';document.$id=`https://breadlab.dev/data-atlas/schemas/${name}.schema.json`;document.title=name
   return [name,document]
 })) as Record<SchemaDocumentName,Record<string,unknown>>
+
+export const certificationStagedMetadataSchema = z.object({
+  schemaVersion: z.literal('certification-staged-metadata-v1'), id: z.string().regex(/^hrdkorea-15082998-[a-f0-9]{32}$/), identifierKind: z.literal('derived-source-row-key-v1'),
+  name: text(256), qualificationType: z.literal('국가기술자격'), seriesName: text(256), sourceRefs: z.tuple([z.literal('hrdkorea-ntq-current-items-file')]), sourceObservedAt: timestamp,
+  coverage: z.object({ metadata: z.literal('collected'), itemSchedules: z.literal('not_collected'), fees: z.literal('not_collected'), statistics: z.literal('not_collected') }).strict(),
+}).strict()
+const calendarPhase = z.object({ registrationStart: date.nullable(), registrationEnd: date.nullable(), examStart: date.nullable(), examEnd: date.nullable(), resultDate: date.nullable() }).strict()
+export const certificationGeneralCalendarSchema = z.object({
+  schemaVersion: z.literal('certification-general-calendar-v1'), year: z.literal(2026), binding: z.literal('general-not-item-specific'), sourceRefs: z.tuple([z.literal('hrdkorea-ntq-general-schedule-2026')]), sourceObservedAt: timestamp,
+  entries: z.array(z.object({ description: z.string().max(256), round: z.number().int().min(1).max(100), qualificationTypeCode: z.literal('T'), qualificationTypeName: z.literal('국가기술자격'), written: calendarPhase, practicalOrInterview: calendarPhase }).strict()).max(1000),
+}).strict()
+export type CertificationStagedMetadata = z.infer<typeof certificationStagedMetadataSchema>
+export type CertificationGeneralCalendar = z.infer<typeof certificationGeneralCalendarSchema>
