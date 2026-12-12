@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+import urllib.parse
 from unittest import mock
 
 from scripts.data_atlas import collect as collector
@@ -137,7 +138,12 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
         body=body or b'{"response":{"header":{"resultCode":"00"},"body":{"items":{},"totalCount":0}}}'
         with mock.patch.dict(os.environ,{**self.env,'DATA_GO_KR_SERVICE_KEY':'credential-sentinel'}), mock.patch.object(self.module,'_schedule_transport',return_value=body) as transport:
             collector.collect(self.args,adapters={SERVICE:self.module.ADAPTER})
+            self.last_schedule_url=transport.call_args.args[2]
             return transport.call_count
+    def test_live_request_includes_required_data_format(self):
+        self.invoke()
+        query=urllib.parse.parse_qs(urllib.parse.urlsplit(self.last_schedule_url).query)
+        self.assertEqual(query['dataFormat'],['json'])
     def test_real_registry_projects_only_staged_production_authorities(self):
         stderr=io.StringIO()
         with contextlib.redirect_stderr(stderr): self.assertEqual(self.invoke(),1)

@@ -566,7 +566,7 @@ def _collect_production(context):
         last_start=monotonic()
         return _schedule_transport(context,endpoint,url)
     for page in range(1,101):
-        query=urllib.parse.urlencode({"serviceKey":credential,"numOfRows":50,"pageNo":page,"implYy":"2026","qualgbCd":"T"})
+        query=urllib.parse.urlencode({"serviceKey":credential,"numOfRows":50,"pageNo":page,"dataFormat":"json","implYy":"2026","qualgbCd":"T"})
         body=context.fetch_page(lambda:request(endpoint+"?"+query),GENERAL_SCHEDULE)
         if not isinstance(body,bytes):raise CertificationError("invalid schedule response")
         aggregate+=len(body)
