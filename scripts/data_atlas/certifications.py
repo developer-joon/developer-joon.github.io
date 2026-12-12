@@ -51,6 +51,15 @@ DATASET=re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 class CertificationError(ValueError): pass
 
+def _select_production_sources(sources):
+    if not isinstance(sources,(list,tuple)):
+        raise CertificationError("production source authority rejected")
+    selected=[source for source in sources if isinstance(source,dict) and source.get("sourceId") in PRODUCTION_SOURCE_IDS]
+    if ([source.get("sourceId") for source in selected]!=list(PRODUCTION_SOURCE_IDS)
+            or any(source.get("service")!=SERVICE or source.get("status")!="approved" for source in selected)):
+        raise CertificationError("production source authority rejected")
+    return tuple(selected)
+
 def _validate_source_authority(sources):
     if (not isinstance(sources,(list,tuple)) or len(sources)!=4
             or any(not isinstance(s,dict) or not isinstance(s.get("sourceId"),str) for s in sources)
@@ -119,8 +128,8 @@ def preflight_production(sources, metadata_input, metadata_input_sha256=None, so
         verified=json.loads(result.stdout)
         if verified.get("status")!="passed" or not hmac.compare_digest(verified.get("registrySha256", ""),source_registry_sha256):raise ValueError()
         loaded=_load_registry(str(registry),source_registry_sha256)
-        actual=[s for s in loaded["sources"] if s.get("service")==SERVICE and s.get("status")=="approved"]
-        if actual!=list(sources):raise ValueError()
+        actual=_select_production_sources(loaded["sources"])
+        if actual!=tuple(sources):raise ValueError()
     except Exception:raise CertificationError("production source authority rejected") from None
     if not isinstance(metadata_input_sha256,str) or not re.fullmatch(r"[a-f0-9]{64}",metadata_input_sha256):raise CertificationError("invalid production metadata input")
     try:
@@ -545,6 +554,7 @@ def _collect_production(context):
     return {"rawPayloads":payloads,"pageCount":len(payloads),"rowCount":sum(p["rowCount"] for p in payloads),"candidateRecordCount":len(records),"sources":summaries}
 
 class CertificationAdapter:
+    def select_production_sources(self,sources):return _select_production_sources(sources)
     def source_status(self,source_id):
         if source_id in SOURCE_IDS:return {"sourceId":source_id,"registered":True,"operational":False,"reason":LIVE_UNAVAILABLE_REASON}
         if source_id in PRODUCTION_SOURCE_IDS:return {"sourceId":source_id,"registered":True,"operational":False,"reason":"independent-authority-required"}
@@ -690,7 +700,7 @@ def main(argv=None):
         else:
             if a.accept_synthetic or not a.metadata_input_sha256:raise CertificationError("invalid arguments")
             registry=_load_registry(str(a.source_registry),a.source_registry_sha256)
-            sources=tuple(x for x in registry["sources"] if x["service"]==SERVICE and x["status"]=="approved")
+            sources=_select_production_sources(registry["sources"])
             context=AdapterContext(SERVICE,"live",a.dataset_version,sources,metadata_input=str(a.metadata_input),metadata_input_sha256=a.metadata_input_sha256,generated_at=a.generated_at,source_registry=str(a.source_registry),source_registry_sha256=a.source_registry_sha256,decoded_bytes_limit=MAX_BYTES,effective_row_limit=MAX_ROWS)
             ADAPTER.preflight(context)
             key=os.environ.get("DATA_GO_KR_SERVICE_KEY")

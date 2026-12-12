@@ -980,6 +980,29 @@ def _invoke_staged_verifier(verifier: Callable[..., Any], stage: Path, context: 
         verifier(stage, context)
 
 
+def _select_service_sources(adapter: Any, registry: dict[str, Any], service: str, mode: str) -> list[dict[str, Any]]:
+    sources = [
+        item for item in registry["sources"]
+        if item["service"] == service and item["status"] == "approved"
+    ]
+    selector = getattr(adapter, "select_production_sources", None) if mode == "live" else None
+    if selector is not None:
+        if not callable(selector):
+            raise CollectionError("invalid service adapter")
+        try:
+            projected = selector(registry["sources"])
+            if not isinstance(projected, (list, tuple)):
+                raise CollectionError("invalid service adapter")
+            sources = list(projected)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
+            raise CollectionError("service sources are not fully approved") from None
+    if not sources:
+        raise CollectionError("service sources are not fully approved")
+    return sources
+
+
 def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | None = None,
             limits: Mapping[str, int] | None = None,
             rename_noreplace: Callable[[Path, Path], None] = _rename_noreplace,
@@ -1014,12 +1037,7 @@ def collect(args, *, adapters=ADAPTERS, transport_factory: Callable[..., Any] | 
             raise CollectionError("candidate output parent required")
     raw_root, raw_target, candidate, receipt_path, repo = _prepare_paths(args)
     registry = _load_registry(args.source_registry, registry_pin)
-    service_sources = [
-        item for item in registry["sources"]
-        if item["service"] == args.service and item["status"] == "approved"
-    ]
-    if not service_sources:
-        raise CollectionError("service sources are not fully approved")
+    service_sources = _select_service_sources(adapter, registry, args.service, args.mode)
     context = AdapterContext(
         args.service, args.mode, args.dataset_version, tuple(service_sources),
         identity_ledger=getattr(args, "identity_ledger", None),

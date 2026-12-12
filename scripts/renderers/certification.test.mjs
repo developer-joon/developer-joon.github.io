@@ -402,5 +402,6 @@ test('production receipt validates exact source authority and inventory pins', a
     for(const counts of [[50],[24,0],[0,0]]){closure.pageRowCounts=counts;closure.payloadSha256=counts.map(()=> 'b'.repeat(64));assert.throws(()=>certificationProductionReceiptValidator(encode(receipt),files,'2026-12-07',records,generatedAt,calendar))}
     closure.pageRowCounts=[0];closure.payloadSha256=['b'.repeat(64)]
     receipt.authorizedSources.reverse();assert.throws(()=>certificationProductionReceiptValidator(encode(receipt),files,'2026-12-07',records,generatedAt,calendar))
+    receipt.authorizedSources=[...sources,'z-extra'];assert.throws(()=>certificationProductionReceiptValidator(encode(receipt),files,'2026-12-07',records,generatedAt,calendar))
   } finally {await rm(f.temp,{recursive:true,force:true})}
 })

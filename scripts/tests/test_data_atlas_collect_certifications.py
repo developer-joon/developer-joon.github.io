@@ -104,8 +104,10 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
             if previous is None: collector.ADAPTERS.pop(SERVICE, None)
             else: collector.ADAPTERS[SERVICE]=previous
         self.registry=self.mini/'data/data-atlas/sources.json'
-        sources=[s for s in json.loads(REGISTRY.read_text())['sources'] if s['sourceId'] in PRODUCTION_SOURCE_IDS]
-        self.assertEqual([s['sourceId'] for s in sources],PRODUCTION_SOURCE_IDS)
+        sources=[s for s in json.loads(REGISTRY.read_text())['sources'] if s['service']==SERVICE]
+        self.assertEqual([s['sourceId'] for s in sources],sorted([*SOURCE_IDS,*PRODUCTION_SOURCE_IDS]))
+        for source in sources:
+            source['status']='research'; source['reviewSeal']=None
         self.registry.write_text(json.dumps({'schemaVersion':'source-registry-v1','sources':sources}))
         self.env={'DATA_ATLAS_REVIEW_ROOT':str(self.authority),'DATA_ATLAS_REVIEW_ROOTS_JSON':'','DATA_ATLAS_IMPLEMENTER_ACTOR':'impl','DATA_ATLAS_REVIEW_RULE_VERSION':'r1'}
         terms=self.authority/'snapshots/terms.bin'; terms.write_bytes(b'independent terms'); terms.chmod(0o600)
@@ -134,9 +136,12 @@ class ProductionAuthorityIntegrationTests(unittest.TestCase):
         with mock.patch.dict(os.environ,{**self.env,'DATA_GO_KR_SERVICE_KEY':'credential-sentinel'}), mock.patch.object(self.module,'_schedule_transport',return_value=body) as transport:
             collector.collect(self.args,adapters={SERVICE:self.module.ADAPTER})
             return transport.call_count
-    def test_real_custody_and_pinned_metadata_produce_candidate_without_credential(self):
+    def test_real_registry_projects_only_staged_production_authorities(self):
         stderr=io.StringIO()
         with contextlib.redirect_stderr(stderr): self.assertEqual(self.invoke(),1)
+        receipt=json.loads(self.receipt.read_text())
+        self.assertEqual(receipt['sourceIds'],PRODUCTION_SOURCE_IDS)
+        self.assertEqual([source['sourceId'] for source in receipt['sources']],PRODUCTION_SOURCE_IDS)
         self.assertEqual(len(json.loads((self.candidate/'shards/0000.json').read_text())['records']),1)
         self.assertTrue(self.receipt.exists())
         for data in [stderr.getvalue().encode(),self.receipt.read_bytes(),*[p.read_bytes() for p in self.candidate.rglob('*') if p.is_file()]]:

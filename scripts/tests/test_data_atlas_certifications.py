@@ -18,6 +18,7 @@ from scripts.data_atlas.certifications import (
     CertificationError, build_candidate_files, canonical_bytes, compile_fixture, main,
     load_fixture, parse_current_metadata_rows, parse_fee_rows, parse_general_schedule_rows,
     parse_metadata_rows, parse_schedule_rows, parse_statistics_rows, preflight_production,
+    _select_production_sources,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +33,23 @@ PRODUCTION_SOURCE_IDS = ["hrdkorea-ntq-current-items-file", "hrdkorea-ntq-genera
 
 
 class CertificationCompilerTests(unittest.TestCase):
+    def test_production_source_projection_requires_exact_approved_staged_set(self):
+        sources=[s for s in json.loads(REGISTRY.read_text())["sources"] if s["service"]=="certifications"]
+        for source in sources:
+            if source["sourceId"] in PRODUCTION_SOURCE_IDS:
+                source["status"]="approved"
+        selected=_select_production_sources(sources)
+        self.assertEqual([source["sourceId"] for source in selected],PRODUCTION_SOURCE_IDS)
+        mutations=(
+            lambda value: value.__setitem__(slice(None),[s for s in value if s["sourceId"]!=PRODUCTION_SOURCE_IDS[0]]),
+            lambda value: value.insert(1,copy.deepcopy(next(s for s in value if s["sourceId"]==PRODUCTION_SOURCE_IDS[0]))),
+            lambda value: next(s for s in value if s["sourceId"]==PRODUCTION_SOURCE_IDS[1]).__setitem__("status","research"),
+        )
+        for mutate in mutations:
+            changed=copy.deepcopy(sources);mutate(changed)
+            with self.assertRaisesRegex(CertificationError,"production source authority rejected"):
+                _select_production_sources(changed)
+
     def test_production_candidate_keeps_calendar_separate_and_searchable_metadata(self):
         from scripts.data_atlas.certifications import build_production_candidate_files
         rows=[{"자격구분코드":"T","자격구분명":"국가기술자격","계열명":"기술사","종목명":"시험"}]
