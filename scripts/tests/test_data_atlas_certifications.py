@@ -27,7 +27,7 @@ SCHEMA = ROOT / "data/data-atlas/schemas/certification-v1.schema.json"
 STAGED_METADATA_SCHEMA = ROOT / "data/data-atlas/schemas/certification-staged-metadata-v1.schema.json"
 GENERAL_CALENDAR_SCHEMA = ROOT / "data/data-atlas/schemas/certification-general-calendar-v1.schema.json"
 REGISTRY = ROOT / "data/data-atlas/sources.json"
-REGISTRY_SHA256 = "0aaafccf26041c2dfd32e3a57afaf20919d05302420556c59802553ce36fe208"
+REGISTRY_SHA256 = "5efffc8fa65aecc9365405b0c2d9506ce6d2474ce693a56eb5288944bab9ba77"
 SOURCE_IDS = ["hrdkorea-ntq-exam-fees", "hrdkorea-ntq-exam-schedules", "hrdkorea-ntq-qualification-metadata", "hrdkorea-ntq-qualification-statistics"]
 PRODUCTION_SOURCE_IDS = ["hrdkorea-ntq-current-items-file", "hrdkorea-ntq-general-schedule-2026"]
 OFFICIAL_METADATA = Path("/home/bread/.hermes/profiles/conan/reviews/data-atlas-hrdkorea-staged/evidence/metadata-15082998-download.bin")
@@ -216,8 +216,11 @@ class CertificationCompilerTests(unittest.TestCase):
 
     def test_production_preflight_rejects_research_authority_before_metadata_input(self):
         registry=json.loads(REGISTRY.read_text())
-        sources=[s for s in registry["sources"] if s["sourceId"] in PRODUCTION_SOURCE_IDS]
-        with mock.patch("scripts.data_atlas.certifications._read_json",side_effect=AssertionError("metadata input read")):
+        sources=copy.deepcopy([s for s in registry["sources"] if s["sourceId"] in PRODUCTION_SOURCE_IDS])
+        for source in sources:
+            source["status"]="research"
+            source["reviewSeal"]=None
+        with mock.patch("scripts.data_atlas.certifications._read_regular",side_effect=AssertionError("metadata input read")):
             with self.assertRaisesRegex(CertificationError,"production source authority rejected"):
                 preflight_production(sources,Path("/production-metadata-must-not-be-read"))
         self.assertEqual([s["status"] for s in sources],["research","research"])

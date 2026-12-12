@@ -18,7 +18,7 @@ from scripts.data_atlas.http_transport import BoundedResponse
 ROOT=Path(__file__).resolve().parents[2]
 FIXTURE=ROOT/"scripts/fixtures/data-atlas/apartments/synthetic-golden-apartments.json"
 REGISTRY=ROOT/"data/data-atlas/sources.json"
-PIN="0aaafccf26041c2dfd32e3a57afaf20919d05302420556c59802553ce36fe208"
+PIN="5efffc8fa65aecc9365405b0c2d9506ce6d2474ce693a56eb5288944bab9ba77"
 VERSION="2026-12-01-apartments"
 
 

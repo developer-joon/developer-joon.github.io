@@ -63,6 +63,15 @@ def _select_production_sources(sources):
         raise CertificationError("production source authority rejected")
     return tuple(selected)
 
+def _select_fixture_sources(sources):
+    if not isinstance(sources,(list,tuple)):
+        raise CertificationError("certification source authority rejected")
+    selected=[source for source in sources if isinstance(source,dict) and source.get("sourceId") in SOURCE_IDS]
+    if ([source.get("sourceId") for source in selected]!=list(SOURCE_IDS)
+            or any(source.get("service")!=SERVICE or source.get("status")!="approved" for source in selected)):
+        raise CertificationError("certification source authority rejected")
+    return tuple(selected)
+
 def _validate_source_authority(sources):
     if (not isinstance(sources,(list,tuple)) or len(sources)!=4
             or any(not isinstance(s,dict) or not isinstance(s.get("sourceId"),str) for s in sources)
@@ -586,6 +595,7 @@ def _collect_production(context):
 
 class CertificationAdapter:
     def select_production_sources(self,sources):return _select_production_sources(sources)
+    def select_fixture_sources(self,sources):return _select_fixture_sources(sources)
     def source_status(self,source_id):
         if source_id in SOURCE_IDS:return {"sourceId":source_id,"registered":True,"operational":False,"reason":LIVE_UNAVAILABLE_REASON}
         if source_id in PRODUCTION_SOURCE_IDS:return {"sourceId":source_id,"registered":True,"operational":False,"reason":"independent-authority-required"}

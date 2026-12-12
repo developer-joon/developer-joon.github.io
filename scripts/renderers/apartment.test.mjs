@@ -22,7 +22,7 @@ from decimal import Decimal,ROUND_HALF_UP
 from pathlib import Path
 from scripts.data_atlas import apartments,apartment_cohorts
 root=Path(sys.argv[1]); count=int(sys.argv[2]); version=sys.argv[3]; hostile=sys.argv[4]=='hostile'
-records0,receipt,_=apartments.compile_fixture(Path('scripts/fixtures/data-atlas/apartments/synthetic-golden-apartments.json'),version,'2026-12-01T00:00:00+09:00',Path('data/data-atlas/sources.json'),'0aaafccf26041c2dfd32e3a57afaf20919d05302420556c59802553ce36fe208',True)
+records0,receipt,_=apartments.compile_fixture(Path('scripts/fixtures/data-atlas/apartments/synthetic-golden-apartments.json'),version,'2026-12-01T00:00:00+09:00',Path('data/data-atlas/sources.json'),'5efffc8fa65aecc9365405b0c2d9506ce6d2474ce693a56eb5288944bab9ba77',True)
 base=records0[0]; records=[]
 statuses=['reported_value','reported_zero','missing','withheld','invalid','out_of_range']
 for i in range(count):

@@ -14,7 +14,7 @@ from scripts.data_atlas.certifications import ADAPTER, LIVE_UNAVAILABLE_REASON
 
 ROOT=Path(__file__).resolve().parents[2]
 REGISTRY=ROOT/"data/data-atlas/sources.json"
-REGISTRY_SHA256="0aaafccf26041c2dfd32e3a57afaf20919d05302420556c59802553ce36fe208"
+REGISTRY_SHA256="5efffc8fa65aecc9365405b0c2d9506ce6d2474ce693a56eb5288944bab9ba77"
 FIXTURE=ROOT/"scripts/fixtures/data-atlas/certifications/synthetic-certifications.json"
 SERVICE="certifications"
 VERSION="2026-12-07-collector"

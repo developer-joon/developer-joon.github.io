@@ -986,7 +986,8 @@ def _select_service_sources(adapter: Any, registry: dict[str, Any], service: str
         item for item in registry["sources"]
         if item["service"] == service and item["status"] == "approved"
     ]
-    selector = getattr(adapter, "select_production_sources", None) if mode == "live" else None
+    selector_name = "select_production_sources" if mode == "live" else "select_fixture_sources"
+    selector = getattr(adapter, selector_name, None)
     if selector is not None:
         if not callable(selector):
             raise CollectionError("invalid service adapter")
