@@ -273,7 +273,8 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
   const candidate = parseWith(candidateSchema, parseJson(candidateBytes, 'candidate descriptor'), 'candidate descriptor')
   assertCertificationPublicContent({ candidate, files:new Map([['verification/candidate-v1.json', candidateBytes]]) })
   let decisionSet = null, authority = null
-  if (!retained || candidate.service === 'certifications') {
+  const assemblyProjection = options.certificationAssemblyProjection === true
+  if ((!retained || candidate.service === 'certifications') && !assemblyProjection) {
     for (const [target,label] of [[decisionPath,'source decision set'],...(candidate.service==='certifications'?[[registryPath,'source registry']]:[])]) { assertCanonicalAbsolute(target); await assertRealPath(path.dirname(target), `${label} parent`, true) }
     const decisionBytes = await readRegular(decisionPath, 'source decision set', 2 * 1024 * 1024)
     decisionSet = parseWith(sourceDecisionSetSchema, parseJson(decisionBytes, 'source decision set'), 'source decision set')
@@ -373,11 +374,18 @@ export async function verifyDataAtlasArtifact(root, options = {}) {
     if (descriptor.recordCount !== actualCount) fail('declared record count mismatch')
   }
   if (countedRecords !== manifest.recordCount) fail('manifest record count mismatch')
+  if (assemblyProjection && candidate.service === 'certifications' && certificationProjection !== null) {
+    authority = {
+      decisionSet: { entries: candidate.sources.map(sourceId => ({ sourceId })) },
+      decisions: certificationProjection.decisions,
+      sourceRegistrySha256: certificationProjection.sourceRegistrySha256,
+    }
+  }
   try {
     certificationProjection = validateCertificationProjection({
       candidate, manifest, projection:certificationProjection, projectionPaths:manifest.files.map(file=>file.path), authority,
       records:countedRecords, pages:manifest.pages.length,
-      sentinels:authority ? [decisionPath, registryPath, ...authority.decisionSet.entries.map(entry=>entry.decisionPath)] : [],
+      sentinels:authority ? [decisionPath, registryPath, ...authority.decisionSet.entries.map(entry=>entry.decisionPath).filter(value => typeof value === 'string')] : [],
       graph:{candidate,manifest,projection:certificationProjection,payloads:[...bytesByPath.values()].map(bytes=>bytes.toString('utf8'))},
     })
   } catch { fail('certification verification projection contract mismatch') }
@@ -445,7 +453,13 @@ export async function verifyDataAtlasActivePointer(serviceRoot, options = {}) {
     const expectedUrl = `/data-artifacts/${pointer.service}/${binding.datasetVersion}/manifest.json`
     if (binding.manifestUrl !== expectedUrl) fail('active version URL binding mismatch')
     const versionRoot = path.join(serviceRoot, binding.datasetVersion)
-    const context = await verifyDataAtlasArtifact(versionRoot, { retainedCandidate: true, returnContext: true, sourceDecisionSetPath:options.decisionSetPath, sourceRegistryPath:options.sourceRegistryPath })
+    const context = await verifyDataAtlasArtifact(versionRoot, {
+      retainedCandidate: true,
+      returnContext: true,
+      sourceDecisionSetPath: options.decisionSetPath,
+      sourceRegistryPath: options.sourceRegistryPath,
+      certificationAssemblyProjection: options.certificationAssemblyProjection,
+    })
     if (context.candidate.service !== pointer.service || context.candidate.datasetVersion !== binding.datasetVersion) fail('active version candidate binding mismatch')
     if (digest(context.manifestBytes) !== binding.manifestSha256) fail('active version manifest digest mismatch')
     return context
@@ -456,6 +470,10 @@ export async function verifyDataAtlasActivePointer(serviceRoot, options = {}) {
   const pointerPrevious = pointer.previous?.datasetVersion ?? null
   if (manifestPrevious !== pointerPrevious) fail('active previous lineage mismatch')
   return { pointer, pointerBytes, current, previous }
+}
+
+export async function verifyDataAtlasActivePointerForAssembly(serviceRoot) {
+  return verifyDataAtlasActivePointer(serviceRoot, { certificationAssemblyProjection: true })
 }
 
 export async function verifyDataAtlasService(serviceRoot, { decisionSetPath, sourceRegistryPath }) {

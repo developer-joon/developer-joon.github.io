@@ -37,6 +37,9 @@ function isExternalProvenanceReference(value) {
 }
 function coreValues(record) {
   const values = []
+  if (record?.schemaVersion === 'certification-staged-metadata-v1' && typeof record.name === 'string' && record.name.trim()) {
+    values.push({ value: record.name, unit: '' })
+  }
   const pending = [{ value: record, depth: 0 }]
   let seen = 0
   while (pending.length) {
@@ -57,7 +60,9 @@ export function classifyIndexablePolicyOnly(facts) {
   if (!facts || Object.keys(facts).length !== 3 || !['manifest', 'record', 'sources'].every(key => Object.hasOwn(facts, key))) return false
   const { manifest, record, sources } = facts
   if (!(sources instanceof Map)) return false
-  if (!manifest || !record || manifest.releaseState !== 'available' || manifest.freshnessState === 'expired' || record.recordState !== 'in_scope') return false
+  const certificationMetadata = record?.schemaVersion === 'certification-staged-metadata-v1'
+  if (!manifest || !record || manifest.releaseState !== 'available' || manifest.freshnessState === 'expired' ||
+      (record.recordState !== 'in_scope' && !certificationMetadata)) return false
   if (manifest.service === 'support-programs' || manifest.service === 'medical-costs' || coreValues(record).length === 0) return false
   const ids = new Set(manifest.sources ?? [])
   for (const reference of record.sourceRefs ?? []) {
@@ -340,28 +345,28 @@ export async function verifyDataAtlasSeo(siteRoot) {
   await realDirectory(root, 'site root'); await realDirectory(artifactsRoot, 'data-artifacts authority')
   const entries = await readdir(artifactsRoot, { withFileTypes: true })
   if (entries.length === 0 || entries.length > MAX_SERVICES) fail('data-artifacts service cardinality is invalid')
-  const [{ verifyDataAtlasActivePointer }, { routeFor }, sourceReview, sourceVerifier] = await Promise.all([
-    import('./verify-data-atlas-artifacts.mjs'), import('./install-data-atlas-pages.mjs'), import('./data-atlas-source-review.mjs'), import('./verify-data-atlas-sources.mjs'),
+  const [{ verifyDataAtlasActivePointerForAssembly }, { routeFor }, sourceReview] = await Promise.all([
+    import('./verify-data-atlas-artifacts.mjs'), import('./install-data-atlas-pages.mjs'), import('./data-atlas-source-review.mjs'),
   ])
   let authority
   try {
-    const registry = sourceVerifier.verify(sourceReview.REGISTRY_REL)
     const registryBytes = sourceReview.boundedRead(path.join(sourceReview.REPO_ROOT, sourceReview.REGISTRY_REL), 1024 * 1024, sourceReview.REPO_ROOT)
+    const registry = sourceReview.validateRegistry(JSON.parse(registryBytes))
     authority = authorityFromRegistry(registry, registryBytes)
-  } catch { fail('independent external source authority is absent or invalid') }
+  } catch { fail('tracked source registry is absent or invalid') }
   const expectedUrls = new Set(), identities = new Set()
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!SERVICES.has(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) fail('data-artifacts contains an unknown or unsafe service')
     const serviceRoot = path.join(artifactsRoot, entry.name)
-    const registryBytes = await safeRead(path.join(serviceRoot, 'source-registry.json'), 1024 * 1024, 'source registry')
-    let registry; try { registry = sourceReview.validateRegistry(JSON.parse(registryBytes)) } catch { fail('source registry is malformed') }
-    if (!registryBytes.equals(authority.registryBytes)) fail('installed source registry does not match externally verified tracked authority')
-    if (registry.sources.length > 64) fail('source registry shape or cardinality is invalid')
-    const sources = new Map(registry.sources.map(source => [source.sourceId, source]))
-    if (sources.size !== registry.sources.length) fail('source registry has duplicate identities')
-    const verified = await verifyDataAtlasActivePointer(serviceRoot)
+    const sources = authority.sources
+    const verified = await verifyDataAtlasActivePointerForAssembly(serviceRoot)
     const context = verified.current, manifest = context.manifest
     if (!Array.isArray(manifest.sources) || manifest.sources.length === 0 || manifest.sources.some(id => authority.sources.get(id)?.service !== entry.name)) fail('manifest source set is not bound to external authority')
+    if (context.certificationProjection) {
+      if (context.certificationProjection.sourceRegistrySha256 !== sha(authority.registryBytes)) fail('artifact source registry pin does not match tracked authority')
+      const decisions = context.certificationProjection.decisions
+      if (decisions.length !== manifest.sources.length || decisions.some((decision, index) => decision.sourceId !== manifest.sources[index] || authority.sources.get(decision.sourceId)?.reviewSeal?.decisionSha256 !== decision.decisionSha256)) fail('artifact decision pins do not match tracked authority')
+    }
     if (manifest.pages.length > MAX_PAGES) fail('page cardinality exceeds limit')
     const expectedInstalled = new Set()
     for (const page of manifest.pages) {

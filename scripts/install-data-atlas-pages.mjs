@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import { canonicalJsonBytes, verifyDataAtlasActivePointer } from './verify-data-atlas-artifacts.mjs'
+import { canonicalJsonBytes, verifyDataAtlasActivePointerForAssembly } from './verify-data-atlas-artifacts.mjs'
 import { boundedRead, validateRegistry } from './data-atlas-source-review.mjs'
 
 const ORIGIN = 'https://www.breadlab.ai'
@@ -263,16 +263,19 @@ export function routeFor(pagePath, service) {
   return route
 }
 
-function recordsFor(context, service) {
+const RECORD_SCHEMA_VERSIONS = new Set([
+  'company-employment-v1', 'certification-v1', 'certification-staged-metadata-v1',
+  'apartment-cost-v1', 'support-program-v1', 'medical-cost-v1',
+])
+
+function recordsFor(context) {
   const records = new Map()
   for (const descriptor of context.manifest.files) {
-    if (service === 'certifications' && descriptor.path === 'verification/certification.json' &&
-        descriptor.schemaVersion === 'certification-verification-projection-v1') continue
-    if (descriptor.schemaVersion !== 'shard-v1' && !descriptor.schemaVersion.endsWith('-v1')) continue
-    if (['search-index-v1', 'page-html-v1', 'json-schema-v1'].includes(descriptor.schemaVersion)) continue
+    if (descriptor.schemaVersion !== 'shard-v1' && !RECORD_SCHEMA_VERSIONS.has(descriptor.schemaVersion)) continue
     const bytes = readRegular(path.join(context.root, ...descriptor.path.split('/')), 32 * 1024 * 1024)
     const value = parseJson(bytes)
     const list = descriptor.schemaVersion === 'shard-v1' ? value.records : [value]
+    if (!Array.isArray(list)) fail()
     for (const record of list) {
       if (!record || typeof record.id !== 'string' || records.has(record.id)) fail()
       records.set(record.id, record)
@@ -287,6 +290,22 @@ function approved(manifest, registry) {
     const source = sources.get(id)
     return source && source.service === manifest.service && source.status === 'approved' && source.reviewSeal && source.reviewSeal.permissions.normalize === true && source.reviewSeal.permissions.redistribute === true
   })
+}
+
+function assertCertificationAuthorityBinding(context, service, registry, registryBytes) {
+  if (service !== 'certifications') return
+  const projection = context.certificationProjection
+  if (!projection || projection.sourceRegistrySha256 !== digest(registryBytes)) fail()
+  const sources = new Map(registry.sources.map(source => [source.sourceId, source]))
+  if (sources.size !== registry.sources.length || projection.decisions.length !== context.manifest.sources.length) fail()
+  for (let index = 0; index < context.manifest.sources.length; index++) {
+    const sourceId = context.manifest.sources[index]
+    const source = sources.get(sourceId)
+    const decision = projection.decisions[index]
+    if (!source || source.service !== service || source.status !== 'approved' ||
+        source.reviewSeal?.permissions?.normalize !== true || source.reviewSeal?.permissions?.redistribute !== true ||
+        decision?.sourceId !== sourceId || decision.decisionSha256 !== source.reviewSeal.decisionSha256) fail()
+  }
 }
 
 export function assertNoPlannedDestinationOverlap(destinations) {
@@ -425,7 +444,8 @@ export async function installDataAtlasService({ siteRoot, service, context, regi
   const manifest = context.manifest
   const plans = buildInstallPlan({ siteRoot, service, context })
   const canList = manifest.releaseState === 'available' && approved(manifest, registry)
-  const urls = canList ? plans.filter(plan => plan.record.recordState === 'in_scope').map(plan => plan.url) : []
+  const urls = canList ? plans.filter(plan => plan.record.recordState === 'in_scope' ||
+    (service === 'certifications' && plan.record.schemaVersion === 'certification-staged-metadata-v1')).map(plan => plan.url) : []
   const nextSitemap = mergeSitemap(sitemapBytes, urls)
   const ownedFiles = [], ownedDirs = []
   try {
@@ -443,7 +463,8 @@ export async function install(argv = process.argv.slice(2)) {
   if (!artifactsStat) return
   if (artifactsStat.isSymbolicLink() || !artifactsStat.isDirectory()) fail()
   realRegularFile(options.registryPath)
-  const registry = validateRegistry(parseJson(boundedRead(options.registryPath, 1024 * 1024)))
+  const registryBytes = boundedRead(options.registryPath, 1024 * 1024)
+  const registry = validateRegistry(parseJson(registryBytes))
   const sitemapPath = path.join(options.siteRoot, 'sitemap.xml')
   let sitemapBytes = readRegular(sitemapPath, MAX_SITEMAP)
   sitemapLocations(new TextDecoder('utf-8', { fatal: true }).decode(sitemapBytes))
@@ -451,9 +472,10 @@ export async function install(argv = process.argv.slice(2)) {
   for (const entry of entries) {
     if (!SERVICES.has(entry.name) || entry.isSymbolicLink() || !entry.isDirectory()) fail()
     const serviceRoot = path.join(artifactsRoot, entry.name)
-    const verified = await verifyDataAtlasActivePointer(serviceRoot)
+    const verified = await verifyDataAtlasActivePointerForAssembly(serviceRoot)
     const context = verified.current
     context.root = path.join(serviceRoot, verified.pointer.current.datasetVersion)
+    assertCertificationAuthorityBinding(context, entry.name, registry, registryBytes)
     sitemapBytes = await installDataAtlasService({ siteRoot: options.siteRoot, service: entry.name, context, registry, sitemapBytes })
   }
 }

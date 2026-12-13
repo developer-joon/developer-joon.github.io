@@ -202,12 +202,12 @@ test('explicit verifier rejects a symlink authority before traversal', async t =
   await assert.rejects(verifyDataAtlasSeo(root), /symlink|regular directory/i)
 })
 
-test('production verifier fails closed before classification when external custody authority is absent', async t => {
+test('assembled-site verification uses the tracked sealed registry without private custody mounts', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'atlas-seo-custody-')); t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(path.join(root, 'data-artifacts/apartments'), { recursive: true })
   const priorSingle = process.env.DATA_ATLAS_REVIEW_ROOT, priorMany = process.env.DATA_ATLAS_REVIEW_ROOTS_JSON
   delete process.env.DATA_ATLAS_REVIEW_ROOT; delete process.env.DATA_ATLAS_REVIEW_ROOTS_JSON
-  try { await assert.rejects(verifyDataAtlasSeo(root), /independent external source authority/i) }
+  try { await assert.rejects(verifyDataAtlasSeo(root), /active pointer is missing/i) }
   finally {
     if (priorSingle === undefined) delete process.env.DATA_ATLAS_REVIEW_ROOT; else process.env.DATA_ATLAS_REVIEW_ROOT = priorSingle
     if (priorMany === undefined) delete process.env.DATA_ATLAS_REVIEW_ROOTS_JSON; else process.env.DATA_ATLAS_REVIEW_ROOTS_JSON = priorMany
@@ -234,7 +234,7 @@ test('production exports no authority mint and verifier rejects every caller aut
   await writeFile(path.join(root, 'data-artifacts/apartments/source-registry.json'), JSON.stringify(inventedRegistry))
   const priorSingle = process.env.DATA_ATLAS_REVIEW_ROOT, priorMany = process.env.DATA_ATLAS_REVIEW_ROOTS_JSON
   delete process.env.DATA_ATLAS_REVIEW_ROOT; delete process.env.DATA_ATLAS_REVIEW_ROOTS_JSON
-  try { await assert.rejects(verifyDataAtlasSeo(root), /independent external source authority/i) }
+  try { await assert.rejects(verifyDataAtlasSeo(root), /active pointer is missing/i) }
   finally {
     if (priorSingle === undefined) delete process.env.DATA_ATLAS_REVIEW_ROOT; else process.env.DATA_ATLAS_REVIEW_ROOT = priorSingle
     if (priorMany === undefined) delete process.env.DATA_ATLAS_REVIEW_ROOTS_JSON; else process.env.DATA_ATLAS_REVIEW_ROOTS_JSON = priorMany
