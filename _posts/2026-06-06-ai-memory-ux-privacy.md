@@ -3,11 +3,8 @@ title: 'AI 메모리 기능의 진짜 문제 — 기억하는 것보다 잊는 �
 date: 2026-06-06 09:40:00
 categories: ["AI 뉴스/시장분석"]
 description: 'ChatGPT Memory와 AI 개인화 흐름을 바탕으로, AI 제품에서 메모리는 편의 기능이 아니라 수정, 삭제, 만료, 출처 관리가 필요한 UX와 프라이버시 설계 문제라는 점을 정리한다.'
-featured_image: 'https://picsum.photos/seed/ai-memory-ux-privacy/1600/900'
 tags: [ai, memory, privacy, ux, personalization]
 ---
-
-![AI 메모리 UX](https://picsum.photos/seed/ai-memory-ux-privacy/1600/900)
 
 AI 제품에서 메모리는 매력적인 기능이다. 사용자가 매번 자기 상황을 설명하지 않아도 되고, 선호하는 말투와 작업 방식이 유지되며, 반복 업무가 줄어든다. 잘 설계된 메모리는 AI를 단순한 챗봇에서 개인 비서나 업무 파트너에 가깝게 만든다.
 

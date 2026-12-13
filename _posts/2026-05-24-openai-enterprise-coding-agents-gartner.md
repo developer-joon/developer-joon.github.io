@@ -3,11 +3,8 @@ title: '엔터프라이즈 코딩 에이전트 경쟁 — OpenAI가 Gartner 리�
 date: 2026-05-24 09:00:00
 categories: ["AI 뉴스/시장분석"]
 description: 'OpenAI가 엔터프라이즈 코딩 에이전트 영역에서 Gartner 리더로 평가받은 소식은 AI 코딩 도구 시장이 개인 생산성 도구에서 기업 개발 플랫폼으로 이동하고 있음을 보여준다.'
-featured_image: 'https://picsum.photos/seed/openai-enterprise-coding-agents-gartner/1600/900'
 tags: [ai, openai, codex, coding-agent, enterprise]
 ---
-
-![엔터프라이즈 코딩 에이전트](https://picsum.photos/seed/openai-enterprise-coding-agents-gartner/1600/900)
 
 OpenAI가 2026년 5월 22일 공개한 소식에서, Gartner가 엔터프라이즈 코딩 에이전트 영역의 리더로 OpenAI를 평가했다. 단순한 수상 뉴스로 보면 별 의미가 없다. 중요한 것은 이 카테고리 자체다. 이제 AI 코딩 도구는 "개발자가 옆에 띄워두는 자동완성 도구"가 아니라, 기업 개발 프로세스 안으로 들어가는 운영 시스템이 되고 있다.
 

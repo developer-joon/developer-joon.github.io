@@ -3,11 +3,8 @@ title: 'AI 코딩 에이전트가 문서 속 도구 호출을 실행했다: Kiro
 date: 2026-11-28 08:25:00 +0900
 categories: ["보안"]
 description: 'Kiro Web 사고를 바탕으로 비신뢰 콘텐츠가 AI 에이전트의 명령으로 승격되지 않도록 출처 검증, 명시적 승인, 최소 권한과 감사 로그를 설계한다.'
-featured_image: 'https://picsum.photos/seed/kiro-web-tool-execution-gate/1600/900'
 tags: [ai-agent, kiro-web, prompt-injection, tool-use, execution-gate, least-privilege]
 ---
-
-![숲 사이로 곧게 뻗은 두 갈래 철로](https://picsum.photos/seed/kiro-web-tool-execution-gate/1600/900)
 
 AWS는 2026년 11월 25일 Kiro Web의 CVE-2026-136267을 공개했다. 저장소 파일이나 웹페이지처럼 에이전트 세션이 읽은 콘텐츠 안의 도구 호출 마크업이 반복되면서, 별도 동의 창 없이 구독자의 호스팅 개발 환경에서 명령으로 실행될 수 있었던 문제다. 영향 대상은 **2026년 5월 18일부터 10월 30일까지 Kiro Web에서 DeepSeek v3.2, GLM-5, MiniMax M2.1, MiniMax M2.5 또는 Qwen3-coder-next 중 하나를 사용한 에이전트 세션**이다.[1] AWS는 10월 30일 서비스 측 업데이트로 수정했고 고객이 적용할 패치는 없다고 밝혔다.[1]
 

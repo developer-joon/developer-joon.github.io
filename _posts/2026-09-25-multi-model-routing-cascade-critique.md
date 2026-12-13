@@ -3,11 +3,8 @@ title: '멀티모델 라우팅 운영 설계: Single, Cascade, Critique의 비�
 date: 2026-09-25 07:20:00 +0900
 categories: ["AI 에이전트"]
 description: '멀티모델 오케스트레이션을 Single, Cascade, Critique 흐름으로 나누고 품질 게이트 오판, 상관 실패, 지연시간, 전체 워크플로 비용, 격리와 안전한 패치 적용까지 운영 관점에서 분석한다.'
-featured_image: 'https://picsum.photos/seed/multi-model-routing-cascade-critique/1600/900'
 tags: [ai-agent, multi-model, model-routing, cascade, critique, llmops, observability]
 ---
-
-![멀티모델 라우팅과 cascade critique 운영](https://picsum.photos/seed/multi-model-routing-cascade-critique/1600/900)
 
 모델을 여러 개 연결하면 품질과 비용을 동시에 최적화할 수 있다는 설명은 매력적이다. 작은 모델이 대부분의 작업을 처리하고, 어려운 요청만 강한 모델로 넘기며, 필요할 때 다른 모델이 결과를 비평하면 된다. 다이어그램도 단순하다. 그러나 운영 환경에서 어려운 부분은 모델을 두 개 호출하는 코드가 아니다. 어느 요청을 올릴지 판단하고, 두 모델의 실패가 겹치는 순간을 탐지하며, 추가 호출의 지연과 비용을 전체 작업 기준으로 통제하는 일이다.
 
