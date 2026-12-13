@@ -64,6 +64,8 @@ async function readBounded(response: Response, limit: number, signal?: AbortSign
   const declared = response.headers.get('content-length')
   if (declared !== null && (!/^\d+$/.test(declared) || BigInt(declared) > BigInt(limit))) return await rejectBeforeRead()
   const declaredLength = declared === null ? null : Number(declared)
+  const contentEncoding = response.headers.get('content-encoding')?.trim().toLowerCase()
+  const browserDecoded = contentEncoding !== undefined && contentEncoding !== '' && contentEncoding !== 'identity'
   if (!response.body) throw new ReadFailure('corrupt')
   const reader = response.body.getReader()
   const abortRead = () => { void reader.cancel().catch(() => undefined) }
@@ -78,10 +80,10 @@ async function readBounded(response: Response, limit: number, signal?: AbortSign
       if (signal?.aborted) throw new ReadFailure('unavailable')
       if (result.done) break
       length += result.value.byteLength
-      if (length > limit || (declaredLength !== null && length > declaredLength)) throw new ReadFailure('corrupt')
+      if (length > limit || (!browserDecoded && declaredLength !== null && length > declaredLength)) throw new ReadFailure('corrupt')
       chunks.push(result.value)
     }
-    if (declaredLength !== null && length !== declaredLength) throw new ReadFailure('corrupt')
+    if (!browserDecoded && declaredLength !== null && length !== declaredLength) throw new ReadFailure('corrupt')
     failed = false
   } catch (error) {
     if (error instanceof ReadFailure) throw error

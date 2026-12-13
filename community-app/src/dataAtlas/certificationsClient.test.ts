@@ -7,7 +7,14 @@ import { CERTIFICATION_QUERY_LIMIT, CERTIFICATION_RESULT_LIMIT, CERTIFICATION_SH
 const version = '2026.12.09'
 const digest = async (value: Uint8Array) => createHash('sha256').update(value).digest('hex')
 const bytes = (value: unknown) => new TextEncoder().encode(`${JSON.stringify(value)}\n`)
-const response = (body: Uint8Array) => new Response(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer, { headers: { 'content-type': 'application/json', 'content-length': String(body.byteLength) } })
+const response = (body: Uint8Array, framing: { contentLength?: number; contentEncoding?: string } = {}) => new Response(
+  body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer,
+  { headers: {
+    'content-type': 'application/json',
+    'content-length': String(framing.contentLength ?? body.byteLength),
+    ...(framing.contentEncoding ? { 'content-encoding': framing.contentEncoding } : {}),
+  } },
+)
 
 function record(id: string, name = '정보처리기사') {
   return certificationSchema.parse({
@@ -86,6 +93,25 @@ describe('certifications artifact client', () => {
       [`/data-artifacts/certifications/${version}/search-index.json`, { cache: 'force-cache', signal: operationSignal }],
       [`/data-artifacts/certifications/${version}/shards/a.json`, { cache: 'force-cache', signal: operationSignal }],
     ])
+  })
+
+  it('accepts browser-decoded gzip bodies whose transfer content length is compressed', async () => {
+    const f = await fixture()
+    const manifestBytes = bytes(f.manifest)
+    const pointer = activePointerSchema.parse({ schemaVersion: 'active-pointer-v1', service: 'certifications', generatedAt: '2026-12-09T00:00:00Z', current: { datasetVersion: version, manifestUrl: `/data-artifacts/certifications/${version}/manifest.json`, manifestSha256: await digest(manifestBytes) }, previous: null })
+    const encoded = (payload: Uint8Array) => response(payload, { contentEncoding: 'gzip', contentLength: Math.max(1, payload.byteLength - 1) })
+    const fetcher = vi.fn<ArtifactFetch>(async url => {
+      const key = String(url)
+      if (key.endsWith('/active.json')) return encoded(bytes(pointer))
+      if (key.endsWith('/manifest.json')) return encoded(manifestBytes)
+      const payload = f.payloads.get(key.split(`/${version}/`)[1])
+      if (!payload) throw new Error(`unexpected ${key}`)
+      return encoded(payload)
+    })
+
+    const result = await createCertificationsClient({ acceptSyntheticTestInput: true, fetcher, digest, loadArtifact: loadDataAtlasArtifact }).search('정보', new AbortController().signal)
+
+    expect(result).toMatchObject({ status: 'ready', datasetVersion: version, totalMatches: 1, records: [{ id: 'CERT-001' }] })
   })
 
   it('normalizes Korean/case deterministically, bounds query/results, and fetches each selected shard once', async () => {
