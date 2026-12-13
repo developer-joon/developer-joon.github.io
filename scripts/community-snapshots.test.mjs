@@ -130,18 +130,6 @@ test('merges deterministic snapshot URLs without duplicating existing locs', asy
   })
 })
 
-test('adds the exact canonical benefits route inventory once and never adds benefits-root', async () => {
-  await withSetup(async (ctx) => {
-    await writeJson(ctx.fixture, [page([])])
-    assert.equal(run(ctx).status, 0)
-    const xml = await readFile(ctx.sitemap, 'utf8')
-    for (const canonical of ['https://www.breadlab.ai/benefits/', 'https://www.breadlab.ai/benefits/company/']) {
-      assert.equal(xml.split(`<loc>${canonical}</loc>`).length - 1, 1)
-    }
-    assert.doesNotMatch(xml, /benefits-root/)
-  })
-})
-
 test('removes stale snapshot locations while merging the current deterministic set', async () => {
   await withSetup(async (ctx) => {
     const stale = 'https://www.breadlab.ai/community/content/33333333-3333-4333-8333-333333333333/'
@@ -486,6 +474,6 @@ for (const [change, secondSweep] of [
   })
 }
 
-test('published fixture links the explorer with explicit fictional disclosure and document navigation',async()=>{
- await withSetup(async ctx=>{ctx.fixture=publishedFixture;const result=run(ctx);assert.equal(result.status,0,result.stderr);const html=await readFile(path.join(ctx.output,UUID,'index.html'),'utf8');assert.match(html,/예시 데이터/);assert.match(html,/href="\/community\/benefits\/"[^>]*class="js-no-ajax"/);})
+test('published fixture keeps explicit fictional disclosure and document navigation',async()=>{
+ await withSetup(async ctx=>{ctx.fixture=publishedFixture;const result=run(ctx);assert.equal(result.status,0,result.stderr);const html=await readFile(path.join(ctx.output,UUID,'index.html'),'utf8');assert.match(html,/예시 데이터/);assert.match(html,/href="\/community\/write\/"[^>]*class="js-no-ajax"/);})
 })

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { dataAtlasRouteMatrix } from '../test/dataAtlasRouteMatrix'
+import { communityRouteMatrix } from '../test/communityRouteMatrix'
 
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8')
 
@@ -27,7 +27,6 @@ const extractScssBlock = (source: string, marker: string): string => {
 const tokens = read('src/styles/tokens.css')
 const globalCss = read('src/styles/global.css')
 const communityCss = read('src/styles/community.css')
-const benefitsCss = read('src/styles/benefits.css')
 const jekyllHeaderScss = read('../_sass/_includes/_header.scss')
 const jekyllSettings = read('../_data/settings.yml')
 const jekyllHeader = read('../_includes/header.html')
@@ -123,17 +122,7 @@ const entryHtml = [
   'edit/index.html',
   'auth/callback/index.html',
   'admin/reports/index.html',
-  'benefits/correction/index.html',
-  'benefits/my-corrections/index.html',
-  'admin/benefit-corrections/index.html',
-  'admin/benefit-submissions/index.html',
 ].map(read)
-const benefitsExplorerEntries = [
-  ['benefits/index.html', '복지 현황'],
-  ['benefits/fit/index.html', '조건 탐색'],
-  ['benefits/company/index.html', '기업 근거 상세'],
-  ['benefits/methodology/index.html', '조사 기준·정정 이력'],
-] as const
 const shellSources = [
   'src/pages/CommunityHomePage.tsx',
   'src/pages/PostDetailPage.tsx',
@@ -141,8 +130,6 @@ const shellSources = [
   'src/pages/EditPostPage.tsx',
   'src/pages/AuthCallbackPage.tsx',
   'src/pages/AdminReportsPage.tsx',
-  'src/pages/AdminBenefitCorrectionsPage.tsx',
-  'src/pages/AdminBenefitSubmissionsPage.tsx',
 ].map(read).join('\n')
 
 type CssRule = {
@@ -183,11 +170,7 @@ function parseRules(source: string, inherited = { minWidth: 0, maxWidth: Number.
 }
 
 const cssRules = parseRules(communityCss)
-const benefitsRules = parseRules(benefitsCss)
 
-function benefitRule(selector: string, maximumWidth = Number.POSITIVE_INFINITY) {
-  return benefitsRules.find((rule) => rule.selectors.includes(selector) && rule.maxWidth === maximumWidth)
-}
 
 function specificity(selector: string) {
   return (selector.match(/\.[\w-]+/g)?.length ?? 0) * 100 + (selector.match(/(?:^|\s)main\b/g)?.length ?? 0)
@@ -217,9 +200,6 @@ function computedDeclarations(classes: string[], tag: string, viewportWidth: num
   return computedDeclarationsFrom(cssRules, classes, tag, viewportWidth)
 }
 
-function computedBenefitDeclarations(classes: string[], tag = 'span') {
-  return computedDeclarationsFrom(benefitsRules, classes, tag, 1220)
-}
 
 function tokenValue(name: string) {
   return tokens.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6});`, 'i'))?.[1]
@@ -236,11 +216,6 @@ function relativeLuminance(hex: string) {
 function contrastRatio(foreground: string, background: string) {
   const [lighter, darker] = [relativeLuminance(foreground), relativeLuminance(background)].sort((a, b) => b - a)
   return (lighter + 0.05) / (darker + 0.05)
-}
-
-function resolvedColor(value: string) {
-  const token = value.match(/^var\(--([\w-]+)\)$/)?.[1]
-  return token ? tokenValue(token)! : value
 }
 
 const allowedSvgAttributes: Record<string, readonly string[]> = {
@@ -626,138 +601,9 @@ describe('Jekyll visual contract', () => {
 })
 
 describe('shared shell contract', () => {
-  it('uses the Blog editorial surface, responsive wrap, bordered tabs, and touch targets', () => {
-    const pageMain = benefitRule('.community-page.benefits-page main')?.declarations
-    const workspace = benefitRule('.benefits-main > .benefits-workspace')?.declarations
-    const tabs = benefitRule('.benefits-tabs')?.declarations
-    const tabLink = benefitRule('.benefits-tabs a')?.declarations
-    const currentTab = benefitRule('.benefits-tabs a[aria-current]')?.declarations
-    const directory = benefitRule('.benefits-page .domestic-directory')?.declarations
-    const record = benefitRule('.benefits-page .domestic-directory__record')?.declarations
-
-    expect(pageMain?.background).toBe('var(--background)')
-    expect(pageMain?.color).toBe('var(--text-dark)')
-    expect(workspace?.['max-width']).toBe('500px')
-    expect(benefitsRules.find(rule => rule.selectors.includes('.benefits-main > .benefits-workspace') && rule.minWidth === 768)?.declarations['max-width']).toBe('680px')
-    expect(benefitsRules.find(rule => rule.selectors.includes('.benefits-main > .benefits-workspace') && rule.minWidth === 1024)?.declarations['max-width']).toBe('900px')
-    expect(benefitsRules.find(rule => rule.selectors.includes('.benefits-main > .benefits-workspace') && rule.minWidth === 1220)?.declarations['max-width']).toBe('1100px')
-    expect(tabs?.background).toBe('var(--background)')
-    expect(tabs?.border).toBeDefined()
-    expect(tabLink?.['min-height']).toBe('44px')
-    expect(currentTab?.['border-bottom']).toBeDefined()
-    expect(directory?.background).toBe('var(--background)')
-    expect(directory?.border).toBeDefined()
-    expect(record?.border).toBeDefined()
-    expect(record?.['box-shadow'] ?? 'none').not.toMatch(/(?:0\s+\d{2,}px|\d{2,}px\s+\d{2,}px)/)
-
-    for (const [viewportWidth, maxWidth, paddingInline] of [
-      [767, '500px', '20px'],
-      [768, '680px', '0'],
-      [1024, '900px', '0'],
-      [1220, '1100px', '0'],
-    ] as const) {
-      const wrap = computedDeclarations(['community-wrap', 'benefits-workspace'], 'div', viewportWidth)
-      expect(wrap['max-width'], `benefits wrap at ${viewportWidth}px`).toBe(maxWidth)
-      expect(wrap['padding-inline'], `benefits gutter at ${viewportWidth}px`).toBe(paddingInline)
-    }
-  })
-
-  it('keeps the benefits discovery mobile contract scoped and accessible', () => {
-    const summarySelector = '.benefits-page .domestic-directory__filter-details > summary'
-    const openSummarySelector = '.benefits-page .domestic-directory__filter-details[open] > summary'
-    const closedSummarySelector = '.benefits-page .domestic-directory__filter-details:not([open]) > summary'
-
-    expect(benefitRule(summarySelector)?.declarations.display).toBe('flex')
-    expect(benefitRule(summarySelector)?.declarations['min-height']).toBe('44px')
-    expect(benefitRule(openSummarySelector)?.declarations.display).toBe('none')
-    expect(benefitRule(closedSummarySelector)?.declarations.display).toBe('flex')
-    expect(benefitRule(openSummarySelector, 700)?.declarations.display).toBe('flex')
-    expect(benefitsRules.some((rule) => rule.maxWidth === Number.POSITIVE_INFINITY && rule.selectors.includes(summarySelector) && rule.declarations.display === 'none')).toBe(false)
-    expect(benefitRule('.benefits-page .domestic-directory__chips label')?.declarations['min-height']).toBe('44px')
-    expect(benefitRule('.benefits-page .domestic-directory :focus-visible')?.declarations.outline).toBeDefined()
-    expect(benefitRule('.benefits-page .domestic-directory__record')?.declarations['overflow-wrap']).toBe('anywhere')
-    expect(benefitRule('.benefit-company-page__card')?.declarations['min-width']).toBe('0')
-    expect(benefitsCss).not.toMatch(/(?:community-header|global-navigation|menu-toggle)/)
-  })
-
-  it('keeps Benefit Atlas correction CTAs on the internal workflow only', () => {
-    const companyPage = read('src/pages/BenefitsCompanyPage.tsx')
-    const methodologyPage = read('src/pages/BenefitsMethodologyPage.tsx')
-    const correctionLink = read('src/components/benefits/BenefitsCorrectionLink.tsx')
-
-    expect(companyPage).toContain('<BenefitsCorrectionLink')
-    expect(methodologyPage).toContain('<BenefitsCorrectionLink')
-    expect(correctionLink).toContain('정보 수정 요청')
-    expect(correctionLink).toContain('/community/benefits/correction/')
-  })
-
-  it('keeps correction actions at the existing 56px touch target', () => {
-    expect(benefitsCss).toMatch(/\.benefits-correction-link\s*\{[^}]*min-height:\s*56px;/)
-    expect(benefitsCss).toMatch(/\.benefit-correction-form button,[\s\S]*\.benefit-corrections-list button\s*\{[^}]*min-height:\s*56px;/)
-  })
-
-  it('resolves every benefits state badge to a bright editorial palette after the cascade', () => {
-    const states = [
-      [['benefits-status', 'status-official_verified'], '#edf8f4', '#17624f', '#53bda8'],
-      [['benefits-status', 'status-reference'], '#edf5fc', '#285d86', '#89c3ff'],
-      [['benefits-status', 'status-community_report'], '#fff7e8', '#765015', '#d8a84f'],
-      [['benefits-status', 'status-no_public_info'], 'var(--background-alt)', 'var(--text-medium)', '#7c8ba0'],
-      [['benefits-status', 'status-0'], '#edf8f4', '#17624f', '#53bda8'],
-      [['benefits-status', 'status-1'], '#edf5fc', '#285d86', '#89c3ff'],
-      [['benefits-status', 'status-2'], '#fff7e8', '#765015', '#d8a84f'],
-      [['benefits-status', 'status-3'], '#fff7e8', '#765015', '#d8a84f'],
-      [['benefits-status', 'status-5'], '#fff0f2', '#9f2f3e', '#d96675'],
-      [['benefits-badge', 'badge-official_verified'], '#edf8f4', '#17624f', '#53bda8'],
-      [['benefits-badge', 'badge-reference'], '#edf5fc', '#285d86', '#89c3ff'],
-      [['benefits-badge', 'badge-community_report'], '#fff7e8', '#765015', '#d8a84f'],
-      [['benefits-badge', 'badge-no_public_info'], 'var(--background-alt)', 'var(--text-medium)', '#7c8ba0'],
-      [['benefits-badge', 'badge-warning'], '#fff0f2', '#9f2f3e', '#d96675'],
-      [['benefits-lineage-badge'], '#edf8f4', '#17624f', '#53bda8'],
-      [['benefits-lineage-pending'], 'var(--background-alt)', 'var(--text-medium)', '#7c8ba0'],
-    ] as const
-
-    for (const [classes, background, foreground, borderColor] of states) {
-      const computed = computedBenefitDeclarations([...classes])
-      expect(computed.background, `${classes.join('.')} background`).toBe(background)
-      expect(computed.color, `${classes.join('.')} foreground`).toBe(foreground)
-      expect(computed['border-color'], `${classes.join('.')} border`).toBe(borderColor)
-    }
-  })
-
-  it('keeps bright editorial card foregrounds at WCAG AA contrast after the cascade', () => {
-    const usages = [
-      ['research excerpt', ['benefits-research-card__excerpt'], 'p', ['benefits-research-card']],
-      ['research details summary', ['benefits-research-card__details'], 'summary', ['benefits-research-card']],
-      ['official tier', ['benefits-specific-card__tier'], 'p', ['benefits-specific-card']],
-      ['community tier', ['benefits-specific-card--community', 'benefits-specific-card__tier'], 'p', ['benefits-specific-card', 'benefits-specific-card--community']],
-    ] as const
-
-    for (const [usage, foregroundClasses, tag, backgroundClasses] of usages) {
-      const foreground = resolvedColor(computedBenefitDeclarations([...foregroundClasses], tag).color)
-      const background = resolvedColor(computedBenefitDeclarations([...backgroundClasses], 'article').background)
-      expect(contrastRatio(foreground, background), `${usage}: ${foreground} on ${background}`).toBeGreaterThanOrEqual(4.5)
-    }
-  })
-
-  it('uses the Benefit Atlas brand in every explorer document title', () => {
-    for (const [path, pageTitle] of benefitsExplorerEntries) {
-      const html = read(path)
-
-      expect(html).toContain(`<title>${pageTitle} · Benefit Atlas</title>`)
-      expect(html).not.toContain('기업 복지 탐색기')
-    }
-  })
-
-  it('exposes one authoritative Data Atlas Jekyll item with full-document navigation', () => {
-    expect(jekyllSettings.match(/- title: "Data Atlas"/g)).toHaveLength(1)
-    expect(jekyllSettings).toMatch(/- title: "Data Atlas"\s+url: "\/data\/"\s+no_ajax: true/)
-    expect(jekyllSettings).not.toContain('- title: "Benefit Atlas"')
-  })
-
-  it.each(dataAtlasRouteMatrix)(
-    'applies both configured Jekyll menu policies to $pathname',
-    ({ pathname, dataAtlasCurrent, communityCurrent }) => {
-      expect(policyMatches(readJekyllCurrentPolicy('Data Atlas'), pathname)).toBe(dataAtlasCurrent)
+  it.each(communityRouteMatrix)(
+    'applies the configured Jekyll Community menu policy to $pathname',
+    ({ pathname, communityCurrent }) => {
       expect(policyMatches(readJekyllCurrentPolicy('Community'), pathname)).toBe(communityCurrent)
     },
   )
@@ -765,15 +611,12 @@ describe('shared shell contract', () => {
   it('executes the settings-derived browser policy across the shared route matrix', () => {
     const root = renderJekyllMenuFixture()
     const runtime = installMenuCurrentRuntime()
-    const dataAtlas = [...root.querySelectorAll('a')].find((link) => link.textContent === 'Data Atlas')!
     const community = [...root.querySelectorAll('a')].find((link) => link.textContent === 'Community')!
 
-    for (const { pathname, dataAtlasCurrent, communityCurrent } of dataAtlasRouteMatrix) {
+    for (const { pathname, communityCurrent } of communityRouteMatrix) {
       document.body.dataset.pageUrl = pathname
       runtime(root)
 
-      expect(dataAtlas.classList.contains('active-link'), pathname).toBe(dataAtlasCurrent)
-      expect(dataAtlas.getAttribute('aria-current'), pathname).toBe(dataAtlasCurrent ? 'page' : null)
       expect(community.classList.contains('active-link'), pathname).toBe(communityCurrent)
       expect(community.getAttribute('aria-current'), pathname).toBe(communityCurrent ? 'page' : null)
     }
@@ -784,14 +627,12 @@ describe('shared shell contract', () => {
     const runtime = installMenuCurrentRuntime()
     const link = (title: string) => [...root.querySelectorAll('a')].find((candidate) => candidate.textContent === title)!
 
-    document.body.dataset.pageUrl = '/data/company'
+    document.body.dataset.pageUrl = '/lab/'
     runtime(root)
-    expect(link('Data Atlas')).toHaveAttribute('aria-current', 'page')
     expect(link('Community')).not.toHaveAttribute('aria-current')
 
     document.body.dataset.pageUrl = '/community/posts/example'
     runtime(root)
-    expect(link('Data Atlas')).not.toHaveAttribute('aria-current')
     expect(link('Community')).toHaveAttribute('aria-current', 'page')
 
     document.body.dataset.pageUrl = '/about'
@@ -848,39 +689,12 @@ describe('shared shell contract', () => {
     expect(jekyllHeader).toMatch(/assign prefix_size = prefix \| size/)
     expect(jekyllHeader).toMatch(/slice: 0, prefix_size/)
     expect(jekyllHeader).not.toMatch(/slice:\s*0,\s*\d+/)
-    expect(jekyllHeader).not.toMatch(/Benefit Atlas|menu_title|menu_url/)
+    expect(jekyllHeader).not.toMatch(/menu_title|menu_url/)
   })
 
-  it('uses settings labels and URLs without the old Benefit Atlas rewrite exception', () => {
+  it('uses settings labels and URLs', () => {
     expect(jekyllHeader).toContain('href="{{ item.url | relative_url }}"')
     expect(jekyllHeader).toContain('{{ item.title }}')
-    expect(jekyllHeader).not.toContain("{% if item.title == 'Benefit Atlas' %}")
-    expect(jekyllHeader).not.toContain("{% assign menu_title = 'Benefits' %}")
-    expect(jekyllHeader).not.toContain("{% assign menu_url = '/benefits/' %}")
-  })
-
-  it('keeps the Benefit Atlas hero full bleed with the shared responsive inner wrap', () => {
-    const shellSource = read('src/components/benefits/BenefitsExplorerShell.tsx')
-
-    expect(shellSource).toMatch(/<main className="benefits-main">\s*<section className="benefit-atlas-hero"/)
-    expect(shellSource).toMatch(/<section className="benefit-atlas-hero"[^>]*>\s*<div className="benefit-atlas-hero__inner community-wrap">/)
-    expect(shellSource).toMatch(/<\/section>\s*<div className="benefits-workspace community-wrap">/)
-    expect(shellSource.match(/<h1\b/g)).toHaveLength(1)
-    expect(benefitsCss).toMatch(/\.community-page\.benefits-page main\.benefits-main\s*\{[^}]*max-width:\s*none;[^}]*padding-inline:\s*0;/)
-    expect(benefitsCss).toContain("url('/images/community/benefit-atlas.svg')")
-    expect(benefitsCss).toMatch(/\.benefit-atlas-hero\s*\{[^}]*overflow:\s*hidden;/)
-    expect(benefitsCss).toMatch(/\.benefit-atlas-hero h1\s*\{[^}]*font-size:\s*clamp\([^;]+\);[^}]*word-break:\s*keep-all;/)
-    expect(benefitsCss).toMatch(/\.benefit-atlas-hero__copy\s*\{[^}]*word-break:\s*keep-all;/)
-    expect(benefitsCss).toMatch(/@media \(max-width:\s*699px\)[\s\S]*\.benefits-tabs a\s*\{[^}]*min-height:\s*56px;/)
-  })
-
-  it('uses a safe local decorative SVG for the Benefit Atlas field', () => {
-    const svg = read('../images/community/benefit-atlas.svg')
-
-    expect(svg).toMatch(/^<svg\b/)
-    expect(svg).toMatch(/<(?:path|circle|line|polyline)\b/)
-    expect(validateDecorativeSvg(svg)).toEqual([])
-    expect(svg).not.toMatch(/Benefit Atlas|BREADLAB|기업 복지/i)
   })
 
   it.each([
@@ -963,10 +777,6 @@ describe('shared shell contract', () => {
     ['circle missing r', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="1" cy="1"/></svg>'],
   ])('rejects decorative SVG root or geometry mutation: %s', (_label, mutation) => {
     expect(validateDecorativeSvg(mutation)).not.toEqual([])
-  })
-
-  it('does not retain the removed benefits heading selector', () => {
-    expect(benefitsCss).not.toMatch(/\.benefits-heading\b/)
   })
 
   it('keeps the Community banner full width while wrapping its title and listing content', () => {
@@ -1078,8 +888,6 @@ describe('shared shell contract', () => {
       'src/pages/EditPostPage.tsx',
       'src/pages/AuthCallbackPage.tsx',
       'src/pages/AdminReportsPage.tsx',
-      'src/pages/AdminBenefitCorrectionsPage.tsx',
-      'src/pages/AdminBenefitSubmissionsPage.tsx',
     ].every((path) => read(path).includes('<AppFooter />'))).toBe(true)
   })
 

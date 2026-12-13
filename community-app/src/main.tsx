@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import { createApplication } from './application'
 import './styles/global.css'
 import './styles/community.css'
-import './styles/benefits.css'
 
 const rootElement = document.getElementById('app')
 

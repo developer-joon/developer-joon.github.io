@@ -1,10 +1,5 @@
 #!/usr/bin/env node
 
-import { verifyBenefitsArtifacts } from './verify-benefits-artifacts.mjs'
-import { verifyBenefitsResearchArtifacts } from './verify-benefits-research-artifacts.mjs'
-import { verifyDomesticDirectoryArtifacts } from './verify-domestic-directory-artifacts.mjs'
-import { verifyDomesticSizeArtifacts } from './verify-domestic-size-artifacts.mjs'
-import { verifyDomesticSearchIndex } from './verify-domestic-search-index.mjs'
 import { constants, createReadStream } from 'node:fs'
 import { lstat, open, readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
@@ -43,25 +38,6 @@ const requiredFiles = [
   'community/edit/index.html',
   'community/admin/reports/index.html',
   'community/auth/callback/index.html',
-  'community/benefits/index.html',
-  'community/benefits/fit/index.html',
-  'community/benefits/company/index.html',
-  'community/benefits/directory/index.html',
-  'community/benefits/methodology/index.html',
-  'community/benefits/correction/index.html',
-  'community/benefits/my-corrections/index.html',
-  'community/benefits/submit/index.html',
-  'community/benefits/my-submissions/index.html',
-  'community/benefits/company-request/index.html',
-  'community/benefits/claim/index.html',
-  'community/benefits/claim-reaction/index.html',
-  'community/admin/benefit-corrections/index.html',
-  'community/admin/benefit-submissions/index.html',
-  'community/admin/benefit-company-requests/index.html',
-  'community/admin/benefit-claims/index.html',
-  'benefits/index.html',
-  'benefits/company/index.html',
-  'data/index.html',
 ]
 
 const forbiddenSegments = new Set([
@@ -540,10 +516,6 @@ function hasCommunityAjaxOptOut(html) {
   return hasNavigationAjaxOptOut(html, '/community/', 'Community')
 }
 
-function hasDataAtlasAjaxOptOut(html) {
-  return hasNavigationAjaxOptOut(html, '/data/', 'Data Atlas', true)
-}
-
 function communityAssetReferences(html, shellPath) {
   const references = []
   const attributePattern = /\b(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi
@@ -675,11 +647,8 @@ async function walk(relativeDirectory = '', traversal = { entries: 0 }, depth = 
   const files = []
   for (const entry of entries) {
     const relativePath = path.posix.join(relativeDirectory, entry.name)
-    if (relativePath === 'data/data-atlas' || relativePath.startsWith('data/data-atlas/')) {
-      fail(`Data Atlas source registry leaked into artifact: ${relativePath}`)
-    }
-    if (relativePath.split('/').some((segment) => segment.startsWith('.data-atlas-stage-'))) {
-      fail(`Data Atlas staging residue leaked into artifact: ${relativePath}`)
+    if (/^(?:data|data-artifacts|benefits|community\/benefits|community\/data)(?:\/|$)/.test(relativePath)) {
+      fail(`removed Data Atlas/benefits route must be absent from the artifact: ${relativePath}`)
     }
     traversal.entries += 1
     if (traversal.entries > MAX_ARTIFACT_ENTRIES) {
@@ -732,167 +701,6 @@ async function walk(relativeDirectory = '', traversal = { entries: 0 }, depth = 
   return files
 }
 
-async function assertCommunityDuplicateAbsent(name) {
-  const communityPath = path.join(siteRoot, 'community')
-  let communityStat
-  try {
-    communityStat = await lstat(communityPath)
-  } catch (error) {
-    if (error.code !== 'ENOENT') fail(`cannot inspect community for duplicate ${name} path: ${error.message}`)
-    return
-  }
-  if (!communityStat.isDirectory() || communityStat.isSymbolicLink()) return
-
-  try {
-    await lstat(path.join(communityPath, name))
-    fail(`community/${name} duplicate path must be absent`)
-  } catch (error) {
-    if (error.code !== 'ENOENT') fail(`cannot inspect community/${name} duplicate path: ${error.message}`)
-  }
-}
-
-async function canonicalBenefitsEntry(document, relativePath) {
-  if (document.error) {
-    fail(`${relativePath} must contain exactly one executable external Vite module entry in a valid document head or body`)
-    return null
-  }
-  const scripts = document.scriptTags ?? []
-  if (scripts.length !== 1) {
-    fail(`${relativePath} must contain exactly one executable external Vite module entry (found ${scripts.length} script tags)`)
-    return null
-  }
-
-  const allowedAttributes = new Set(['type', 'src', 'crossorigin'])
-  for (const { attributes, selfClosing } of scripts) {
-    const type = attributes.get('type')
-    const src = attributes.get('src')
-    const crossorigin = attributes.get('crossorigin')
-    const attributesAllowed = [...attributes.keys()].every((name) => allowedAttributes.has(name))
-    const crossoriginAllowed = !attributes.has('crossorigin')
-      || crossorigin === null
-      || crossorigin === ''
-      || crossorigin?.toLowerCase() === 'anonymous'
-    const validSrc = typeof src === 'string'
-      && /^\/community\/assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.js$/.test(src)
-    if (selfClosing
-        || type?.toLowerCase() !== 'module'
-        || !validSrc
-        || !attributesAllowed
-        || !crossoriginAllowed) {
-      fail(`${relativePath} must contain exactly one executable external Vite module entry with allowlisted attributes and a hashed /community/assets/*.js src`)
-      return null
-    }
-    const assetRelativePath = src.slice(1)
-    const assetPath = path.resolve(siteRoot, assetRelativePath)
-    if (!assetPath.startsWith(`${siteRoot}${path.sep}`)) {
-      fail(`${relativePath} canonical benefits entry escapes the bound site root: ${src}`)
-      return null
-    }
-    try {
-      const entryStat = await lstat(assetPath)
-      if (!entryStat.isFile() || entryStat.isSymbolicLink()) throw new Error('not a regular file')
-    } catch {
-      fail(`${relativePath} canonical benefits entry is not a regular non-symlink file: ${src}`)
-      return null
-    }
-    if (!/^\/community\/assets\/benefits-main-[A-Za-z0-9_-]{8,}\.js$/.test(src)) {
-      fail(`${relativePath} must contain exactly one executable external Vite module entry (found 0)`)
-      return null
-    }
-    return { entry: src }
-  }
-  return null
-}
-
-function parseJsonRejectingDuplicateKeys(text) {
-  let position = 0
-  const whitespace = /[\t\n\r ]/
-  const skipWhitespace = () => {
-    while (whitespace.test(text[position] ?? '')) position += 1
-  }
-  const parseString = () => {
-    const start = position
-    if (text[position] !== '"') throw new SyntaxError('expected JSON string')
-    position += 1
-    while (position < text.length) {
-      const character = text[position]
-      if (character === '"') {
-        position += 1
-        return JSON.parse(text.slice(start, position))
-      }
-      if (character === '\\') {
-        position += 2
-      } else {
-        position += 1
-      }
-    }
-    throw new SyntaxError('unterminated JSON string')
-  }
-  const parseValue = () => {
-    skipWhitespace()
-    if (text[position] === '{') return parseObject()
-    if (text[position] === '[') return parseArray()
-    if (text[position] === '"') {
-      parseString()
-      return
-    }
-    const match = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(text.slice(position))
-    if (!match) throw new SyntaxError('invalid JSON value')
-    position += match[0].length
-  }
-  const parseObject = () => {
-    position += 1
-    skipWhitespace()
-    const keys = new Set()
-    if (text[position] === '}') {
-      position += 1
-      return
-    }
-    while (position < text.length) {
-      const key = parseString()
-      if (keys.has(key)) throw new SyntaxError(`duplicate JSON key ${JSON.stringify(key)}`)
-      keys.add(key)
-      skipWhitespace()
-      if (text[position] !== ':') throw new SyntaxError('expected JSON object colon')
-      position += 1
-      parseValue()
-      skipWhitespace()
-      if (text[position] === '}') {
-        position += 1
-        return
-      }
-      if (text[position] !== ',') throw new SyntaxError('expected JSON object separator')
-      position += 1
-      skipWhitespace()
-    }
-    throw new SyntaxError('unterminated JSON object')
-  }
-  const parseArray = () => {
-    position += 1
-    skipWhitespace()
-    if (text[position] === ']') {
-      position += 1
-      return
-    }
-    while (position < text.length) {
-      parseValue()
-      skipWhitespace()
-      if (text[position] === ']') {
-        position += 1
-        return
-      }
-      if (text[position] !== ',') throw new SyntaxError('expected JSON array separator')
-      position += 1
-    }
-    throw new SyntaxError('unterminated JSON array')
-  }
-
-  parseValue()
-  skipWhitespace()
-  if (position !== text.length) throw new SyntaxError('unexpected trailing JSON content')
-  return JSON.parse(text)
-}
-
 async function readBoundedRegularFile(relativePath, maximumBytes) {
   const absolutePath = path.join(siteRoot, relativePath)
   let handle
@@ -916,270 +724,11 @@ async function readBoundedRegularFile(relativePath, maximumBytes) {
   }
 }
 
-const MAX_MANIFEST_RECORDS = 4_096
-const MAX_MANIFEST_IMPORTS = 256
-const MAX_MANIFEST_STRING_LENGTH = 1_024
-const SAFE_EAGER_JS_PATH = /^assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.js$/
-const EAGER_BENEFITS_ROLES = new Map([
-  ['benefits-main', {
-    variants: [{
-      name: 'benefits-main',
-      key: /^_benefits-main-([A-Za-z0-9_-]{8,})\.js$/,
-      file: /^assets\/benefits-main-([A-Za-z0-9_-]{8,})\.js$/,
-    }],
-    imports: new Set(['benefits', 'react', 'jsx-runtime']),
-  }],
-  ['benefits', {
-    variants: [{
-      name: 'benefits',
-      key: /^_benefits-([A-Za-z0-9_-]{8,})\.js$/,
-      file: /^assets\/benefits-([A-Za-z0-9_-]{8,})\.js$/,
-    }],
-    imports: new Set(['react', 'jsx-runtime', 'benefitCompanyId']),
-  }],
-  ['benefitCompanyId', {
-    variants: [{
-      name: 'benefitCompanyId',
-      key: /^_benefitCompanyId-([A-Za-z0-9_-]{8,})\.js$/,
-      file: /^assets\/benefitCompanyId-([A-Za-z0-9_-]{8,})\.js$/,
-    }],
-    imports: new Set(),
-  }],
-  ['react', {
-    variants: [
-      {
-        name: 'react',
-        key: /^_react-([A-Za-z0-9_-]{8,})\.js$/,
-        file: /^assets\/react-([A-Za-z0-9_-]{8,})\.js$/,
-      },
-      {
-        name: 'community',
-        key: /^_community-([A-Za-z0-9_-]{8,})\.js$/,
-        file: /^assets\/community-([A-Za-z0-9_-]{8,})\.js$/,
-      },
-    ],
-    imports: new Set(['jsx-runtime']),
-  }],
-  ['jsx-runtime', {
-    variants: [{
-      name: 'jsx-runtime',
-      key: /^_jsx-runtime-([A-Za-z0-9_-]{8,})\.js$/,
-      file: /^assets\/jsx-runtime-([A-Za-z0-9_-]{8,})\.js$/,
-    }],
-    imports: new Set(),
-  }],
-])
-
-function canonicalEagerRole(name) {
-  return name === 'community' ? 'react' : name
-}
-
-function assertEagerRoleRecord(key, record) {
-  const descriptor = EAGER_BENEFITS_ROLES.get(canonicalEagerRole(record.name))
-  if (!descriptor) {
-    throw new Error(`eager import record ${JSON.stringify(key)} does not match an allowed eager role descriptor`)
-  }
-  const variant = descriptor.variants.find((candidate) => {
-    if (record.name !== candidate.name || typeof record.file !== 'string') return false
-    const keyMatch = candidate.key.exec(key)
-    const fileMatch = candidate.file.exec(record.file)
-    return keyMatch && fileMatch && keyMatch[1] === fileMatch[1]
-  })
-  if (!variant) {
-    throw new Error(`eager import record ${JSON.stringify(key)} does not match the ${JSON.stringify(record.name)} role descriptor`)
-  }
-  for (const field of ['src', 'isEntry', 'isDynamicEntry']) {
-    if (Object.hasOwn(record, field)) {
-      throw new Error(`eager import record ${JSON.stringify(key)} has forbidden field ${field}`)
-    }
-  }
-  return descriptor
-}
-
-function sameSet(left, right) {
-  return left.size === right.size && [...left].every(value => right.has(value))
-}
-
-function preflightManifest(manifest, relativePath) {
-  const keys = Object.keys(manifest)
-  if (keys.length > MAX_MANIFEST_RECORDS) {
-    throw new Error(`has too many records (maximum ${MAX_MANIFEST_RECORDS})`)
-  }
-  for (const key of keys) {
-    if (key.length < 1 || key.length > MAX_MANIFEST_STRING_LENGTH) {
-      throw new Error('manifest key is not a bounded nonempty string')
-    }
-    const record = manifest[key]
-    if (!record || typeof record !== 'object' || Array.isArray(record)) continue
-    for (const field of ['file', 'name', 'src']) {
-      if (record[field] !== undefined
-          && (typeof record[field] !== 'string' || record[field].length < 1 || record[field].length > MAX_MANIFEST_STRING_LENGTH)) {
-        throw new Error(`${key} ${field} must be a bounded nonempty string`)
-      }
-    }
-    for (const field of ['imports', 'dynamicImports']) {
-      const imports = record[field]
-      if (imports === undefined) continue
-      if (!Array.isArray(imports) || imports.length > MAX_MANIFEST_IMPORTS) {
-        throw new Error(`${key} ${field} must be a bounded array (maximum ${MAX_MANIFEST_IMPORTS})`)
-      }
-      if (imports.some((importKey) => typeof importKey !== 'string'
-          || importKey.length < 1
-          || importKey.length > MAX_MANIFEST_STRING_LENGTH)) {
-        throw new Error(`${key} ${field} must contain bounded nonempty string keys`)
-      }
-    }
-  }
-  return keys
-}
-
-async function verifyEagerBenefitsGraph(manifest, entryKey, relativePath) {
-  const visiting = new Set()
-  const visited = new Set()
-  const fileOwners = new Map()
-  const roleOwners = new Map()
-  const roleDescriptors = new Map()
-  const communityRoot = path.resolve(siteRoot, 'community')
-
-  const visit = async (key) => {
-    if (visiting.has(key)) throw new Error(`contains an eager import cycle at ${JSON.stringify(key)}`)
-    if (visited.has(key)) return
-    if (!Object.hasOwn(manifest, key)) throw new Error(`references missing eager import record ${JSON.stringify(key)}`)
-    const record = manifest[key]
-    if (!record || typeof record !== 'object' || Array.isArray(record)) {
-      throw new Error(`eager import record ${JSON.stringify(key)} must be an object`)
-    }
-    if (typeof record.file !== 'string') {
-      throw new Error(`eager import record ${JSON.stringify(key)} is missing a file`)
-    }
-    if (!SAFE_EAGER_JS_PATH.test(record.file)) {
-      throw new Error(`eager import record ${JSON.stringify(key)} has unsafe eager import file ${JSON.stringify(record.file)}`)
-    }
-    const descriptor = assertEagerRoleRecord(key, record)
-    const role = canonicalEagerRole(record.name)
-    const priorRoleOwner = roleOwners.get(role)
-    if (priorRoleOwner !== undefined && priorRoleOwner !== key) {
-      throw new Error(`duplicate eager role ${JSON.stringify(role)} is claimed by ${JSON.stringify(priorRoleOwner)} and ${JSON.stringify(key)}`)
-    }
-    roleOwners.set(role, key)
-    roleDescriptors.set(role, descriptor)
-
-    const priorOwner = fileOwners.get(record.file)
-    if (priorOwner !== undefined && priorOwner !== key) {
-      throw new Error(`conflicting eager records ${JSON.stringify(priorOwner)} and ${JSON.stringify(key)} claim file ${JSON.stringify(record.file)}`)
-    }
-    fileOwners.set(record.file, key)
-
-    const assembledPath = path.resolve(communityRoot, record.file)
-    if (!assembledPath.startsWith(`${communityRoot}${path.sep}`)) {
-      throw new Error(`eager import file escapes community/: ${JSON.stringify(record.file)}`)
-    }
-    try {
-      const fileStat = await lstat(assembledPath)
-      if (!fileStat.isFile() || fileStat.isSymbolicLink()) throw new Error('not regular')
-    } catch {
-      throw new Error(`eager import file must be present as a regular non-symlink file: community/${record.file}`)
-    }
-
-    const imports = record.imports ?? []
-    if (new Set(imports).size !== imports.length) {
-      throw new Error(`record ${JSON.stringify(key)} contains a duplicate eager import`)
-    }
-    visiting.add(key)
-    for (const importKey of imports) await visit(importKey)
-    visiting.delete(key)
-    visited.add(key)
-  }
-
-  try {
-    await visit(entryKey)
-    const actualRoles = new Set(roleOwners.keys())
-    const expectedRoles = new Set(EAGER_BENEFITS_ROLES.keys())
-    if (!sameSet(actualRoles, expectedRoles)) {
-      const missing = [...expectedRoles].filter(role => !actualRoles.has(role))
-      const extra = [...actualRoles].filter(role => !expectedRoles.has(role))
-      throw new Error(`canonical eager closure roles differ (missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'})`)
-    }
-    for (const [role, key] of roleOwners) {
-      const imports = manifest[key].imports ?? []
-      const importedRoles = new Set(imports.map(importKey => canonicalEagerRole(manifest[importKey].name)))
-      const expectedImports = roleDescriptors.get(role).imports
-      if (!sameSet(importedRoles, expectedImports)) {
-        throw new Error(`canonical eager role graph has invalid direct imports for ${JSON.stringify(role)}`)
-      }
-    }
-  } catch (error) {
-    fail(`${relativePath} ${error.message}`)
-  }
-}
-
-async function verifyCanonicalBenefitsManifest(canonicalEntries) {
-  const relativePath = 'community/.vite/manifest.json'
-  let manifestText
-  try {
-    manifestText = await readBoundedRegularFile(relativePath, 1024 * 1024)
-  } catch (error) {
-    if (error.code === 'ENOENT') {
-      fail(`${relativePath} assembled Vite manifest is required for canonical benefits verification`)
-      return
-    }
-    fail(`${relativePath} must be a bounded regular non-symlink file`)
-    return
-  }
-
-  let manifest
-  try {
-    if (manifestText.trim() === '') throw new SyntaxError('empty JSON document')
-    manifest = parseJsonRejectingDuplicateKeys(manifestText)
-  } catch (error) {
-    fail(`${relativePath} is not valid JSON: ${error.message}`)
-    return
-  }
-  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
-    fail(`${relativePath} must contain a Vite manifest object`)
-    return
-  }
-  let manifestKeys
-  try {
-    manifestKeys = preflightManifest(manifest, relativePath)
-  } catch (error) {
-    fail(`${relativePath} ${error.message}`)
-    return
-  }
-  const matches = manifestKeys.filter((key) => {
-    const value = manifest[key]
-    return value && typeof value === 'object' && !Array.isArray(value) && value.name === 'benefits-main'
-  })
-  if (matches.length !== 1) {
-    fail(`${relativePath} must contain exactly one Vite record named benefits-main`)
-    return
-  }
-  const entryKey = matches[0]
-  const record = manifest[entryKey]
-  if (typeof record.name !== 'string'
-      || typeof record.file !== 'string'
-      || !/^assets\/benefits-main-[A-Za-z0-9_-]{8,}\.js$/.test(record.file)) {
-    fail(`${relativePath} benefits-main record has invalid required fields or unsafe file path`)
-    return
-  }
-  const manifestEntry = `/community/${record.file}`
-  if (canonicalEntries.some(({ entry }) => entry !== manifestEntry)) {
-    fail(`${relativePath} benefits-main record must bind both canonical public entry scripts exactly`)
-  }
-  await verifyEagerBenefitsGraph(manifest, entryKey, relativePath)
-}
-
 async function main() {
   const rootStat = await stat('')
   if (!rootStat?.isDirectory()) {
     artifactInventorySafe = false
     fail(`site artifact is not a directory: ${siteRoot}`)
-  }
-
-  if (rootStat?.isDirectory()) {
-    for (const name of ['benefits-root', 'data-root', 'data-artifacts']) {
-      await assertCommunityDuplicateAbsent(name)
-    }
   }
 
   for (const relativePath of requiredFiles) {
@@ -1225,9 +774,6 @@ async function main() {
       'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm',
     ],
     ['404.html', 'Page Not Found – Ria & Seoa PaPa', 'https://www.breadlab.ai/404.html'],
-    ['community/benefits/directory/index.html', '국내 기업 검색 · Benefit Atlas', 'https://www.breadlab.ai/community/benefits/directory/'],
-    ['benefits/index.html', '기업 복지 검색 · Breadlab', 'https://www.breadlab.ai/benefits/'],
-    ['benefits/company/index.html', '기업 복지 상세 · Breadlab', 'https://www.breadlab.ai/benefits/company/'],
   ]
   for (const [relativePath, expectedTitle, canonical] of routeChecks) {
     const html = await readText(relativePath)
@@ -1345,25 +891,6 @@ async function main() {
   if (!hasCommunityAjaxOptOut(home)) {
     fail('index.html Community navigation link must include the js-no-ajax class')
   }
-  if (!hasDataAtlasAjaxOptOut(home)) {
-    fail('index.html Data Atlas navigation link must include the js-no-ajax class in the actual menu')
-  }
-  const canonicalEntries = []
-  for (const relativePath of ['benefits/index.html', 'benefits/company/index.html']) {
-    const html = await readText(relativePath)
-    assertIncludes(html, '<div id="app"></div>', relativePath, 'public React mount')
-    const document = extractDocumentTitle(html)
-    canonicalEntries.push(await canonicalBenefitsEntry(document, relativePath))
-    if (/\/(?:src|node_modules)\//.test(html)) fail(`${relativePath} references implementation source`)
-    if (/AuthProvider|supabase|benefit(?:Submission|Correction)|admin/i.test(html)) {
-      fail(`${relativePath} contains an auth/private bundle marker`)
-    }
-  }
-  if (canonicalEntries.every(Boolean) && new Set(canonicalEntries.map(({ entry }) => entry)).size !== 1) {
-    fail('canonical benefits shells must use the same public entry asset')
-  } else if (canonicalEntries.every(Boolean)) {
-    await verifyCanonicalBenefitsManifest(canonicalEntries)
-  }
 
   const privacyPath = files.includes('privacy.html')
     ? 'privacy.html'
@@ -1391,28 +918,6 @@ async function main() {
     assertIncludes(privacy, '처리 완료 후 최대 3년', privacyPath, 'report retention disclosure')
   }
 
-  for (const [part,title] of [['','복지 현황'],['fit/','조건 탐색'],['company/','기업 근거 상세'],['methodology/','조사 기준·정정 이력']]) {
-    const relativePath=`community/benefits/${part}index.html`
-    const html=await readText(relativePath)
-    assertIncludes(html,`<title>${title} · Benefit Atlas</title>`,relativePath,'expected title')
-    assertIncludes(html,`<link rel="canonical" href="https://www.breadlab.ai/community/benefits/${part}">`,relativePath,'canonical URL')
-    assertIncludes(html,'<meta name="description" content="',relativePath,'description')
-    if (/예시 데이터|가상 검증기업|fixture-v1/.test(html)) fail(`${relativePath} contains fixture disclosure`)
-    if(!communityAssetReferences(html,relativePath).length)fail(`${relativePath} missing compiled assets`)
-    if(/\/(?:src|node_modules)\//.test(html))fail(`${relativePath} references implementation source`)
-  }
-  // Research is separately verified; the base verifier reads the original root.
-  const releaseRoot = path.join(siteRoot, 'community/data/company-benefits')
-  const baseManifest = path.join(releaseRoot, 'manifest.json')
-  let hasBase = false
-  try { await lstat(baseManifest); hasBase = true } catch (error) { if (error.code !== 'ENOENT') fail(`research artifacts: ${error.message}`) }
-  if (hasBase) {
-    try { console.log(await verifyBenefitsResearchArtifacts(siteRoot)) } catch (error) { fail(`research artifacts: ${error.message}`) }
-    try { console.log(await verifyDomesticDirectoryArtifacts(siteRoot)) } catch (error) { fail(`directory artifacts: ${error.message}`) }
-    try { console.log(await verifyDomesticSizeArtifacts(siteRoot)) } catch (error) { fail(`size artifacts: ${error.message}`) }
-    try { console.log(await verifyDomesticSearchIndex(siteRoot)) } catch (error) { fail(`search index artifacts: ${error.message}`) }
-  }
-  try { console.log(await verifyBenefitsArtifacts(siteRoot, { allowResearchSibling: hasBase, allowDirectorySibling: hasBase, allowSizeSibling: hasBase, allowSearchIndexSibling: hasBase })) } catch(error) { fail(`benefits artifacts: ${error.message}`) }
   const communityShells = [
     ['community/index.html', '<title>Community · Ria &amp; Seoa PaPa</title>'],
     ['community/write/index.html', '<title>글쓰기 · Ria &amp; Seoa PaPa</title>'],
@@ -1420,17 +925,6 @@ async function main() {
     ['community/edit/index.html', '<title>글 수정 · Ria &amp; Seoa PaPa</title>'],
     ['community/admin/reports/index.html', '<title>신고 관리 · Ria &amp; Seoa PaPa</title>'],
     ['community/auth/callback/index.html', '<title>로그인 처리 · Ria &amp; Seoa PaPa</title>'],
-    ['community/benefits/correction/index.html', '<title>복지 정보 수정 요청 · Ria &amp; Seoa PaPa</title>'],
-    ['community/benefits/my-corrections/index.html', '<title>내 복지 수정 요청 · Ria &amp; Seoa PaPa</title>'],
-    ['community/benefits/submit/index.html', '<title>새 복지 제보 · Ria &amp; Seoa PaPa</title>'],
-    ['community/benefits/my-submissions/index.html', '<title>내 복지 제보 · Ria &amp; Seoa PaPa</title>'],
-    ['community/benefits/company-request/index.html', '<title>기업 추가 요청 · Ria &amp; Seoa PaPa</title>'],
-    ['community/benefits/claim/index.html', '<title>구조화된 복지 제보 · Ria &amp; Seoa PaPa</title>'],
-    ['community/benefits/claim-reaction/index.html', '<title>복지 제보 반응 · Ria &amp; Seoa PaPa</title>'],
-    ['community/admin/benefit-corrections/index.html', '<title>복지 정정 검토 · Ria &amp; Seoa PaPa</title>'],
-    ['community/admin/benefit-submissions/index.html', '<title>복지 제보 검토 · Ria &amp; Seoa PaPa</title>'],
-    ['community/admin/benefit-company-requests/index.html', '<title>기업 추가 요청 검토 · Ria &amp; Seoa PaPa</title>'],
-    ['community/admin/benefit-claims/index.html', '<title>복지 claim 검토 · Ria &amp; Seoa PaPa</title>'],
   ]
   for (const [relativePath, title] of communityShells) {
     const html = await readText(relativePath)
@@ -1471,6 +965,9 @@ async function main() {
   for (const location of sitemapLocations.filter(isCanonicalBlogPaginationUrl)) {
     fail(`sitemap.xml must not contain blog pagination URL: ${location}`)
   }
+  for (const location of sitemapLocations.filter((value) => /^https:\/\/www\.breadlab\.ai\/(?:data|benefits|community\/benefits)(?:\/|$)/.test(value))) {
+    fail(`sitemap.xml must not contain removed Data Atlas/benefits URL: ${location}`)
+  }
   const snapshotPathPattern = /^community\/content\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/index\.html$/i
   const snapshotFiles = new Map()
   for (const relativePath of files) {
@@ -1499,8 +996,6 @@ async function main() {
     'https://www.breadlab.ai/lab/',
     'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm',
     'https://www.breadlab.ai/privacy',
-    'https://www.breadlab.ai/benefits/',
-    'https://www.breadlab.ai/benefits/company/',
   ]) {
     if (!sitemapLocationSet.has(location)) fail(`sitemap.xml is missing key route: ${location}`)
   }
@@ -1527,7 +1022,7 @@ async function main() {
   }
 
   console.log(`Verified ${files.length} files in ${siteRoot}`)
-  console.log('Required Jekyll routes, community shells, legacy benefits entries, two canonical benefits routes, artifact integrity, canonical URLs, and leak checks passed.')
+  console.log('Required Jekyll routes, community shells, artifact integrity, canonical URLs, and leak checks passed.')
 }
 
 await main()

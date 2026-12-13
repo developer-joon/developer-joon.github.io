@@ -7,9 +7,6 @@ import { chmod, mkdtemp, open, readFile, readdir, rename, rm, rmdir, unlink, wri
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { validateOperatorBenefitV3ReleaseDescriptorShape, verifyOperatorBenefitV3ReleaseDescriptor } from './operator-benefit-v3-release-descriptor.mjs'
-import { bindReproducibleSite } from './data-atlas-build-provenance.mjs'
-import { LOW_END_MOBILE_PROFILE, PERFORMANCE_BUDGETS, siteSnapshotForRelease } from './verify-data-atlas-performance.mjs'
 import { resolveRepositoryHead } from './resolve-repository-head.mjs'
 
 const MODES = new Set(['local', 'development', 'production-readiness'])
@@ -21,9 +18,6 @@ const MANIFEST_INPUT_LIMIT = 1024 * 1024
 const readinessInputBindings = new WeakMap()
 const DATABASE_TEST_STEPS = new Set([
   'test-benefit-title-upgrade',
-  'test-benefit-seed-importer',
-  'test-opendart-benefit-importer',
-  'test-operator-benefit-importer',
   'test-storage-upgrade',
   'test-public-listing-upgrade',
   'test-community-snapshot-upgrade',
@@ -32,16 +26,10 @@ const DATABASE_TEST_STEPS = new Set([
 ])
 const MANDATORY_DATABASE_TEST_STEPS = new Set([
   'test-benefit-title-upgrade',
-  'test-benefit-seed-importer',
-  'test-opendart-benefit-importer',
-  'test-operator-benefit-importer',
   'test-database',
 ])
 const ORDERED_TRANSCRIPT_DATABASE_STEPS = new Set([
   'test-benefit-title-upgrade',
-  'test-benefit-seed-importer',
-  'test-opendart-benefit-importer',
-  'test-operator-benefit-importer',
 ])
 const CHILD_ENV_ALLOWLIST = Object.freeze([
   'PATH', 'HOME', 'USER', 'LOGNAME',
@@ -50,11 +38,6 @@ const CHILD_ENV_ALLOWLIST = Object.freeze([
   'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME',
   'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH',
 ])
-const SOURCE_CUSTODY_ENV = Object.freeze([
-  'DATA_ATLAS_REVIEW_ROOTS_JSON',
-  'DATA_ATLAS_REVIEW_ROOT',
-])
-const SOURCE_CUSTODY_ENV_LIMIT = 64 * 1024
 const HOSTED_LOCAL_ENV = [
   'SUPABASE_URL',
   'SUPABASE_PUBLISHABLE_KEY',
@@ -80,35 +63,13 @@ function deepFreeze(value) {
   return value
 }
 
-export function buildChildEnvironment(parentEnvironment = {}, stepEnvironment = {}, stepName) {
+export function buildChildEnvironment(parentEnvironment = {}, stepEnvironment = {}) {
   const child = {}
   for (const name of CHILD_ENV_ALLOWLIST) {
     if (typeof parentEnvironment[name] === 'string') child[name] = parentEnvironment[name]
   }
   for (const name of Object.keys(stepEnvironment)) {
-    if (name !== 'BENEFITS_CHROMIUM') throw new Error(`step environment override is forbidden: ${name}`)
-  }
-  if (Object.hasOwn(stepEnvironment, 'BENEFITS_CHROMIUM')) {
-    if (stepName !== 'test-benefits-browser') {
-      throw new Error('BENEFITS_CHROMIUM step environment is allowed only for test-benefits-browser')
-    }
-    const browser = stepEnvironment.BENEFITS_CHROMIUM
-    if (typeof browser !== 'string' || !path.isAbsolute(browser)) {
-      throw new Error('BENEFITS_CHROMIUM step environment must be an absolute path')
-    }
-    child.BENEFITS_CHROMIUM = browser
-  }
-  if (stepName === 'verify-data-atlas-source-decisions') {
-    const supplied = SOURCE_CUSTODY_ENV.filter(name => Object.hasOwn(parentEnvironment, name))
-    if (supplied.length !== 1) {
-      throw new Error('source custody environment requires exactly one DATA_ATLAS_REVIEW_ROOTS_JSON or DATA_ATLAS_REVIEW_ROOT variable')
-    }
-    const name = supplied[0]
-    const value = parentEnvironment[name]
-    if (typeof value !== 'string' || value.length < 1 || value.length > SOURCE_CUSTODY_ENV_LIMIT || /[\u0000-\u001f\u007f]/.test(value)) {
-      throw new Error(`${name} custody environment must be a bounded non-empty primitive string without control characters`)
-    }
-    child[name] = value
+    throw new Error(`step environment override is forbidden: ${name}`)
   }
   return child
 }
@@ -126,50 +87,21 @@ export function projectFingerprint(url) {
 function parseArgv(argv) {
   let mode = 'local'
   let evidencePath
-  let siteRoot
   const seen = new Set()
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index]
-    if (flag !== '--mode' && flag !== '--evidence' && flag !== '--site-root') throw new Error(`unsupported release option: ${flag}`)
+    if (flag !== '--mode' && flag !== '--evidence') throw new Error(`unsupported release option: ${flag}`)
     if (seen.has(flag)) throw new Error(`duplicate release option: ${flag}`)
     seen.add(flag)
     const value = argv[index + 1]
     if (value === undefined || value.startsWith('--')) throw new Error(`${flag} requires a value`)
     index += 1
     if (flag === '--mode') mode = value
-    else if (flag === '--evidence') evidencePath = value
-    else siteRoot = value
+    else evidencePath = value
   }
   if (!MODES.has(mode)) throw new Error(`unsupported release mode: ${mode}`)
   if (!evidencePath) throw new Error('--evidence must select an output outside the repository')
-  if (!siteRoot) throw new Error('--site-root is required for every release mode')
-  return { mode, evidencePath, siteRoot }
-}
-
-function validateSiteRoot(siteRoot, context) {
-  if (typeof siteRoot !== 'string' || !path.isAbsolute(siteRoot) || path.normalize(siteRoot) !== siteRoot) {
-    throw new Error('site root must be a canonical absolute path')
-  }
-  const parsed = path.parse(siteRoot)
-  let current = parsed.root
-  for (const component of siteRoot.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
-    current = path.join(current, component)
-    let entry
-    try { entry = context.lstatSync(current) } catch (error) {
-      if (error?.code === 'ENOENT') throw new Error('site root must be an existing directory')
-      throw error
-    }
-    if (entry.isSymbolicLink()) throw new Error('site root must have no symlink components')
-    if (!entry.isDirectory()) throw new Error('site root must be an existing directory')
-  }
-  const canonical = context.realpathSync(siteRoot)
-  if (canonical !== siteRoot) throw new Error('site root must resolve to one canonical root')
-  const repository = context.realpathSync(context.repoRoot)
-  const relative = path.relative(repository, canonical)
-  if (relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))) {
-    throw new Error('site root must resolve outside the repository')
-  }
-  return canonical
+  return { mode, evidencePath }
 }
 
 function requiredNodeVersion(packageJson) {
@@ -277,38 +209,6 @@ function validateInputEvidencePath(evidencePath, name, context) {
   }
 }
 
-function validateTrustedHandoffRoot(env, context) {
-  const handoffRoot = env.OPERATOR_PRIORITY_HANDOFF_ROOT
-  if (typeof handoffRoot !== 'string' || !path.isAbsolute(handoffRoot)
-    || path.normalize(handoffRoot) !== handoffRoot) {
-    throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must be a canonical absolute path')
-  }
-  const parsed = path.parse(handoffRoot)
-  let current = parsed.root
-  let rootStat
-  for (const component of handoffRoot.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
-    current = path.join(current, component)
-    try { rootStat = context.lstatSync(current) } catch (error) {
-      if (error?.code === 'ENOENT') throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must be an existing directory')
-      throw error
-    }
-    if (rootStat.isSymbolicLink()) throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must have no symlink components')
-    if (!rootStat.isDirectory()) throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must be an existing directory')
-  }
-  const canonical = context.realpathSync(handoffRoot)
-  if (canonical !== handoffRoot) throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must resolve to one canonical root')
-  rootStat ??= context.lstatSync(handoffRoot)
-  if (rootStat.uid !== process.getuid() || (rootStat.mode & 0o777) !== 0o700) {
-    throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must be current-UID-owned mode 0700')
-  }
-  const repository = context.realpathSync(context.repoRoot)
-  const relative = path.relative(repository, canonical)
-  if (relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))) {
-    throw new Error('OPERATOR_PRIORITY_HANDOFF_ROOT must resolve outside the repository')
-  }
-  return canonical
-}
-
 function parseFingerprint(value, name) {
   if (!SHA256.test(value ?? '')) throw new Error(`${name} must be a lowercase SHA-256 fingerprint`)
   return value
@@ -335,7 +235,7 @@ export function validateReleaseOptions(options, context) {
   }
   if (!MODES.has(options.mode)) throw new Error(`unsupported release mode: ${options.mode}`)
 
-  const commonKeys = ['evidencePath', 'mode', 'requiredNodeVersion', 'siteRoot']
+  const commonKeys = ['evidencePath', 'mode', 'requiredNodeVersion']
   const modeKeys = {
     local: commonKeys,
     development: [...commonKeys, 'projectFingerprint'],
@@ -346,10 +246,6 @@ export function validateReleaseOptions(options, context) {
       'localE2eEvidencePath',
       'developmentCloudIntegrationEvidencePath',
       'productionBackupEvidencePath',
-      'v3ReleaseDescriptorPath',
-      'v3ReleaseDescriptorSha256',
-      'v3ReleaseDescriptor',
-      'repoRoot',
     ],
   }
   if (JSON.stringify(Object.keys(options).sort()) !== JSON.stringify(modeKeys[options.mode].sort())) {
@@ -372,7 +268,6 @@ export function validateReleaseOptions(options, context) {
     mode: options.mode,
     evidencePath: canonicalEvidencePath,
     requiredNodeVersion: required,
-    siteRoot: validateSiteRoot(options.siteRoot, context),
   }
 
   const modeEnvironment = context.env ?? {}
@@ -430,12 +325,10 @@ export function validateReleaseOptions(options, context) {
     if (validated.developmentProjectFingerprint === validated.productionProjectFingerprint) {
       throw new Error('development and production project fingerprints must be distinct')
     }
-    const trustedHandoffRoot = validateTrustedHandoffRoot(modeEnvironment, context)
     const inputSpecs = [
       ['localE2eEvidencePath', 'LOCAL_E2E_EVIDENCE_PATH'],
       ['developmentCloudIntegrationEvidencePath', 'DEVELOPMENT_CLOUD_INTEGRATION_EVIDENCE_PATH'],
       ['productionBackupEvidencePath', 'PRODUCTION_BACKUP_EVIDENCE_PATH'],
-      ['v3ReleaseDescriptorPath', 'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH'],
     ]
     const boundInputs = new Map()
     for (const [key, label] of inputSpecs) {
@@ -447,33 +340,11 @@ export function validateReleaseOptions(options, context) {
       validated[key] = input.path
       boundInputs.set(input.path, input.contents)
     }
-    if (validated.v3ReleaseDescriptorPath !== path.join(trustedHandoffRoot, 'release', 'descriptor.json')) {
-      throw new Error('selected v3 release descriptor must use the fixed handoff leaf')
-    }
     if (validated.evidencePath === validated.localE2eEvidencePath
       || validated.evidencePath === validated.developmentCloudIntegrationEvidencePath
-      || validated.evidencePath === validated.productionBackupEvidencePath
-      || validated.evidencePath === validated.v3ReleaseDescriptorPath) {
+      || validated.evidencePath === validated.productionBackupEvidencePath) {
       throw new Error('selected output evidence must differ from production-readiness input evidence paths')
     }
-    validated.v3ReleaseDescriptorSha256 = parseFingerprint(
-      options.v3ReleaseDescriptorSha256,
-      'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256',
-    )
-    const descriptorBytes = boundInputs.get(validated.v3ReleaseDescriptorPath)
-    if (createHash('sha256').update(descriptorBytes).digest('hex') !== validated.v3ReleaseDescriptorSha256) {
-      throw new Error('selected v3 release descriptor pin mismatch')
-    }
-    let descriptor
-    try { descriptor = JSON.parse(descriptorBytes) } catch { throw new Error('selected v3 release evidence must be valid JSON') }
-    validateV3ReleaseEvidence(descriptor)
-    if (JSON.stringify(options.v3ReleaseDescriptor) !== JSON.stringify(descriptor)) {
-      throw new Error('selected v3 release descriptor does not match its approved bytes')
-    }
-    validated.v3ReleaseDescriptor = descriptor
-    const canonicalRepo = context.realpathSync(context.repoRoot)
-    if (options.repoRoot !== canonicalRepo) throw new Error('production readiness repository root must match the trusted repository')
-    validated.repoRoot = canonicalRepo
     readinessInputBindings.set(validated, boundInputs)
   }
 
@@ -481,7 +352,7 @@ export function validateReleaseOptions(options, context) {
 }
 
 export function parseReleaseOptions(argv, env, context) {
-  const { mode, evidencePath, siteRoot } = parseArgv(argv)
+  const { mode, evidencePath } = parseArgv(argv)
   rejectPrivilegedEnvironment(env)
 
   const required = requiredNodeVersion(context.packageJson)
@@ -489,8 +360,6 @@ export function parseReleaseOptions(argv, env, context) {
   const evidence = validateEvidencePath(evidencePath, context)
 
   const options = { mode, evidencePath: evidence, requiredNodeVersion: required }
-  const canonicalSiteRoot = validateSiteRoot(siteRoot, context)
-  options.siteRoot = canonicalSiteRoot
   if (mode === 'local') {
     const configured = HOSTED_LOCAL_ENV.find((name) => env[name])
     if (configured) throw new Error(`local mode rejects hosted Supabase configuration: ${configured}`)
@@ -531,28 +400,13 @@ export function parseReleaseOptions(argv, env, context) {
       'PRODUCTION_BACKUP_EVIDENCE_PATH',
       context,
     )
-    const selectedV3 = validateInputEvidencePath(
-      env.OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH,
-      'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_PATH',
-      context,
-    )
-    const selectedV3Pin=parseFingerprint(env.OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256,'OPERATOR_BENEFIT_V3_RELEASE_DESCRIPTOR_SHA256')
-    if(createHash('sha256').update(selectedV3.contents).digest('hex')!==selectedV3Pin)throw new Error('selected v3 release descriptor pin mismatch')
-    let selectedV3Evidence
-    try { selectedV3Evidence = JSON.parse(selectedV3.contents.toString('utf8')) } catch { throw new Error('selected v3 release evidence must be valid JSON') }
-    validateV3ReleaseEvidence(selectedV3Evidence)
     options.localE2eEvidencePath = localE2e.path
     options.developmentCloudIntegrationEvidencePath = developmentCloudIntegration.path
     options.productionBackupEvidencePath = productionBackup.path
-    options.v3ReleaseDescriptorPath = selectedV3.path
-    options.v3ReleaseDescriptorSha256 = selectedV3Pin
-    options.v3ReleaseDescriptor = selectedV3Evidence
-    options.repoRoot = realpathSync(context.repoRoot)
     readinessInputBindings.set(options, new Map([
       [localE2e.path, localE2e.contents],
       [developmentCloudIntegration.path, developmentCloudIntegration.contents],
       [productionBackup.path, productionBackup.contents],
-      [selectedV3.path, selectedV3.contents],
     ]))
   }
 
@@ -561,10 +415,6 @@ export function parseReleaseOptions(argv, env, context) {
 
 function step(name, command, args, environment = {}) {
   return { name, command, args, environment }
-}
-
-function timedStep(name, command, args) {
-  return { ...step(name, command, args), timeoutMs: 120_000 }
 }
 
 const RELEASE_DIRECTORY_PREFIX = 'breadlab-community-release-'
@@ -842,18 +692,9 @@ function localCoreSteps(workspace) {
   const { siteA, siteB, manifests } = workspace
   return [
     step('repository-preflight', 'git', ['status', '--porcelain']),
-    step('verify-benefit-claims-release', 'node', ['scripts/verify-benefit-claims-release.mjs']),
-    step('verify-operator-benefit-release', 'node', ['scripts/verify-operator-benefit-release.mjs']),
-    step('check-benefit-seed-generation', 'node', ['scripts/generate-benefit-directory-seed.mjs', '--check']),
-    step('verify-benefit-seed', 'node', ['scripts/verify-benefit-directory-seed.mjs']),
-    step('check-opendart-benefit-generation', 'node', ['scripts/generate-opendart-benefit-directory.mjs', '--check', '--source', 'docs/research/company-benefits/opendart/CORPCODE.zip', '--authority', 'docs/research/company-benefits/opendart/authority.json']),
-    step('verify-opendart-benefit-directory', 'node', ['scripts/verify-opendart-benefit-directory.mjs', '--source', 'docs/research/company-benefits/opendart/CORPCODE.zip', '--authority', 'docs/research/company-benefits/opendart/authority.json', '--bundle', 'supabase/fixtures/benefit-directory-opendart']),
     step('start-local-supabase', 'npm', ['--prefix', 'community-app', 'run', 'db:start']),
     step('reset-local-database', 'npm', ['--prefix', 'community-app', 'run', 'db:reset']),
     step('test-benefit-title-upgrade', 'npm', ['--prefix', 'community-app', 'run', 'db:test:benefit-title-upgrade']),
-    step('test-benefit-seed-importer', 'npm', ['--prefix', 'community-app', 'run', 'db:test:benefit-seed-importer']),
-    step('test-opendart-benefit-importer', 'npm', ['--prefix', 'community-app', 'run', 'db:test:opendart-benefit-importer']),
-    step('test-operator-benefit-importer', 'npm', ['--prefix', 'community-app', 'run', 'db:test:operator-benefit-importer']),
     step('test-storage-upgrade', 'npm', ['--prefix', 'community-app', 'run', 'db:test:storage-upgrade']),
     step('test-public-listing-upgrade', 'npm', ['--prefix', 'community-app', 'run', 'db:test:public-listing-upgrade']),
     step('test-community-snapshot-upgrade', 'npm', ['--prefix', 'community-app', 'run', 'db:test:community-snapshot-upgrade']),
@@ -868,12 +709,7 @@ function localCoreSteps(workspace) {
     step('test-node-scripts', 'node', [
       '--test',
       'scripts/build-definition.test.mjs',
-      'scripts/check-benefits-browser.test.mjs',
       'scripts/community-snapshots.test.mjs',
-      'scripts/assert-benefit-seed-target.test.mjs',
-      'scripts/verify-benefit-directory-seed.test.mjs',
-      'scripts/verify-benefit-claims-release.test.mjs',
-      'scripts/verify-operator-benefit-release.test.mjs',
       'scripts/verify-site.test.mjs',
     ]),
     step('build-site-a', './scripts/build-site-docker.sh', [siteA]),
@@ -881,36 +717,6 @@ function localCoreSteps(workspace) {
     step('verify-site-a', 'node', ['scripts/verify-site.mjs', siteA]),
     step('verify-site-b', 'node', ['scripts/verify-site.mjs', siteB]),
     step('verify-site-reproducibility', './scripts/verify-site-reproducibility.sh', [siteA, siteB, manifests]),
-    step('test-benefits-browser', 'node', [
-      'scripts/check-benefits-browser.mjs',
-      `${siteA}/community`,
-    ]),
-  ]
-}
-
-const DATA_ATLAS_SITE_STEPS = new Set([
-  'verify-data-atlas-immutable-artifacts',
-  'verify-data-atlas-active-pages',
-  'verify-data-atlas-seo',
-  'verify-data-atlas-privacy',
-  'verify-data-atlas-performance',
-  'scan-data-atlas-secrets',
-])
-
-const DATA_ATLAS_STEPS = new Set([
-  'verify-data-atlas-source-decisions',
-  ...DATA_ATLAS_SITE_STEPS,
-])
-
-function dataAtlasPreflightSteps(siteRoot) {
-  return [
-    timedStep('verify-data-atlas-source-decisions', 'node', ['scripts/verify-data-atlas-sources.mjs', 'data/data-atlas/sources.json']),
-    timedStep('verify-data-atlas-immutable-artifacts', 'node', ['scripts/verify-data-atlas-performance.mjs', '--artifacts', siteRoot]),
-    timedStep('verify-data-atlas-active-pages', 'node', ['scripts/verify-data-atlas-performance.mjs', '--active-pages', siteRoot]),
-    timedStep('verify-data-atlas-seo', 'node', ['scripts/verify-data-atlas-performance.mjs', '--seo', siteRoot]),
-    timedStep('verify-data-atlas-privacy', 'node', ['scripts/verify-data-atlas-performance.mjs', '--privacy', siteRoot]),
-    timedStep('verify-data-atlas-performance', 'node', ['scripts/verify-data-atlas-performance.mjs', siteRoot]),
-    timedStep('scan-data-atlas-secrets', 'node', ['scripts/verify-data-atlas-performance.mjs', '--secrets', siteRoot]),
   ]
 }
 
@@ -934,7 +740,6 @@ export function buildReleasePlan(
   } else {
     throw new Error(`unsupported release mode: ${options.mode}`)
   }
-  steps = [...dataAtlasPreflightSteps(options.siteRoot), ...steps]
   return deepFreeze({ mode: options.mode, evidencePath: options.evidencePath, workspace, steps })
 }
 
@@ -950,8 +755,6 @@ const EVIDENCE_KEYS = [
   'developmentProjectFingerprint',
   'productionProjectFingerprint',
   'artifactManifest',
-  'dataAtlasArtifact',
-  'dataAtlasChecks',
   'databaseTests',
   'readinessEvidence',
   'steps',
@@ -960,7 +763,6 @@ const EVIDENCE_KEYS = [
 const STEP_EVIDENCE_KEYS = ['name', 'status', 'startedAt', 'finishedAt', 'durationMs'].sort()
 const FAILURE_EVIDENCE_KEYS = ['step', 'kind', 'message'].sort()
 const ARTIFACT_MANIFEST_KEYS = ['sha256', 'fileCount'].sort()
-const DATA_ATLAS_ARTIFACT_KEYS = ['sha256', 'fileCount', 'directoryCount'].sort()
 const DATABASE_TESTS_KEYS = ['steps', 'total'].sort()
 const DATABASE_TEST_KEYS = ['name', 'count'].sort()
 const READINESS_COMMON_KEYS = ['schemaVersion', 'type', 'mode', 'status', 'revision', 'finishedAt']
@@ -991,93 +793,13 @@ function validTime(value) {
   return !Number.isNaN(milliseconds) && new Date(milliseconds).toISOString() === value
 }
 
-const DATA_ATLAS_CHECK_KEYS = ['provenance', 'sourceDecisions', 'immutableArtifacts', 'activePages', 'seo', 'privacy', 'performance', 'secrets'].sort()
-const SERVICE_NAME = /^(?:company-employment|certifications|apartments|support-programs|medical-costs)$/
-const boundedCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 20_000
-function assertSiteBinding(report, label) {
-  if (!SHA256.test(report.siteSha256 ?? '') || !boundedCount(report.fileCount) || report.fileCount < 1 || !boundedCount(report.directoryCount) || report.directoryCount < 1) throw new Error(`${label} report has an invalid site binding`)
-}
-function validateServiceRows(rows, keys, label) {
-  if (!Array.isArray(rows) || rows.length < 1 || rows.length > 5) throw new Error(`${label} service report is invalid`)
-  const names = new Set()
-  for (const row of rows) {
-    exactKeys(row, keys, label)
-    if (!SERVICE_NAME.test(row.service ?? '') || names.has(row.service) || typeof row.datasetVersion !== 'string' || row.datasetVersion.length > 128) throw new Error(`${label} service binding is invalid`)
-    names.add(row.service)
-  }
-}
-function validateDataAtlasChecks(checks, revision, artifact, releaseStatus, artifactManifest) {
-  if (checks === null) {
-    if (releaseStatus === 'passed') throw new Error('passed release evidence requires complete Data Atlas checks')
-    return
-  }
-  exactKeys(checks, DATA_ATLAS_CHECK_KEYS, 'Data Atlas checks')
-  const provenance = checks.provenance
-  exactKeys(provenance, ['status', 'revision', 'payloadSha256', 'payloadFileCount', 'payloadDirectoryCount', 'manifestSha256'].sort(), 'Data Atlas provenance')
-  if (releaseStatus !== 'passed' || provenance.manifestSha256 !== artifactManifest?.sha256 || provenance.status !== 'passed' || provenance.revision !== revision || !SHA256.test(provenance.payloadSha256 ?? '') || !boundedCount(provenance.payloadFileCount) || !boundedCount(provenance.payloadDirectoryCount) || !SHA256.test(provenance.manifestSha256 ?? '')
-    || provenance.payloadSha256 !== artifact?.sha256 || provenance.payloadFileCount !== artifact?.fileCount || provenance.payloadDirectoryCount !== artifact?.directoryCount) throw new Error('Data Atlas provenance is invalid')
-  const source = checks.sourceDecisions
-  exactKeys(source, ['status', 'registrySha256', 'sourceCount', 'approvedCount'].sort(), 'Data Atlas source decisions')
-  if (source.status !== 'passed' || !SHA256.test(source.registrySha256 ?? '') || !boundedCount(source.sourceCount) || !boundedCount(source.approvedCount) || source.approvedCount > source.sourceCount) throw new Error('Data Atlas source decision result is invalid')
-  const immutable = checks.immutableArtifacts
-  exactKeys(immutable, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'services'].sort(), 'Data Atlas immutable artifacts')
-  assertSiteBinding(immutable, 'Data Atlas immutable artifacts')
-  validateServiceRows(immutable.services, ['service', 'datasetVersion', 'pointerSha256', 'manifestSha256', 'verifierReceiptSha256', 'pageReceiptsSha256', 'pages', 'records'].sort(), 'Data Atlas immutable artifact')
-  for (const row of immutable.services) if (![row.pointerSha256, row.manifestSha256, row.verifierReceiptSha256, row.pageReceiptsSha256].every(value => SHA256.test(value ?? '')) || !boundedCount(row.pages) || !boundedCount(row.records)) throw new Error('Data Atlas immutable artifact details are invalid')
-  const active = checks.activePages
-  exactKeys(active, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'services', 'pages'].sort(), 'Data Atlas active pages')
-  assertSiteBinding(active, 'Data Atlas active pages')
-  validateServiceRows(active.services, ['service', 'datasetVersion', 'pages'].sort(), 'Data Atlas active pages')
-  if (!boundedCount(active.pages) || active.services.some(row => !boundedCount(row.pages)) || active.services.reduce((sum, row) => sum + row.pages, 0) !== active.pages) throw new Error('Data Atlas active page counts are invalid')
-  const serviceBindings = rows => rows.map(({ service, datasetVersion, pages }) => ({ service, datasetVersion, pages })).sort((a, b) => a.service.localeCompare(b.service))
-  if (JSON.stringify(serviceBindings(immutable.services)) !== JSON.stringify(serviceBindings(active.services))) throw new Error('Data Atlas active pages do not match immutable artifacts')
-  const seo = checks.seo
-  exactKeys(seo, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'services', 'pages', 'indexable'].sort(), 'Data Atlas SEO')
-  assertSiteBinding(seo, 'Data Atlas SEO')
-  if (![seo.services, seo.pages, seo.indexable].every(boundedCount) || seo.services !== immutable.services.length || seo.pages !== active.pages || seo.indexable > seo.pages) throw new Error('Data Atlas SEO result is invalid')
-  for (const [key, label] of [['privacy', 'privacy'], ['secrets', 'secret']]) {
-    const report = checks[key]
-    exactKeys(report, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'checkedFiles'].sort(), `Data Atlas ${label}`)
-    assertSiteBinding(report, `Data Atlas ${label}`)
-    if (report.status !== 'passed' || !boundedCount(report.checkedFiles) || report.checkedFiles !== artifact?.fileCount) throw new Error(`Data Atlas ${label} result is invalid`)
-  }
-  const performance = checks.performance
-  exactKeys(performance, ['status', 'siteSha256', 'fileCount', 'directoryCount', 'services', 'versions', 'budgets', 'gzip', 'browser'].sort(), 'Data Atlas performance')
-  assertSiteBinding(performance, 'Data Atlas performance')
-  if (performance.services !== immutable.services.length || performance.versions !== immutable.services.length || JSON.stringify(performance.budgets) !== JSON.stringify(PERFORMANCE_BUDGETS)) throw new Error('Data Atlas performance summary is invalid')
-  exactKeys(performance.gzip, ['searchIndexes', 'resultShards', 'detailRecords', 'hubJavaScript'].sort(), 'Data Atlas gzip')
-  for (const values of Object.values(performance.gzip)) if (!Array.isArray(values) || values.length > 20_000 || values.some(value => !boundedCount(value))) throw new Error('Data Atlas gzip samples are invalid')
-  exactKeys(performance.browser, ['profile', 'samples'].sort(), 'Data Atlas browser performance')
-  if (JSON.stringify(performance.browser.profile) !== JSON.stringify(LOW_END_MOBILE_PROFILE)) throw new Error('Data Atlas browser profile is invalid')
-  exactKeys(performance.browser.samples, ['initialInteractionMs', 'searchLatencyMs', 'peakHeapBytes', 'sampledPeakHeapBytes', 'heapSampleIntervalMs', 'artifactRequestPaths'].sort(), 'Data Atlas browser samples')
-  const samples = performance.browser.samples
-  if (![samples.initialInteractionMs, samples.searchLatencyMs, samples.peakHeapBytes, samples.sampledPeakHeapBytes, samples.heapSampleIntervalMs].every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)
-    || samples.heapSampleIntervalMs <= 0 || samples.heapSampleIntervalMs > 10
-    || !Array.isArray(samples.artifactRequestPaths) || samples.artifactRequestPaths.length < 1 || samples.artifactRequestPaths.length > 2
-    || samples.artifactRequestPaths.some(value => typeof value !== 'string' || value.startsWith('/') || value.includes('?') || value.includes('#') || value.includes('..'))
-    || samples.initialInteractionMs > PERFORMANCE_BUDGETS.initialInteractionMs || samples.searchLatencyMs > PERFORMANCE_BUDGETS.searchLatencyMs
-    || Math.max(samples.peakHeapBytes, samples.sampledPeakHeapBytes) > PERFORMANCE_BUDGETS.peakHeapBytes) throw new Error('Data Atlas browser samples exceed budget')
-  for (const report of [immutable, active, seo, checks.privacy, performance, checks.secrets]) if (report.status !== 'passed' || report.siteSha256 !== artifact?.sha256 || report.fileCount !== artifact?.fileCount || report.directoryCount !== artifact?.directoryCount) throw new Error('Data Atlas stage reports must bind the exact same site artifact')
-}
-
-export function validateV3ReleaseEvidence(evidence){
-  try{return validateOperatorBenefitV3ReleaseDescriptorShape(evidence)}catch{throw new Error('v3 release gate rejected')}
-}
-
-export function validateSelectedV3Release(options,evidence){
-  if(options?.mode&&options.mode!=='production-readiness')return null
-  if(!evidence)throw new Error('v3 release gate rejected: selected evidence required')
-  return validateV3ReleaseEvidence(evidence)
-}
-
 function validateCanonicalEvidenceSteps(evidence) {
-  const canonical = buildReleasePlan({ mode: evidence.mode, siteRoot: '/canonical-site', evidencePath: '/canonical-evidence' }).steps.map(({ name }) => name)
+  const canonical = buildReleasePlan({ mode: evidence.mode, evidencePath: '/canonical-evidence' }).steps.map(({ name }) => name)
   const observed = evidence.steps.map(({ name }) => name)
   const cleanupAllowed = evidence.mode === 'local' || evidence.mode === 'development'
   const hasCleanup = observed.at(-1) === 'cleanup-local-supabase'
   if (hasCleanup && !cleanupAllowed) throw new Error('release evidence canonical step sequence forbids cleanup in this mode')
   const executed = hasCleanup ? observed.slice(0, -1) : observed
-  if (hasCleanup && executed.length <= DATA_ATLAS_STEPS.size) throw new Error('cleanup evidence is allowed only after the existing release gate starts')
   if (executed.some((name, index) => name !== canonical[index]) || executed.length > canonical.length) {
     throw new Error('release evidence must contain the canonical step sequence')
   }
@@ -1143,20 +865,6 @@ export function validateEvidence(evidence) {
       throw new Error('release evidence artifactManifest is invalid')
     }
   }
-  if (evidence.dataAtlasArtifact !== null) {
-    exactKeys(evidence.dataAtlasArtifact, DATA_ATLAS_ARTIFACT_KEYS, 'Data Atlas artifact')
-    if (!SHA256.test(evidence.dataAtlasArtifact.sha256)
-      || !Number.isSafeInteger(evidence.dataAtlasArtifact.fileCount)
-      || evidence.dataAtlasArtifact.fileCount < 1
-      || !Number.isSafeInteger(evidence.dataAtlasArtifact.directoryCount)
-      || evidence.dataAtlasArtifact.directoryCount < 1) {
-      throw new Error('release evidence dataAtlasArtifact is invalid')
-    }
-  }
-  if (evidence.status === 'passed' && evidence.dataAtlasArtifact === null) {
-    throw new Error('passed Data Atlas release evidence requires an artifact binding')
-  }
-  validateDataAtlasChecks(evidence.dataAtlasChecks, evidence.revision, evidence.dataAtlasArtifact, evidence.status, evidence.artifactManifest)
   if (evidence.databaseTests !== null) {
     exactKeys(evidence.databaseTests, DATABASE_TESTS_KEYS, 'database tests')
     if (!Array.isArray(evidence.databaseTests.steps) || evidence.databaseTests.steps.length === 0) {
@@ -1398,15 +1106,6 @@ async function validateProductionReadinessEvidence(options, filesystem, revision
       ...(expected.backupChecksum ? { backupChecksum: evidence.backupChecksum } : {}),
     }
   }
-  try {
-    const selectedBytes=await readBoundedFile(filesystem,options.v3ReleaseDescriptorPath,READINESS_INPUT_LIMIT)
-    const selected=JSON.parse(selectedBytes.toString('utf8'))
-    validateV3ReleaseEvidence(selected)
-    if(JSON.stringify(selected)!==JSON.stringify(options.v3ReleaseDescriptor))throw new Error('selected v3 release descriptor changed')
-    await verifyOperatorBenefitV3ReleaseDescriptor({descriptorPath:options.v3ReleaseDescriptorPath,descriptorSha256:options.v3ReleaseDescriptorSha256,repoRoot:options.repoRoot,head:revision})
-  } catch(error) {
-    throw new ReleaseFailure('validate-production-readiness-evidence','evidence',error.message)
-  }
   return { code: 0, readinessEvidence }
 }
 
@@ -1506,9 +1205,6 @@ export function databaseTestCount(stepName, result) {
   })
   const streams = streamValues.map((value) => value.split('\n'))
   const lines = streams.flat()
-  if (stepName === 'test-operator-benefit-importer' && streamValues[1].length !== 0) {
-    throw new ReleaseFailure(stepName, 'evidence', `${stepName} strict protocol forbids every stderr event`)
-  }
   if (ORDERED_TRANSCRIPT_DATABASE_STEPS.has(stepName)) {
     validateMandatoryOrderedTranscript(stepName, result, streamValues)
   }
@@ -1615,44 +1311,6 @@ function isExecutableFile(candidate) {
   }
 }
 
-const BROWSER_COMMANDS = [
-  'chromium',
-  'chromium-browser',
-  'google-chrome',
-  'google-chrome-stable',
-]
-const BROWSER_ABSOLUTE_CANDIDATES = [
-  '/usr/bin/chromium',
-  '/usr/bin/chromium-browser',
-  '/usr/bin/google-chrome',
-  '/usr/bin/google-chrome-stable',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-]
-
-export function resolveBrowserExecutable(env = process.env) {
-  if (env.BENEFITS_CHROMIUM) {
-    const explicit = path.resolve(env.BENEFITS_CHROMIUM)
-    if (!isExecutableFile(explicit)) {
-      throw new Error('BENEFITS_CHROMIUM must name an executable regular file')
-    }
-    return realpathSync(explicit)
-  }
-  const executablePaths = env.PATH?.split(path.delimiter).filter(Boolean) ?? []
-  const candidates = [
-    ...BROWSER_ABSOLUTE_CANDIDATES,
-    ...BROWSER_COMMANDS.flatMap((command) =>
-      executablePaths.map((directory) => path.join(directory, command)),
-    ),
-  ]
-  const discovered = candidates.find(isExecutableFile)
-  if (!discovered) {
-    throw new Error(
-      'no supported Chromium executable found; install chromium/google-chrome or set BENEFITS_CHROMIUM to an executable path',
-    )
-  }
-  return realpathSync(discovered)
-}
-
 export function defaultExecutablePreflight(plan, repoRoot, env = process.env) {
   const executablePaths = env.PATH?.split(path.delimiter).filter(Boolean) ?? []
   const resolved = new Map()
@@ -1675,13 +1333,6 @@ export function defaultExecutablePreflight(plan, repoRoot, env = process.env) {
       )
     }
     resolved.set(command, realpathSync(executable))
-  }
-  if (plan.steps.some(({ name }) => name === 'test-benefits-browser')) {
-    try {
-      resolved.set('BENEFITS_CHROMIUM', resolveBrowserExecutable(env))
-    } catch (error) {
-      throw new ReleaseFailure('repository-preflight', 'preflight', error.message)
-    }
   }
   return resolved
 }
@@ -1945,7 +1596,6 @@ async function runReleaseGateCore(options, dependencies = {}) {
     options.localE2eEvidencePath,
     options.developmentCloudIntegrationEvidencePath,
     options.productionBackupEvidencePath,
-    options.v3ReleaseDescriptorPath,
   ].filter(Boolean)
   if (inputEvidencePaths.includes(options.evidencePath)) {
     throw new Error('selected output evidence must differ from production-readiness input evidence paths')
@@ -2004,13 +1654,10 @@ async function runReleaseGateCore(options, dependencies = {}) {
 
   const steps = []
   let artifactManifest = null
-  let dataAtlasArtifact = null
-  const dataAtlasChecks = {}
   let readinessEvidence = null
   const databaseTestSteps = []
   let primaryFailure
   let cleanupFailure
-  let existingGateStarted = false
   let resolvedExecutables
 
   if (usesDefaultRunner) {
@@ -2040,12 +1687,6 @@ async function runReleaseGateCore(options, dependencies = {}) {
         const resolvedStep = {
           ...releaseStep,
           command: resolvedExecutables?.get(releaseStep.command) ?? releaseStep.command,
-          environment: releaseStep.name === 'test-benefits-browser'
-            ? {
-                ...releaseStep.environment,
-                BENEFITS_CHROMIUM: resolvedExecutables?.get('BENEFITS_CHROMIUM'),
-              }
-            : releaseStep.environment,
         }
         result = releaseStep.name === 'development-read-only-health'
           ? await runHostedProbes(options, dependencies)
@@ -2055,29 +1696,6 @@ async function runReleaseGateCore(options, dependencies = {}) {
         throw new ReleaseFailure(releaseStep.name, 'signal', `release gate aborted by ${dependencies.signal.reason ?? 'signal'}`)
       }
       if (result?.code !== 0) throw safeFailure(releaseStep, result)
-      if (DATA_ATLAS_STEPS.has(releaseStep.name)) {
-        let report = result.report
-        if (!report) {
-          try { report = JSON.parse(result.stdout?.trim() ?? '') } catch {
-            throw new ReleaseFailure(releaseStep.name, 'evidence', 'Data Atlas check output is not valid JSON')
-          }
-        }
-        const snapshot = await siteSnapshotForRelease(options.siteRoot)
-        const observed = { sha256: snapshot.siteSha256, fileCount: snapshot.fileCount, directoryCount: snapshot.directoryCount }
-        if (dataAtlasArtifact !== null && JSON.stringify(dataAtlasArtifact) !== JSON.stringify(observed)) throw new ReleaseFailure(releaseStep.name, 'evidence', 'site artifact changed between Data Atlas checks')
-        dataAtlasArtifact = observed
-        if (DATA_ATLAS_SITE_STEPS.has(releaseStep.name) && (report?.siteSha256 !== observed.sha256 || report?.fileCount !== observed.fileCount || report?.directoryCount !== observed.directoryCount)) throw new ReleaseFailure(releaseStep.name, 'evidence', 'Data Atlas check output lacks the exact artifact binding')
-        const key = ({
-          'verify-data-atlas-source-decisions': 'sourceDecisions',
-          'verify-data-atlas-immutable-artifacts': 'immutableArtifacts',
-          'verify-data-atlas-active-pages': 'activePages',
-          'verify-data-atlas-seo': 'seo',
-          'verify-data-atlas-privacy': 'privacy',
-          'verify-data-atlas-performance': 'performance',
-          'scan-data-atlas-secrets': 'secrets',
-        })[releaseStep.name]
-        dataAtlasChecks[key] = report
-      }
       if (releaseStep.name === 'repository-preflight' && result.stdout?.trim()) {
         throw new ReleaseFailure(releaseStep.name, 'preflight', 'repository-preflight requires a clean Git working tree')
       }
@@ -2112,13 +1730,6 @@ async function runReleaseGateCore(options, dependencies = {}) {
         } catch (error) {
           throw new ReleaseFailure(releaseStep.name, 'evidence', error.message)
         }
-        const payloadBinding = await bindReproducibleSite(plan.workspace.siteA, options.siteRoot)
-        dataAtlasChecks.provenance = {
-          status: 'passed',
-          revision,
-          ...payloadBinding,
-          manifestSha256: artifactManifest.sha256,
-        }
       }
       if (!ignoreAbort && dependencies.signal?.aborted) {
         throw new ReleaseFailure(releaseStep.name, 'signal', `release gate aborted by ${dependencies.signal.reason ?? 'signal'}`)
@@ -2141,16 +1752,11 @@ async function runReleaseGateCore(options, dependencies = {}) {
 
   try {
     if (primaryFailure) throw primaryFailure
-    for (const releaseStep of plan.steps) {
-      if (!DATA_ATLAS_STEPS.has(releaseStep.name)) existingGateStarted = true
-      await execute(releaseStep)
-    }
-    validateSelectedV3Release(options,options.v3ReleaseDescriptor)
+    for (const releaseStep of plan.steps) await execute(releaseStep)
   } catch (error) {
     primaryFailure = error
   } finally {
-    if ((options.mode === 'local' || options.mode === 'development')
-      && (!options.siteRoot || existingGateStarted)) {
+    if (options.mode === 'local' || options.mode === 'development') {
       try {
         await execute(cleanupStep(), { ignoreAbort: true })
       } catch (error) {
@@ -2180,8 +1786,6 @@ async function runReleaseGateCore(options, dependencies = {}) {
     developmentProjectFingerprint: options.developmentProjectFingerprint ?? options.projectFingerprint ?? null,
     productionProjectFingerprint: options.productionProjectFingerprint ?? null,
     artifactManifest,
-    dataAtlasArtifact,
-    dataAtlasChecks: !failure && Object.keys(dataAtlasChecks).length === DATA_ATLAS_CHECK_KEYS.length ? dataAtlasChecks : null,
     databaseTests: databaseTestSteps.length > 0
       ? {
           steps: databaseTestSteps,
