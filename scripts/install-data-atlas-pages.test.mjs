@@ -121,15 +121,18 @@ async function candidateFixture(options = {}) {
 }
 
 async function fixture(options = {}) {
-  const { f, candidate } = await candidateFixture(options)
+  const { embedAuthority = true, ...candidateOptions } = options
+  const { f, candidate } = await candidateFixture(candidateOptions)
   const receiptOut = path.join(f.receipts, 'v1.json')
   await publish(['--candidate', candidate.candidate, '--public-root', f.publicRoot, '--source-registry', f.registryPath, '--decision-set', candidate.decisionSetPath, '--receipt-out', receiptOut])
   const site = path.join(f.root, 'site')
   await mkdir(site)
   await rename(f.publicRoot, path.join(site, 'data-artifacts'))
   const publishedServiceRoot = path.join(site, 'data-artifacts/certifications')
-  await cp(candidate.decisionSetPath, path.join(publishedServiceRoot, 'source-decision-set.json'))
-  await cp(f.registryPath, path.join(publishedServiceRoot, 'source-registry.json'))
+  if (embedAuthority) {
+    await cp(candidate.decisionSetPath, path.join(publishedServiceRoot, 'source-decision-set.json'))
+    await cp(f.registryPath, path.join(publishedServiceRoot, 'source-registry.json'))
+  }
   await writeFile(path.join(site, 'sitemap.xml'), sitemapBase)
   return { ...f, site, candidate, run(env = {}) {
     return spawnSync(process.execPath, [installer, '--site-root', site, '--source-registry', f.registryPath], { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, ...env } })
@@ -231,6 +234,29 @@ test('verified certification projection is metadata and cannot contribute record
   assert.ok(sitemap.indexOf('https://www.breadlab.ai/') < sitemap.indexOf('/data/certifications/alpha/'))
 })
 
+test('installs the real publication shape without public copies of private authority files', async t => {
+  const f = await fixture({ embedAuthority: false }); t.after(() => f.cleanup())
+  const result = f.run()
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(await readFile(path.join(f.site, 'data/certifications/alpha/index.html'), 'utf8'), await readFile(path.join(f.site, 'data-artifacts/certifications/v1/pages/certifications/alpha/index.html'), 'utf8'))
+  await assert.rejects(stat(path.join(f.site, 'data-artifacts/certifications/source-decision-set.json')))
+  await assert.rejects(stat(path.join(f.site, 'data-artifacts/certifications/source-registry.json')))
+})
+
+test('installs the tracked production certification artifact with its calendar metadata member', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'atlas-install-production-')); t.after(() => rm(root, { recursive: true, force: true }))
+  const site = path.join(root, 'site')
+  await mkdir(path.join(site, 'data-artifacts'), { recursive: true })
+  await cp(path.join(repoRoot, 'community-app/public/data-artifacts/certifications'), path.join(site, 'data-artifacts/certifications'), { recursive: true })
+  await writeFile(path.join(site, 'sitemap.xml'), sitemapBase)
+  const result = spawnSync(process.execPath, [installer, '--site-root', site, '--source-registry', path.join(repoRoot, 'data/data-atlas/sources.json')], { cwd: repoRoot, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  await assert.rejects(stat(path.join(site, 'data/certifications/calendar/index.html')))
+  assert.equal((await readdir(path.join(site, 'data/certifications'))).length, 513)
+  const sitemap = await readFile(path.join(site, 'sitemap.xml'), 'utf8')
+  assert.equal((sitemap.match(/<loc>https:\/\/www\.breadlab\.ai\/data\/certifications\/hrdkorea-/g) ?? []).length, 513)
+})
+
 test('is an exact no-op when data-artifacts is absent', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'atlas-install-empty-')); t.after(() => rm(root, { recursive: true, force: true }))
   const sitemap = path.join(root, 'sitemap.xml'); await writeFile(sitemap, sitemapBase)
@@ -251,14 +277,14 @@ test('installs truthful pages but omits unavailable or out-of-scope records from
   }
 })
 
-test('requires every exact source to be same-service approved with normalize and redistribute for sitemap eligibility', async t => {
+test('rejects a registry that no longer matches the published certification authority', async t => {
   const f = await fixture(); t.after(() => f.cleanup())
   const registry = JSON.parse(await readFile(f.registryPath, 'utf8'))
   registry.sources[0].reviewSeal.permissions.redistribute = false
   await writeFile(f.registryPath, json(registry))
   const result = f.run()
-  assert.equal(result.status, 0, result.stderr)
-  await stat(path.join(f.site, 'data/certifications/alpha/index.html'))
+  assert.notEqual(result.status, 0)
+  await assert.rejects(stat(path.join(f.site, 'data/certifications/alpha/index.html')))
   assert.equal(await readFile(path.join(f.site, 'sitemap.xml'), 'utf8'), sitemapBase)
 })
 
@@ -403,7 +429,10 @@ test('keeps an earlier committed service when a later service transaction fails'
   await mkdir(path.dirname(nextSource), { recursive: true })
   await cp(path.join(context.root, ...oldPagePath.split('/')), nextSource)
   const registry = structuredClone(first.registry)
-  registry.sources[0].service = 'apartments'
+  for (const source of registry.sources) source.service = 'apartments'
+  assert.match(committedSitemap.toString('utf8'), /data\/certifications\/alpha/)
+  const secondPlans = installerModule.buildInstallPlan({ siteRoot: f.site, service: 'apartments', context })
+  assert.deepEqual(secondPlans.map(plan => [plan.record?.recordState ?? null, plan.routeText]), [['in_scope', 'apartments/alpha']])
   const previousFault = process.env.DATA_ATLAS_INSTALL_FAULT
   process.env.DATA_ATLAS_INSTALL_FAULT = 'sitemap-rename'
   try {
@@ -583,21 +612,22 @@ test('rejects every existing destination kind, including byte-identical files', 
   }
 })
 
-test('source approval, service, and permission mutations omit sitemap listing but still install truthful pages', async t => {
+test('source approval, service, permission, and decision mutations fail before page installation', async t => {
   const mutations = [
     ['research', source => { source.status = 'research'; source.reviewSeal = null }],
     ['blocked', source => { source.status = 'blocked' }],
     ['wrong-service', source => { source.service = 'apartments' }],
     ['normalize-denied', source => { source.reviewSeal.permissions.normalize = false }],
     ['redistribute-denied', source => { source.reviewSeal.permissions.redistribute = false }],
+    ['decision-resealed', source => { source.reviewSeal.decisionSha256 = 'f'.repeat(64) }],
   ]
   for (const [label, mutate] of mutations) {
     const f = await fixture(); t.after(() => f.cleanup())
     const registry = JSON.parse(await readFile(f.registryPath, 'utf8')); mutate(registry.sources[0])
     await writeFile(f.registryPath, json(registry))
     const result = f.run()
-    assert.equal(result.status, 0, `${label}: ${result.stderr}`)
-    await stat(path.join(f.site, 'data/certifications/alpha/index.html'))
+    assert.notEqual(result.status, 0, label)
+    await assert.rejects(stat(path.join(f.site, 'data/certifications/alpha/index.html')), undefined, label)
     assert.equal(await readFile(path.join(f.site, 'sitemap.xml'), 'utf8'), sitemapBase, label)
   }
 })

@@ -8,7 +8,7 @@ import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { canonicalJsonBytes } from '../verify-data-atlas-artifacts.mjs'
-import { certificationProductionReceiptValidator, renderCertification, renderOfficialHref, resolveRepositoryHead, walkBoundedInventory } from './certification.mjs'
+import { certificationProductionReceiptValidator, renderCertification, renderOfficialHref, renderProductionHtml, resolveRepositoryHead, walkBoundedInventory } from './certification.mjs'
 import { classifyIndexablePolicyOnly, verifyDetailDocument } from '../verify-data-atlas-seo.mjs'
 
 const root = path.resolve(import.meta.dirname, '../..')
@@ -386,6 +386,20 @@ test('shared rename helper permits certification names only and preserves no-rep
 
 test('shared bounded inventory and safe repository resolver remain available',async()=>{
   assert.match(resolveRepositoryHead(root),/^[a-f0-9]{40}$/);const t=await mkdtemp(path.join(os.tmpdir(),'cert-walk-'));try{await writeFile(path.join(t,'a'),'a');assert.deepEqual(walkBoundedInventory(t,{maxEntries:1,maxDepth:1,maxTotalBytes:1}),{files:['a'],directories:[],totalBytes:1,entries:1});assert.throws(()=>walkBoundedInventory(t,{maxEntries:0}),/rendering-failed/)}finally{await rm(t,{recursive:true,force:true})}
+})
+
+test('production metadata HTML satisfies the indexable detail contract', async () => {
+  const artifactRoot=path.join(root,'community-app/public/data-artifacts/certifications/2026-12-12-certifications-v3')
+  const manifest=JSON.parse(await readFile(path.join(artifactRoot,'manifest.json')))
+  const record=JSON.parse(await readFile(path.join(artifactRoot,'shards/0000.json'))).records[0]
+  const htmlBytes=renderProductionHtml(record,manifest.generatedAt)
+  const registry=JSON.parse(await readFile(path.join(root,'data/data-atlas/sources.json')))
+  const sources=new Map(registry.sources.map(source=>[source.sourceId,source]))
+  const route=`/data/certifications/${record.id}/`,canonical=`https://www.breadlab.ai${route}`
+  const page={path:`pages/certifications/${record.id}/index.html`,datasetVersion:manifest.datasetVersion,recordId:record.id,recordSha256:sha(canonicalJsonBytes(record)),htmlSha256:sha(htmlBytes)}
+  const descriptor={path:page.path,schemaVersion:'page-html-v1',sha256:page.htmlSha256,byteCount:htmlBytes.length}
+  assert.equal(classifyIndexablePolicyOnly({manifest,record,sources}),true)
+  assert.doesNotThrow(()=>verifyDetailDocument({htmlBytes,route,canonical,service:'certifications',manifest,record,page,descriptor,sources,indexable:true}))
 })
 
 test('production receipt validates exact source authority and inventory pins', async () => {
