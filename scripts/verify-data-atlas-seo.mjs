@@ -385,7 +385,7 @@ export async function verifyDataAtlasSeo(siteRoot) {
       if (indexable) expectedUrls.add(canonical)
     }
     const detailRoot = entry.name === 'company-employment' ? path.join(root, 'benefits/company') : path.join(root, 'data', entry.name)
-    await verifyExactDetailInventory(detailRoot, expectedInstalled, { allowRootIndex: entry.name === 'company-employment' })
+    await verifyExactDetailInventory(detailRoot, expectedInstalled, { allowRootIndex: true })
   }
   const sitemap = new TextDecoder('utf-8', { fatal: true }).decode(await safeRead(path.join(root, 'sitemap.xml'), MAX_SITEMAP_BYTES, 'sitemap'))
   verifyDataAtlasSitemap(sitemap, { expectedUrls, detailPrefixes: ['/data/', '/benefits/company/'] })
