@@ -67,7 +67,9 @@ export async function readArtifactDescriptor(
   if (signal.aborted) return await reject()
   if (!response.ok || response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') return await reject()
   const declared = response.headers.get('content-length')
-  if (descriptor.byteCount > limit || (declared !== null && (!/^\d+$/.test(declared) || Number(declared) !== descriptor.byteCount))) return await reject()
+  const contentEncoding = response.headers.get('content-encoding')?.trim().toLowerCase()
+  const browserDecoded = contentEncoding !== undefined && contentEncoding !== '' && contentEncoding !== 'identity'
+  if (descriptor.byteCount > limit || (declared !== null && (!/^\d+$/.test(declared) || BigInt(declared) > BigInt(limit) || (!browserDecoded && Number(declared) !== descriptor.byteCount)))) return await reject()
   if (!response.body) throw new ArtifactDescriptorFailure('corrupt')
   const reader = response.body.getReader()
   let cancellation: Promise<void> | null = null

@@ -36,7 +36,8 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 describe('CertificationsPage', () => {
   it('defines a truthful dedicated shell and keeps the concrete client out of the home entry graph', () => {
     const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8')
-    expect(read('data-root/certifications/index.html')).toContain('<title>국가기술자격 검색 · 준비 중 · Data Atlas</title>')
+    expect(read('data-root/certifications/index.html')).toContain('<title>국가기술자격 검색 · Data Atlas</title>')
+    expect(read('data-root/certifications/index.html')).not.toContain('현재는 준비 중입니다.')
     expect(read('data-root/certifications/index.html')).toContain('/src/certifications-main.tsx')
     expect(read('src/certifications-main.tsx')).toContain("from './dataAtlas/certificationsClient'")
     expect(read('src/data-main.tsx')).not.toContain('certificationsClient')
