@@ -75,7 +75,7 @@ describe('certifications artifact client', () => {
       return response(payload)
     })
     const signal = new AbortController().signal
-    const result = await createCertificationsClient({ fetcher, digest, loadArtifact: loadDataAtlasArtifact }).search('정보', signal)
+    const result = await createCertificationsClient({ acceptSyntheticTestInput: true, fetcher, digest, loadArtifact: loadDataAtlasArtifact }).search('정보', signal)
     expect(result).toMatchObject({ status: 'ready', datasetVersion: version, artifactFallback: false, totalMatches: 1, records: [{ id: 'CERT-001' }] })
     const operationSignal = fetcher.mock.calls[0][1]?.signal
     expect(operationSignal).toBeInstanceOf(AbortSignal)
@@ -92,12 +92,12 @@ describe('certifications artifact client', () => {
     const many = Array.from({ length: CERTIFICATION_RESULT_LIMIT + 3 }, (_, i) => record(`Q-${String(i).padStart(3, '0')}`, `ＡBC 자격 ${i}`))
     const indexed = many.map((item, i) => ({ id: item.id, shard: i % 2 ? 'shards/b.json' : 'shards/a.json', label: item.name, searchTokens: ['테스트'] }))
     const f = await fixture({ indexRecords: indexed, shards: { 'shards/a.json': many.filter((_, i) => i % 2 === 0), 'shards/b.json': many.filter((_, i) => i % 2 === 1) } })
-    const result = await createCertificationsClient({ fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search(`  ａＢｃ ${'x'.repeat(CERTIFICATION_QUERY_LIMIT + 20)}`, new AbortController().signal)
+    const result = await createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search(`  ａＢｃ ${'x'.repeat(CERTIFICATION_QUERY_LIMIT + 20)}`, new AbortController().signal)
     expect(result).toMatchObject({ status: 'empty', reason: 'no-match', query: expect.stringMatching(new RegExp(`^abc x{${CERTIFICATION_QUERY_LIMIT - 4}}$`)) })
     expect(f.fetcher).toHaveBeenCalledTimes(1)
 
     f.fetcher.mockClear()
-    const visible = await createCertificationsClient({ fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('abc', new AbortController().signal)
+    const visible = await createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('abc', new AbortController().signal)
     expect(visible).toMatchObject({ status: 'ready', totalMatches: many.length, truncated: true })
     if (visible.status !== 'ready') throw new Error('ready expected')
     expect(visible.records).toHaveLength(CERTIFICATION_RESULT_LIMIT)
@@ -106,13 +106,13 @@ describe('certifications artifact client', () => {
 
   it('matches every normalized Korean query term across labels and search tokens', async () => {
     const f = await fixture()
-    const result = await createCertificationsClient({ fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('  정보   기사  ', new AbortController().signal)
+    const result = await createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('  정보   기사  ', new AbortController().signal)
     expect(result).toMatchObject({ status: 'ready', query: '정보 기사', totalMatches: 1, records: [{ id: 'CERT-001' }] })
   })
 
   it('returns query-required/no-match without loading unrelated shards and preserves fallback metadata', async () => {
     const f = await fixture({ manifest: { freshnessState: 'stale' } })
-    const client = createCertificationsClient({ fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest, 'fallback') })
+    const client = createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest, 'fallback') })
     await expect(client.search('', new AbortController().signal)).resolves.toMatchObject({ status: 'empty', reason: 'query-required', artifactFallback: true, freshnessState: 'stale' })
     await expect(client.search('없음', new AbortController().signal)).resolves.toMatchObject({ status: 'empty', reason: 'no-match', artifactFallback: true })
     expect(f.fetcher.mock.calls.every(([url]) => !String(url).includes('/shards/'))).toBe(true)
@@ -127,24 +127,24 @@ describe('certifications artifact client', () => {
     ['record misbinding', { shards: { 'shards/a.json': [{ ...records[0], qualificationId: 'OTHER' }], 'shards/b.json': [records[1]] } }],
   ])('fails closed for %s', async (_name, options) => {
     const f = await fixture(options)
-    await expect(createCertificationsClient({ fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('정보', new AbortController().signal)).resolves.toEqual({ status: 'corrupt' })
+    await expect(createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('정보', new AbortController().signal)).resolves.toEqual({ status: 'corrupt' })
   })
 
   it('reaches duplicate-key rejection after digest and byte pins are refreshed', async () => {
     const duplicate = new TextEncoder().encode('{"schemaVersion":"search-index-v1","schemaVersion":"search-index-v1"}\n')
     const f = await fixture({ indexBytes: duplicate, descriptorCounts: { 'search-index.json': 2 } })
-    await expect(createCertificationsClient({ fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('정보', new AbortController().signal)).resolves.toEqual({ status: 'corrupt' })
+    await expect(createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('정보', new AbortController().signal)).resolves.toEqual({ status: 'corrupt' })
   })
 
   it.each(['unavailable', 'corrupt'] as const)('preserves artifact %s', async status => {
-    const client = createCertificationsClient({ loadArtifact: async () => ({ status, service: 'certifications' }) })
+    const client = createCertificationsClient({ acceptSyntheticTestInput: true, loadArtifact: async () => ({ status, service: 'certifications' }) })
     await expect(client.search('정보', new AbortController().signal)).resolves.toEqual({ status })
   })
 
   it('treats non-available manifest release state honestly', async () => {
     for (const releaseState of ['unavailable', 'corrupt'] as const) {
       const f = await fixture({ manifest: { releaseState } })
-      await expect(createCertificationsClient({ fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('정보', new AbortController().signal)).resolves.toEqual({ status: releaseState })
+      await expect(createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('정보', new AbortController().signal)).resolves.toEqual({ status: releaseState })
     }
   })
 
@@ -164,7 +164,7 @@ describe('certifications artifact client', () => {
       return response(payload)
     })
     const controller = new AbortController()
-    const pending = createCertificationsClient({ fetcher, digest, loadArtifact: loadDataAtlasArtifact }).search('정보', controller.signal)
+    const pending = createCertificationsClient({ acceptSyntheticTestInput: true, fetcher, digest, loadArtifact: loadDataAtlasArtifact }).search('정보', controller.signal)
     await tick(); controller.abort()
     await expect(pending).resolves.toEqual({ status: 'aborted' })
     expect(held.cancelled).toHaveLength(1)
@@ -206,7 +206,7 @@ describe('certifications artifact client', () => {
       return new Response(body, { headers: { 'content-type': 'application/json', 'content-length': String(payload.byteLength) } })
     })
 
-    const result = await createCertificationsClient({ fetcher, digest, loadArtifact: loader(f.manifest) }).search('병렬', new AbortController().signal)
+    const result = await createCertificationsClient({ acceptSyntheticTestInput: true, fetcher, digest, loadArtifact: loader(f.manifest) }).search('병렬', new AbortController().signal)
 
     expect(result).toMatchObject({ status: 'ready', totalMatches: CERTIFICATION_RESULT_LIMIT })
     expect(maximumActive).toBeLessThanOrEqual(CERTIFICATION_SHARD_CONCURRENCY)
@@ -234,7 +234,7 @@ describe('certifications artifact client', () => {
     })
     const external = new AbortController()
     let settled = false
-    const pending = createCertificationsClient({ fetcher, digest, loadArtifact: loader(f.manifest) }).search('실패', external.signal).finally(() => { settled = true })
+    const pending = createCertificationsClient({ acceptSyntheticTestInput: true, fetcher, digest, loadArtifact: loader(f.manifest) }).search('실패', external.signal).finally(() => { settled = true })
     try {
       await tick()
       expect(cancelCount).toBe(1)
@@ -269,7 +269,7 @@ describe('certifications artifact client', () => {
     })
     const external = new AbortController()
     let settled = false
-    const pending = createCertificationsClient({ fetcher, digest, loadArtifact: loader(f.manifest) }).search('취소', external.signal).finally(() => { settled = true })
+    const pending = createCertificationsClient({ acceptSyntheticTestInput: true, fetcher, digest, loadArtifact: loader(f.manifest) }).search('취소', external.signal).finally(() => { settled = true })
     await tick()
     expect(shardCalls).toEqual(['shards/a.json', 'shards/b.json'])
     external.abort()
@@ -293,7 +293,7 @@ describe('certifications artifact client', () => {
     ]
     const f = await fixture({ indexRecords: indexed, shards: { 'shards/a.json': [first, second, unselected] } })
 
-    const result = await createCertificationsClient({ fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('공통', new AbortController().signal)
+    const result = await createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('공통', new AbortController().signal)
 
     expect(result).toMatchObject({ status: 'ready', totalMatches: 2 })
     if (result.status !== 'ready') throw new Error('ready expected')
@@ -301,4 +301,19 @@ describe('certifications artifact client', () => {
     expect(result.records[0]).toEqual(first)
     expect(result.records[1]).toEqual(second)
   })
+})
+
+it('loads production records and the general calendar as independent verified members', async () => {
+  const id = `hrdkorea-15082998-${'a'.repeat(32)}`
+  const staged = { schemaVersion: 'certification-staged-metadata-v1', id, identifierKind: 'derived-source-row-key-v1', name: '정보처리기사', qualificationType: '국가기술자격', seriesName: '정보기술', sourceRefs: ['hrdkorea-ntq-current-items-file'], sourceObservedAt: '2026-12-08T00:00:00Z', coverage: { metadata: 'collected', itemSchedules: 'not_collected', fees: 'not_collected', statistics: 'not_collected' } }
+  const calendar = { schemaVersion: 'certification-general-calendar-v1', year: 2026, binding: 'general-not-item-specific', sourceRefs: ['hrdkorea-ntq-general-schedule-2026'], sourceObservedAt: '2026-12-08T00:00:00Z', entries: [] }
+  const f = await fixture({ indexRecords: [{ id, shard: 'shards/a.json', label: staged.name, searchTokens: ['정보기술'] }], shards: { 'shards/a.json': [staged] } })
+  const calendarBytes = bytes(calendar)
+  f.payloads.set('calendar/general-2026.json', calendarBytes)
+  f.manifest.files.push({ path: 'calendar/general-2026.json', sha256: await digest(calendarBytes), byteCount: calendarBytes.length, recordCount: 0, schemaVersion: 'certification-general-calendar-v1' }, { path: 'schemas/certification-staged-metadata-v1.schema.json', sha256: 'a'.repeat(64), byteCount: 1, recordCount: 0, schemaVersion: 'json-schema-v1' })
+  const result = await createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('정보', new AbortController().signal)
+  expect(result).toMatchObject({ status: 'ready', records: [staged], calendar })
+  if (result.status === 'ready') expect(result.records[0]).not.toHaveProperty('calendar')
+  f.manifest.files.find(file => file.path === 'calendar/general-2026.json')!.recordCount = 1
+  expect(await createCertificationsClient({ acceptSyntheticTestInput: true, fetcher: f.fetcher, digest, loadArtifact: loader(f.manifest) }).search('정보', new AbortController().signal)).toEqual({ status: 'corrupt' })
 })

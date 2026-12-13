@@ -8,7 +8,7 @@ import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { canonicalJsonBytes } from '../verify-data-atlas-artifacts.mjs'
-import { renderCertification, renderOfficialHref, resolveRepositoryHead, walkBoundedInventory } from './certification.mjs'
+import { certificationProductionReceiptValidator, renderCertification, renderOfficialHref, resolveRepositoryHead, walkBoundedInventory } from './certification.mjs'
 import { classifyIndexablePolicyOnly, verifyDetailDocument } from '../verify-data-atlas-seo.mjs'
 
 const root = path.resolve(import.meta.dirname, '../..')
@@ -22,7 +22,7 @@ async function fixture(version = '2026-12-07') {
   const parent = path.join(temp, 'candidates/certifications')
   await mkdir(parent, { recursive: true, mode: 0o700 })
   const args = ['scripts/data_atlas/certifications.py', '--fixture', 'scripts/fixtures/data-atlas/certifications/synthetic-certifications.json',
-    '--source-registry', 'data/data-atlas/sources.json', '--source-registry-sha256', '4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66',
+    '--source-registry', 'data/data-atlas/sources.json', '--source-registry-sha256', '5efffc8fa65aecc9365405b0c2d9506ce6d2474ce693a56eb5288944bab9ba77',
     '--dataset-version', version, '--generated-at', generatedAt, '--output-parent', parent, '--accept-synthetic']
   const compiled = spawnSync('python3', args, { cwd: root, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8' })
   assert.equal(compiled.status, 0, compiled.stderr)
@@ -386,4 +386,22 @@ test('shared rename helper permits certification names only and preserves no-rep
 
 test('shared bounded inventory and safe repository resolver remain available',async()=>{
   assert.match(resolveRepositoryHead(root),/^[a-f0-9]{40}$/);const t=await mkdtemp(path.join(os.tmpdir(),'cert-walk-'));try{await writeFile(path.join(t,'a'),'a');assert.deepEqual(walkBoundedInventory(t,{maxEntries:1,maxDepth:1,maxTotalBytes:1}),{files:['a'],directories:[],totalBytes:1,entries:1});assert.throws(()=>walkBoundedInventory(t,{maxEntries:0}),/rendering-failed/)}finally{await rm(t,{recursive:true,force:true})}
+})
+
+test('production receipt validates exact source authority and inventory pins', async () => {
+  const f=await fixture();try {
+    const files=new Map(),paths=['calendar/general-2026.json','schemas/certification-general-calendar-v1.schema.json','schemas/certification-staged-metadata-v1.schema.json','search-index.json','shards/0000.json']
+    for(const p of paths)files.set(p,Buffer.from(p))
+    const sources=['hrdkorea-ntq-current-items-file','hrdkorea-ntq-general-schedule-2026'],calendar={entries:[]},records=[{id:'one'}]
+    const receipt={schemaVersion:'certification-compilation-receipt-v1',mode:'production',generatedAt,datasetVersion:'2026-12-07',generatorVersion:'certifications-v1',generatorCommit:null,authorizedSources:sources,sourceCounts:{[sources[0]]:{providerRowCount:1,candidateRecordCount:1,excludedProfessionalCount:0,payloadSha256:'a'.repeat(64)},[sources[1]]:{providerRowCount:0,calendarEntryCount:0,payloadSha256:['b'.repeat(64)],paginationClosure:true,declaredTotal:0,pageRowCounts:[0],closureKind:'total-count'}},candidateRecordCount:1,calendarEntryCount:0,calendarPaginationClosure:true,receiptExclusion:'compilation/certification-receipt.json',files:paths.map((p,i)=>({path:p,schemaVersion:['certification-general-calendar-v1','json-schema-v1','json-schema-v1','search-index-v1','shard-v1'][i],sha256:sha(files.get(p)),byteCount:files.get(p).length,recordCount:[0,0,0,1,1][i]})),inventoryTotals:{files:5,candidateRecords:1,searchRecords:1,schemas:2}}
+    const encode=v=>Buffer.concat([canonicalJsonBytes(v),Buffer.from('\n')])
+    assert.equal(certificationProductionReceiptValidator(encode(receipt),files,'2026-12-07',records,generatedAt,calendar).synthetic,false)
+    const closure=receipt.sourceCounts[sources[1]]
+    closure.declaredTotal=null;closure.closureKind='terminal-short-page'
+    assert.equal(certificationProductionReceiptValidator(encode(receipt),files,'2026-12-07',records,generatedAt,calendar).synthetic,false)
+    for(const counts of [[50],[24,0],[0,0]]){closure.pageRowCounts=counts;closure.payloadSha256=counts.map(()=> 'b'.repeat(64));assert.throws(()=>certificationProductionReceiptValidator(encode(receipt),files,'2026-12-07',records,generatedAt,calendar))}
+    closure.pageRowCounts=[0];closure.payloadSha256=['b'.repeat(64)]
+    receipt.authorizedSources.reverse();assert.throws(()=>certificationProductionReceiptValidator(encode(receipt),files,'2026-12-07',records,generatedAt,calendar))
+    receipt.authorizedSources=[...sources,'z-extra'];assert.throws(()=>certificationProductionReceiptValidator(encode(receipt),files,'2026-12-07',records,generatedAt,calendar))
+  } finally {await rm(f.temp,{recursive:true,force:true})}
 })

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "hrdkorea-ntq-general-schedule-2026",
+  "locator": "https://www.data.go.kr/data/15074408/openapi.do",
+  "snapshotSha256": "6d557059fa59334901cba3612c8831d021dccdc3447b1da4956fdd87d766e784",
+  "observedAt": "2026-12-12T07:58:09Z",
+  "implementerActor": "conan-hrdkorea-implementer",
+  "reviewRuleVersion": "data-atlas-source-review-v1",
+  "status": "draft"
+}

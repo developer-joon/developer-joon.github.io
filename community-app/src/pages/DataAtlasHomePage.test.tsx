@@ -50,7 +50,11 @@ describe('DataAtlasHomePage', () => {
     expect(cards[0]).toHaveTextContent('향후 기업 채용 정보와 연결')
     expect(cards[0]).not.toHaveTextContent(/채용 데이터.*제공|채용 정보.*제공/)
 
-    for (const card of cards.slice(1)) {
+    const certificationsLink = within(cards[2]).getByRole('link', { name: '국가기술자격 살펴보기' })
+    expect(certificationsLink).toHaveAttribute('href', '/data/certifications/')
+    expect(cards[2]).not.toHaveTextContent('준비 중')
+
+    for (const card of [cards[1], cards[3], cards[4]]) {
       expect(card).toHaveTextContent('준비 중')
       expect(within(card).queryByRole('link')).not.toBeInTheDocument()
       expect(within(card).queryByRole('button')).not.toBeInTheDocument()
@@ -60,7 +64,8 @@ describe('DataAtlasHomePage', () => {
   it('keeps availability explicit so unavailable services cannot carry an href', () => {
     expect(dataAtlasServices.map((service) => service.label)).toEqual(serviceLabels)
     expect(dataAtlasServices[0]).toMatchObject({ status: 'available', href: '/benefits/' })
-    for (const service of dataAtlasServices.slice(1)) {
+    expect(dataAtlasServices[2]).toMatchObject({ status: 'available', href: '/data/certifications/' })
+    for (const service of [dataAtlasServices[1], dataAtlasServices[3], dataAtlasServices[4]]) {
       expect(service).toMatchObject({ status: 'coming-soon' })
       expect('href' in service).toBe(false)
     }

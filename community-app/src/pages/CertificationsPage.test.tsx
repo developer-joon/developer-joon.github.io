@@ -62,7 +62,7 @@ describe('CertificationsPage', () => {
     await screen.findByText('자격 이름이나 분야를 입력해 주세요.')
     submit('정보')
     expect(screen.getByRole('status')).toHaveTextContent('검색 중입니다.')
-    resolveSearch({ status: 'ready', query: '정보', records: [record], totalMatches: 1, truncated: false, ...metadata })
+    resolveSearch({ status: 'ready', query: '정보', records: [record], totalMatches: 1, truncated: false, ...metadata, freshnessState: 'expired' })
     expect(await screen.findByRole('status')).toHaveTextContent('검색 결과 1건')
     const article = screen.getByRole('article', { name: '정보처리기사' })
     expect(within(article).getByRole('heading', { level: 2, name: '정보처리기사' })).toBeInTheDocument()
@@ -77,6 +77,7 @@ describe('CertificationsPage', () => {
     expect(article).toHaveTextContent('합격자 0명')
     expect(article).toHaveTextContent('합격률 0%')
     expect(article).toHaveTextContent('과거 집계이며 개인의 향후 합격 가능성을 예측하거나 자격을 추천하지 않습니다.')
+    expect(screen.getByText(/전체 신선도: 만료됨/)).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent(record.sourcePayloadSha256)
     expect(document.body).not.toHaveTextContent(record.projectionSha256)
   })
@@ -172,7 +173,9 @@ describe('CertificationsPage', () => {
     submit('safe')
     const article = await screen.findByRole('article')
     expect(article).toHaveTextContent('시험 일정: 수집되지 않음')
-    expect(article).toHaveTextContent('응시자·합격자·합격률: 미공개')
+    expect(article).toHaveTextContent('응시자·합격자·합격률: 수집하지 않음')
+    expect(article).toHaveTextContent('응시료: 수집하지 않음')
+    expect(screen.getByText(/2026년 전체 일정 달력은 개별 종목 일정이 아니며/)).toBeInTheDocument()
     expect(screen.getByText(/일정은 변경될 수 있으며 공식 링크의 안내가 우선/)).toBeInTheDocument()
     expect(screen.getByText(/합격률은 과거 집계이며 개인 확률·자격 품질·순위를 뜻하지 않습니다/)).toBeInTheDocument()
     expect(screen.getByText(/관찰일: 2026-12-08/)).toBeInTheDocument()
@@ -285,4 +288,13 @@ describe('CertificationsPage', () => {
       vi.useRealTimers()
     }
   })
+})
+
+it('shows staged production data and a general calendar independently', async () => {
+  const staged = { schemaVersion: 'certification-staged-metadata-v1', id: `hrdkorea-15082998-${'a'.repeat(32)}`, identifierKind: 'derived-source-row-key-v1', name: '정보처리기사', qualificationType: '국가기술자격', seriesName: '정보기술', sourceRefs: ['hrdkorea-ntq-current-items-file'], sourceObservedAt: '2026-12-07T00:00:00Z', coverage: { metadata: 'collected', itemSchedules: 'not_collected', fees: 'not_collected', statistics: 'not_collected' } }
+  const calendar = { schemaVersion: 'certification-general-calendar-v1', year: 2026, binding: 'general-not-item-specific', sourceRefs: ['hrdkorea-ntq-general-schedule-2026'], sourceObservedAt: '2026-12-07T00:00:00Z', entries: [] }
+  render(<CertificationsPage client={client({ status: 'ready', query: '', totalMatches: 1, records: [staged], calendar, ...metadata } as unknown as CertificationsResult)} />)
+  expect(await screen.findByText('파생 식별자')).toBeInTheDocument()
+  expect(screen.getByText(/일반 일정/)).toBeInTheDocument()
+  expect(screen.getAllByText(/수집하지 않음|수집되지 않음/).length).toBeGreaterThan(0)
 })

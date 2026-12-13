@@ -36,8 +36,10 @@ export const dataAtlasServices = [
   {
     id: 'technical-qualifications',
     label: '국가기술자격',
-    description: '자격 종목과 시행 정보를 일관된 기준으로 찾을 수 있도록 준비하고 있습니다.',
-    status: 'coming-soon',
+    description: '공식 공개 자료로 국가기술자격 513개 종목과 2026년 전체 시험일정 74건을 검색할 수 있습니다. 일정은 개별 종목에 연결되지 않습니다.',
+    status: 'available',
+    href: '/data/certifications/',
+    linkLabel: '국가기술자격 살펴보기',
   },
   {
     id: 'hospital-uninsured-care',

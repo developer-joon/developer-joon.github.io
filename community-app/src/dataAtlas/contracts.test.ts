@@ -391,7 +391,7 @@ describe('checked-in Draft 2020-12 schemas', () => {
   it('keeps the certification projection runtime and checked corpora equivalent for representable safety', () => {
     const sources=['hrdkorea-ntq-exam-fees','hrdkorea-ntq-exam-schedules','hrdkorea-ntq-qualification-metadata','hrdkorea-ntq-qualification-statistics']
     const labels=['compilation-receipt','page-0000','page-receipt','schema','search-index','shard-0000']
-    const valid={schemaVersion:'certification-verification-projection-v1',service:'certifications',datasetVersion,generatedAt,sources,decisions:sources.map((sourceId,index)=>({sourceId,decisionSha256:String(index+1).repeat(64)})),sourceDecisionSetSha256:sha,sourceRegistrySha256:sha2,compilationReceiptSha256:'c'.repeat(64),pageReceiptSha256:'d'.repeat(64),records:1,pages:1,inputInventory:labels.map((path,index)=>({path,sha256:String(index+1).repeat(64),byteCount:index+1})),publicInventory:[{path:'pages/a.html',sha256:sha,byteCount:1},{path:'schemas/certification-v1.schema.json',sha256:sha,byteCount:1},{path:'search-index.json',sha256:sha,byteCount:1},{path:'shards/0000.json',sha256:sha,byteCount:1}]}
+    const valid={schemaVersion:'certification-verification-projection-v1',service:'certifications',datasetVersion,generatedAt,sources,decisions:sources.map((sourceId,index)=>({sourceId,decisionSha256:String(index+1).repeat(64)})),sourceDecisionSetSha256:sha,sourceRegistrySha256:sha2,compilationReceiptSha256:'c'.repeat(64),pageReceiptSha256:'d'.repeat(64),sourcePayloadPins:sources.map((sourceId,index)=>({sourceId,payloadSha256:String(index+1).repeat(64)})),records:1,pages:1,inputInventory:labels.map((path,index)=>({path,sha256:String(index+1).repeat(64),byteCount:index+1})),publicInventory:[{path:'pages/a.html',sha256:sha,byteCount:1},{path:'schemas/certification-v1.schema.json',sha256:sha,byteCount:1},{path:'search-index.json',sha256:sha,byteCount:1},{path:'shards/0000.json',sha256:sha,byteCount:1}]}
     const checked=compileChecked('certification-verification-projection-v1')
     expect(certificationVerificationProjectionSchema.safeParse(valid).success).toBe(true);expect(checked.safeParse(valid).success).toBe(true)
     const mutations=[{...valid,inputInventory:valid.inputInventory.slice(1)},{...valid,inputInventory:valid.inputInventory.map((entry,index)=>index?entry:{...entry,path:'credential'})},{...valid,decisions:valid.decisions.map((entry,index)=>index?entry:{...entry,decisionPath:'/private/decision.json'})}]
@@ -549,4 +549,16 @@ describe('checked-in Draft 2020-12 schemas', () => {
     const probe=spawnSync(process.execPath,['--experimental-strip-types','--input-type=module','--eval',source],{cwd:resolve(root,'community-app'),encoding:'utf8',timeout:10_000})
     expect({status:probe.status,signal:probe.signal,stderr:probe.stderr,stdout:probe.stdout.trim()}).toEqual({status:0,signal:null,stderr:'',stdout:'false'})
   })
+})
+
+it('accepts versioned production staged metadata and an independent general calendar', async () => {
+  const contracts = await import('./contracts')
+  expect(contracts.certificationStagedMetadataSchema.parse({ schemaVersion: 'certification-staged-metadata-v1', id: `hrdkorea-15082998-${'a'.repeat(32)}`, identifierKind: 'derived-source-row-key-v1', name: '정보처리기사', qualificationType: '국가기술자격', seriesName: '정보기술', sourceRefs: ['hrdkorea-ntq-current-items-file'], sourceObservedAt: '2026-12-07T00:00:00Z', coverage: { metadata: 'collected', itemSchedules: 'not_collected', fees: 'not_collected', statistics: 'not_collected' } })).toHaveProperty('seriesName', '정보기술')
+  const phase = { registrationStart: null, registrationEnd: null, examStart: null, examEnd: null, resultDate: null }
+  const calendar = contracts.certificationGeneralCalendarSchema.parse({ schemaVersion: 'certification-general-calendar-v1', year: 2026, binding: 'general-not-item-specific', sourceRefs: ['hrdkorea-ntq-general-schedule-2026'], sourceObservedAt: '2026-12-07T00:00:00Z', entries: [
+    { description: '국가기술자격 기능사 (2026년도 제0회)', round: 0, qualificationTypeCode: 'T', qualificationTypeName: '국가기술자격', written: phase, practicalOrInterview: phase },
+    { description: '국가기술자격 기능사 (2026년도 제201회)', round: 201, qualificationTypeCode: 'T', qualificationTypeName: '국가기술자격', written: phase, practicalOrInterview: phase },
+  ] })
+  expect(calendar).toHaveProperty('binding', 'general-not-item-specific')
+  expect(calendar.entries.map((entry) => entry.round)).toEqual([0, 201])
 })

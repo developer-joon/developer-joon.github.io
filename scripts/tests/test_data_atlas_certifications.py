@@ -15,19 +15,110 @@ import jsonschema
 
 from scripts.data_atlas import collect as collector
 from scripts.data_atlas.certifications import (
-    CertificationError, build_candidate_files, compile_fixture, main,
-    load_fixture, parse_fee_rows, parse_metadata_rows, parse_schedule_rows, parse_statistics_rows,
+    CertificationError, build_candidate_files, canonical_bytes, compile_fixture, main,
+    load_fixture, parse_current_metadata_csv_bytes, parse_current_metadata_rows, parse_fee_rows, parse_general_schedule_rows,
+    parse_metadata_rows, parse_schedule_rows, parse_statistics_rows, preflight_production,
+    _select_production_sources,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "scripts/fixtures/data-atlas/certifications/synthetic-certifications.json"
 SCHEMA = ROOT / "data/data-atlas/schemas/certification-v1.schema.json"
+STAGED_METADATA_SCHEMA = ROOT / "data/data-atlas/schemas/certification-staged-metadata-v1.schema.json"
+GENERAL_CALENDAR_SCHEMA = ROOT / "data/data-atlas/schemas/certification-general-calendar-v1.schema.json"
 REGISTRY = ROOT / "data/data-atlas/sources.json"
-REGISTRY_SHA256 = "4cdf244af46ddabbb35ce40ba11cd826fdffeeab40051d9389260eec79283a66"
+REGISTRY_SHA256 = "5efffc8fa65aecc9365405b0c2d9506ce6d2474ce693a56eb5288944bab9ba77"
 SOURCE_IDS = ["hrdkorea-ntq-exam-fees", "hrdkorea-ntq-exam-schedules", "hrdkorea-ntq-qualification-metadata", "hrdkorea-ntq-qualification-statistics"]
+PRODUCTION_SOURCE_IDS = ["hrdkorea-ntq-current-items-file", "hrdkorea-ntq-general-schedule-2026"]
+OFFICIAL_METADATA_ENV = os.environ.get("DATA_ATLAS_OFFICIAL_METADATA_FIXTURE")
+OFFICIAL_METADATA = Path(OFFICIAL_METADATA_ENV).resolve() if OFFICIAL_METADATA_ENV else None
+OFFICIAL_METADATA_SHA256 = "256691f1b8e1efd9e8b2be03e74b45f9cda550009a575182468c30ea372ce6a5"
+
+def empty_checked_production_metadata():
+    body=b'{}'
+    return ({"records":[],"sourceObservedAt":"2026-01-01T00:00:00Z","providerRowCount":0,"candidateRecordCount":0,"excludedProfessionalCount":0,"payloadSha256":hashlib.sha256(body).hexdigest()},body)
 
 
 class CertificationCompilerTests(unittest.TestCase):
+    def csv_bytes(self, rows, header=("자격구분코드", "자격구분명", "계열명", "종목명")):
+        import csv
+        text=io.StringIO(newline="")
+        writer=csv.writer(text,lineterminator="\r\n")
+        writer.writerow(header);writer.writerows(rows)
+        return text.getvalue().encode("cp949")
+
+    def parse_csv(self, data, pin=None, row_limit=10000):
+        pin=pin or hashlib.sha256(data).hexdigest()
+        return parse_current_metadata_csv_bytes(data,pin,"2026-06-22T00:00:00Z",row_limit=row_limit)
+
+    def test_checked_cp949_csv_transform_filters_professional_rows_and_preserves_original_digest(self):
+        data=self.csv_bytes([("S","국가전문자격","전문","전문 시험"),("T","국가기술자격","기사","정보처리기사"),("T","국가기술자격","기술사","정보관리기술사")])
+        result=self.parse_csv(data)
+        self.assertEqual({r["name"] for r in result["records"]},{"정보관리기술사","정보처리기사"})
+        self.assertEqual((result["providerRowCount"],result["candidateRecordCount"],result["excludedProfessionalCount"]),(3,2,1))
+        self.assertEqual(result["payloadSha256"],hashlib.sha256(data).hexdigest())
+
+    def test_checked_cp949_csv_rejects_rewrite_under_old_pin_before_decode(self):
+        data=self.csv_bytes([("T","국가기술자격","기사","정보처리기사")]);changed=bytearray(data);changed[-3]^=1
+        with mock.patch("scripts.data_atlas.certifications.codecs.decode",side_effect=AssertionError("decode reached")):
+            with self.assertRaisesRegex(CertificationError,"invalid production metadata input"):
+                self.parse_csv(bytes(changed),hashlib.sha256(data).hexdigest())
+
+    def test_checked_cp949_csv_rejects_schema_encoding_population_and_limit_mutations(self):
+        valid=("T","국가기술자격","기사","정보처리기사")
+        cases={
+            "wrong-header":self.csv_bytes([valid],("종목명","계열명","자격구분명","자격구분코드")),
+            "malformed-cp949":self.csv_bytes([valid])+b"\x81",
+            "duplicate-full-key":self.csv_bytes([valid,valid]),
+            "duplicate-t-name":self.csv_bytes([valid,("T","국가기술자격","기술사","정보처리기사")]),
+            "wrong-code-name":self.csv_bytes([("T","국가전문자격","기사","정보처리기사")]),
+            "blank-cell":self.csv_bytes([("T","국가기술자격","","정보처리기사")]),
+            "extra-field":self.csv_bytes([(*valid,"extra")]),
+            "bom":b"\xef\xbb\xbf"+self.csv_bytes([valid]),
+        }
+        for name,data in cases.items():
+            with self.subTest(name=name),self.assertRaises(CertificationError):self.parse_csv(data)
+        over=self.csv_bytes([valid,("S","국가전문자격","전문","전문 시험")])
+        with self.assertRaises(CertificationError):self.parse_csv(over,row_limit=1)
+
+    @unittest.skipUnless(OFFICIAL_METADATA is not None and OFFICIAL_METADATA.exists(),"private bounded official fixture unavailable")
+    def test_bounded_official_cp949_csv_fixture_has_expected_population_and_unique_records(self):
+        assert OFFICIAL_METADATA is not None
+        data=OFFICIAL_METADATA.read_bytes();result=self.parse_csv(data,OFFICIAL_METADATA_SHA256,row_limit=613)
+        self.assertEqual(len(data),24570)
+        self.assertEqual((result["providerRowCount"],result["candidateRecordCount"],result["excludedProfessionalCount"]),(613,513,100))
+        self.assertEqual(len({record["id"] for record in result["records"]}),513)
+        self.assertEqual(len({record["name"] for record in result["records"]}),513)
+
+    def test_production_source_projection_requires_exact_approved_staged_set(self):
+        sources=[s for s in json.loads(REGISTRY.read_text())["sources"] if s["service"]=="certifications"]
+        for source in sources:
+            if source["sourceId"] in PRODUCTION_SOURCE_IDS:
+                source["status"]="approved"
+        selected=_select_production_sources(sources)
+        self.assertEqual([source["sourceId"] for source in selected],PRODUCTION_SOURCE_IDS)
+        mutations=(
+            lambda value: value.__setitem__(slice(None),[s for s in value if s["sourceId"]!=PRODUCTION_SOURCE_IDS[0]]),
+            lambda value: value.insert(1,copy.deepcopy(next(s for s in value if s["sourceId"]==PRODUCTION_SOURCE_IDS[0]))),
+            lambda value: next(s for s in value if s["sourceId"]==PRODUCTION_SOURCE_IDS[1]).__setitem__("status","research"),
+        )
+        for mutate in mutations:
+            changed=copy.deepcopy(sources);mutate(changed)
+            with self.assertRaisesRegex(CertificationError,"production source authority rejected"):
+                _select_production_sources(changed)
+
+    def test_production_candidate_keeps_calendar_separate_and_searchable_metadata(self):
+        from scripts.data_atlas.certifications import build_production_candidate_files
+        rows=[{"자격구분코드":"T","자격구분명":"국가기술자격","계열명":"기술사","종목명":"시험"}]
+        records=parse_current_metadata_rows(rows,"2026-06-22T00:00:00Z")
+        calendar=parse_general_schedule_rows([],"2026-06-22T00:00:00Z")
+        files=build_production_candidate_files(records,calendar,{},"2026-12-07")
+        by_path={item["path"]:item["bytes"] for item in files}
+        self.assertIn("calendar/general-2026.json",by_path)
+        self.assertEqual(json.loads(by_path["shards/0000.json"])["records"],records)
+        self.assertIn("시험",json.loads(by_path["search-index.json"])["records"][0]["searchTokens"])
+        self.assertNotIn("schedulePartitions",records[0])
+
     def compile(self, fixture=FIXTURE, registry=REGISTRY, pin=REGISTRY_SHA256):
         return compile_fixture(fixture, "2026-12-07", "2026-12-07T00:00:00Z", registry, pin, accept_synthetic=True)
 
@@ -98,6 +189,76 @@ class CertificationCompilerTests(unittest.TestCase):
         parsed=parse_schedule_rows([row], qualification_id="T100", source_observed_at="2026-01-01T00:00:00Z")
         self.assertEqual([x["stage"] for x in parsed], ["written","practical"])
 
+    def test_staged_metadata_uses_derived_identity_and_marks_partial_coverage(self):
+        rows=[{"자격구분코드":"T","자격구분명":"국가기술자격","계열명":"기사","종목명":"정보처리기사"}]
+        records=parse_current_metadata_rows(rows,"2026-06-22T00:00:00Z")
+        self.assertEqual(records,[{
+            "schemaVersion":"certification-staged-metadata-v1","id":records[0]["id"],
+            "identifierKind":"derived-source-row-key-v1","name":"정보처리기사","qualificationType":"국가기술자격","seriesName":"기사",
+            "sourceRefs":["hrdkorea-ntq-current-items-file"],"sourceObservedAt":"2026-06-22T00:00:00Z",
+            "coverage":{"metadata":"collected","itemSchedules":"not_collected","fees":"not_collected","statistics":"not_collected"},
+        }])
+        self.assertRegex(records[0]["id"],r"^hrdkorea-15082998-[a-f0-9]{32}$")
+        jsonschema.Draft202012Validator(json.loads(STAGED_METADATA_SCHEMA.read_text()),format_checker=jsonschema.FormatChecker()).validate(records[0])
+        with self.assertRaisesRegex(CertificationError,"excluded qualification population"):
+            parse_current_metadata_rows([{**rows[0],"자격구분코드":"S","자격구분명":"국가전문자격"}],"2026-06-22T00:00:00Z")
+
+    def test_general_schedule_preserves_blank_dates_as_unavailable_without_item_binding_or_interview_inference(self):
+        row={"description":"국가기술자격 기사 제1회","implYy":"2026","implSeq":"1","qualgbCd":"T","qualgbNm":"국가기술자격",
+             "docRegStartDt":"","docRegEndDt":"20260110","docExamStartDt":"20260201","docExamEndDt":"20260208","docPassDt":"20260313",
+             "pracRegStartDt":"20260316","pracRegEndDt":"20260317","pracExamStartDt":"20260321","pracExamEndDt":"20260324","pracPassDt":""}
+        calendar=parse_general_schedule_rows([row],"2026-12-01T00:00:00Z")
+        self.assertEqual(calendar["schemaVersion"],"certification-general-calendar-v1")
+        self.assertEqual(calendar["year"],2026)
+        self.assertIsNone(calendar["entries"][0]["written"]["registrationStart"])
+        self.assertIsNone(calendar["entries"][0]["practicalOrInterview"]["resultDate"])
+        encoded=json.dumps(calendar,ensure_ascii=False)
+        self.assertNotIn("qualificationId",encoded);self.assertNotIn("jmCd",encoded);self.assertNotIn('"interview"',encoded)
+        jsonschema.Draft202012Validator(json.loads(GENERAL_CALENDAR_SCHEMA.read_text()),format_checker=jsonschema.FormatChecker()).validate(calendar)
+
+    def test_general_schedule_preserves_provider_round_domain_and_distinct_date_variants(self):
+        base={"description":"국가기술자격 기능사 (2026년도 제0회)","implYy":"2026","implSeq":"0","qualgbCd":"T","qualgbNm":"국가기술자격",
+              "docRegStartDt":"20260101","docRegEndDt":"20260102","docExamStartDt":"20260103","docExamEndDt":"20260104","docPassDt":"20260103",
+              "pracRegStartDt":"","pracRegEndDt":"","pracExamStartDt":"","pracExamEndDt":"","pracPassDt":""}
+        rows=[base,{**base,"description":"국가기술자격 기술사 (2026년도 제140회)","implSeq":"140","docRegStartDt":"20260201","docRegEndDt":"20260202","docExamStartDt":"20260203","docExamEndDt":"20260204","docPassDt":"20260205"},
+              {**base,"description":"국가기술자격 기능사 (2026년도 제201회)","implSeq":"201","docRegStartDt":"20260301","docRegEndDt":"20260302","docExamStartDt":"20260303","docExamEndDt":"20260304","docPassDt":"20260305"},
+              {**base,"docRegStartDt":"20260401","docRegEndDt":"20260402","docExamStartDt":"20260403","docExamEndDt":"20260404","docPassDt":"20260405"}]
+        calendar=parse_general_schedule_rows(rows,"2026-12-01T00:00:00Z")
+        self.assertEqual([entry["round"] for entry in calendar["entries"]],[0,0,140,201])
+        jsonschema.Draft202012Validator(json.loads(GENERAL_CALENDAR_SCHEMA.read_text()),format_checker=jsonschema.FormatChecker()).validate(calendar)
+        with self.assertRaisesRegex(CertificationError,"duplicate general schedule row"):
+            parse_general_schedule_rows([base,copy.deepcopy(base)],"2026-12-01T00:00:00Z")
+
+    def test_production_preflight_rejects_research_authority_before_metadata_input(self):
+        registry=json.loads(REGISTRY.read_text())
+        sources=copy.deepcopy([s for s in registry["sources"] if s["sourceId"] in PRODUCTION_SOURCE_IDS])
+        for source in sources:
+            source["status"]="research"
+            source["reviewSeal"]=None
+        with mock.patch("scripts.data_atlas.certifications._read_regular",side_effect=AssertionError("metadata input read")):
+            with self.assertRaisesRegex(CertificationError,"production source authority rejected"):
+                preflight_production(sources,Path("/production-metadata-must-not-be-read"))
+        self.assertEqual([s["status"] for s in sources],["research","research"])
+        for source in sources:
+            self.assertTrue(source["canonicalDocumentUrl"].startswith("https://"))
+            self.assertTrue(all(endpoint["url"].startswith("https://") for endpoint in source["endpoints"]))
+
+    def test_production_preflight_rejects_fabricated_seal_without_external_custody(self):
+        registry=json.loads(REGISTRY.read_text())
+        sources=copy.deepcopy([s for s in registry["sources"] if s["sourceId"] in PRODUCTION_SOURCE_IDS])
+        for source in sources:
+            source["status"]="approved"
+            source["reviewSeal"]={"requestPath":f"data/data-atlas/source-reviews/{source['sourceId']}.request.json",
+                "requestSha256":"1"*64,"snapshotSha256":"2"*64,"decisionSha256":"3"*64,
+                "reviewerActor":"independent-test-reviewer","decidedAt":"2026-12-02T00:00:00Z","reviewRuleVersion":"source-review-v1",
+                "permissions":{"storeRaw":False,"quote":False,"summarize":True,"normalize":True,"derive":False,"redistribute":True},
+                "terms":{"url":"https://www.data.go.kr/ugs/selectPortalPolicyView.do","observedAt":"2026-12-01T00:00:00Z","bodySha256":"4"*64},
+                "attribution":source["license"]["attribution"],"notes":"Synthetic authority shape for preflight test only; not a production decision."}
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch("scripts.data_atlas.certifications._read_json", side_effect=AssertionError("metadata opened before custody verification")):
+                with self.assertRaises(CertificationError):
+                    preflight_production(sources, Path("/metadata-must-not-be-opened"))
+
     def test_direct_cli_publishes_no_clobber_external_candidate(self):
         scratch=Path(os.environ.get("TMPDIR","/tmp")).resolve(); parent=Path(tempfile.mkdtemp(prefix="cert-output-",dir=scratch)); os.chmod(parent,0o700)
         output=parent/"2026-12-07-direct"
@@ -113,7 +274,7 @@ class CertificationCompilerTests(unittest.TestCase):
 
     def test_registry_pin_and_every_policy_field_are_authoritative_before_fixture(self):
         registry=json.loads(REGISTRY.read_text())
-        certification=[s for s in registry["sources"] if s["service"]=="certifications"]
+        certification=[s for s in registry["sources"] if s["sourceId"] in SOURCE_IDS]
         mutations=[
             lambda s: s[0]["reviewSeal"].__setitem__("decisionSha256","0"*64),
             lambda s: s[0]["reviewSeal"].__setitem__("requestSha256","0"*64),
@@ -521,3 +682,82 @@ class CertificationOutputParentPolicyTests(unittest.TestCase):
         self.assertEqual(outcomes, [collector.CollectionError, collector.CollectionError])
 
 if __name__ == "__main__": unittest.main()
+
+class ProductionTransportTests(unittest.TestCase):
+    def test_provider_envelopes_preserve_empty_dates(self):
+        from scripts.data_atlas.certifications import _schedule_envelope
+        xml=b'<response><header><resultCode>00</resultCode></header><body><items><item><docPassDt/></item></items><totalCount>1</totalCount></body></response>'
+        self.assertEqual(_schedule_envelope(xml), ([{'docPassDt': ''}], 1))
+        body=b'{"response":{"header":{"resultCode":"00"},"body":{"items":{"item":{"docPassDt":null}},"totalCount":1}}}'
+        self.assertEqual(_schedule_envelope(body), ([{'docPassDt': ''}], 1))
+        with self.assertRaises(CertificationError):
+            _schedule_envelope(body.replace(b'"00"', b'"99"'))
+
+    def test_schedule_closure_and_credential_echo_are_checked(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from scripts.data_atlas.certifications import _collect_production
+        context=SimpleNamespace(sources=[{'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':'https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList','maxRequestsPerMinute':10}]}],_certification_metadata=empty_checked_production_metadata(),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda operation,*_:operation())
+        def envelope(total):
+            return json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{},'totalCount':total}}}).encode()
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',return_value=envelope(0)):
+            result=_collect_production(context)
+            self.assertTrue(result['sources'][1]['paginationClosure'])
+            self.assertEqual(context._certification_receipt['calendarEntryCount'],0)
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',return_value=envelope(1)):
+            with self.assertRaises(CertificationError):_collect_production(context)
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',return_value=b'secret-token'):
+            with self.assertRaises(CertificationError):_collect_production(context)
+
+class ProductionPaginationRegressionTests(unittest.TestCase):
+    def test_short_page_without_total_closes_and_records_counts(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from scripts.data_atlas.certifications import _collect_production
+        endpoint='https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList'
+        source={'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':endpoint,'maxRequestsPerMinute':10}]}
+        clock=[0.0]
+        context=SimpleNamespace(sources=[source],_certification_metadata=empty_checked_production_metadata(),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda f,*_:f(),_monotonic=lambda:clock[0],_sleep=lambda n:clock.__setitem__(0,clock[0]+n))
+        def envelope(n):return json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[{}]*n}}}}).encode()
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',side_effect=[envelope(50),envelope(24)]), mock.patch('scripts.data_atlas.certifications.parse_general_schedule_rows',return_value={'entries':[{}]*74}):
+            result=_collect_production(context)
+        closure=context._certification_receipt['sourceCounts'][PRODUCTION_SOURCE_IDS[1]]
+        self.assertEqual(closure['pageRowCounts'],[50,24])
+        self.assertIsNone(result['sources'][1]['declaredTotal'])
+        self.assertEqual(closure['closureKind'],'terminal-short-page')
+
+    def test_provider_total_mode_cannot_begin_after_an_unbounded_page(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from scripts.data_atlas.certifications import _collect_production
+        endpoint='https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList'
+        source={'sourceId':PRODUCTION_SOURCE_IDS[1],'endpoints':[{'url':endpoint,'maxRequestsPerMinute':10}]}
+        clock=[0.0]
+        context=SimpleNamespace(sources=[source],_certification_metadata=empty_checked_production_metadata(),generated_at='2026-12-01T00:00:00Z',dataset_version='test',decoded_bytes_limit=100000,effective_row_limit=1000,credential_for=lambda *_:'secret-token',fetch_page=lambda f,*_:f(),_monotonic=lambda:clock[0],_sleep=lambda n:clock.__setitem__(0,clock[0]+n))
+        first=json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[{}]*50}}}}).encode()
+        second=json.dumps({'response':{'header':{'resultCode':'00'},'body':{'items':{'item':[{}]*24},'totalCount':74}}}).encode()
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',side_effect=[first,second]), mock.patch('scripts.data_atlas.certifications.parse_general_schedule_rows',return_value={'entries':[]}):
+            with self.assertRaisesRegex(CertificationError,'schedule closure rejected'):_collect_production(context)
+
+    def test_attempts_are_spaced_and_no_total_is_recorded(self):
+        from unittest import mock
+        from scripts.data_atlas.certifications import _collect_production
+        from scripts.data_atlas.collect import AdapterContext, HTTPStatusError
+        source={"sourceId":PRODUCTION_SOURCE_IDS[1],"endpoints":[{"url":"https://apis.data.go.kr/B490007/qualExamSchd/getQualExamSchdList","maxRequestsPerMinute":10}],"collection":{"retryableStatuses":[429]}}
+        context=AdapterContext('certifications','live','test',(source,),generated_at='2026-12-01T00:00:00Z',decoded_bytes_limit=100000,effective_row_limit=1000)
+        context._certification_metadata=empty_checked_production_metadata()
+        context._credentials={(source['sourceId'],source['endpoints'][0]['url']):'secret-token'}
+        clock=[0.0]; starts=[]
+        context._monotonic=lambda:clock[0]
+        context._sleep=lambda seconds:clock.__setitem__(0,clock[0]+seconds)
+        def transport(*args):
+            starts.append(clock[0])
+            if len(starts)==1: raise HTTPStatusError(429)
+            return b'{"response":{"header":{"resultCode":"00"},"body":{"items":{}}}}'
+        with mock.patch('scripts.data_atlas.certifications._schedule_transport',side_effect=transport):
+            _collect_production(context)
+        self.assertEqual(starts,[0.0,6.0])
+        closure=context._certification_receipt['sourceCounts'][PRODUCTION_SOURCE_IDS[1]]
+        self.assertIsNone(closure['declaredTotal'])
+        self.assertEqual(closure['pageRowCounts'],[0])
+        self.assertEqual(closure['closureKind'],'terminal-short-page')

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developer-joon.github.io/data/data-atlas/schemas/certification-staged-metadata-v1.schema.json",
+  "title": "Staged national technical qualification metadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "identifierKind",
+    "name",
+    "qualificationType",
+    "seriesName",
+    "sourceRefs",
+    "sourceObservedAt",
+    "coverage"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "certification-staged-metadata-v1" },
+    "id": { "type": "string", "pattern": "^hrdkorea-15082998-[a-f0-9]{32}$" },
+    "identifierKind": { "const": "derived-source-row-key-v1" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "qualificationType": { "const": "국가기술자격" },
+    "seriesName": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "sourceRefs": {
+      "type": "array",
+      "prefixItems": [{ "const": "hrdkorea-ntq-current-items-file" }],
+      "items": false,
+      "minItems": 1,
+      "maxItems": 1
+    },
+    "sourceObservedAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metadata", "itemSchedules", "fees", "statistics"],
+      "properties": {
+        "metadata": { "const": "collected" },
+        "itemSchedules": { "const": "not_collected" },
+        "fees": { "const": "not_collected" },
+        "statistics": { "const": "not_collected" }
+      }
+    }
+  }
+}

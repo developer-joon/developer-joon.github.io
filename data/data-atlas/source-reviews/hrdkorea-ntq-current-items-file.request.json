@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "source-review-request-v1",
+  "sourceId": "hrdkorea-ntq-current-items-file",
+  "locator": "https://www.data.go.kr/data/15082998/fileData.do",
+  "snapshotSha256": "28bf3ac9e9ccd99444a62c6d74d51d20c24bce67824fd6cac26a989078e25eff",
+  "observedAt": "2026-12-12T07:58:09Z",
+  "implementerActor": "conan-hrdkorea-implementer",
+  "reviewRuleVersion": "data-atlas-source-review-v1",
+  "status": "draft"
+}
