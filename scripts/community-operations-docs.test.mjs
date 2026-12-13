@@ -26,16 +26,6 @@ async function allOperationsText() {
   return (await Promise.all(operationFiles.map(operationText))).join('\n')
 }
 
-test('OpenDART runbook scopes lock cleanup to cooperating generators', async () => {
-  const text = await operationText('opendart-benefit-directory-import.md')
-  assertMatches(text, [
-    /supported lock threat model.*cooperating concurrent generator/is,
-    /lstat.*unlink.*not an atomic compare-and-unlink/is,
-    /same UID.*out of scope/is,
-    /privilege separation.*kernel-backed transaction redesign/is,
-  ])
-})
-
 function assertMatches(text, patterns) {
   for (const pattern of patterns) assert.match(text, pattern)
 }
@@ -505,49 +495,6 @@ ${evidenceBlock}`], {
   } finally {
     await rm(root, { recursive: true, force: true })
   }
-})
-
-test('hosted seed import binds both calls to the reviewed target and requires post-dry-run confirmation', async () => {
-  const runbook = await operationText('community-release-runbook.md')
-  const checklist = await operationText('community-release-checklist.md')
-  assert.match(runbook, /assert_seed_import_target\(\) \{[\s\S]*node scripts\/assert-benefit-seed-target\.mjs[\s\S]*\n\}/)
-  const hostedBlock = runbook.indexOf('assert_seed_import_target()')
-  const dryRun = runbook.indexOf('node scripts/apply-benefit-directory-seed.mjs --dry-run', hostedBlock)
-  const apply = runbook.indexOf('node scripts/apply-benefit-directory-seed.mjs\n', dryRun + 1)
-  assert.ok(dryRun > 0 && apply > dryRun)
-  assert.ok(runbook.lastIndexOf('assert_seed_import_target', dryRun) > runbook.lastIndexOf('node scripts/verify-benefit-directory-seed.mjs', dryRun))
-  assert.ok(runbook.lastIndexOf('assert_seed_import_target', apply) > dryRun)
-  assert.ok(runbook.lastIndexOf('TARGET_SEED_APPLY_CONFIRMATION', apply) > dryRun)
-  assertMatches(runbook, [
-    /TARGET_PROJECT_REF.*lowercase.*20/i,
-    /REVIEWED_HEAD/,
-    /git status --porcelain/,
-    /TARGET_SEED_IMPORT_EVIDENCE_REF/,
-    /DATABASE_URL.*(?:never|must not).*(?:print|output|log)/is,
-  ])
-  assertMatches(checklist, [
-    /target binding.*before.*--dry-run/is,
-    /target binding.*before.*normal import/is,
-    /mismatch.*NO-GO/is,
-    /post-dry-run confirmation/i,
-  ])
-})
-
-test('operator publication documents the fixed production graph and separate approval', async () => {
-  const runbook = await operationText('operator-benefit-publication.md')
-  const checklist = await operationText('community-release-checklist.md')
-  assertMatches(runbook, [
-    /candidate-dry-run[\s\S]*candidate-build[\s\S]*review-dry-run[\s\S]*review-build[\s\S]*import-dry-run[\s\S]*import-build/,
-    /local-import-dry-run[\s\S]*seal-local-dry-run/,
-    /Local apply requires separate explicit user approval and is not run/i,
-    /synthetic only.*does not validate real candidate artifacts/i,
-    /consumes.*before dispatch/i,
-    /approve-local-apply "\$\{COMMON\[@\]\}" --approval-parent "\$APPROVAL_PARENT"/,
-    /local-apply "\$\{COMMON\[@\]\}" --approval-parent "\$APPROVAL_PARENT"/,
-    /reconcile "\$\{COMMON\[@\]\}"/,
-    /documenting them is \*\*not authorization\*\*[\s\S]*Local apply is not currently approved/i,
-  ])
-  assertMatches(checklist, [/earliest missing boundary/i, /Local apply requires separate explicit user approval/i])
 })
 
 test('documents safe credentials and explicit project targeting', async () => {

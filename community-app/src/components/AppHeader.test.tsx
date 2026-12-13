@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, AuthProvider, type AuthClient, type AuthContextValue } from '../auth/AuthProvider'
 import { DEFAULT_AUTH_PROVIDER } from '../auth/providers'
-import { dataAtlasRouteMatrix } from '../test/dataAtlasRouteMatrix'
+import { communityRouteMatrix } from '../test/communityRouteMatrix'
 import { AppHeader } from './AppHeader'
 import { CommunityActions } from './CommunityActions'
 
@@ -105,28 +105,21 @@ describe('AppHeader global shell', () => {
     const { header, navigation } = globalShell()
     expect(within(header).getByRole('link', { name: 'Ria & Seoa PaPa' })).toHaveAttribute('href', '/')
     expect(within(navigation).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual(readJekyllMenuLinks())
-    const dataAtlasLink = within(navigation).getByRole('link', { name: 'Data Atlas' })
-    expect(within(navigation).getAllByRole('link', { name: 'Data Atlas' })).toHaveLength(1)
-    expect(dataAtlasLink).toHaveAttribute('href', '/data/')
-    expect(dataAtlasLink).not.toHaveAttribute('target')
     expect(within(navigation).getByRole('link', { name: 'Community' })).toHaveAttribute('aria-current', 'page')
     expect(header.firstElementChild).toHaveClass('community-header__wrap', 'community-wrap')
     const menuList = within(navigation).getByRole('list')
     expect(menuList).toHaveClass('global-navigation__list')
-    expect(within(menuList).getAllByRole('listitem')).toHaveLength(6)
+    expect(within(menuList).getAllByRole('listitem')).toHaveLength(5)
   })
 
-  it.each(dataAtlasRouteMatrix)(
-    'renders Data Atlas=$dataAtlasCurrent and Community=$communityCurrent on $pathname',
-    ({ pathname, dataAtlasCurrent, communityCurrent }) => {
+  it.each(communityRouteMatrix)(
+    'renders Community=$communityCurrent on $pathname',
+    ({ pathname, communityCurrent }) => {
     window.history.replaceState({}, '', pathname)
     render(<AuthContext.Provider value={authValue()}><AppHeader /></AuthContext.Provider>)
 
     const navigation = screen.getByRole('navigation', { name: '주요 메뉴' })
-    const dataAtlasLink = within(navigation).getByRole('link', { name: 'Data Atlas' })
     const communityLink = within(navigation).getByRole('link', { name: 'Community' })
-    if (dataAtlasCurrent) expect(dataAtlasLink).toHaveAttribute('aria-current', 'page')
-    else expect(dataAtlasLink).not.toHaveAttribute('aria-current')
     if (communityCurrent) expect(communityLink).toHaveAttribute('aria-current', 'page')
     else expect(communityLink).not.toHaveAttribute('aria-current')
   })
@@ -157,13 +150,13 @@ describe('AppHeader global shell', () => {
     expect(toggle).toHaveAttribute('aria-controls', navigation.id)
     expect(toggle).not.toHaveTextContent(/menu|메뉴/i)
     expect(toggle.querySelector('.menu-toggle__icon')).toHaveAttribute('aria-hidden', 'true')
-    expect(within(navigation).getAllByRole('link')).toHaveLength(6)
+    expect(within(navigation).getAllByRole('link')).toHaveLength(5)
 
     fireEvent.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(toggle).toHaveAccessibleName('주요 메뉴 닫기')
-    expect(within(navigation).getAllByRole('link')).toHaveLength(6)
+    expect(within(navigation).getAllByRole('link')).toHaveLength(5)
   })
 
   it('moves focus into the mobile menu, traps Tab, closes on Escape, and restores focus and scroll', () => {
@@ -215,7 +208,7 @@ describe('AppHeader global shell', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(document.body.style.overflow).toBe('auto')
     expect(screen.getByRole('navigation', { name: '주요 메뉴' })).not.toHaveClass('is-open')
-    expect(within(screen.getByRole('navigation', { name: '주요 메뉴' })).getAllByRole('link')).toHaveLength(6)
+    expect(within(screen.getByRole('navigation', { name: '주요 메뉴' })).getAllByRole('link')).toHaveLength(5)
 
     act(() => viewport.setMatches(true))
     fireEvent.click(toggle)

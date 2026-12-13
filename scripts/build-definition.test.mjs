@@ -47,12 +47,6 @@ test('excludes repository build definitions from the Jekyll artifact', async () 
   }
 })
 
-test('excludes the repository Data Atlas registry from Jekyll output', async () => {
-  const config = await readFile(path.join(repoRoot, '_config.yml'), 'utf8')
-  const excludedEntries = config.split('\n').map((line) => line.trim())
-  assert.ok(excludedEntries.includes('- data'), 'repository root data/ is not excluded')
-})
-
 test('excludes local credentials and Supabase CLI state from the Docker build context', async () => {
   const dockerignore = (await readFile(path.join(repoRoot, '.dockerignore'), 'utf8'))
     .split('\n')
@@ -149,60 +143,7 @@ test('builds community snapshots from fixtures by default and requires live cred
   assert.match(build, /SUPABASE_PUBLISHABLE_KEY:\?SUPABASE_PUBLISHABLE_KEY is required in live mode/)
 })
 
-test('assembles only the two canonical benefits shells after Vite and removes the duplicate tree', async () => {
-  const build = await readFile(path.join(repoRoot, 'scripts/build-site.sh'), 'utf8')
-  const vite = 'npm --prefix community-app run build'
-  const rootCopy = 'install_benefits_shell community-app/dist/benefits-root/index.html _site/benefits/index.html'
-  const companyCopy = 'install_benefits_shell community-app/dist/benefits-root/company/index.html _site/benefits/company/index.html'
-  const removeDuplicate = 'rm -rf _site/community/benefits-root'
-  assert.ok(build.includes(rootCopy), 'canonical root shell copy is omitted')
-  assert.ok(build.includes(companyCopy), 'canonical company shell copy is omitted')
-  assert.ok(build.indexOf(rootCopy) > build.indexOf(vite), 'canonical copy must follow Vite build')
-  assert.ok(build.indexOf(companyCopy) > build.indexOf(rootCopy), 'canonical copies must have deterministic order')
-  assert.ok(build.indexOf(removeDuplicate) > build.indexOf(companyCopy), 'duplicate removal must follow both copies')
-  assert.match(build, /\[ -f "\$source" \] && \[ ! -L "\$source" \]/)
-  assert.match(build, /\[ ! -L "\$destination" \]/)
-})
-
-test('assembles canonical Data Atlas trees after community copy and before snapshots and verification', async () => {
-  const build = await readFile(path.join(repoRoot, 'scripts/build-site.sh'), 'utf8')
-  const vite = 'npm --prefix community-app run build'
-  const jekyll = 'JEKYLL_ENV=production bundle exec jekyll build'
-  const communityCopy = 'cp -a community-app/dist/. _site/community/'
-  const assemble = 'node scripts/assemble-data-atlas.mjs'
-  const snapshots = 'node scripts/community-snapshots.mjs --output _site/community/content --sitemap _site/sitemap.xml'
-  const assemblerTests = 'node --test scripts/assemble-data-atlas.test.mjs'
-  const verifierTests = 'node --test scripts/verify-site.test.mjs'
-  const finalVerifier = 'node scripts/verify-site.mjs _site'
-
-  assert.equal((build.match(/node scripts\/assemble-data-atlas\.mjs/g) ?? []).length, 1)
-  assert.ok(build.indexOf(assemble) > build.indexOf(vite), 'Data Atlas assembly must follow Vite')
-  assert.ok(build.indexOf(assemble) > build.indexOf(jekyll), 'Data Atlas assembly must follow Jekyll')
-  assert.ok(build.indexOf(assemble) > build.indexOf(communityCopy), 'Data Atlas assembly must follow community copy')
-  assert.ok(build.indexOf(assemble) < build.indexOf(snapshots), 'Data Atlas assembly must precede snapshots')
-  assert.ok(build.indexOf(assemblerTests) > build.indexOf(snapshots), 'assembler self-tests must follow snapshots')
-  assert.ok(build.indexOf(assemblerTests) < build.indexOf(verifierTests), 'assembler self-tests must precede verifier self-tests')
-  assert.ok(build.indexOf(assemble) < build.indexOf(verifierTests), 'Data Atlas assembly must precede verifier self-tests')
-  assert.ok(build.indexOf(assemble) < build.indexOf(finalVerifier), 'Data Atlas assembly must precede final verification')
-})
-
-test('installs active Data Atlas detail pages once after snapshots and before final verification', async () => {
-  const build = await readFile(path.join(repoRoot, 'scripts/build-site.sh'), 'utf8')
-  const snapshots = 'node scripts/community-snapshots.mjs --output _site/community/content --sitemap _site/sitemap.xml'
-  const assemble = 'node scripts/assemble-data-atlas.mjs'
-  const install = 'node scripts/install-data-atlas-pages.mjs --site-root "$repo_root/_site" --source-registry data/data-atlas/sources.json'
-  const installerTests = 'node --test scripts/install-data-atlas-pages.test.mjs'
-  const finalVerifier = 'node scripts/verify-site.mjs _site'
-
-  assert.equal((build.match(/node scripts\/install-data-atlas-pages\.mjs/g) ?? []).length, 1)
-  assert.ok(build.indexOf(install) > build.indexOf(snapshots), 'detail installation must follow sitemap generation')
-  assert.ok(build.indexOf(install) > build.indexOf(assemble), 'detail installation must consume assembled artifacts')
-  assert.ok(build.indexOf(installerTests) > build.indexOf(install), 'installer self-tests must follow installation')
-  assert.ok(build.indexOf(installerTests) < build.indexOf(finalVerifier), 'installer self-tests must precede final verification')
-  assert.doesNotMatch(build, /install-data-atlas-pages[^\n]*(?:public|staging|candidate|raw)/)
-})
-
-test('keeps community and canonical benefits entry titles aligned with the release verifier contract', async () => {
+test('keeps community entry titles aligned with the release verifier contract', async () => {
   const verifier = await readFile(path.join(repoRoot, 'scripts/verify-site.mjs'), 'utf8')
   const titles = new Map([
     ['community-app/index.html', '<title>Community · Ria &amp; Seoa PaPa</title>'],
@@ -211,10 +152,6 @@ test('keeps community and canonical benefits entry titles aligned with the relea
     ['community-app/edit/index.html', '<title>글 수정 · Ria &amp; Seoa PaPa</title>'],
     ['community-app/admin/reports/index.html', '<title>신고 관리 · Ria &amp; Seoa PaPa</title>'],
     ['community-app/auth/callback/index.html', '<title>로그인 처리 · Ria &amp; Seoa PaPa</title>'],
-    ['community-app/benefits/correction/index.html', '<title>복지 정보 수정 요청 · Ria &amp; Seoa PaPa</title>'],
-    ['community-app/benefits/my-corrections/index.html', '<title>내 복지 수정 요청 · Ria &amp; Seoa PaPa</title>'],
-    ['community-app/benefits-root/index.html', '<title>기업 복지 검색 · Breadlab</title>'],
-    ['community-app/benefits-root/company/index.html', '<title>기업 복지 상세 · Breadlab</title>'],
   ])
 
   for (const [relativePath, expectedTitle] of titles) {
@@ -266,18 +203,6 @@ test('exposes one non-deploying release check without hosted-write package short
     assert.doesNotMatch(name, /deploy|production|canary/i, `unsafe package script name: ${name}`)
     assert.doesNotMatch(command, /\b(?:supabase\s+db\s+push|supabase\s+functions\s+deploy|community-production-canary|deploy-pages)\b/i, `hosted-write package shortcut: ${name}`)
   }
-})
-
-test('release node boundary includes the 2,000-company benefits browser contract', async () => {
-  const releaseGate = await readFile(
-    path.join(repoRoot, 'scripts/release-gate.mjs'),
-    'utf8',
-  )
-
-  assert.match(
-    releaseGate,
-    /'scripts\/check-benefits-browser\.test\.mjs'/,
-  )
 })
 
 test('ordinary CI and build paths remain fixture-backed and never invoke release check', async () => {

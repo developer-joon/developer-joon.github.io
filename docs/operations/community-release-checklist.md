@@ -16,7 +16,6 @@ Complete every checkbox in order. Each evidence record is external to the reposi
 ## 1. local exhaustive + Task 16 E2E
 
 - [ ] Clean working tree and supported Node, Docker, pinned Supabase CLI, Ruby/Jekyll toolchain.
-- [ ] Chromium preflight resolves an executable (explicit `BENEFITS_CHROMIUM` if set, otherwise a supported local candidate); browser acceptance is not skipped.
 - [ ] `TMPDIR` is private scratch; evidence has a run UUID and the mode-0700 per-run build/manifest directory is isolated from concurrent runs.
 - [ ] Local reset/upgrade tests, pgTAP, DB lint, frontend checks, all Node script tests.
 - [ ] Two fresh Docker site artifacts verify and reproduce byte-for-byte.
@@ -24,11 +23,9 @@ Complete every checkbox in order. Each evidence record is external to the reposi
 - [ ] Local stack and only this run's temporary directory are cleaned; local evidence is current, run-identified, and revision-bound.
 - [ ] Run the pinned Deno check/test/fmt commands for `verify-benefit-company` with injected mock transport only; confirm no local or hosted NTS request occurred.
 - [ ] Confirm the NTS matrix covers pre-body origin/method/content-type/Bearer/UUID/declared-length rejection; Auth before any body pull; fake bearer plus never-closing sensitive body returning quick `401` with zero pulls; a valid current-Google session plus never-closing body bounded and cancelled at the same pre-Auth deadline; streaming byte/cancel bounds; strict current-Google timestamp evidence; exact revision matrix (pending reserve = 1; terminal reserve/finalize/failure = 2); reserve-before-NTS; terminal replay; both official endpoint decoders (`01` active, `02` suspended, `03` closed); the 8-second monotonic budget with a 6-second external cutoff and 2-second persistence margin; reserve/finalize/failure network, abort, deadline, truncated/oversized/wrong-content-type/malformed/invalid-success uncertainty and same-key retry convergence; reserve ambiguity with no invented request ID; known-ID finalize/failure ambiguity; exact bounded recognized PostgREST rejection mapping; immutable per-operation AbortSignals; fixed fetch-based Auth/reserve contracts; bounded JSON for every runtime RPC; `no-store`/`nosniff` response headers; UTF-8-byte HMAC limits; finalize/failure privacy; and reader/timer/late-promise cleanup.
-- [ ] Run `node scripts/verify-benefit-claims-release.mjs`; require migrations through `202611230011`, claim/company pgTAP+dblink coverage, strict anonymous v2 decoder mutations (extra private keys and 201 claims), authenticated route inputs, and the narrow sensitive-value scanner.
-- [ ] Require positive final count evidence for title upgrade, base seed importer, OpenDART importer integration, and canonical pgTAP. Missing/zero/duplicate/truncated/post-summary count output is **NO-GO**.
-- [ ] Verify assembled authenticated shells for submit/my-submissions/company-request/claim/claim-reaction and all benefit admin queues; verify canonical `/benefits/` eager roles remain exactly `benefits-main`, `benefits`, `react`, and `jsx-runtime`, with no auth/mutation/admin eager dependency.
-- [ ] Record readiness separately: claims/manual review local readiness; NTS mock-only local readiness; NTS hosted canary **NOT RUN** unless separately authorized; OpenDART production bundle **BLOCKED** until official source and reuse-rights authority exist.
-- [ ] Do not run the composite local gate in a no-browser scope: its graph contains Chromium/local HTTP acceptance and the intentional Task 16 sentinel. Run only authorized constituents and record composite **NOT RUN / NO-GO**.
+- [ ] Require positive final count evidence for title upgrade and canonical pgTAP. Missing/zero/duplicate/truncated/post-summary count output is **NO-GO**.
+- [ ] Record readiness separately: NTS mock-only local readiness; NTS hosted canary **NOT RUN** unless separately authorized.
+- [ ] Do not run the composite local gate in a no-browser scope: its graph contains the intentional Task 16 sentinel. Run only authorized constituents and record composite **NOT RUN / NO-GO**.
 
 ## 2. development cloud integration+cleanup
 
@@ -42,42 +39,7 @@ Complete every checkbox in order. Each evidence record is external to the reposi
 - [ ] Run Task 16 development cloud integration for Auth, migration, Functions, OAuth, and private Storage.
 - [ ] Record every synthetic row/Auth user/object as operator-recorded fixture IDs.
 - [ ] Cleanup uses exact IDs only; repeat reads/listing and record zero-residue read-back.
-
-## 2A. Dynamic benefits directory evidence and approvals
-
-### Local, no hosted credentials
-
-- [ ] Start/reset local Supabase; run `db:test:benefit-title-upgrade`, `db:test:benefit-seed-importer`, `db:test`, and `db:lint` with no hosted target or credential present.
-- [ ] Run `node scripts/generate-benefit-directory-seed.mjs --check`, then the independent `node scripts/verify-benefit-directory-seed.mjs`; require `40,053` actual rows and the frozen byte/ID/source digests.
-- [ ] Run the OpenDART generator `--check` and independent verifier only with the reviewed official source and authority descriptor. The tracked production bundle is currently absent; synthetic fixtures never satisfy this item.
-- [ ] Run `db:test:opendart-benefit-importer`; require its synthetic integration fixture to identify itself as non-production and emit final `Tests=1` only after cleanup-safe completion.
-- [ ] Set loopback-only `DATABASE_URL` and trusted absolute `PSQL_BIN`; run `apply-benefit-directory-seed.mjs --dry-run`; stop and prove rollback left prior rows/publications unchanged.
-- [ ] Run the normal local import separately; read back exact company count `40,053`, identity split `1,000 / 35,910 / 3,143`, and the receipt/bundle/ordered-ID/source digests. Replay is idempotent and unrelated companies/publications are unchanged.
-- [ ] Run frontend check/build and the assembled-site A/B verification, browser acceptance, and reproducibility. Exact RPC keys and strict decoder rejection of `source_url`, `verified_at`, `reviewer_id`, or any other private provenance are mandatory.
-
-### Hosted development/production, manual only
-
-- [ ] For each target, confirm exact reviewed revision, clean tree, target-specific external backup/evidence, and three distinct approvals: migration, seed import, Pages.
-- [ ] With the explicit target ref, inspect migration `db push --dry-run`; **STOP**. Migration apply requires its own approval and does not authorize seed import.
-- [ ] Immediately before import, re-run the independent bundle verifier. Supply target `DATABASE_URL` only through the approved secret environment and use trusted absolute `PSQL_BIN`; never log or pass secrets as CLI literals.
-- [ ] Immediately before the target seed `--dry-run`, establish the target binding by running `node scripts/assert-benefit-seed-target.mjs` with the exact lowercase 20-character `TARGET_PROJECT_REF`; require a clean exact `REVIEWED_HEAD`, target-specific evidence reference, and seed-import approval. Any absent, malformed, ambiguous, conflicting, or mismatched target binding is **NO-GO**.
-- [ ] Run target seed `--dry-run`; **STOP** and inspect the sanitized rollback result. Record a distinct post-dry-run confirmation (`TARGET_SEED_APPLY_CONFIRMATION`); the earlier seed-import approval alone does not authorize normal import.
-- [ ] Immediately before normal import, repeat the clean exact-HEAD/evidence/approval checks and target binding validator. A target mismatch is **NO-GO**.
-- [ ] After normal import, record only exact aggregate counts and receipt digest; inspect private receipt details only through the approved DB session. Confirm idempotence and no deletion of unrelated companies/publications.
-- [ ] Run bounded read-only public-RPC smoke using the publishable key: one known canonical company search/detail, `혜택 있음`, zero-evidence semantics (`공개 복지 정보 미확인`, not `복지 없음`), exact public keys, no private field names/values. Do not log key, URL query, or body.
-- [ ] Require backend migration/import, receipt read-back, and public smoke before Pages. After the single approved workflow deploy, verify `/benefits`, one company deep link, and legacy query/hash redirect.
-- [ ] **NO-GO:** any digest/count/revision mismatch, dirty tree, missing or reused approval, private projection leak, failed/ambiguous smoke, unrelated-row change, or dry-run/import residue.
-- [ ] Recovery retains additive schema/seed and evidence: stop cutover or revert only the frontend route/link shell, disable writes if needed, preserve receipts/backups, forward-fix DB/read model, and rerun gate/smoke. Never use a destructive down/delete.
 - [ ] Confirm automatic `scripts/release-gate.mjs` contains no hosted migration/import/push/deploy/canary/write; production-readiness is offline evidence aggregation only.
-
-## 2B. Operator-reviewed benefit publication
-
-- [ ] Use the fixed Task 13 subcommands and the reviewed exact clean HEAD, with canonical private external inputs and immutable pins.
-- [ ] Run candidate, review and import dry-runs and builds in order; resume at the earliest missing boundary after fixed production verification. Any drift requires a new workspace and review.
-- [ ] Treat the Task 12 verifier as synthetic only; it does not validate real candidate artifacts.
-- [ ] If separately authorized, run the fixed local importer dry-run and seal its controller-produced ledger and evidence. Stop for inspection.
-- [ ] Local apply requires separate explicit user approval and is not run by this checklist. Approval is created in a separate invocation, expires after 15 minutes and is consumed before dispatch.
-- [ ] Preserve residue and ambiguous results. Do not automatically retry apply; `reconcile` requires an exact importer replay and readback; it does not authorize an automatic retry.
 
 ## 3. production backup/capability evidence
 

@@ -35,33 +35,21 @@ matrix.each do |expectation|
   links = REXML::XPath.match(document, ".//a")
   by_label = links.group_by { |link| link.text.to_s.strip }
 
-  ["Data Atlas", "Community"].each do |label|
-    count = by_label.fetch(label, []).length
-    failures << "#{pathname}: expected exactly one #{label.inspect} link, found #{count}" unless count == 1
+  community_links = by_label.fetch("Community", [])
+  unless community_links.length == 1
+    failures << "#{pathname}: expected exactly one \"Community\" link, found #{community_links.length}"
+    next
   end
-  next unless by_label.fetch("Data Atlas", []).length == 1 && by_label.fetch("Community", []).length == 1
+  failures << "#{pathname}: unexpected Data Atlas link" if by_label.key?("Data Atlas")
 
-  data_atlas = by_label.fetch("Data Atlas").first
-  community = by_label.fetch("Community").first
-
-  if data_atlas.attributes["href"] != "/data/"
-    failures << "#{pathname}: Data Atlas href was #{data_atlas.attributes['href'].inspect}"
-  end
-  failures << "#{pathname}: Data Atlas label was not exact" unless data_atlas.text == "Data Atlas"
-  data_classes = data_atlas.attributes["class"].to_s.split
-  failures << "#{pathname}: Data Atlas must have js-no-ajax" unless data_classes.include?("js-no-ajax")
-
-  {
-    "Data Atlas" => [data_atlas, expectation.fetch("dataAtlasCurrent")],
-    "Community" => [community, expectation.fetch("communityCurrent")]
-  }.each do |label, (link, expected_current)|
-    classes = link.attributes["class"].to_s.split
-    active = classes.include?("active-link")
-    aria = link.attributes["aria-current"]
-    failures << "#{pathname}: #{label} active-link was #{active}, expected #{expected_current}" unless active == expected_current
-    expected_aria = expected_current ? "page" : nil
-    failures << "#{pathname}: #{label} aria-current was #{aria.inspect}, expected #{expected_aria.inspect}" unless aria == expected_aria
-  end
+  community = community_links.first
+  expected_current = expectation.fetch("communityCurrent")
+  classes = community.attributes["class"].to_s.split
+  active = classes.include?("active-link")
+  aria = community.attributes["aria-current"]
+  failures << "#{pathname}: Community active-link was #{active}, expected #{expected_current}" unless active == expected_current
+  expected_aria = expected_current ? "page" : nil
+  failures << "#{pathname}: Community aria-current was #{aria.inspect}, expected #{expected_aria.inspect}" unless aria == expected_aria
 end
 
 unless failures.empty?

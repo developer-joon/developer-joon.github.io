@@ -20,12 +20,6 @@ Google is the only enabled community OAuth provider for this release. Kakao and 
 
 `scripts/release-gate.mjs` is a non-deploying gate. It never runs or invokes hosted mutation commands, `supabase db push`, Function deployment, GitHub Pages deployment, backup/restore, or a production canary. Every hosted mutation shown below is manual approval-gated and has a stop point. Read-only success does not grant write approval.
 
-Approved company-benefit corrections follow the separate [offline-review runbook](benefit-correction-offline-review.md): immutable candidate export, independent research, normal v2 validation, artifact generation/verification, and only then a separately approved applied transition bound to the verified manifest version. The exporter never mutates a correction, ledger, or artifact.
-
-Operator-reviewed benefit propositions follow the separate [operator publication runbook](operator-benefit-publication.md). Its complete retained-inventory gate, candidate build, independent per-item review receipt, public-only import build, Task 12 synthetic verifier, and local-only importer are distinct authority stages. `official_verified`, `official_source_reviewed`, `operator_reviewed`, and `community_confirmed` remain separate; a source-registry candidate never grants publication authority. Candidate generation, independent review, import build, local verification, local data apply, hosted migration, hosted import, public read-back, remote push, PR, merge, Pages, NTS canary, and production release each require their own approval.
-
-There is no approved hosted operator-benefit importer. The implemented importer rejects `DATABASE_URL`, `DB_URL`, and libpq target authority and binds itself to this repository's loopback Supabase project/container/catalog. Never adapt it for a hosted target, call the apply SQL function manually, or substitute a manual table edit. Replace and withdraw are also unavailable operationally until a reviewed CLI can construct and verify those transitions; preserve revision/event lineage and forward-fix instead of bypassing the ledger.
-
 ## Operator inputs and preflight
 
 Use the repository-pinned Supabase CLI. Values come from the environment; never put a password, access token, privileged key, OAuth secret, or connection string in a CLI literal.
@@ -101,30 +95,14 @@ Any missing, stale, or revision-mismatched evidence is no-go.
 
 Run local exhaustive proof from a clean revision. Task 16 must replace both intentional sentinels before a release can be green.
 
-The local plan now fails closed across the benefit-claims release boundary before
-site assembly. It runs the repository claim/schema/sensitive-data verifier, the
-base seed generator and independent verifier, the OpenDART generator check and
-independent verifier, the OpenDART importer integration, claim/company pgTAP and
-dblink suites (including the strict anonymous v2 projection), pinned Deno
-check/test/fmt for `verify-benefit-company`, frontend checks/build, authenticated
-route-shell verification, and the canonical public-bundle manifest graph check.
-The importer integrations and canonical database suite must each emit one final,
-positive `Tests=<integer>` protocol line; missing, duplicate, zero, truncated, or
+The local plan runs the local database upgrade suites, canonical pgTAP, pinned
+Deno check/test/fmt for `verify-benefit-company`, frontend checks/build, and two
+assembled-site builds with independent verification and reproducibility. The
+title-upgrade and canonical database suites must each emit one final, positive
+`Tests=<integer>` protocol line; missing, duplicate, zero, truncated, or
 post-summary output invalidates evidence.
 
-The official production OpenDART source, reuse-rights authority descriptor, and
-generated production bundle are intentionally absent. Synthetic OpenDART data is
-test-only and is not production authority. Until an authorized official source
-and reviewed rights statement are supplied at the fixed repository paths, the
-OpenDART generator `--check` is an expected **NO-GO**. Never copy a synthetic
-fixture into those paths to make the gate green.
-
-The gate resolves Chromium during preflight, before either site build. An explicit
-`BENEFITS_CHROMIUM` path takes priority and must be an executable regular file;
-otherwise the gate searches the documented `chromium`, `chromium-browser`,
-`google-chrome`, and `google-chrome-stable` candidates on `PATH` plus their usual
-system locations. No browser means a failed preflight, never a skipped acceptance
-test. Set `TMPDIR` to the operator's private scratch filesystem when needed. Each
+Set `TMPDIR` to the operator's private scratch filesystem when needed. Each
 invocation creates its own mode-0700 run directory there, records a run UUID in
 evidence, derives both builds and reproducibility manifests from that directory,
 and removes only that invocation's directory during cleanup.
@@ -161,95 +139,6 @@ done
 ```
 
 Task 16 records every created post, comment, attachment, Storage object path, and Auth test user as **operator-recorded fixture IDs** in private external evidence. Cleanup selects and deletes only those exact IDs; prefix-only or age-only deletion is forbidden. It then repeats the same authenticated reads and Storage listing and records a **zero-residue read-back**. A cleanup failure blocks production.
-
-## Dynamic benefits directory
-
-The repository bytes are the release authority for this read model: the pinned `domestic-search-index-v1` source deterministically generates `supabase/fixtures/benefit-directory`. The tracked manifest is descriptive, not authority. The public contract is the exact-key PostgreSQL RPC projection and the frontend's strict anonymous decoder. Source URL, observation/review dates, reviewer identity, and other provenance stay private; official and community-reviewed labels must remain distinct. Any private field such as `source_url`, `verified_at`, or `reviewer_id` in an anonymous response is a release stop.
-
-Operator-publication data is an additive four-tier authority input to the v3 read model. Follow the operator runbook before this section: fail the whole compile if any manifest-declared retained input or caller-owned pin is absent or changed; never publish only a known-good subset such as `domestic-10`. Public output contains rights-safe concrete paraphrases only. Retained statements, quotes, bodies, private paths, business identity fields, reviewer identities, decision details, private IDs, credentials, and private digests remain outside public logs and payloads.
-
-The exact operator flow is custody → candidate dry-run → candidate build/read-back → independent decision and receipt → receipt verification → public-only import dry-run/build/read-back → Task 12 synthetic verifier → local importer preflight/dry-run/apply/fresh read-back. A changed candidate byte requires a fresh independent review. Local importer exit states distinguish definite precommit rejection, indeterminate commit, committed-but-unverified, verified commit, and cleanup residue; preserve ambiguous residue and reconcile read-only. Do not delete a foreign replacement or manually edit publication/event/receipt tables.
-
-### Local proof (no hosted credentials)
-
-Use only the loopback database and a trusted absolute `psql` executable. Do not set a hosted ref, hosted URL, publishable key, access token, or hosted `DATABASE_URL` in this shell.
-
-```bash
-npm --prefix community-app run db:start
-npm --prefix community-app run db:reset
-npm --prefix community-app run db:test:benefit-title-upgrade
-npm --prefix community-app run db:test:benefit-seed-importer
-npm --prefix community-app run db:test
-npm --prefix community-app run db:lint
-node scripts/generate-benefit-directory-seed.mjs --check
-node scripts/verify-benefit-directory-seed.mjs
-
-export DATABASE_URL="${LOCAL_DATABASE_URL:?set the loopback-only local database URL}"
-export PSQL_BIN='/trusted/absolute/path/to/psql'
-node scripts/apply-benefit-directory-seed.mjs --dry-run
-printf '%s\n' 'STOP: dry-run must roll back; inspect the unchanged pre-import counts'
-node scripts/apply-benefit-directory-seed.mjs
-npm --prefix community-app run check
-npm --prefix community-app run build
-```
-
-The dry run executes the full import and then rolls back; it is not the normal local import. After the normal import, perform the bounded scalar read-back in [the seed-import runbook](benefit-directory-seed-import.md#read-back-checks): exact company count `40,053`, identity split `1,000 / 35,910 / 3,143`, and one receipt bound to the bundle digest, ordered-ID digest, and pinned source digest. Re-running the import must be idempotent and must not delete or rewrite unrelated companies or publications. The local release gate then runs the frontend strict-decoder tests, frontend build, two assembled-site builds, independent site verification for A and B, browser acceptance, and reproducibility. Do not continue if the RPC key assertions or private-field rejection test fails.
-
-### Hosted development and production (manual only)
-
-For each target, start from the exact reviewed revision and a clean tree. Record a separate target, external backup/evidence reference, and approval for (1) migration, (2) seed import, and (3) Pages. Reverify the bundle with `node scripts/verify-benefit-directory-seed.mjs` immediately before import. Never place a password, connection string, publishable key, or other secret in a CLI argument, document, log, or evidence record; the placeholders below are environment values supplied through the approved secret mechanism.
-
-**Hosted migration stop point:** inspect a dry run against the explicit target ref, then stop. Apply only after the migration approval is recorded.
-
-```bash
-: "${TARGET_PROJECT_REF:?set the separately approved target ref}"
-: "${TARGET_MIGRATION_APPROVAL:?record migration approval}"
-./community-app/node_modules/.bin/supabase --workdir "$REPO_ROOT" \
-  db push --project-ref "$TARGET_PROJECT_REF" --dry-run
-printf '%s\n' 'STOP: approve the reviewed migration independently of seed import'
-```
-
-**Hosted seed-import stop point:** migration success does not authorize import. Obtain a distinct import approval, export the target `DATABASE_URL` through the secret mechanism, set `PSQL_BIN` to a trusted absolute executable, and bind the connection to the exact target before each importer call. `TARGET_PROJECT_REF` is a lowercase 20-character sequence of letters or digits. The validator accepts the canonical direct host `db.<ref>.supabase.co` or canonical pooler username `postgres.<ref>`; if both identifiers are present they must agree. It reads environment values only and never prints or logs `DATABASE_URL`, credentials, or its URL components.
-
-```bash
-set -euo pipefail
-: "${TARGET_PROJECT_REF:?set the separately approved target ref}"
-: "${REVIEWED_HEAD:?set the exact reviewed 40-character lowercase commit}"
-: "${TARGET_SEED_IMPORT_APPROVAL:?record seed import approval}"
-: "${TARGET_SEED_IMPORT_EVIDENCE_REF:?record target-specific external backup/evidence reference}"
-: "${DATABASE_URL:?supplied by the approved secret mechanism}"
-: "${PSQL_BIN:?set a trusted absolute psql path}"
-
-assert_seed_import_target() {
-  test "$(git rev-parse --show-toplevel)" = "$REPO_ROOT"
-  test -z "$(git status --porcelain)"
-  test "$(git rev-parse HEAD)" = "$REVIEWED_HEAD"
-  test "${#REVIEWED_HEAD}" -eq 40
-  : "${TARGET_SEED_IMPORT_APPROVAL:?seed import approval is required}"
-  : "${TARGET_SEED_IMPORT_EVIDENCE_REF:?target evidence reference is required}"
-  node scripts/assert-benefit-seed-target.mjs
-}
-
-node scripts/verify-benefit-directory-seed.mjs
-assert_seed_import_target
-node scripts/apply-benefit-directory-seed.mjs --dry-run
-printf '%s\n' 'STOP: dry-run rolled back; inspect its sanitized result and obtain a distinct apply confirmation'
-: "${TARGET_SEED_APPLY_CONFIRMATION:?record the post-dry-run confirmation for normal import}"
-assert_seed_import_target
-node scripts/apply-benefit-directory-seed.mjs
-```
-
-A missing, malformed, ambiguous, conflicting, or mismatched target binding is a hard stop. The normal import's `TARGET_SEED_APPLY_CONFIRMATION` is distinct from the earlier seed-import approval and may be recorded only after the dry-run result is reviewed.
-
-Record only the receipt digest and exact aggregate counts. Read private receipt details only through the approved database session. The import is idempotent and does not delete unrelated companies or publications.
-
-Run a bounded read-only smoke through the public RPC with only that target's publishable key: search one known canonical company, fetch its detail, exercise the `혜택 있음` filter, and verify zero-evidence semantics mean `공개 복지 정보 미확인`, never `복지 없음`. The operator inspects only a sanitized exact-key/count result. Never log the key, URL query, response body, company row, private field name values, or provenance. Require private field names and values to be absent and preserve the public `공식 확인` versus `사용자 제보` labeling.
-
-### Navigation cutover and recovery
-
-Backend migration, separately approved import, receipt read-back, and public smoke all precede Pages. Deploy Pages only once through `.github/workflows/jekyll.yml`. After deployment, verify canonical `/benefits`, one canonical company deep link, and the legacy query/hash redirect.
-
-There is no destructive seed/schema down or bulk delete. A failed dry-run or failed import transaction must leave prior companies, sources, receipts, and publications unchanged. If the public read model is wrong, stop Pages/cutover or revert the frontend link/shell to the prior reviewed revision while disabling writes if needed; preserve receipts, backups, and evidence; forward-fix the database/read model; then rerun the gate and smoke. Backend forward-fix is distinct from frontend route rollback.
 
 `scripts/release-gate.mjs` never applies a hosted migration or seed, runs `db push`, deploys a Function or Pages, executes a canary, or writes to a hosted resource. Production-readiness remains revision-bound offline evidence aggregation.
 
@@ -364,7 +253,7 @@ npx --yes deno@2.9.6 fmt --check supabase/functions
 Passing these mock-only commands establishes local NTS implementation readiness,
 not hosted configuration or business verification. No real NTS canary has been
 run. Claims and manual company-review code may be locally ready while NTS hosted
-readiness and OpenDART production expansion remain separately blocked.
+readiness remains separately blocked.
 
 Migration apply, Function secret configuration, and Function deployment are
 three separate hosted mutations and require target-specific approvals. A deploy
