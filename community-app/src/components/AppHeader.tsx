@@ -5,8 +5,6 @@ const globalLinks = [
   { label: 'Blog', href: '/blog/' },
   { label: 'Community', href: '/community/' },
   { label: 'Data Atlas', href: '/data/' },
-  { label: 'app: kkorinote', href: '/kkorinote/' },
-  { label: 'app: nextick', href: '/nextick/' },
   { label: 'Shop', href: '/shop/' },
   { label: 'About', href: '/about' },
 ] as const

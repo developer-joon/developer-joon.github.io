@@ -34,12 +34,6 @@ menu_settings:
         - "/data/"
         - "/benefits/"
         - "/community/benefits/"
-    - title: "app: kkorinote"
-      url: "/kkorinote/"
-      no_ajax: true
-    - title: "app: nextick"
-      url: "/nextick/"
-      no_ajax: true
     - title: "Shop"
       url: "/shop/"
     - title: "About"

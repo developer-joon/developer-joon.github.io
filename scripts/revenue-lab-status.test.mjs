@@ -31,7 +31,7 @@ test('the dashboard shows exactly three revenue experiment categories and standa
   assert.deepEqual(extractCategoryCards(), [
     { category: '자동매매', status: '중단' },
     { category: '블로그·콘텐츠', status: '진행 중' },
-    { category: '모바일 앱', status: '개발 중' },
+    { category: '모바일 앱', status: '심사 중' },
   ])
 })
 
