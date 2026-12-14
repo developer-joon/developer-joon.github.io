@@ -9,7 +9,8 @@ const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const brandName = '수익실험실'
 const menuLabel = 'Lab'
 const oldBrandName = '0 → 1'
-const heroPath = '/images/revenue-lab/hero.png'
+const homeHeroPath = '/images/demo/home.jpg'
+const labHeroPath = '/images/demo/demo-landscape.jpg'
 const socialImagePath = '/images/revenue-lab/cover.png'
 
 function readRepositoryFile(relativePath) {
@@ -337,17 +338,18 @@ test('_data/settings.yml labels exactly one /lab/ menu item Lab', () => {
   assert.equal(labItems[0].title, menuLabel)
 })
 
-test('the homepage and lab page share separate hero and social images', () => {
-  assert.equal(indexFrontMatter.featured_image, heroPath)
-  assert.equal(labFrontMatter.featured_image, heroPath)
+test('the homepage and lab page use photo heroes and share the social image', () => {
+  assert.equal(indexFrontMatter.featured_image, homeHeroPath)
+  assert.equal(labFrontMatter.featured_image, labHeroPath)
+  for (const imagePath of [homeHeroPath, labHeroPath]) {
+    assert.ok(existsSync(resolve(repositoryRoot, `.${imagePath}`)), `${imagePath} must exist`)
+  }
   assert.equal(indexFrontMatter.social_image, socialImagePath)
   assert.equal(labFrontMatter.social_image, socialImagePath)
 })
 
-test('the revenue lab hero and social card are valid 1600×900 PNGs', () => {
-  for (const imagePath of [heroPath, socialImagePath]) {
-    validateRevenueLabPng(imagePath)
-  }
+test('the revenue lab social card is a valid 1600×900 PNG', () => {
+  validateRevenueLabPng(socialImagePath)
 })
 
 test('Twitter and Open Graph metadata prefer social_image then featured_image', () => {
