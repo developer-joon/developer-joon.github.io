@@ -3,9 +3,11 @@ title: '관리형 Agent Harness Exit Strategy: 세션·도구·Artifact 이식�
 date: 2026-09-25 10:20:00 +0900
 categories: ["AI 에이전트"]
 description: '관리형 harness의 업무 상태와 도구 계약, artifact를 분리해 공급자 장애와 이전을 검증하는 방법.'
+featured_image: 'https://picsum.photos/seed/managed-agent-harness-exit-strategy/1600/900'
 tags: [ai-agent, agents-api, managed-harness, portability, vendor-lock-in, disaster-recovery, agentops]
-featured_image: '/images/posts/2026-09-25-managed-agent-harness-exit-strategy.png'
 ---
+
+![관리형 Agent Harness Exit Strategy](https://picsum.photos/seed/managed-agent-harness-exit-strategy/1600/900)
 
 관리형 agent harness는 에이전트 제품을 빠르게 만드는 강력한 선택이다. 세션 유지, 도구 호출 반복, context compaction, subagent 위임, 실행 환경 연결, 중단 후 재개를 직접 구현하지 않아도 된다. OpenAI Agents API도 OpenAI가 session, orchestration, context compaction, recovery를 관리하고 애플리케이션이 도구와 실행 환경을 제공하는 경계를 제시한다.[1]
 

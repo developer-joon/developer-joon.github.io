@@ -3,9 +3,11 @@ title: '관리형 Agent Harness의 기본값이 바뀌면: AgentCore hook으로 
 date: 2026-11-28 07:35:00 +0900
 categories: ["AI"]
 description: 'Amazon Bedrock AgentCore harness의 관리형 기본값과 lifecycle hook 경계를 구분하고, 고위험 tool을 fail-closed로 막는 회귀 테스트를 설계한다.'
+featured_image: 'https://picsum.photos/seed/agentcore-hooks-fail-closed/1600/900'
 tags: [amazon-bedrock-agentcore, agent-harness, lifecycle-hooks, fail-closed, regression-test]
-featured_image: '/images/posts/2026-11-28-agentcore-hooks-fail-closed.png'
 ---
+
+![흰 배경 앞에서 꽃잎을 펼친 데이지 한 송이](https://picsum.photos/seed/agentcore-hooks-fail-closed/1600/900)
 
 ## 핵심 답변
 

@@ -3,9 +3,11 @@ title: '코딩 에이전트 IAM: 사람 계정 대신 작업별 임시 자격 �
 date: 2026-09-25 10:40:00 +0900
 categories: ["AI 보안"]
 description: '사람과 에이전트 identity를 분리하고 GitHub App, credential broker와 작업별 임시 권한을 설계하는 방법.'
+featured_image: 'https://picsum.photos/seed/coding-agent-iam-ephemeral-identity/1600/900'
 tags: [ai-agent, iam, coding-agent, github-app, least-privilege, security, devsecops]
-featured_image: '/images/posts/2026-09-25-coding-agent-iam-ephemeral-identity.png'
 ---
+
+![코딩 에이전트 IAM과 임시 권한](https://picsum.photos/seed/coding-agent-iam-ephemeral-identity/1600/900)
 
 코딩 에이전트를 처음 도입할 때 가장 쉬운 인증 방법은 개발자의 기존 계정을 그대로 사용하는 것이다. 로컬 CLI는 사용자의 Git credential, GitHub CLI 로그인, SSH agent, package registry token, cloud profile을 이미 사용할 수 있다. 별도 integration을 만들지 않아도 clone, branch, push, issue 수정, CI 실행이 가능하다.
 

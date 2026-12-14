@@ -3,9 +3,11 @@ title: 'LLM 벤치마크보다 중요한 것 — 에이전트가 도구를 제�
 date: 2026-06-06 09:20:00
 categories: ["AI 에이전트"]
 description: 'EVA-Bench Data 2.0 같은 도구 사용 평가 흐름을 바탕으로, AI 에이전트 평가는 단순 정답률보다 작업 완료, 실패 복구, 비용, 권한 경계를 봐야 한다는 점을 정리한다.'
+featured_image: 'https://picsum.photos/seed/tool-use-benchmark-ai-agents/1600/900'
 tags: [ai-agent, evaluation, benchmark, tool-use, llmops]
-featured_image: '/images/posts/2026-06-06-tool-use-benchmark-ai-agents.png'
 ---
+
+![AI 에이전트 평가](https://picsum.photos/seed/tool-use-benchmark-ai-agents/1600/900)
 
 LLM 평가는 오랫동안 문제를 맞히는 능력에 집중했다. 수학 문제를 풀 수 있는가, 코딩 문제를 통과하는가, 긴 문서를 읽고 답할 수 있는가가 주요 기준이었다. 이 기준은 여전히 중요하다. 하지만 AI 에이전트를 평가하기에는 부족하다.
 

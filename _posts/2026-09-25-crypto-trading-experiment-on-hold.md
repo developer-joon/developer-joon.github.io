@@ -3,9 +3,11 @@ title: '코인 자동매매 실험을 중단·보류합니다 — 포지션 정�
 date: 2026-09-25 09:00:00 +0900
 categories: ["회고/운영기"]
 description: '코인 자동매매 운영을 중단하고 기존 포지션을 모두 정리한 이유를 운영 복잡도, 자본 점유, 검증 비용, 기회비용 관점에서 돌아보고 배운 점과 재개 판단 기준을 기록합니다.'
+featured_image: 'https://picsum.photos/seed/trading-experiment-on-hold/1200/630'
 tags: [trading-bot, cryptocurrency, automation, retrospective, revenue-experiment]
-featured_image: '/images/posts/2026-09-25-crypto-trading-experiment-on-hold.png'
 ---
+
+![코인 자동매매 실험 중단·보류 회고](https://picsum.photos/seed/trading-experiment-on-hold/1200/630)
 
 코인 자동매매 실험을 **중단하고 보류하기로 했다.** 실행 중이던 봇은 멈췄고, 기존에 보유하던 코인 포지션도 모두 정리했다. 지금은 자동매매를 운영하지 않는다. “잠시 설정을 바꾸는 중”이거나 “다음 라운드를 기다리는 중”이라는 뜻이 아니다. 당분간 이 실험에 자본과 시간을 더 투입하지 않겠다는 결정이다.
 

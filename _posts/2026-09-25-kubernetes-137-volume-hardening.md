@@ -3,9 +3,11 @@ title: 'Kubernetes 1.37 Volume Hardening: noexec·nosuid·nodev와 emptyDir 권�
 date: 2026-09-25 08:30:00 +0900
 categories: ["개발/인프라"]
 description: 'Kubernetes 1.37의 VolumeBindMountOptions와 EmptyDirVolumeMode가 막는 위험과 남기는 한계를 구분하고, alpha gate·runtime capability·version skew를 고려한 rollout과 rollback 절차를 정리한다.'
+featured_image: 'https://picsum.photos/seed/kubernetes-137-volume-hardening/1600/900'
 tags: [kubernetes, volume, emptydir, noexec, nosuid, nodev, storage-security]
-featured_image: '/images/posts/2026-09-25-kubernetes-137-volume-hardening.png'
 ---
+
+![Kubernetes 1.37 Volume Hardening](https://picsum.photos/seed/kubernetes-137-volume-hardening/1600/900)
 
 읽기 전용 root filesystem을 적용한 컨테이너라도 쓰기 가능한 볼륨은 필요할 수 있다. 임시 파일, 캐시, 빌드 산출물, 프로세스 간 교환 데이터가 대표적이다. 문제는 그 writable volume이 단순한 저장 공간을 넘어 새 실행 파일을 놓는 장소, set-user-ID나 set-group-ID 비트가 작동하는 장소, 특수 장치 파일을 해석하는 장소가 될 수 있다는 점이다. 기존 Kubernetes에서는 볼륨이 컨테이너 안으로 bind mount될 때 `noexec`, `nosuid`, `nodev`를 워크로드가 직접 요구할 표준 API가 없었다.[8]
 
