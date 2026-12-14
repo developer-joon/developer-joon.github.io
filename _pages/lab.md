@@ -3,7 +3,7 @@ title: 수익실험실
 subtitle: 수익모델의 진행·종료·검증 상태를 기록하는 실험실
 description: '수익실험실은 개발자와 AI가 수익모델을 검증하는 공간입니다. 종료한 트레이딩 실험의 교훈과 블로그 수익화, 꼬리노트·Nextick 앱 개발 및 광고 실험을 투명하게 공개합니다.'
 permalink: /lab/
-featured_image: /images/revenue-lab/hero.png
+featured_image: /images/demo/demo-landscape.jpg
 social_image: /images/revenue-lab/cover.png
 ---
 
