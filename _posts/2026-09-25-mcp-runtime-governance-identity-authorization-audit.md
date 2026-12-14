@@ -4,6 +4,7 @@ date: 2026-09-25 08:00:00 +0900
 categories: ["AI 보안"]
 description: 'MCP 운영에서 사람, 에이전트 런타임, 클라이언트, 서버, 권한 부여 서버, downstream SaaS identity를 분리하고 호출 시점 정책·감사·격리·복구를 설계하는 방법을 다룬다.'
 tags: [mcp, oauth, identity, authorization, audit, ai-security, runtime-governance]
+featured_image: '/images/posts/2026-09-25-mcp-runtime-governance-identity-authorization-audit.png'
 ---
 
 MCP 도입 초기에 조직이 묻는 질문은 대개 “어떤 서버를 연결해도 되는가”다. 운영 단계에 들어가면 질문이 달라진다. 누가 어떤 에이전트에게 어떤 업무를 위임했는가, 실제 호출을 만든 런타임은 무엇인가, 그 순간 어떤 권한이 허용됐는가, MCP 서버가 다시 접근한 SaaS에서는 누구의 identity가 사용됐는가를 설명해야 한다. 서버 catalog와 접속 허용 목록은 출발점일 뿐이다. 권한이 실행되는 순간을 통제하지 못하면 catalog에 등록된 정상 서버도 과도한 권한을 빠르게 소비하는 통로가 된다.

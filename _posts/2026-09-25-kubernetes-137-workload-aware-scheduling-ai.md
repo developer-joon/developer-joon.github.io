@@ -4,6 +4,7 @@ date: 2026-09-25 08:50:00 +0900
 categories: ["개발/인프라"]
 description: 'Workload·PodGroup, gang scheduling, preemption과 DRA를 이용해 AI·GPU 작업을 그룹 단위로 배치하고 전환하는 방법.'
 tags: [kubernetes, scheduling, gang-scheduling, ai, gpu, dra, podgroup, jobset, lws]
+featured_image: '/images/posts/2026-09-25-kubernetes-137-workload-aware-scheduling-ai.png'
 ---
 
 분산 학습 작업이 GPU 8개를 요구한다고 하자. 기본 Kubernetes scheduler는 Pod를 하나씩 배치하므로 5개는 Running이고 3개는 Pending인 상태가 될 수 있다. 애플리케이션이 8개 rank의 동시 기동을 전제로 한다면 Running인 5개도 유효한 학습을 하지 못한다. 값비싼 GPU를 점유했지만 작업은 진전하지 않는 부분 배치다. 두 작업이 각각 일부 GPU를 잡으면 어느 쪽도 필요한 수를 채우지 못하는 교착에 가까운 상태도 생긴다.

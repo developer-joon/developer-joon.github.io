@@ -4,6 +4,7 @@ date: 2026-08-16 11:30:00
 categories: ["개발/인프라"]
 description: 'AWS VPN Client 6.0의 CLI와 중앙 관리 기능을 바탕으로 원격 개발·CI·에이전트 환경의 VPN 자동화, 자격증명과 실패 복구 설계를 살펴본다.'
 tags: [aws, client-vpn, cli, zero-trust, devops, automation, remote-development]
+featured_image: '/images/posts/2026-08-16-aws-client-vpn-cli-automation.png'
 ---
 
 기업 환경에서 VPN은 오랫동안 사람이 화면에서 연결하는 도구였다. VPN client를 열고 profile을 선택하고 인증한 뒤 연결 버튼을 누른다. 노트북 사용에는 충분하지만 CI runner, 원격 개발환경, 자동화된 진단 작업, AI 에이전트가 내부 자원에 접근해야 하면 GUI는 막다른 길이 된다.

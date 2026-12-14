@@ -4,6 +4,7 @@ date: 2026-11-28 08:15:00 +0900
 categories: ["보안"]
 description: '실제 악용이 확인된 Xen Orchestra 인증 우회에 대응해 노출 차단, 수정 버전 적용, 관리 VM·호스트·백업 조사, 비밀 회전과 재설치까지 복구 기준을 정리한다.'
 tags: [xen-orchestra, xcp-ng, cve-2026-133469, kev, incident-response, virtualization]
+featured_image: '/images/posts/2026-11-28-xen-orchestra-breach-recovery.png'
 ---
 
 ## 핵심 답변

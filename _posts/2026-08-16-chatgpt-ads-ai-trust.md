@@ -4,6 +4,7 @@ date: 2026-08-16 11:00:00
 categories: ["AI 뉴스/시장분석"]
 description: 'OpenAI의 ChatGPT 광고 테스트를 계기로 대화형 AI에서 광고와 답변의 독립성, 추천 편향, 민감정보, 무료·유료 제품 차등 문제를 분석한다.'
 tags: [chatgpt, advertising, ai-product, privacy, trust, openai, product-design]
+featured_image: '/images/posts/2026-08-16-chatgpt-ads-ai-trust.png'
 ---
 
 OpenAI가 ChatGPT에서 광고 테스트를 시작한다고 발표했다. 공식 설명은 무료 접근을 지원하기 위한 실험이며, 광고를 명확히 표시하고 답변의 독립성, 개인정보 보호, 사용자 통제를 유지하겠다는 것이다.

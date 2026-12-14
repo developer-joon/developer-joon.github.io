@@ -4,6 +4,7 @@ date: 2026-10-17 09:10:00 +0900
 categories: ["수익실험"]
 description: '반려동물 기록 앱 꼬리노트를 만들며 정한 무료·광고·인앱결제 실험과 안전·중단 기준.'
 tags: [꼬리노트, 반려동물, 앱개발, 1인개발, 수익실험, 인앱결제, 광고]
+featured_image: '/images/posts/2026-10-17-kkorinote-first-app-revenue-experiment.png'
 ---
 
 ## 핵심 답변

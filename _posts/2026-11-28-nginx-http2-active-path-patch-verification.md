@@ -4,6 +4,7 @@ date: 2026-11-28 07:55:00 +0900
 categories: ["보안"]
 description: 'NGINX HTTP/2 메모리 안전 취약점 두 건의 조건을 공식 공지로 구분하고, 활성 데이터 경로 인벤토리부터 패치·워커 교체·탐지 검증까지 운영 절차를 제시한다.'
 tags: [nginx, http2, cve-2026-123007, cve-2026-123633, vulnerability-management, incident-response]
+featured_image: '/images/posts/2026-11-28-nginx-http2-active-path-patch-verification.png'
 ---
 
 ## 핵심 답변

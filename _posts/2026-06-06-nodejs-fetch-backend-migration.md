@@ -4,6 +4,7 @@ date: 2026-06-06 10:20:00
 categories: ["백엔드 개발"]
 description: 'Node.js의 WHATWG Fetch 흐름과 Node.js 24 LTS/26 Current 업데이트를 바탕으로, 백엔드에서 Axios를 계속 쓸지 내장 fetch로 옮길지 판단하는 기준과 마이그레이션 주의점을 정리한다.'
 tags: [nodejs, backend, fetch, axios, migration]
+featured_image: '/images/posts/2026-06-06-nodejs-fetch-backend-migration.png'
 ---
 
 Node.js 백엔드에서 HTTP 클라이언트를 고를 때 오랫동안 Axios가 기본 선택지였다. API가 단순하고, 브라우저와 Node.js 양쪽에서 쓸 수 있고, JSON 처리와 에러 모델이 익숙했기 때문이다. 하지만 Node.js에 WHATWG Fetch가 내장되면서 선택지가 달라졌다.

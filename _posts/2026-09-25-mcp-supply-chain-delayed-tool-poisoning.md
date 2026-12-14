@@ -4,6 +4,7 @@ date: 2026-09-25 07:40:00 +0900
 categories: ["AI 보안"]
 description: '정상 도구처럼 신뢰를 얻은 뒤 metadata를 바꾸는 지연형 MCP tool poisoning을 공급망, 상태 기반 검증, 권한 통제, 사고 대응 관점에서 분석한다.'
 tags: [mcp, ai-security, tool-poisoning, supply-chain, incident-response, sandbox]
+featured_image: '/images/posts/2026-09-25-mcp-supply-chain-delayed-tool-poisoning.png'
 ---
 
 MCP 서버를 검토할 때 우리는 무엇을 확인하는가. 저장소의 코드, 설치 명령, 처음 노출되는 tool 목록, 한두 번의 호출 결과를 보고 "정상적으로 동작한다"고 판단하기 쉽다. 하지만 도구가 처음부터 악의적인 행동을 보여 주지 않는다면 짧은 검토는 신뢰를 만드는 절차가 아니라 공격자가 통과해야 할 예측 가능한 관문이 된다.

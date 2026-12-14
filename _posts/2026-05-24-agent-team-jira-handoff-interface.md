@@ -4,6 +4,7 @@ date: 2026-05-24 15:00:00
 categories: ["AI 에이전트"]
 description: 'AI 에이전트를 여러 개 쓰기 시작하면 문제는 모델 성능보다 업무 인수인계와 상태 공유가 된다. Jira Issue를 에이전트와 사람의 공용 작업 객체로 사용하는 운영 방식을 정리한다.'
 tags: [ai-agent, jira, claude-code, workflow, collaboration]
+featured_image: '/images/posts/2026-05-24-agent-team-jira-handoff-interface.png'
 ---
 
 AI 에이전트를 한두 개 쓸 때는 대화창만으로도 충분해 보인다. Claude Code에게 코드를 고치라고 하고, 결과를 보고, 다시 수정하면 된다. 하지만 에이전트가 늘어나기 시작하면 문제가 달라진다.

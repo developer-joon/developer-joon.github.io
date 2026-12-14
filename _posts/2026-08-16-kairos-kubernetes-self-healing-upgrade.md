@@ -4,6 +4,7 @@ date: 2026-08-16 10:00:00
 categories: ["개발/인프라"]
 description: 'Kairos와 GitOps 도구로 Kubernetes 노드를 자동 업그레이드한 사례를 통해 A/B 롤백, 서명 검증, etcd quorum과 동시성 실패 모드를 살펴본다.'
 tags: [kubernetes, kairos, gitops, argocd, etcd, cosign, kyverno, platform-engineering]
+featured_image: '/images/posts/2026-08-16-kairos-kubernetes-self-healing-upgrade.png'
 ---
 
 Kubernetes control plane 업그레이드는 자동화하기 좋은 작업처럼 보인다. 버전을 올리고 노드를 한 대씩 재부팅한 뒤 health check를 통과하면 다음 노드로 이동하면 된다. 하지만 이 짧은 설명에는 실패 지점이 빠져 있다.
