@@ -4,6 +4,7 @@ date: 2026-09-25 07:00:00 +0900
 categories: ["AI 에이전트"]
 description: 'OpenAI Agents API의 관리형 harness가 맡는 세션·오케스트레이션·복구의 경계와 환경 선택, 권한, 관찰 가능성, 데이터 보존, build-vs-buy 판단을 운영 관점에서 분석한다.'
 tags: [openai, agents-api, ai-agent, managed-harness, mcp, agent-operations]
+featured_image: '/images/posts/2026-09-25-openai-agents-api-managed-harness.png'
 ---
 
 AI 에이전트를 제품에 넣는 일은 모델 API를 한 번 호출하는 것과 다르다. 모델이 다음 행동을 고르고, 도구 결과를 읽고, 다시 판단하며, 긴 작업의 맥락을 유지해야 한다. 실행이 중단되면 어디서부터 이어갈지 결정해야 하고, 여러 작업자를 나누어 쓴다면 결과를 다시 합쳐야 한다. 이 반복 구조를 안정적으로 운영하는 계층이 흔히 말하는 **agent harness**다.

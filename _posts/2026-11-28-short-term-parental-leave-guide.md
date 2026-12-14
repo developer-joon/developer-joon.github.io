@@ -4,6 +4,7 @@ date: 2026-11-28 09:35:00 +0900
 categories: ["기업 복지"]
 description: '2026년 8월 20일 시행된 1·2주 단기 육아휴직의 인정 사유, 30일 전 신청과 당일 개시의 경계, 총기간·분할 횟수·급여 관계를 사례로 정리한다.'
 tags: [단기육아휴직, 육아휴직, 방학돌봄, 자녀입원, 고용보험, 인수인계, 기업복지]
+featured_image: '/images/posts/2026-11-28-short-term-parental-leave-guide.png'
 ---
 
 ## 핵심 답변

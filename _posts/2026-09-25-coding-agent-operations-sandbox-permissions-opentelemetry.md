@@ -4,6 +4,7 @@ date: 2026-09-25 09:00:00 +0900
 categories: ["AI 에이전트"]
 description: 'GitHub Copilot의 sandbox, 관리형 권한, OpenTelemetry와 Proof of Presence를 연결해 실행·승인·감사를 설계하는 방법.'
 tags: [github-copilot, coding-agent, sandbox, opentelemetry, permissions, proof-of-presence, agent-security]
+featured_image: '/images/posts/2026-09-25-coding-agent-operations-sandbox-permissions-opentelemetry.png'
 ---
 
 코딩 에이전트의 위험은 “코드를 틀리게 생성한다”에서 끝나지 않는다. 이제 에이전트는 셸을 실행하고, 파일을 읽고 고치며, 패키지를 내려받고, Git 자격 증명을 사용하고, 원격 시스템에 요청을 보낸다. 자연어 답변의 품질 문제가 로컬 워크스테이션과 소프트웨어 공급망의 변경 문제로 바뀐 것이다.

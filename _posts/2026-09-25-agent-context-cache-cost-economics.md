@@ -4,6 +4,7 @@ date: 2026-09-25 08:10:00 +0900
 categories: ["AI 에이전트"]
 description: '장시간 에이전트의 cache read·write 비용과 prefix 안정성, TTL, 무효화를 성공 작업당 비용 기준으로 최적화한다.'
 tags: [ai-agent, context-cache, prompt-caching, agentops, llmops, observability, cost-optimization]
+featured_image: '/images/posts/2026-09-25-agent-context-cache-cost-economics.png'
 ---
 
 에이전트 비용을 줄이겠다는 회의는 자주 모델 단가표에서 시작한다. 더 싼 모델을 어디에 넣을지, 어떤 요청을 상위 모델로 보낼지, reasoning 강도를 얼마나 낮출지를 논의한다. 그러나 장시간 실행되는 코딩 에이전트에서는 같은 저장소 설명, 도구 정의, 정책, 대화 이력, 이전 diff와 테스트 결과가 매 턴 입력으로 다시 들어간다. 이 반복 prefix가 수만 토큰이라면 모델을 바꾸지 않아도 캐시가 비용 곡선을 크게 바꾼다. 반대로 prefix가 조금씩 흔들리면 할인 단가를 지원하는 모델을 써도 매번 cache write 또는 일반 입력 비용을 낸다.

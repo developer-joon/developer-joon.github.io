@@ -4,6 +4,7 @@ date: 2026-05-24 10:00:00
 categories: ["개발/인프라"]
 description: 'GitHub Engineering이 Issues 내비게이션 성능을 개선한 사례를 바탕으로, 체감 성능을 높이는 클라이언트 캐시·스마트 프리패치·서비스 워커 전략을 정리합니다.'
 tags: [github, frontend, performance, service-worker, web]
+featured_image: '/images/posts/2026-05-24-github-issues-instant-navigation-performance.png'
 ---
 
 GitHub Engineering은 2026년 5월 14일 "From latency to instant: Modernizing GitHub Issues navigation performance"라는 글을 공개했다. 핵심은 간단하다. GitHub Issues에서 화면 전환을 더 빠르게 만들기 위해 클라이언트 캐싱, 스마트 프리패칭, 서비스 워커를 조합했다는 내용이다.

@@ -4,6 +4,7 @@ date: 2026-11-04 09:00:09 +0900
 categories: ["개발/도구"]
 description: 'NGINX Gateway Fabric 2.8.0의 v1alpha1 AccessPolicy로 Gateway denylist와 HTTPRoute allowlist를 분리하고 client IP rewrite 경계를 검증합니다.'
 tags: [nginx-gateway-fabric, gateway-api, accesspolicy, kubernetes, cidr, zero-trust]
+featured_image: '/images/posts/2026-11-04-nginx-blog-allow-and-block-client-ips-in-nginx-gateway-fabric-with-accesspolicy.png'
 ---
 
 NGINX Gateway Fabric 2.8.0의 AccessPolicy는 Gateway, HTTPRoute, GRPCRoute에 client IP 또는 CIDR 기반 Allow·Deny rule을 붙인다. API version은 `gateway.nginx.org/v1alpha1`이므로 이후 release에서 field가 바뀔 수 있다.[1]
