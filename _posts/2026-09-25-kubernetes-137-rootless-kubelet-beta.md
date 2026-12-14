@@ -3,9 +3,11 @@ title: 'Kubernetes 1.37 Rootless Kubelet Beta: 루트 권한을 줄이되 경계
 date: 2026-09-25 08:20:00 +0900
 categories: ["개발/인프라"]
 description: 'KubeletInUserNamespace beta가 바꾸는 노드 권한 경계와 바꾸지 않는 보안 경계를 구분하고, 호환성 검증부터 단계적 롤아웃과 롤백까지 운영 관점에서 정리한다.'
+featured_image: 'https://picsum.photos/seed/kubernetes-137-rootless-kubelet-beta/1600/900'
 tags: [kubernetes, kubelet, rootless, user-namespace, security, devops, node]
-featured_image: '/images/posts/2026-09-25-kubernetes-137-rootless-kubelet-beta.png'
 ---
+
+![Kubernetes 1.37 Rootless Kubelet Beta](https://picsum.photos/seed/kubernetes-137-rootless-kubelet-beta/1600/900)
 
 Kubernetes 1.37에서 `KubeletInUserNamespace` 기능이 beta로 승격됐다.[7] 한 문장으로 줄이면 적절한 user namespace 안에서 kubelet을 포함한 노드 구성 요소를 호스트의 비루트 사용자로 실행할 수 있게 하는 기능이다.[7] 그러나 이 설명만 보고 기존 노드의 kubelet이 업그레이드와 동시에 rootless로 바뀐다거나, Pod가 자동으로 격리된다거나, 커널 취약점까지 막힌다고 이해하면 운영 판단이 틀어진다.
 

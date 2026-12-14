@@ -3,9 +3,11 @@ title: '아마존의 딥테크 액셀러레이터: 반도체·배터리·클라�
 date: 2026-11-03 10:20:00 +0900
 categories: ["사회/노동"]
 description: '아마존 딥테크 액셀러레이터의 지원 분야와 평가 경로를 확인하고 데모·승인·구매·전사 확산을 서로 다른 증거 단계로 나눈다.'
+featured_image: 'https://picsum.photos/seed/news-2026-11-03-amazon-amazon-launches-new-amazon-sustainability-deep-tech-accelerator-to-fast-track-ado/1600/900'
 tags: [아마존, 딥테크, 반도체, 배터리, 순환경제, 기후테크, 기업조달]
-featured_image: '/images/posts/2026-11-03-amazon-amazon-launches-new-amazon-sustainability-deep-tech-accelerator-to-fast-track-ado.png'
 ---
+
+![반도체와 배터리 소재의 실험·생산을 상징하는 산업 현장](https://picsum.photos/seed/news-2026-11-03-amazon-amazon-launches-new-amazon-sustainability-deep-tech-accelerator-to-fast-track-ado/1600/900)
 
 아마존은 2026년 11월 3일 디바이스, AWS와 프라이빗 브랜드의 평가 경로를 묶은 `Amazon Sustainability Deep Tech Accelerator`를 발표했다. 대상은 디스플레이, 반도체, 배터리, 포장, 전력·열 관리, 클라우드 하드웨어 재사용과 저탄소 소재 기술이다.[1][2]
 

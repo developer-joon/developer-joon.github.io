@@ -4,8 +4,10 @@ date: 2026-12-17 09:00:00 +0900
 categories: ["수익실험"]
 description: '반려동물 기록 앱 꼬리노트의 첫 App Store 심사 결과와 추가 자료 요청에 앱 화면 녹화 영상으로 대응한 과정을 기록한다.'
 tags: [꼬리노트, 앱개발, 1인개발, AppStore, 앱심사]
-featured_image: '/images/posts/2026-12-17-kkorinote-app-review-resubmission.png'
+featured_image: 'https://picsum.photos/seed/2026-12-17-kkorinote-app-review-resubmission/1600/900'
 ---
+
+![꼬리노트 첫 App Store 심사, 한 번에 통과하지 못했다](https://picsum.photos/seed/2026-12-17-kkorinote-app-review-resubmission/1600/900)
 
 꼬리노트를 App Store 심사에 처음 올렸는데, 한 번에 통과하지 못했다. 거절과 함께 **추가 자료 요청**이 왔고, 앱을 실제로 쓰는 화면을 녹화해서 제출했다. 지금은 재심사를 기다리고 있다.
 

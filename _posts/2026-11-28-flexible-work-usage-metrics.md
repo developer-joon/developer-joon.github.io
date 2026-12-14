@@ -3,9 +3,11 @@ title: '재택근무 복지보다 중요한 것: 유연근무의 신청률·승�
 date: 2026-11-28 09:50:00 +0900
 categories: ["기업 복지"]
 description: '재택·시차출퇴근·선택근무의 제도 보유 여부를 넘어 신청률, 승인률, 실제 이용률, 직군 격차와 지원 종료 뒤 유지율을 측정하는 방법을 제시한다.'
+featured_image: 'https://picsum.photos/seed/flexible-work-usage-metrics/1600/900'
 tags: [유연근무, 재택근무, 시차출퇴근, 선택근무, 이용률, 인사데이터, 기업복지]
-featured_image: '/images/posts/2026-11-28-flexible-work-usage-metrics.png'
 ---
+
+![구름 낀 들판 사이로 햇살이 비치는 흑백 풍경](https://picsum.photos/seed/flexible-work-usage-metrics/1600/900)
 
 채용페이지에 ‘재택근무 가능’이라고 적혀 있어도 아무도 신청하지 못한다면 복지라고 부르기 어렵다. 반대로 모든 직무가 재택에 적합하지 않더라도 시차출퇴근, 교대표 예고, 집중근무일처럼 실제로 쓸 수 있는 대안이 있다면 일하는 방식의 선택권은 커질 수 있다. 제도 이름보다 신청에서 승인, 실제 사용까지 이어지는 경로를 측정해야 하는 이유다.
 

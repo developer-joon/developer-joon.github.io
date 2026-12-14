@@ -3,9 +3,11 @@ title: 'AI 코딩 에이전트의 다음 전장은 IDE가 아니라 CLI와 API�
 date: 2026-06-06 09:00:00
 categories: ["AI 에이전트"]
 description: 'Codex, GitHub Agent Tasks, hf CLI, Vercel Sandbox 흐름을 통해 개발 도구가 사람 중심 UI에서 에이전트가 안정적으로 조작할 수 있는 CLI/API 중심으로 재편되는 이유를 정리한다.'
+featured_image: 'https://picsum.photos/seed/agent-ready-cli-api-devtools/1600/900'
 tags: [ai-agent, cli, api, devtools, codex, github-copilot]
-featured_image: '/images/posts/2026-06-06-agent-ready-cli-api-devtools.png'
 ---
+
+![AI 에이전트와 개발 도구](https://picsum.photos/seed/agent-ready-cli-api-devtools/1600/900)
 
 AI 코딩 도구의 경쟁은 한동안 IDE 안에서 벌어졌다. 자동완성 품질, 채팅 UI, 코드베이스 검색, diff 제안 같은 기능이 중심이었다. 하지만 최근 흐름을 보면 전장이 조금씩 이동하고 있다. 핵심은 더 화려한 UI가 아니라, 에이전트가 안정적으로 호출할 수 있는 CLI와 API다.
 

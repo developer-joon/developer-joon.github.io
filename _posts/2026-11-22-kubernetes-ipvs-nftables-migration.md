@@ -3,9 +3,11 @@ title: 'Kubernetes IPVS 종료 대비: nftables 전환을 왕복 검증했다'
 date: 2026-11-22 06:55:00 +0900
 categories: ["개발/인프라"]
 description: 'Kubernetes kube-proxy IPVS의 정확한 종료 일정을 확인하고, v1.37 2노드 클러스터에서 nftables 전환·회귀 테스트·IPVS 롤백·재전환을 검증한 운영 런북을 정리한다.'
+featured_image: 'https://picsum.photos/seed/kube-proxy-service-routing/1600/900'
 tags: [kubernetes, kube-proxy, ipvs, nftables, networking, migration, devops]
-featured_image: '/images/posts/2026-11-22-kubernetes-ipvs-nftables-migration.png'
 ---
+
+![야간 도로를 흐르는 차량 불빛](https://picsum.photos/seed/kube-proxy-service-routing/1600/900)
 
 Kubernetes SIG Network는 kube-proxy의 `ipvs` 백엔드를 더 이상 장기 유지하지 않기로 했다. IPVS는 대규모 클러스터에서 `iptables`의 성능 문제를 줄였지만, Kubernetes Service API의 모든 동작을 온전히 구현하지 못했고 일부 기능은 결국 iptables에 의존했다.[1]
 
