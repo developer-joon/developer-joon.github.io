@@ -87,7 +87,7 @@ social_image: /images/revenue-lab/cover.png
     <article data-revenue-category="모바일 앱" style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
       <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">모바일 앱</div>
       <strong data-revenue-status style="display: block; color: #f6e05e; font-size: 1.6em; font-weight: 700; margin-top: 6px;">심사 중</strong>
-      <div style="color: #cbd5e1; font-size: 0.9em; line-height: 1.5;">꼬리노트·Nextick · App Store 심사 중 · 매출 검증 전</div>
+      <div style="color: #cbd5e1; font-size: 0.9em; line-height: 1.5;">꼬리노트 App Store 재심사 중 · Nextick 개발 중 · 매출 검증 전</div>
     </article>
   </div>
 </div>
@@ -163,10 +163,10 @@ Jekyll + GitHub Pages 블로그를 운영하며 콘텐츠 기반 수익모델을
 
 꼬리노트는 **내가 직접 수익을 내기 위해 만드는 첫 1인 개발 앱**입니다. 반려동물의 건강·생활 기록을 한곳에 모으는 제품이며, 진단·처방을 제공하거나 수의사의 판단을 대신하지 않습니다.
 
-> **App Store 심사 중 · AdMob 광고 등록 중 · 출시 전 · 매출 미검증**
+> **App Store 재심사 중 · AdMob 광고 등록 중 · 출시 전 · 매출 미검증**
 
-- **완료:** Apple Developer Program 등록, 기록·알림·리포트 앱 개발, App Store 심사 제출
-- **진행 중:** App Store 심사, AdMob 광고 등록
+- **완료:** Apple Developer Program 등록, 기록·알림·리포트 앱 개발, App Store 심사 제출, 추가 자료 요청에 앱 화면 녹화 영상 제출
+- **진행 중:** App Store 재심사, AdMob 광고 등록
 - **미완료:** App Store 승인·출시, 다운로드와 매출 검증
 - **수익 가설:** 핵심 기록은 무료로 제공하고, 비민감 화면에만 광고를 제한적으로 배치합니다. 광고 제거·다중 반려동물·가족 공유·백업·장기 리포트는 인앱결제 후보로 검증합니다.
 - **AI 원칙:** AI는 선택형 부가기능입니다. 비용, 사용자 동의, 의료 판단을 하지 않는 경계를 고정하기 전에는 핵심 기능으로 두지 않습니다.
@@ -181,10 +181,11 @@ Jekyll + GitHub Pages 블로그를 운영하며 콘텐츠 기반 수익모델을
 
 Nextick은 남이 만들어 둔 루틴을 고르고 내 날짜만 설정하면, 해야 할 때 iPhone과 Apple Watch로 알려주는 앱입니다. 여행 준비나 저축, 학습처럼 시점이 정해진 일을 매번 직접 일정으로 만들지 않고 따라갈 수 있게 하는 것이 목표입니다.
 
-> **App Store 심사 중 · iPhone·Apple Watch 알림 앱 · 출시·매출 미검증**
+> **개발 중 · iPhone·Apple Watch 알림 앱 · 출시·매출 미검증**
 
-- **완료:** iPhone·Apple Watch 앱과 알림 흐름 개발, App Store 심사 제출
-- **진행 중:** App Store 심사
+- **완료:** iPhone·Apple Watch 앱과 알림 흐름 개발, iPhone·Apple Watch 푸시 알림 테스트
+- **진행 중:** 카카오·Google·Apple 로그인 연동
+- **다음:** App Store 등록·심사 제출
 - **수익 실험:** 출시 후 AdMob 광고 모델 검증 예정
 
 <a class="js-no-ajax" href="/nextick/">Nextick 앱 소개 →</a>

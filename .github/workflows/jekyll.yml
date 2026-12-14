@@ -38,8 +38,14 @@ jobs:
       - name: Setup Pages
         id: pages
         uses: actions/configure-pages@v5
-      - name: Set deterministic site build time
-        run: echo "SITE_BUILD_TIME=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
+      - name: Set site build time
+        # Scheduled rebuilds use the current time so future-dated posts publish on their date.
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "SITE_BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          else
+            echo "SITE_BUILD_TIME=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
+          fi
       - name: Build and verify site artifact
         env:
           COMMUNITY_SNAPSHOT_MODE: live

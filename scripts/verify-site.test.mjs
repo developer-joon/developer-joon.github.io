@@ -42,7 +42,7 @@ const kkorinoteRoutes = [
 ]
 
 const nextickRoutes = [
-  ['nextick/index.html', 'Nextick', 'https://breadlab.ai/nextick/', '남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', ['시작일 또는 기준 날짜', '다른 사람이 올린 루틴', '내 루틴을 공유', '작성자를 팔로우', 'App Store 심사 중 · 곧 출시']],
+  ['nextick/index.html', 'Nextick', 'https://breadlab.ai/nextick/', '남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', ['시작일 또는 기준 날짜', '다른 사람이 올린 루틴', '내 루틴을 공유', '작성자를 팔로우', '개발 중 · 소셜 로그인 연동 후 App Store 등록 예정']],
   ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', 'https://breadlab.ai/nextick/privacy/', '개인정보의 국외 이전', ['법률 자문이 아니며', '대한민국에서 직접 운영', 'PostgreSQL', 'Apple', 'Google', '카카오', '네이버', '이메일과 실명은 저장하지 않습니다', 'APNs 푸시 토큰', '즉시 삭제', '최대 30일', '내 데이터 받기', 'JSON', '만 16세', 'ATT', 'UMP', '제3자 제공·처리위탁', '계약 이행', '정당한 이익', '감독기관', '6개월']],
   ['nextick/terms/index.html', 'Nextick 이용약관', 'https://breadlab.ai/nextick/terms/', 'Apple 표준 최종 사용자 사용권 계약', ['법률 자문이 아니며', '만 16세', '혐오·차별', '괴롭힘', '음란', '폭력', '스팸·광고', '개인정보 노출', '사기', '무관용', '이용자는 루틴·댓글·사용자를 신고하고 다른 이용자를 차단', '운영자는 신고를 검토하고 콘텐츠 숨김과 계정 정지', '이의 제기', '[신고]', '조건부 알림', '데이터 손실']],
   ['nextick/support/index.html', 'Nextick 지원', 'https://breadlab.ai/nextick/support/', 'nextick.support@gmail.com', ['로그인이 안 돼요', '다른 기기에서 내 루틴이 안 보여요', '회원 탈퇴는 어떻게 하나요', '내 데이터를 받고 싶어요', 'JSON', '신고하거나 차단하려면', '운영 정책으로 중단됨', '이의 제기', '서버 푸시', '[신고]', '콘텐츠 주소 또는 이름']],
@@ -269,7 +269,7 @@ test('Kkorinote rejects a missing common footer link', async () => {
 
 test('Kkorinote source pages use exact routes, canonicals, layout, and approved copy', async () => {
   const sourceContracts = [
-    ['_pages/kkorinote-index.md', '/kkorinote/', 'https://breadlab.ai/kkorinote/', ['반려동물의 투약·증상·병원 기록을 한곳에.', '투약·접종 알림', '기록 타임라인', '병원용 리포트(PDF)', '가족과 함께 돌보기(iCloud)', '기록은 내 기기와 내 iCloud에만 저장돼요. 건강 기록을 광고에 쓰지 않아요.', 'App Store 심사 중 · 곧 출시']],
+    ['_pages/kkorinote-index.md', '/kkorinote/', 'https://breadlab.ai/kkorinote/', ['반려동물의 투약·증상·병원 기록을 한곳에.', '투약·접종 알림', '기록 타임라인', '병원용 리포트(PDF)', '가족과 함께 돌보기(iCloud)', '기록은 내 기기와 내 iCloud에만 저장돼요. 건강 기록을 광고에 쓰지 않아요.', 'App Store 재심사 중 · 곧 출시']],
     ['_pages/kkorinote-privacy.md', '/kkorinote/privacy/', 'https://breadlab.ai/kkorinote/privacy/', ['# 꼬리노트 개인정보처리방침', '2026년 11월 28일', '김준우(개인 개발자, 이하 “운영자”)', '## 3. 개인정보의 국외 이전', '## 7. 유럽(EEA)·영국·스위스 이용자 안내', '[kkorinote.support@gmail.com](mailto:kkorinote.support@gmail.com)']],
     ['_pages/kkorinote-terms.md', '/kkorinote/terms/', 'https://breadlab.ai/kkorinote/terms/', ['https://www.apple.com/legal/internetservices/itunes/dev/stdeula/', '모든 기능은 무료', '비소모성', 'reportaproblem.apple.com', '꼬리노트는 기록 도구이며 수의사의 진단·처방을 대신하지 않습니다.', '알림은 기기 상태(무음·배터리·알림 설정)에 따라 늦거나 오지 않을 수 있으니 중요한 투약은 따로 확인하세요.', '접근하거나 복구할 수 없습니다', '/kkorinote/support/', '2026년 11월 28일']],
     ['_pages/kkorinote-support.md', '/kkorinote/support/', 'https://breadlab.ai/kkorinote/support/', ['mailto:kkorinote.support@gmail.com', '2~3영업일', '앱 버전(설정 하단)', 'iOS 버전', '기기 모델', '건강 기록 내용은 보내지 마세요', 'iOS 설정 > 알림 > 꼬리노트', '집중 모드', '앱을 지운 적이 있으면 알림을 다시 설정', '같은 Apple 계정', 'iCloud', '저장 공간', '반려동물 > 함께 돌보기에서 초대', '설정 > 구매 복원', '설정 > 데이터', '7일', '취소', '유럽(EEA)·영국·스위스', '설정 > 개인정보 > 광고 개인정보 설정']],
@@ -412,7 +412,7 @@ test('Nextick rejects a missing heading and common footer link', async () => {
 
 test('Nextick source pages use exact routes, canonicals, layout, and server-based copy', async () => {
   const sourceContracts = [
-    ['_pages/nextick-index.md', '/nextick/', 'https://breadlab.ai/nextick/', ['남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', '여행 준비', '저축', '학습', '시작일 또는 기준 날짜', 'iPhone', 'Apple Watch', '다른 사람이 올린 루틴', '내 루틴을 공유', '작성자를 팔로우', 'App Store 심사 중 · 곧 출시']],
+    ['_pages/nextick-index.md', '/nextick/', 'https://breadlab.ai/nextick/', ['남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', '여행 준비', '저축', '학습', '시작일 또는 기준 날짜', 'iPhone', 'Apple Watch', '다른 사람이 올린 루틴', '내 루틴을 공유', '작성자를 팔로우', '개발 중 · 소셜 로그인 연동 후 App Store 등록 예정']],
     ['_pages/nextick-privacy.md', '/nextick/privacy/', 'https://breadlab.ai/nextick/privacy/', ['# Nextick 개인정보처리방침', '2026년 12월 6일', '김준우(개인 개발자, 이하 “운영자”)', '법률 자문이 아니며', '대한민국에서 직접 운영', 'PostgreSQL', 'Apple', 'Google', '카카오', '네이버', '이메일과 실명은 저장하지 않습니다', 'APNs 푸시 토큰', '즉시 삭제', '최대 30일', '내 데이터 받기', 'JSON', '만 16세', 'ATT', 'UMP', '제3자 제공·처리위탁 및 개인정보의 국외 이전', '계약 이행', '정당한 이익', '감독기관', 'nextick.support@gmail.com', '6개월']],
     ['_pages/nextick-terms.md', '/nextick/terms/', 'https://breadlab.ai/nextick/terms/', ['법률 자문이 아니며', '일정·알림 관리 도구', '만 16세', '불법', '혐오·차별', '괴롭힘', '음란', '폭력', '스팸·광고', '개인정보 노출', '사기', '무관용', '이용자는 루틴·댓글·사용자를 신고하고 다른 이용자를 차단', '운영자는 신고를 검토하고 콘텐츠 숨김과 계정 정지', '이의 제기', '[신고]', '조건부 알림', '데이터 손실', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/', '/nextick/privacy/', '/nextick/support/']],
     ['_pages/nextick-support.md', '/nextick/support/', 'https://breadlab.ai/nextick/support/', ['mailto:nextick.support@gmail.com', '2~3영업일', '로그인이 안 돼요', '다른 기기에서 내 루틴이 안 보여요', '회원 탈퇴는 어떻게 하나요', '내 데이터를 받고 싶어요', 'JSON', '신고하거나 차단하려면', '운영 정책으로 중단됨', '이의 제기', '서버 푸시', '[신고]', '콘텐츠 주소 또는 이름', '민감한 일정 내용']],
