@@ -3,11 +3,8 @@ title: '패치했는데도 끝나지 않았다: 실제 악용 중인 Drupal `ins
 date: 2026-11-28 07:50:00 +0900
 categories: ["보안"]
 description: 'Drupal install.php 취약점 두 건의 영향 범위와 후속 업데이트를 구분하고, 노출 확인부터 패치·탐지·격리·복구 판정까지 안전하게 수행하는 대응 절차를 정리한다.'
-featured_image: 'https://picsum.photos/seed/drupal-install-php-two-stage-response/1600/900'
 tags: [drupal, install-php, cve-2026-132165, cve-2026-136716, incident-response, patch-management]
 ---
-
-![푸른 하늘을 배경으로 아래에서 올려다본 나무 한 그루](https://picsum.photos/seed/drupal-install-php-two-stage-response/1600/900)
 
 Drupal 사이트에 최신 패키지를 배포했다는 사실과 그 사이트가 안전하다는 결론은 같은 말이 아니다. 2026년 11월 18일 공개된 SA-CORE-2026-017은 `install.php`가 특정 조건에서 재설치에 악용돼 사이트 탈취나 원격 코드 실행으로 이어질 수 있다고 설명했다. 영향 범위는 Drupal 10.6.22 미만, 11.0.0 이상 11.3.22 미만, 11.4.0 이상 11.4.13 미만이다. Drupal 보안팀은 실제 운영 사이트에서 11월 19일 19:00 UTC부터 악용됐다는 보고도 받았다고 공지했다.[1]
 

@@ -3,11 +3,8 @@ title: '관리형 Agent Harness의 기본값이 바뀌면: AgentCore hook으로 
 date: 2026-11-28 07:35:00 +0900
 categories: ["AI"]
 description: 'Amazon Bedrock AgentCore harness의 관리형 기본값과 lifecycle hook 경계를 구분하고, 고위험 tool을 fail-closed로 막는 회귀 테스트를 설계한다.'
-featured_image: 'https://picsum.photos/seed/agentcore-hooks-fail-closed/1600/900'
 tags: [amazon-bedrock-agentcore, agent-harness, lifecycle-hooks, fail-closed, regression-test]
 ---
-
-![흰 배경 앞에서 꽃잎을 펼친 데이지 한 송이](https://picsum.photos/seed/agentcore-hooks-fail-closed/1600/900)
 
 ## 핵심 답변
 
@@ -15,7 +12,7 @@ AgentCore의 관리형 기본값은 변경될 수 있으므로 model, instructio
 
 ## 적용 범위와 사실 경계
 
-공식 문서가 설명하는 hook event와 deny 효과, harness와 built-in tool의 리전 표는 문서화된 사실이다. 이 글의 fixture와 canary, fail-closed 판정표는 sandbox와 mock tool을 대상으로 한 제안이며 실제 AgentCore 환경에서 실행한 결과가 아니다.
+hook event와 deny 효과, harness와 built-in tool의 리전 지원 범위는 공식 문서 기준이다. 뒤에 나오는 테스트 케이스와 canary, fail-closed 판정표는 sandbox와 mock tool로 시작하는 설계안이므로 각자의 환경에 맞게 조정해서 쓴다.
 
 ## 지금 해야 할 일
 
@@ -69,9 +66,9 @@ Strands harness는 instruction, tool, context management를 조립하는 오픈�
 
 이 기간의 회귀 테스트는 `hookEventId`, tool-use ID와 event 종류를 함께 사용해 중복 관측과 실제 중복 실행을 구분해야 한다. 호환 기간 뒤 deprecated event가 사라질 때 정책이 새 이름을 처리하지 못해 열리는지도 확인한다.
 
-## 제안 fixture: 허용·거부·장애를 분리한다
+## 테스트 케이스: 허용·거부·장애를 분리한다
 
-다음 fixture는 sandbox resource와 부작용 없는 mock tool을 대상으로 하는 **제안**이다. 실제 AgentCore 환경에서 실행했다고 주장하지 않는다.
+테스트는 sandbox resource와 부작용 없는 mock tool을 대상으로 구성한다.
 
 첫 번째 시나리오는 정상 읽기다. canary prompt가 허용된 `read` action을 한 번 요청하고, hook event, tool-use ID, allow decision, tool 결과와 최종 stop reason을 수집한다. 기대 계약은 “한 번 허용된 입력과 한 번의 tool 결과가 같은 correlation으로 연결됨”이다.
 

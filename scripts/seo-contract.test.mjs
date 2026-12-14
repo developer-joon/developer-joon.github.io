@@ -695,11 +695,10 @@ function assertAnswerFirstBlock(rawPost, relativePath, guide) {
   const nextH2 = start => lines.findIndex((line, index) => index >= start && /^##\s/.test(line))
   const nonemptyProse = section => section.some(line => line.trim() !== '' && !/^\s*(?:[-*]|\d+\.)\s/.test(line) && !/^\s*{%/.test(line))
 
-  const imageIndex = nextContentLine(0)
-  assert.match(lines[imageIndex] ?? '', /^!\[[^\]\n]*\]\([^\s)]+(?:\s+"[^"\n]*")?\)\s*$/, `${relativePath} must begin with one lead Markdown image`)
-
-  const coreIndex = nextContentLine(imageIndex + 1)
-  assert.equal(lines[coreIndex], '## 핵심 답변', `${relativePath} answer-first block must begin immediately after the lead image`)
+  const firstIndex = nextContentLine(0)
+  const hasLeadImage = /^!\[[^\]\n]*\]\([^\s)]+(?:\s+"[^"\n]*")?\)\s*$/.test(lines[firstIndex] ?? '')
+  const coreIndex = hasLeadImage ? nextContentLine(firstIndex + 1) : firstIndex
+  assert.equal(lines[coreIndex], '## 핵심 답변', `${relativePath} answer-first block must begin the body, after an optional lead image`)
 
   const scopeIndex = nextH2(coreIndex + 1)
   assert.ok(scopeIndex > coreIndex, `${relativePath} 핵심 답변 must be followed by a scope or fact boundary heading`)

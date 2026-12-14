@@ -3,11 +3,8 @@ title: '육아휴직의 진짜 병목은 빈자리다: 대체인력과 업무분
 date: 2026-11-28 09:45:00 +0900
 categories: ["기업 복지"]
 description: '육아휴직이라는 법정 권리와 2026년 대체인력·업무분담 사업주 지원, 회사의 동료 보상을 분리하고 빈자리를 운영하는 실무 모델을 제안한다.'
-featured_image: 'https://picsum.photos/seed/parental-leave-replacement-workforce-support/1600/900'
 tags: [육아휴직, 대체인력지원금, 업무분담지원금, 인력공백, 동료보상, 복귀지원, 기업복지]
 ---
-
-![검은 바위 사이로 흰 거품을 일으키는 바닷물](https://picsum.photos/seed/parental-leave-replacement-workforce-support/1600/900)
 
 육아휴직 안내문이 잘 갖춰져 있어도 실제 신청이 어려운 조직이 있다. “내가 빠지면 누가 이 일을 하나”라는 질문에 답이 없기 때문이다. 이 문제를 휴직자의 책임감 부족이나 팀의 배려 부족으로만 설명하면 인력계획, 권한대행, 동료 보상이라는 운영 문제를 놓친다.
 

@@ -3,11 +3,8 @@ title: 'NGINX HTTP/2 긴급 패치: 버전만 보지 말고 실제 활성 경로
 date: 2026-11-28 07:55:00 +0900
 categories: ["보안"]
 description: 'NGINX HTTP/2 메모리 안전 취약점 두 건의 조건을 공식 공지로 구분하고, 활성 데이터 경로 인벤토리부터 패치·워커 교체·탐지 검증까지 운영 절차를 제시한다.'
-featured_image: 'https://picsum.photos/seed/nginx-http2-active-path-patch-verification/1600/900'
 tags: [nginx, http2, cve-2026-123007, cve-2026-123633, vulnerability-management, incident-response]
 ---
-
-![가로등이 늘어선 다리 위로 해 질 무렵 안개가 낀 풍경](https://picsum.photos/seed/nginx-http2-active-path-patch-verification/1600/900)
 
 ## 핵심 답변
 
@@ -15,7 +12,7 @@ NGINX HTTP/2 패치는 버전 문자열만 확인해서 끝내면 안 된다. �
 
 ## 사실 경계
 
-공식 출처는 두 CVE의 Open Source 취약 범위 하한을 서로 다르게 제시하므로, 공급자 정정 전에는 충돌 구간을 비영향으로 닫지 않는다. 이 글의 확인 명령은 정상 endpoint의 협상 결과를 읽는 계획이며, 실행하지 않은 결과나 내부 각 hop의 protocol을 증명했다고 가정하지 않는다.
+공식 출처는 두 CVE의 Open Source 취약 범위 하한을 서로 다르게 제시하므로, 공급자 정정 전에는 충돌 구간을 비영향으로 닫지 않는다. 아래 확인 명령은 정상 endpoint의 협상 결과만 읽으므로 내부 각 hop의 protocol까지 증명하지는 않는다.
 
 ## 지금 해야 할 일
 
@@ -82,7 +79,7 @@ curl --silent --show-error --fail \
   "$HEALTH_URL"
 ```
 
-이 명령은 특수 트래픽이나 취약점 재현이 아니라 정상 요청의 협상 결과만 확인한다. 프록시 체인에서는 최종 응답의 HTTP 버전이 내부 각 홉의 프로토콜을 증명하지 않는다. 내부 경로는 설정, 서비스 메시 원격 측정, 로드밸런서 구성으로 별도 확인한다. 아직 실행하지 않았다면 결과를 추정하지 말고 검증 계획으로 남긴다.
+이 명령은 특수 트래픽이나 취약점 재현이 아니라 정상 요청의 협상 결과만 확인한다. 프록시 체인에서는 최종 응답의 HTTP 버전이 내부 각 홉의 프로토콜을 증명하지 않는다. 내부 경로는 설정, 서비스 메시 원격 측정, 로드밸런서 구성으로 별도 확인한다. 명령으로 직접 확인하기 전까지는 패치 완료로 처리하지 않는다.
 
 ## 3. 제품별 수정선을 섞지 않는다
 

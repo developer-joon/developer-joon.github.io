@@ -3,11 +3,8 @@ title: 'Claude Code Jira 플러그인 개발기 — 이슈번호로 브랜치 �
 date: 2026-05-24 18:00:00
 categories: ["AI 에이전트"]
 description: 'Jira 플러그인은 개발 방식을 강제하지 않아야 한다. 대신 이슈번호로 브랜치를 만들고, 개발 시작을 기록하고, 커밋과 개발 완료까지 연결하는 작업 라이프사이클을 표준화해야 한다.'
-featured_image: 'https://picsum.photos/seed/claude-code-jira-branch-commit-complete-flow/1600/900'
 tags: [claude-code, jira, git, ai-agent, workflow]
 ---
-
-![Claude Code Jira 브랜치 커밋 완료 흐름](https://picsum.photos/seed/claude-code-jira-branch-commit-complete-flow/1600/900)
 
 처음에는 Jira 플러그인에 개발 방식 선택 명령을 넣을 생각이었다. 예를 들어 `/jira start PROJ-123 --mode superpowers`, `/jira start PROJ-123 --mode spike`, `/jira start PROJ-123 --mode analysis-only` 같은 방식이다.
 

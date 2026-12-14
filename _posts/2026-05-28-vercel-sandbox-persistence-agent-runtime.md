@@ -3,11 +3,8 @@ title: 'Vercel Sandbox Persistence GA — 에이전트 런타임이 상태를 �
 date: 2026-05-28 12:30:00
 categories: ["AI 에이전트"]
 description: 'Vercel Sandbox Persistence GA는 AI 에이전트 실행 환경이 휘발성 샌드박스에서 상태를 유지하는 개발 런타임으로 이동하고 있음을 보여준다.'
-featured_image: 'https://picsum.photos/seed/vercel-sandbox-persistence-agent-runtime/1600/900'
 tags: [vercel, sandbox, ai-agent, runtime, devtools]
 ---
-
-![Vercel Sandbox Persistence](https://picsum.photos/seed/vercel-sandbox-persistence-agent-runtime/1600/900)
 
 Vercel은 2026년 5월 26일 Sandbox Persistence가 GA가 되었다고 발표했다. 핵심은 간단하다. Vercel Sandboxes가 세션 사이의 파일 시스템 상태를 자동으로 저장하고 복원한다. persistence는 기본값으로 켜져 있고, 각 sandbox는 프로젝트 안에서 고유하게 참조할 수 있는 이름을 가진다. 개발자는 이름으로 sandbox를 만들고, 다시 가져오고, 이어서 실행할 수 있다.
 

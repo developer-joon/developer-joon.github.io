@@ -3,11 +3,8 @@ title: 'Claude Code Jira 플러그인 운영 회고 — 잘 된 점, 실패한 �
 date: 2026-05-24 21:00:00
 categories: ["AI 에이전트"]
 description: 'Jira를 AI 에이전트의 업무 인터페이스로 쓰는 방식은 유용하지만 만능은 아니다. 댓글 과다, 상태 전환 실수, 민감정보 노출, 템플릿 피로감 등 운영하면서 마주칠 문제와 개선 방향을 정리한다.'
-featured_image: 'https://picsum.photos/seed/claude-code-jira-plugin-retrospective/1600/900'
 tags: [claude-code, jira, ai-agent, retrospective, operations]
 ---
-
-![Claude Code Jira 플러그인 운영 회고](https://picsum.photos/seed/claude-code-jira-plugin-retrospective/1600/900)
 
 Jira를 AI 에이전트의 업무 인터페이스로 쓰는 아이디어는 매력적이다. 이슈에서 요구사항을 받고, 브랜치를 만들고, 테스트 결과를 남기고, 리뷰 대기로 넘긴다. 에이전트의 작업이 조직의 업무 시스템 안에 남는다.
 

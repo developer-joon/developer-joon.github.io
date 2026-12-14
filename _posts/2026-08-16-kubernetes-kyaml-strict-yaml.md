@@ -3,11 +3,8 @@ title: 'Kubernetes는 왜 YAML을 버리지 않고 KYAML을 만들었나'
 date: 2026-08-16 09:00:00
 categories: ["개발/인프라"]
 description: 'KYAML은 새로운 설정 언어가 아니라 Kubernetes가 실제로 쓰는 YAML의 안전한 부분집합이다. 문법, kubectl 지원 범위, 도입 전략과 한계를 정리한다.'
-featured_image: 'https://picsum.photos/seed/kubernetes-kyaml-strict-yaml/1600/900'
 tags: [kubernetes, kyaml, yaml, kubectl, devops, configuration]
 ---
-
-![Kubernetes KYAML](https://picsum.photos/seed/kubernetes-kyaml-strict-yaml/1600/900)
 
 Kubernetes manifest를 작성해 본 사람이라면 YAML의 장점과 단점을 모두 알고 있다. 사람이 읽기 편하고 주석을 남길 수 있지만, 들여쓰기 하나로 구조가 바뀌고 따옴표를 생략한 값이 예상하지 못한 타입으로 해석될 수 있다. Helm 템플릿까지 섞이면 문제는 더 복잡해진다.
 

@@ -3,11 +3,8 @@ title: 'Xen Orchestra 인증 우회 실제 악용: 가상화 관리면이 뚫렸
 date: 2026-11-28 08:15:00 +0900
 categories: ["보안"]
 description: '실제 악용이 확인된 Xen Orchestra 인증 우회에 대응해 노출 차단, 수정 버전 적용, 관리 VM·호스트·백업 조사, 비밀 회전과 재설치까지 복구 기준을 정리한다.'
-featured_image: 'https://picsum.photos/seed/xen-orchestra-breach-recovery/1600/900'
 tags: [xen-orchestra, xcp-ng, cve-2026-133469, kev, incident-response, virtualization]
 ---
-
-![화면을 가득 채운 짙은 갈색 원두](https://picsum.photos/seed/xen-orchestra-breach-recovery/1600/900)
 
 ## 핵심 답변
 

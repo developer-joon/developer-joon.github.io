@@ -3,11 +3,8 @@ title: 'MCP 서버를 허용했는데 왜 보이지 않는가 — Shadow MCP 트
 date: 2026-08-16 09:30:00
 categories: ["AI 에이전트"]
 description: 'MCP 요청은 일반 HTTPS 트래픽처럼 보일 수 있다. Shadow MCP가 생기는 이유와 클라이언트·네트워크·서버를 함께 통제하는 방법을 정리한다.'
-featured_image: 'https://picsum.photos/seed/shadow-mcp-traffic-security/1600/900'
 tags: [mcp, ai-agent, zero-trust, network-security, json-rpc, cloudflare]
 ---
-
-![Shadow MCP 트래픽 보안](https://picsum.photos/seed/shadow-mcp-traffic-security/1600/900)
 
 Model Context Protocol은 에이전트와 도구를 연결하는 공통 인터페이스로 빠르게 자리 잡았다. Claude Code, Codex, Cursor, VS Code 같은 클라이언트에 MCP 서버 주소를 추가하면 에이전트가 SaaS, 데이터베이스, 사내 API를 도구처럼 호출할 수 있다.
 

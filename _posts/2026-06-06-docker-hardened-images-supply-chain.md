@@ -3,11 +3,8 @@ title: 'Docker Hardened Images — 컨테이너 보안의 출발점은 베이스
 date: 2026-06-06 10:00:00
 categories: ["개발/인프라"]
 description: 'Docker Hardened Images와 소프트웨어 공급망 보안 흐름을 바탕으로, 컨테이너 보안은 런타임 정책 이전에 작은 베이스 이미지, CVE 노출 축소, 서명과 SBOM에서 시작된다는 점을 정리한다.'
-featured_image: 'https://picsum.photos/seed/docker-hardened-images-supply-chain/1600/900'
 tags: [docker, container-security, supply-chain, devops, sbom]
 ---
-
-![Docker Hardened Images](https://picsum.photos/seed/docker-hardened-images-supply-chain/1600/900)
 
 컨테이너 보안을 이야기하면 Kubernetes 정책, 런타임 격리, 네트워크 정책, admission controller부터 떠올리기 쉽다. 물론 모두 중요하다. 하지만 많은 보안 문제는 그보다 앞에서 시작된다. 바로 베이스 이미지다.
 
