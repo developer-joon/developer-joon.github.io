@@ -3,6 +3,9 @@ name: Deploy Jekyll site to Pages
 on:
   push:
     branches: ["master"]
+  schedule:
+    # 09:07 KST daily: publishes posts scheduled for 09:00 KST.
+    - cron: "7 0 * * *"
   workflow_dispatch:
   workflow_call:
     secrets:
@@ -39,9 +42,9 @@ jobs:
         id: pages
         uses: actions/configure-pages@v5
       - name: Set site build time
-        # Scheduled rebuilds use the current time so future-dated posts publish on their date.
+        # Scheduled and manual rebuilds use the current time so future-dated posts publish on their date.
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "SITE_BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
           else
             echo "SITE_BUILD_TIME=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
