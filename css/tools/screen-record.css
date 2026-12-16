@@ -1,0 +1,13 @@
+.tool-app .sr-inline { display: inline-flex; align-items: center; gap: 0.4em; margin: 0.2em 1em 0.2em 0; font-weight: 400; flex: 0 0 auto; }
+.tool-app .sr-inline select { width: auto; padding: 0.35em 0.5em; }
+#sr-options.is-disabled { opacity: 0.5; pointer-events: none; }
+
+.sr-controls { margin-top: 1em; }
+.sr-timer { flex: 0 0 auto; margin-left: 0.5em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1.4em; font-variant-numeric: tabular-nums; }
+.sr-badge { flex: 0 0 auto; padding: 0.15em 0.6em; border-radius: 4px; background: #e74c3c; color: #ffffff; font-size: 0.8em; font-weight: 700; animation: sr-blink 1.2s step-end infinite; }
+.sr-badge.is-paused { background: #7f8c8d; animation: none; }
+@keyframes sr-blink { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .sr-badge { animation: none; } }
+
+.sr-preview { display: block; width: 100%; max-height: 60vh; margin-top: 0.8em; border-radius: 6px; background: #111111; }
+.sr-preview[hidden] { display: none; }

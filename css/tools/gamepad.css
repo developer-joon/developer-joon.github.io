@@ -1,0 +1,33 @@
+.gp-waiting { padding: 1.2em; border: 2px dashed #c9ced4; border-radius: 10px; text-align: center; background: #ffffff; }
+.tool-app .gp-inline { display: inline-flex; align-items: center; gap: 0.6em; margin: 0; flex: 0 0 auto; }
+.gp-inline input[type="range"] { width: 160px; }
+
+.gp-card { margin: 1em 0; padding: 1em; border: 1px solid #e3e6ea; border-radius: 8px; background: #ffffff; }
+.gp-card h3 { margin: 0 0 0.2em; font-size: 1.05em; word-break: break-all; }
+.gp-card h4 { margin: 1em 0 0.4em; font-size: 0.95em; }
+
+.gp-sticks { display: flex; flex-wrap: wrap; gap: 1.5em; }
+.gp-stick { flex: 0 1 220px; }
+.gp-stick h4 { margin-top: 0.5em; }
+.gp-stick__circle { position: relative; width: 160px; height: 160px; border: 2px solid #b9c0c8; border-radius: 50%; background: #f4f6f8; }
+.gp-stick__circle::before, .gp-stick__circle::after { content: ''; position: absolute; background: #dde1e5; }
+.gp-stick__circle::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+.gp-stick__circle::after { top: 50%; left: 0; right: 0; height: 1px; }
+.gp-stick__dz { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border: 1px dashed #7f8c8d; border-radius: 50%; z-index: 1; }
+.gp-stick__dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #7f8c8d; z-index: 2; left: 50%; top: 50%; }
+.gp-stick__dot.is-out { background: #2c7be5; }
+.gp-stick__readout { margin: 0.4em 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82em; white-space: pre; }
+.gp-stick__drift { margin: 0.2em 0 0; }
+
+.gp-buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.4em; }
+.gp-btn { padding: 0.4em 0.6em; border: 1px solid #d5dae0; border-radius: 6px; background: #fafbfc; font-size: 0.85em; }
+.gp-btn.is-pressed { border-color: #2c7be5; background: #e3eefc; }
+.gp-btn__label { display: block; font-weight: 600; }
+.gp-btn__bar, .gp-axis__bar { position: relative; height: 6px; margin: 0.3em 0; border-radius: 3px; background: #e5e8eb; overflow: hidden; }
+.gp-btn__fill { height: 100%; width: 0; background: #2c7be5; }
+.gp-btn__val, .gp-axis__val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; color: #555555; }
+
+.gp-axes { display: grid; gap: 0.3em; }
+.gp-axis { display: grid; grid-template-columns: 4em 1fr 5em; align-items: center; gap: 0.6em; font-size: 0.88em; }
+.gp-axis__bar::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #999999; }
+.gp-axis__fill { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; background: #2c7be5; }
