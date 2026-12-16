@@ -1,0 +1,6 @@
+/* Shared styles for the developer tools (category: dev). */
+.tool-app label.tool-check { display: inline-flex; align-items: center; gap: 0.35em; margin: 0; font-weight: normal; flex: 0 0 auto; }
+.tool-app pre.tool-output { overflow-x: auto; }
+.tool-table-wrap { overflow-x: auto; }
+.tool-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.tool-app [hidden] { display: none !important; }

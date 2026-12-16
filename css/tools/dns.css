@@ -1,0 +1,13 @@
+.dns-section { margin-top: 1.5em; }
+.dns-section h3 { margin: 0 0 0.5em; font-size: 1.1em; }
+.dns-section h4 { margin: 0 0 0.3em; font-size: 0.95em; }
+.dns-grid { display: grid; gap: 1em; }
+.dns-grid--2 { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.dns-answer { min-width: 0; overflow-x: auto; }
+.dns-data { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.dns-status { margin: 0 0 0.5em; font-weight: 600; font-size: 0.9em; }
+.dns-status--ok { color: #1e8449; }
+.dns-status--bad { color: #c0392b; }
+.dns-compare { margin-left: 0.6em; padding: 0.1em 0.5em; border-radius: 4px; font-size: 0.75em; font-weight: 600; vertical-align: middle; }
+.dns-compare--same { background: #e8f6ee; color: #1e8449; }
+.dns-compare--diff { background: #fdecea; color: #c0392b; }

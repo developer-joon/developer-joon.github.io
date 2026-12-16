@@ -1,0 +1,16 @@
+.re-preview {
+	margin-top: 0.5em;
+	padding: 0.75em 0.9em;
+	border: 1px solid #dddddd;
+	border-radius: 6px;
+	background: #ffffff;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 0.9em;
+	white-space: pre-wrap;
+	word-break: break-all;
+	min-height: 2.5em;
+}
+.re-preview mark { background: #ffe08a; border-radius: 2px; }
+.re-preview mark.re-empty { display: inline-block; width: 2px; height: 1em; background: #e67e22; vertical-align: text-bottom; }
+.re-pattern-row { display: flex; align-items: center; gap: 0.3em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.re-pattern-row input { flex: 1 1 auto; }
