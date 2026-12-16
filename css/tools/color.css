@@ -1,0 +1,17 @@
+/* /tools/color/ */
+.color-input { display: flex; gap: 0.5em; align-items: center; }
+.color-input input[type="color"] { flex: 0 0 3em; width: 3em; height: 2.6em; padding: 0.15em; border: 1px solid #cccccc; border-radius: 6px; background: #ffffff; cursor: pointer; }
+.color-input input[type="text"] { flex: 1 1 auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.color-input input[aria-invalid="true"] { border-color: #c0392b; }
+.color-formats td:last-child { width: 1%; white-space: nowrap; }
+.color-copy { padding: 0.2em 0.7em; font-size: 0.85em; font-weight: normal; }
+.color-ratio { margin: 1em 0 0.25em; font-size: 2.2em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.color-pass { color: #1e7e34; font-weight: 700; }
+.color-fail { color: #c0392b; font-weight: 700; }
+.color-preview { margin: 1em 0; padding: 1.2em 1.4em; border: 1px solid #dddddd; border-radius: 8px; }
+.color-preview p { margin: 0.4em 0; }
+.color-preview .color-normal { font-size: 16px; }
+.color-preview .color-large { font-size: 24px; }
+.color-preview .color-large-bold { font-size: 18.66px; font-weight: 700; }
+.color-swatch { display: inline-block; width: 1em; height: 1em; margin: 0 0.3em -0.15em 0; border: 1px solid #999999; border-radius: 3px; }
+.color-suggest li { margin: 0.4em 0; }

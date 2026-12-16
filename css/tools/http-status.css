@@ -1,0 +1,14 @@
+/* /tools/http-status/ */
+.hs-tabs { display: flex; flex-wrap: wrap; gap: 0.4em; margin: 0.75em 0; }
+.hs-tab { padding: 0.35em 0.8em; border: 1px solid #cccccc; border-radius: 999px; background: #ffffff; font: inherit; font-size: 0.9em; cursor: pointer; }
+.hs-tab[aria-pressed="true"] { border-color: #3498db; background: #3498db; color: #ffffff; }
+.hs-card { margin: 0.5em 0; padding: 0.6em 0.9em; border: 1px solid #e1e4e8; border-left-width: 4px; border-radius: 6px; background: #ffffff; }
+.hs-card summary { cursor: pointer; font-weight: 600; }
+.hs-card p { margin: 0.6em 0; }
+.hs-code { display: inline-block; min-width: 3em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.hs-block ul { margin: 0.3em 0 0.6em; }
+.hs-1xx { border-left-color: #95a5a6; }
+.hs-2xx { border-left-color: #27ae60; }
+.hs-3xx { border-left-color: #3498db; }
+.hs-4xx { border-left-color: #e67e22; }
+.hs-5xx { border-left-color: #c0392b; }

@@ -1,0 +1,7 @@
+/* /tools/cron/ */
+.cron-input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1.1em !important; }
+.cron-presets { display: flex; flex-wrap: wrap; gap: 0.4em; margin: 0.5em 0 0.25em; }
+.cron-presets .tool-btn { padding: 0.3em 0.7em; font-size: 0.85em; font-weight: normal; }
+.cron-desc { margin: 1em 0; padding: 0.8em 1em; border-left: 4px solid #3498db; background: #ffffff; font-size: 1.1em; font-weight: 600; }
+.cron-result h3 { margin: 1.2em 0 0.5em; font-size: 1em; }
+.cron-result .tool-table th[scope="row"] { width: 4em; }
