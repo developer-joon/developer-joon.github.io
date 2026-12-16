@@ -1,7 +1,7 @@
 ---
 title: '서버 없이 브라우저에서 LLM 돌리기: WebLLM과 WebGPU로 만든 로컬 채팅 도구'
 date: 2026-12-24 09:00:00 +0900
-categories: ["개발/인프라"]
+categories: ["개발/도구"]
 description: 'WebLLM과 WebGPU로 Qwen2.5, Llama 3.2 같은 작은 언어 모델을 브라우저 안에서 실행하는 도구를 만들었다. 동작 방식, 모델 선택 기준, 한계를 정리한다.'
 tags: [WebLLM, WebGPU, 로컬LLM, 온디바이스AI, Qwen, 브라우저]
 featured_image: 'https://picsum.photos/seed/2026-12-24-browser-local-llm-webgpu/1600/900'
