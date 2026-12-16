@@ -1,0 +1,40 @@
+---
+layout: default
+---
+
+<link rel="stylesheet" href="{{ '/css/tools.css' | relative_url }}">
+
+<section class="hero hero--single">
+
+	<div class="hero__image" style="background-image: url({{ page.featured_image | default: '/images/demo/about.jpg' | relative_url }})">
+		<div class="hero__overlay"></div>
+	</div>
+
+	<div class="wrap">
+
+		<h1>{{ page.title }}</h1>
+		<p>{{ page.subtitle }}</p>
+
+	</div>
+
+</section>
+
+<section class="single">
+
+	<div class="wrap">
+
+		<p class="tool-breadcrumb"><a href="{{ '/tools/' | relative_url }}" class="js-no-ajax">← Tools 전체 보기</a></p>
+
+		<article class="single-post tool-page">
+
+			{{ content }}
+
+		</article>
+
+	</div>
+
+</section>
+
+{% for script in page.scripts %}
+<script type="module" src="{{ script | relative_url }}"></script>
+{% endfor %}

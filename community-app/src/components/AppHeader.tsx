@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 const globalLinks = [
   { label: 'Lab', href: '/lab/' },
   { label: 'Blog', href: '/blog/' },
+  { label: 'Tools', href: '/tools/' },
   { label: 'Community', href: '/community/' },
   { label: 'Shop', href: '/shop/' },
   { label: 'About', href: '/about' },

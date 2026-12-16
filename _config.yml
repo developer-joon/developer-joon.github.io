@@ -35,6 +35,9 @@ collections:
   projects:
     output: true
     permalink: /project/:slug
+  tools:
+    output: true
+    permalink: /tools/:name/
 
 defaults:
   - scope:
@@ -57,6 +60,11 @@ defaults:
       type: "projects"
     values:
       layout: "project"
+  - scope:
+      path: ""
+      type: "tools"
+    values:
+      layout: "tool"
   - scope:
       path: "blog/page"
     values:
