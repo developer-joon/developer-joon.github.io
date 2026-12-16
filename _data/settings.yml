@@ -12,6 +12,11 @@ menu_settings:
       url: "/lab/"
     - title: "Blog"
       url: "/blog/"
+    - title: "Tools"
+      url: "/tools/"
+      no_ajax: true
+      current_prefixes:
+        - "/tools/"
     - title: "Community"
       url: "/community/"
       no_ajax: true

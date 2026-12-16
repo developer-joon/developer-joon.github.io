@@ -1,0 +1,82 @@
+/* Shared styles for /tools/ pages. Tool-specific styles live next to each tool. */
+
+.tool-breadcrumb { margin-bottom: 1.5em; font-size: 0.9em; }
+
+.tool-app {
+	margin: 1.5em 0 2.5em;
+	padding: 1.25em;
+	border: 1px solid #dddddd;
+	border-radius: 10px;
+	background: #fafbfc;
+}
+
+.tool-app label { display: block; font-weight: 600; margin: 0.75em 0 0.35em; }
+
+.tool-app input[type="text"],
+.tool-app input[type="number"],
+.tool-app input[type="datetime-local"],
+.tool-app select,
+.tool-app textarea {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 0.6em 0.75em;
+	border: 1px solid #cccccc;
+	border-radius: 6px;
+	font: inherit;
+	background: #ffffff;
+}
+
+.tool-app textarea { min-height: 8em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+
+.tool-row { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: center; margin: 0.75em 0; }
+.tool-row > * { flex: 1 1 auto; }
+
+.tool-btn {
+	display: inline-block;
+	padding: 0.55em 1.1em;
+	border: 1px solid #3498db;
+	border-radius: 6px;
+	background: #3498db;
+	color: #ffffff;
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+	flex: 0 0 auto;
+}
+.tool-btn:hover { filter: brightness(1.08); }
+.tool-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.tool-btn--ghost { background: #ffffff; color: #3498db; }
+
+.tool-output {
+	margin-top: 1em;
+	padding: 0.9em 1em;
+	border-radius: 6px;
+	background: #132930;
+	color: #e8f1f2;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 0.88em;
+	white-space: pre-wrap;
+	word-break: break-all;
+	min-height: 2.5em;
+}
+
+.tool-error { color: #c0392b; font-weight: 600; }
+.tool-muted { color: #777777; font-size: 0.88em; }
+
+.tool-table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+.tool-table th, .tool-table td { border-bottom: 1px solid #e5e5e5; padding: 0.45em 0.5em; text-align: left; }
+
+.tools-index__group { margin-bottom: 2.5em; }
+.tools-index__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1em; }
+.tools-index__card {
+	display: block;
+	padding: 1em 1.1em;
+	border: 1px solid #dddddd;
+	border-radius: 10px;
+	text-decoration: none;
+	color: inherit;
+	background: #ffffff;
+}
+.tools-index__card:hover { border-color: #3498db; }
+.tools-index__card strong { display: block; margin-bottom: 0.3em; }
+.tools-index__card span { font-size: 0.88em; color: #666666; }

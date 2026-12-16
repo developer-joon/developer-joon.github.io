@@ -1,0 +1,28 @@
+---
+title: Tools
+subtitle: 브라우저에서 바로 쓰는 개발 도구, 계산기, 게임
+description: DNS 조회 같은 개발 도구부터 계산기, 티켓팅 서버시간, 짧게 쉬어 가는 웹게임, 브라우저 로컬 LLM까지. 설치 없이 브라우저에서 바로 쓰는 Bread Lab 도구 모음.
+permalink: /tools/
+layout: page
+featured_image: 'https://picsum.photos/seed/breadlab-tools/1600/900'
+---
+
+<link rel="stylesheet" href="{{ '/css/tools.css' | relative_url }}">
+
+<p>설치나 가입 없이 브라우저에서 바로 쓰는 도구들을 모아 두었습니다. 입력한 값은 Bread Lab 서버에 저장하지 않고, 계산 기록이나 게임 점수처럼 남겨 두는 값은 이 브라우저의 로컬 저장소에만 보관합니다.</p>
+
+{%- assign groups = "dev:개발 도구|calc:계산기|ticket:티켓팅|game:게임|ai:브라우저 AI" | split: "|" %}
+{%- for group in groups %}
+{%- assign parts = group | split: ":" %}
+{%- assign items = site.tools | where: "category", parts[0] | sort: "order" %}
+{%- if items.size > 0 %}
+<section class="tools-index__group">
+<h2>{{ parts[1] }}</h2>
+<div class="tools-index__grid">
+{%- for tool in items %}
+<a class="tools-index__card js-no-ajax" href="{{ tool.url | relative_url }}"><strong>{{ tool.title }}</strong><span>{{ tool.summary | default: tool.subtitle }}</span></a>
+{%- endfor %}
+</div>
+</section>
+{%- endif %}
+{%- endfor %}
