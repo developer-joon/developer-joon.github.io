@@ -33,7 +33,8 @@ const els = {
 	stop: $('llm-stop'),
 	clear: $('llm-clear'),
 	stats: $('llm-stats'),
-	error: $('llm-error')
+	error: $('llm-error'),
+	popupOpen: $('llm-popup-open')
 };
 
 let webllm = null;
@@ -377,6 +378,13 @@ async function detectGpu() {
 }
 
 async function init() {
+	// ?popup=1: 다른 사이트를 보면서 쓸 수 있게 채팅 부분만 남긴 작은 창 모드. 같은 출처라 모델 캐시를 그대로 쓴다.
+	if (new URLSearchParams(location.search).get('popup') === '1') {
+		document.body.classList.add('llm-popup');
+	}
+	els.popupOpen.addEventListener('click', () => {
+		window.open('/tools/local-llm/?popup=1', 'breadlab-llm', 'width=420,height=720');
+	});
 	els.temp.addEventListener('input', () => { els.tempValue.textContent = Number(els.temp.value).toFixed(1); });
 	els.load.addEventListener('click', loadSelected);
 	els.send.addEventListener('click', send);

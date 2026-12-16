@@ -13,7 +13,10 @@ scripts:
 <link rel="stylesheet" href="/css/tools/local-llm.css">
 
 <div class="tool-app">
+<div class="tool-row llm-top">
 <p id="llm-gpu" class="llm-gpu">WebGPU 지원 여부를 확인하는 중…</p>
+<button type="button" id="llm-popup-open" class="tool-btn tool-btn--ghost">작은 창으로 열기</button>
+</div>
 <label>1. 모델 고르기</label>
 <div id="llm-models" class="llm-models"></div>
 <div class="tool-row">
@@ -52,6 +55,11 @@ scripts:
 4. 답이 끝나면 아래에 생성 토큰 수와 초당 토큰 수(tok/s)가 표시된다.
 
 대화 기록은 이 탭의 sessionStorage에만 남는다. 탭을 닫으면 사라지고, **대화 지우기**로 바로 지울 수도 있다.
+
+## 다른 사이트를 보면서 쓰기
+
+- **작은 창으로 열기**: 도구 위쪽의 **작은 창으로 열기** 버튼을 누르면 채팅 부분만 있는 작은 팝업 창이 뜬다. 이 창을 다른 사이트 옆에 두고 쓰면 된다. 같은 사이트(같은 출처)라서 이미 받은 모델 캐시를 그대로 쓰고 다시 내려받지 않는다. 다만 팝업 창은 모델을 새로 불러오므로 **모델 불러오기**는 한 번 더 눌러야 하고, 원래 탭과 팝업에서 동시에 모델을 불러 두면 GPU 메모리를 두 배로 쓴다.
+- **Chrome 확장 프로그램**: 브라우저 옆 사이드 패널에서 쓰고, 선택한 글을 우클릭해 요약·번역·설명하거나 보고 있는 페이지를 요약할 수 있다. 입력 칸의 글을 다듬거나 말투를 바꿔 제자리에 넣고, 에러 메시지를 해석하고, 보고 있는 페이지에 질문할 수도 있다. 지금 사이트에서 배포하는 zip은 미리보기 버전이고 Chrome 웹 스토어 버전을 준비할 계획이다. 그 전까지는 직접 설치해야 하며, 설치 방법은 [로컬 LLM Chrome 확장 프로그램](/tools/local-llm-extension/) 페이지에 정리했다.
 
 ## 어떻게 동작하나
 

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bread Lab 로컬 LLM</title>
+<link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+<main class="app">
+<p id="llm-gpu" class="llm-gpu">WebGPU 지원 여부를 확인하는 중…</p>
+<details id="llm-model-box" class="box" open>
+<summary>모델 <span id="llm-loaded" class="muted">(불러온 모델 없음)</span></summary>
+<div id="llm-models" class="llm-models"></div>
+<div class="row">
+<button type="button" id="llm-load" class="btn" disabled>모델 불러오기</button>
+</div>
+<progress id="llm-progress" class="llm-progress" max="100" value="0" hidden></progress>
+<p id="llm-progress-text" class="muted small"></p>
+<p id="llm-storage" class="muted small"></p>
+</details>
+<details class="box">
+<summary>설정</summary>
+<label for="llm-system">시스템 프롬프트</label>
+<textarea id="llm-system" rows="2">너는 도움이 되는 비서다. 사용자가 한국어로 물으면 한국어로 답한다.</textarea>
+<label for="llm-temp">온도: <span id="llm-temp-value">0.7</span></label>
+<input type="range" id="llm-temp" min="0" max="1.5" step="0.1" value="0.7">
+</details>
+<div class="row">
+<button type="button" id="llm-page" class="btn btn--ghost" disabled>현재 페이지 요약</button>
+<button type="button" id="llm-clear" class="btn btn--ghost">대화 지우기</button>
+</div>
+<div class="row">
+<input type="text" id="llm-question" class="grow" placeholder="이 페이지에 질문 (예: 결론이 뭐야?)">
+<button type="button" id="llm-ask" class="btn btn--ghost" disabled>질문</button>
+</div>
+<p id="llm-notice" class="notice" hidden></p>
+<div id="llm-log" class="llm-log" aria-live="polite"></div>
+<textarea id="llm-input" class="llm-input" rows="3" placeholder="메시지 입력 후 Enter (줄바꿈 Shift+Enter)"></textarea>
+<div class="row">
+<button type="button" id="llm-send" class="btn" disabled>보내기</button>
+<button type="button" id="llm-stop" class="btn btn--ghost" disabled>중지</button>
+<span id="llm-stats" class="muted small"></span>
+</div>
+<p id="llm-error" class="error" hidden></p>
+<p class="muted small">대화는 이 기기 안에서만 처리되고 어떤 서버로도 전송되지 않습니다. 사이드 패널을 닫으면 모델이 메모리에서 내려갑니다(파일은 캐시에 남음).</p>
+</main>
+<script type="module" src="sidepanel.js"></script>
+</body>
+</html>

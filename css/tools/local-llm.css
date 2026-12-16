@@ -58,3 +58,22 @@
 .llm-msg--assistant .llm-msg__body { padding: 0.5em 0.7em; border-radius: 8px; background: #f4f4f4; }
 
 .tool-app .llm-input { min-height: 4.5em; font-family: inherit; font-size: 1em; }
+
+.llm-top { align-items: stretch; }
+.llm-top .llm-gpu { margin: 0; flex: 1 1 16em; }
+
+/* 작은 창 모드(?popup=1): 레이아웃은 그대로 두고 JS가 붙인 body 클래스로 채팅 외 요소를 숨긴다. */
+body.llm-popup .header,
+body.llm-popup .footer,
+body.llm-popup .hero,
+body.llm-popup .tool-breadcrumb,
+body.llm-popup .tool-page > :not(.tool-app),
+body.llm-popup #llm-popup-open { display: none !important; }
+body.llm-popup .page,
+body.llm-popup .single { padding: 0; margin: 0; }
+body.llm-popup .single .wrap { max-width: none; padding: 0 0.5em; }
+body.llm-popup .tool-app { margin: 0.5em 0; padding: 0.75em; border: 0; }
+body.llm-popup .llm-models { max-height: 12em; overflow-y: auto; }
+body.llm-popup .llm-model { padding: 0.45em 0.6em; }
+body.llm-popup .llm-model__meta { font-size: 0.78em; }
+body.llm-popup .llm-log { max-height: none; height: 40vh; }

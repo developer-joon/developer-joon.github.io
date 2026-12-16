@@ -1,0 +1,38 @@
+body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: #222222; background: #fafbfc; }
+.app { padding: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+.btn { padding: 6px 12px; border: 1px solid #3498db; border-radius: 6px; background: #3498db; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn--ghost { background: #ffffff; color: #3498db; }
+.muted { color: #777777; }
+.small { font-size: 12px; }
+.error { color: #c0392b; font-weight: 600; }
+.notice { padding: 6px 8px; border-radius: 6px; background: #fff7e0; font-size: 13px; }
+label { display: block; font-weight: 600; margin: 8px 0 4px; }
+textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #cccccc; border-radius: 6px; font: inherit; background: #ffffff; }
+input[type="range"] { width: 100%; }
+.box { margin: 8px 0; padding: 6px 8px; border: 1px solid #dddddd; border-radius: 8px; background: #ffffff; }
+.box summary { cursor: pointer; font-weight: 600; }
+
+.llm-gpu { margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; font-size: 13px; background: #eef2f5; }
+.llm-gpu--ok { background: #e8f6ee; color: #1e6b3f; }
+.llm-gpu--bad { background: #fdecea; color: #a12a1d; font-weight: 600; }
+
+.llm-models { display: grid; gap: 4px; margin: 6px 0; max-height: 260px; overflow-y: auto; }
+.llm-model { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 6px; border: 1px solid #e3e3e3; border-radius: 6px; font-weight: normal; cursor: pointer; }
+.llm-model:has(input:checked) { border-color: #3498db; box-shadow: 0 0 0 1px #3498db; }
+.llm-model__body { flex: 1 1 auto; display: flex; flex-direction: column; }
+.llm-model__meta { font-size: 12px; color: #555555; }
+.llm-model__license { color: #888888; }
+.llm-model__delete { padding: 2px 6px; font-size: 11px; }
+.llm-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: #2ecc71; color: #ffffff; font-size: 11px; vertical-align: middle; }
+.llm-progress { width: 100%; }
+
+.llm-log { min-height: 120px; max-height: 50vh; overflow-y: auto; padding: 6px; border: 1px solid #dddddd; border-radius: 8px; background: #ffffff; }
+.llm-msg { margin: 0 0 8px; }
+.llm-msg__who { display: block; font-size: 11px; font-weight: 600; color: #888888; }
+.llm-msg__body { padding: 6px 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; background: #f4f4f4; }
+.llm-msg--user .llm-msg__body { background: #eaf4fc; }
+.llm-input { margin-top: 8px; }
+input[type="text"] { padding: 6px 8px; border: 1px solid #cccccc; border-radius: 6px; font: inherit; background: #ffffff; }
+.grow { flex: 1 1 10em; min-width: 0; }
