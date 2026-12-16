@@ -41,3 +41,15 @@
 
 .st-stats th { width: 38%; font-weight: 600; }
 .st-stats td { font-variant-numeric: tabular-nums; }
+
+.st-board { margin-top: 1.5em; padding-top: 1em; border-top: 1px solid #e5e5e5; }
+.st-board input[type="text"] { flex: 1 1 8em; }
+.st-board #st-nick { flex: 0 1 10em; }
+.st-board__list { list-style: none; margin: 0.5em 0; padding: 0; max-height: 22em; overflow-y: auto; }
+.st-board__list li { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: baseline; padding: 0.45em 0; border-bottom: 1px solid #eeeeee; word-break: break-word; }
+.st-board__list li strong { flex: 0 0 auto; }
+.st-board__list li span:first-of-type { flex: 1 1 12em; }
+/* Let inputs share a row with their button instead of taking the full width. */
+.tool-app #st-site, .tool-app #st-host, .st-board input[type="text"] { width: auto; min-width: 0; }
+.tool-app #st-site, .tool-app #st-host { flex: 1 1 12em; }
+#st-host-row[hidden] { display: none; }
