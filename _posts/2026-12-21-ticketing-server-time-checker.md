@@ -1,7 +1,7 @@
 ---
 title: '티켓팅 서버시간 도구를 만들었다: Date 헤더로 밀리초까지 추정하기'
 date: 2026-12-21 09:00:00 +0900
-categories: ["개발/인프라"]
+categories: ["개발/도구"]
 description: '예매 사이트의 HTTP Date 헤더를 Supabase Edge Function으로 읽고, 초가 바뀌는 순간을 이분 탐색으로 찾아 서버 시각을 밀리초 단위까지 추정하는 티켓팅 서버시간 도구를 만들었다.'
 tags: [Tools, 서버시간, 티켓팅, Supabase, EdgeFunction, CORS]
 featured_image: 'https://picsum.photos/seed/2026-12-21-ticketing-server-time-checker/1600/900'
