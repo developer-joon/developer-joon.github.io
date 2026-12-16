@@ -1,0 +1,11 @@
+/* /tools/markdown/ */
+.md-split textarea { min-height: 28em; height: 100%; }
+.md-preview { min-height: 28em; max-height: 70vh; overflow: auto; padding: 0.6em 1em; border: 1px solid #cccccc; border-radius: 6px; background: #ffffff; word-break: break-word; }
+.md-preview table { border-collapse: collapse; margin: 0.8em 0; }
+.md-preview th, .md-preview td { border: 1px solid #dddddd; padding: 0.35em 0.6em; }
+.md-preview pre { overflow-x: auto; padding: 0.8em; border-radius: 6px; background: #f6f8fa; }
+.md-preview code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+.md-preview blockquote { margin: 0.8em 0; padding-left: 1em; border-left: 4px solid #dddddd; color: #666666; }
+.md-preview img { max-width: 100%; }
+.md-preview li > input[type="checkbox"] { margin-right: 0.4em; }
+.md-preview ul:has(> li > input[type="checkbox"]) { list-style: none; padding-left: 1.2em; }

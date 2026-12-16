@@ -1,0 +1,14 @@
+/* /tools/diff/ */
+.diff-inputs textarea { min-height: 14em; }
+.diff-output { margin-top: 1em; overflow-x: auto; max-height: 70vh; overflow-y: auto; border: 1px solid #e1e4e8; border-radius: 6px; background: #ffffff; }
+.diff-output:empty { display: none; }
+.diff-table { width: 100%; border-collapse: collapse; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82em; line-height: 1.5; }
+.diff-table--split { table-layout: fixed; }
+.diff-num { width: 3.5em; padding: 0 0.5em; text-align: right; color: #999999; background: #f6f8fa; user-select: none; vertical-align: top; white-space: nowrap; }
+.diff-code { padding: 0 0.6em; white-space: pre-wrap; word-break: break-all; vertical-align: top; }
+.diff-del { background: #ffeef0; }
+.diff-ins { background: #e6ffed; }
+.diff-empty { background: #fafbfc; }
+.diff-char-del { background: #fdb8c0; border-radius: 2px; }
+.diff-char-ins { background: #acf2bd; border-radius: 2px; }
+.diff-hunk td { padding: 0.2em 0.6em; background: #f1f8ff; color: #57606a; }

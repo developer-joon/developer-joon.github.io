@@ -1,0 +1,11 @@
+/* Shared styles for diff, yaml-json, cron, color, markdown, http-status, password, sql-format. */
+.tool-app label.devplus-check { display: inline-flex; align-items: center; gap: 0.35em; margin: 0; font-weight: normal; flex: 0 0 auto; }
+.tool-app label.devplus-inline { display: inline-flex; align-items: center; gap: 0.4em; margin: 0; font-weight: normal; flex: 0 0 auto; }
+.tool-app label.devplus-inline select,
+.tool-app label.devplus-inline input { width: auto; }
+.tool-app pre.tool-output { overflow-x: auto; }
+.tool-app [hidden] { display: none !important; }
+.devplus-scroll { overflow-x: auto; }
+.devplus-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.devplus-split { display: grid; grid-template-columns: 1fr 1fr; gap: 1em; }
+@media (max-width: 760px) { .devplus-split { grid-template-columns: 1fr; } }
