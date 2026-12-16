@@ -1,0 +1,105 @@
+/* hangul-typing + lunch-picker */
+
+.fun-tabs .tool-btn[aria-pressed="true"] { background: #3498db; color: #ffffff; }
+
+.fun-mobile-note { display: none; }
+@media (hover: none) and (pointer: coarse) { .fun-mobile-note { display: block; } }
+
+/* ---------- hangul-typing ---------- */
+
+.ht-pad {
+	margin: 1em 0;
+	padding: 1em;
+	border: 2px dashed #cccccc;
+	border-radius: 8px;
+	background: #ffffff;
+	text-align: center;
+	cursor: text;
+}
+.ht-pad:focus { outline: none; border-color: #3498db; border-style: solid; }
+.ht-pad p { margin: 0.5em 0 0; }
+
+.ht-strip { display: flex; justify-content: center; gap: 0.35em; flex-wrap: wrap; min-height: 2.4em; }
+.ht-jamo { font-size: 1.5em; width: 1.6em; line-height: 1.6em; border-radius: 6px; color: #999999; }
+.ht-jamo--done { color: #27ae60; }
+.ht-jamo--cur { background: #3498db; color: #ffffff; font-weight: 700; }
+
+.ht-kb { display: flex; flex-direction: column; gap: 0.3em; align-items: center; user-select: none; }
+.ht-kb__row { display: flex; gap: 0.3em; }
+.ht-kb__row--1 { margin-left: 1.2em; }
+.ht-kb__key {
+	position: relative;
+	width: 2.6em;
+	height: 2.6em;
+	border: 1px solid #cccccc;
+	border-radius: 6px;
+	background: #ffffff;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 0.95em;
+}
+.ht-kb__key small { position: absolute; top: 2px; left: 4px; font-size: 0.65em; color: #999999; }
+.ht-kb__key--wide { width: 4.2em; font-size: 0.75em; }
+.ht-kb__key--next { background: #3498db; border-color: #3498db; color: #ffffff; }
+.ht-kb__key--next small { color: #dce9f5; }
+.ht-kb__key--miss { background: #e74c3c; border-color: #e74c3c; color: #ffffff; }
+@media (max-width: 480px) { .ht-kb__key { width: 1.9em; height: 2.2em; font-size: 0.85em; } .ht-kb__key--wide { width: 3em; } }
+
+.ht-target {
+	margin: 0.5em 0 1em;
+	padding: 0.8em 1em;
+	border-radius: 8px;
+	background: #ffffff;
+	border: 1px solid #e5e5e5;
+	font-size: 1.3em;
+	line-height: 1.8;
+	white-space: pre-wrap;
+	min-height: 1.8em;
+}
+.ht-ch--todo { color: #555555; }
+.ht-ch--ok { color: #27ae60; }
+.ht-ch--err { color: #c0392b; background: #fde2e2; border-radius: 3px; }
+.ht-ch--pending { color: #333333; border-bottom: 2px solid #aaaaaa; }
+.ht-ch--cur { border-left: 2px solid #3498db; }
+#ht-input { font-size: 1.15em; }
+
+.ht-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 0.75em; align-items: end; margin-top: 1em; }
+.ht-stats span { display: block; }
+.ht-stats strong { font-size: 1.4em; }
+.ht-result { margin-top: 1em; padding: 0.75em 1em; border-radius: 6px; background: #eaf6ee; font-weight: 600; }
+.ht-best-wrap { margin-top: 1em; }
+
+/* ---------- lunch-picker ---------- */
+
+.lp-fieldset { border: 0; padding: 0; margin: 0 0 0.75em; }
+.lp-fieldset legend { font-weight: 600; margin-bottom: 0.35em; }
+.lp-checks { display: flex; flex-wrap: wrap; gap: 0.4em 1em; }
+.tool-app .lp-check { display: inline-flex; align-items: center; gap: 0.3em; font-weight: 400; margin: 0.2em 0; }
+.lp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0 1em; margin-bottom: 0.5em; }
+
+.lp-reel {
+	margin: 1em 0;
+	padding: 1.2em 1em;
+	border-radius: 10px;
+	background: #132930;
+	color: #ffffff;
+	text-align: center;
+	overflow: hidden;
+}
+.lp-reel__name { font-size: 2em; font-weight: 700; min-height: 1.3em; }
+.lp-reel__info { margin-top: 0.3em; font-size: 0.9em; color: #b9cdd2; min-height: 1.3em; }
+.lp-reel--spin .lp-reel__name { animation: lp-blur 0.12s linear infinite; }
+@keyframes lp-blur {
+	0% { transform: translateY(-6px); opacity: 0.6; }
+	100% { transform: translateY(6px); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .lp-reel--spin .lp-reel__name { animation: none; } }
+
+.lp-status { min-height: 1.4em; font-weight: 600; color: #2c3e50; }
+.lp-vote { margin: 1em 0; padding: 1em; border: 1px solid #e5e5e5; border-radius: 8px; background: #ffffff; }
+.lp-vote h3 { margin-top: 0; }
+.lp-more { margin-top: 1em; }
+.lp-list { margin: 0.5em 0; padding-left: 1.2em; }
+.lp-list li { margin: 0.3em 0; }
+.lp-del { padding: 0.2em 0.6em; font-size: 0.85em; margin-left: 0.4em; }
