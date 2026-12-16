@@ -1,0 +1,18 @@
+/* 주휴수당·퇴직금·실업급여 계산기 공용 스타일 */
+
+.labor-calc fieldset { border: 0; margin: 0 0 1.25em; padding: 0; }
+.labor-calc legend { font-weight: 700; font-size: 1.05em; margin-bottom: 0.25em; }
+.labor-calc .labor-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 1em; }
+.labor-calc .labor-check { display: flex; gap: 0.5em; align-items: flex-start; font-weight: 400; margin: 0.6em 0; }
+.labor-calc .labor-check input { margin-top: 0.3em; }
+.labor-calc .labor-radios { display: flex; flex-wrap: wrap; gap: 0.25em 1.25em; }
+.labor-calc .labor-radios label { font-weight: 400; display: flex; gap: 0.35em; align-items: center; margin: 0.3em 0; }
+
+.labor-result { margin-top: 1em; padding: 1em; border-radius: 8px; background: #ffffff; border: 1px solid #e1e4e8; }
+.labor-result h3 { margin: 0 0 0.5em; font-size: 1em; }
+.labor-result .labor-big { font-size: 1.6em; font-weight: 700; color: #2c3e50; margin: 0.1em 0 0.4em; }
+.labor-result .tool-table td:last-child { text-align: right; white-space: nowrap; }
+.labor-result .labor-warn { color: #b9770e; font-weight: 600; }
+.labor-result .labor-bad { color: #c0392b; font-weight: 700; }
+.labor-result .labor-good { color: #1e8449; font-weight: 700; }
+.labor-result ul { margin: 0.4em 0 0; padding-left: 1.2em; }
