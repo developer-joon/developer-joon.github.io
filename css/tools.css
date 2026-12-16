@@ -80,3 +80,11 @@
 .tools-index__card:hover { border-color: #3498db; }
 .tools-index__card strong { display: block; margin-bottom: 0.3em; }
 .tools-index__card span { font-size: 0.88em; color: #666666; }
+
+/* 테마 reset(_reset.scss)의 input { -webkit-appearance: none }이 Safari에서 체크박스·라디오·슬라이더를 숨기므로 기본 모양을 되돌린다. */
+.tool-app input[type="checkbox"],
+.tool-app input[type="radio"],
+.tool-app input[type="range"] {
+	-webkit-appearance: auto;
+	appearance: auto;
+}
