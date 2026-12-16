@@ -1,0 +1,43 @@
+/* /tools/server-time/ */
+
+.st-clock {
+	margin: 1em 0;
+	padding: 1.25em 1em;
+	border-radius: 10px;
+	background: #132930;
+	color: #e8f1f2;
+	text-align: center;
+}
+.st-clock__site { font-size: 0.95em; opacity: 0.85; }
+.st-clock__time {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: clamp(2.2em, 9vw, 4.2em);
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.02em;
+	line-height: 1.2;
+}
+.st-clock .st-clock__date { color: #a9c1c6; }
+
+.st-flash { animation: st-flash 0.5s ease-out 2; }
+.st-flash--long { animation: st-flash 0.5s ease-out 6; }
+@keyframes st-flash {
+	0% { background: #e74c3c; }
+	100% { background: #132930; }
+}
+
+.tool-app .st-check { display: inline-flex; align-items: center; gap: 0.35em; margin: 0; font-weight: 400; flex: 0 0 auto; }
+.tool-app input[type="time"] {
+	flex: 0 1 12em;
+	padding: 0.55em 0.75em;
+	border: 1px solid #cccccc;
+	border-radius: 6px;
+	font: inherit;
+	background: #ffffff;
+}
+
+.st-countdown { font-size: 1.2em; font-weight: 600; font-variant-numeric: tabular-nums; min-height: 1.5em; }
+.st-countdown--soon { color: #c0392b; }
+
+.st-stats th { width: 38%; font-weight: 600; }
+.st-stats td { font-variant-numeric: tabular-nums; }
