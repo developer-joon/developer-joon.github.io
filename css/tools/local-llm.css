@@ -1,0 +1,60 @@
+/* 브라우저 로컬 LLM 전용 스타일 */
+
+.llm-gpu { padding: 0.7em 0.9em; border-radius: 6px; font-size: 0.92em; background: #eef2f5; }
+.llm-gpu--ok { background: #e8f6ee; color: #1e6b3f; }
+.llm-gpu--bad { background: #fdecea; color: #a12a1d; font-weight: 600; }
+
+.llm-models { display: grid; gap: 0.5em; margin: 0.5em 0; }
+.tool-app .llm-model {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.7em;
+	margin: 0;
+	padding: 0.7em 0.8em;
+	border: 1px solid #dddddd;
+	border-radius: 8px;
+	background: #ffffff;
+	font-weight: normal;
+	cursor: pointer;
+}
+.llm-model:has(input:checked) { border-color: #3498db; box-shadow: 0 0 0 1px #3498db; }
+.llm-model input { margin-top: 0.3em; }
+.llm-model__body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 0.15em; }
+.llm-model__meta { font-size: 0.85em; color: #555555; }
+.llm-model__license { color: #888888; }
+.llm-model__delete { padding: 0.35em 0.7em; font-size: 0.82em; }
+.llm-badge {
+	display: inline-block;
+	margin-left: 0.5em;
+	padding: 0.05em 0.5em;
+	border-radius: 999px;
+	background: #2ecc71;
+	color: #ffffff;
+	font-size: 0.75em;
+	font-weight: 600;
+	vertical-align: middle;
+}
+
+.llm-progress { width: 100%; height: 0.8em; }
+.llm-progress-text { font-size: 0.85em; color: #555555; word-break: break-all; }
+
+.llm-settings { margin: 1em 0; }
+.tool-app .llm-settings textarea { min-height: 4em; font-family: inherit; }
+.llm-temp-row input[type="range"] { flex: 1 1 12em; }
+
+.llm-log {
+	max-height: 28em;
+	min-height: 8em;
+	overflow-y: auto;
+	padding: 0.75em;
+	border: 1px solid #dddddd;
+	border-radius: 8px;
+	background: #ffffff;
+}
+.llm-msg { margin: 0 0 0.8em; }
+.llm-msg__who { display: block; font-size: 0.78em; font-weight: 600; color: #888888; margin-bottom: 0.2em; }
+.llm-msg__body { white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+.llm-msg--user .llm-msg__body { padding: 0.5em 0.7em; border-radius: 8px; background: #eaf4fc; }
+.llm-msg--assistant .llm-msg__body { padding: 0.5em 0.7em; border-radius: 8px; background: #f4f4f4; }
+
+.tool-app .llm-input { min-height: 4.5em; font-family: inherit; font-size: 1em; }
