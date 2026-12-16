@@ -253,7 +253,9 @@ function initLadder(root) {
 		persist();
 		animating++;
 		const n = +countSel.value;
-		ladder = { rungs: makeLadder(n, Math.max(8, n * 2)), names: values(names), results: values(results), revealed: new Set() };
+		// Results are secretly shuffled to bottom slots. A uniform permutation composed with any ladder
+		// permutation is uniform, so every participant gets every result with probability exactly 1/n.
+		ladder = { rungs: makeLadder(n, Math.max(8, n * 2)), names: values(names), results: shuffle(values(results)), revealed: new Set() };
 		picks.textContent = '';
 		ladder.names.forEach((name, i) => {
 			const b = document.createElement('button');
