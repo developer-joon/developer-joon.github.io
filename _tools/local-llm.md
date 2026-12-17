@@ -2,7 +2,7 @@
 title: 브라우저 로컬 LLM
 subtitle: 모델을 브라우저에 내려받아 내 기기 안에서만 대화한다
 summary: WebGPU로 작은 언어 모델을 브라우저에서 직접 실행. 대화는 서버로 가지 않는다
-description: Qwen2.5, Llama 3.2, Gemma 2, Phi-3.5 같은 작은 언어 모델을 WebLLM과 WebGPU로 브라우저 안에서 실행하는 도구. 설치 없이 모델을 내려받아 대화하고, 대화 내용은 서버로 전송되지 않는다.
+description: "Qwen2.5, Llama 3.2 같은 작은 AI 모델을 WebGPU로 브라우저에서 실행하는 로컬 LLM. 대화는 서버로 보내지 않습니다."
 category: ai
 order: 10
 featured_image: 'https://picsum.photos/seed/tools-local-llm/1600/900'

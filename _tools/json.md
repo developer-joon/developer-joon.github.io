@@ -2,7 +2,7 @@
 title: JSON 포맷터·검증기
 subtitle: 정렬, 압축, 키 정렬, 오류 위치 표시
 summary: JSON을 보기 좋게 정렬하거나 한 줄로 압축하고, 오류 위치를 찾아줌
-description: JSON을 들여쓰기로 정렬하거나 한 줄로 압축하고, 키를 알파벳 순으로 정렬합니다. 문법 오류가 있으면 행과 열 위치를 표시합니다. 입력은 브라우저 밖으로 나가지 않습니다.
+description: "JSON을 보기 좋게 정렬하거나 한 줄로 압축하고 키를 정렬합니다. 문법 오류는 행과 열 위치로 알려 주는 JSON 검증기입니다."
 category: dev
 order: 20
 featured_image: 'https://picsum.photos/seed/tools-json/1600/900'

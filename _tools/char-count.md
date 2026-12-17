@@ -2,7 +2,7 @@
 title: 글자수 세기
 subtitle: 공백 포함·제외 글자수, 바이트, 원고지 매수까지 한 번에
 summary: 자소서용 목표 글자수 진행 바, 공백 포함/제외, 바이트, 원고지 매수
-description: 자기소개서와 리포트용 글자수 세기. 공백 포함·제외 글자수, 줄 수, 단어 수, UTF-8 바이트와 한글 2바이트 기준 바이트, 200자 원고지 매수, 목표 글자수 진행 바를 브라우저에서 바로 계산합니다.
+description: "자기소개서·리포트 글자수 세기. 공백 포함·제외 글자수, 바이트, 단어 수, 원고지 매수를 바로 계산합니다."
 category: calc
 order: 20
 featured_image: 'https://picsum.photos/seed/tools-char-count/1600/900'

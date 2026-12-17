@@ -2,7 +2,7 @@
 title: QR 코드 생성기
 subtitle: URL, 와이파이, 연락처, 이메일, 전화 QR을 만들고 PNG·SVG로 받습니다
 summary: URL·Wi-Fi·연락처(vCard)·이메일·전화 QR 생성, PNG·SVG 저장, 이미지 속 QR 읽기.
-description: URL, 텍스트, 와이파이 접속, 연락처(vCard), 이메일, 전화번호 QR 코드를 브라우저에서 바로 만들고 PNG나 SVG로 저장합니다. 오류 정정 수준, 크기, 색을 고를 수 있고 입력값은 서버로 가지 않습니다.
+description: "URL, 텍스트, 와이파이, 연락처, 이메일 QR 코드를 만들어 PNG나 SVG로 저장합니다. 크기와 색을 고르고 입력은 전송하지 않습니다."
 category: file
 order: 40
 featured_image: 'https://picsum.photos/seed/tools-qr/1600/900'

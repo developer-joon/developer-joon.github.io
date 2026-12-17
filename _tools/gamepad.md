@@ -2,7 +2,7 @@
 title: 게임패드 테스트
 subtitle: 버튼·스틱·트리거 입력과 스틱 드리프트, 진동을 브라우저에서 확인
 summary: 패드 버튼·스틱·트리거 시각화, 스틱 드리프트 측정, 진동 테스트
-description: Xbox·PlayStation·스위치 프로 등 게임패드의 버튼, 아날로그 스틱, 트리거 입력을 확인하는 게임패드 테스트. 데드존 기준 스틱 쏠림(드리프트) 측정과 진동 테스트를 브라우저에서 설치 없이 할 수 있습니다.
+description: "Xbox, PlayStation, 스위치 프로 컨트롤러의 버튼·스틱·트리거 입력과 스틱 쏠림(드리프트), 진동을 테스트합니다."
 category: device
 order: 50
 featured_image: 'https://picsum.photos/seed/tools-gamepad/1600/900'

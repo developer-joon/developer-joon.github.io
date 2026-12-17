@@ -2,7 +2,7 @@
 title: 내 IP 확인
 subtitle: 공인 IPv4·IPv6 주소와 브라우저 환경 정보
 summary: 내 공인 IP(IPv4·IPv6)와 User-Agent, 언어, 시간대, 화면 정보를 확인
-description: 버튼을 누르면 ipify API로 내 공인 IPv4, IPv6 주소를 확인합니다. User-Agent, 언어, 시간대, 화면 해상도 같은 브라우저 정보는 외부 요청 없이 페이지에서 바로 보여 줍니다.
+description: "내 공인 IP 주소(IPv4, IPv6)를 확인하고 User-Agent, 언어, 시간대, 화면 해상도 같은 브라우저 정보를 보여 줍니다."
 category: dev
 order: 100
 featured_image: 'https://picsum.photos/seed/tools-my-ip/1600/900'

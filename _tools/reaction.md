@@ -2,7 +2,7 @@
 title: 반응속도 테스트
 subtitle: 화면이 초록색으로 바뀌는 순간 누르기. 5번 재서 평균을 냅니다
 summary: 색이 바뀌는 순간 클릭·탭·스페이스. 5라운드 평균 반응속도(ms)와 최고 기록.
-description: 화면 색이 바뀌는 순간 누르는 반응속도 테스트. 5라운드 평균을 밀리초로 보여 주고, 너무 일찍 누르면 반칙 처리합니다. 마우스, 터치, 키보드 모두 지원하고 기록은 브라우저에만 저장됩니다.
+description: "화면 색이 바뀌는 순간 누르는 반응속도 테스트. 5라운드 평균을 밀리초로 보여 주고 마우스, 터치, 키보드를 지원합니다."
 category: game
 order: 30
 featured_image: 'https://picsum.photos/seed/tools-reaction/1600/900'

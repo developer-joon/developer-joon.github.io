@@ -2,7 +2,7 @@
 title: 카메라·마이크 테스트
 subtitle: 웹캠 화질과 마이크 입력, 스피커 좌우 출력을 브라우저에서 바로 확인
 summary: 웹캠 해상도·프레임, 마이크 레벨, 5초 녹음 재생, 스피커 좌우 테스트
-description: 화상회의 전에 웹캠과 마이크가 잘 되는지 확인하는 테스트 도구. 실제 해상도와 프레임, 마이크 입력 레벨, 5초 녹음 후 재생, 스피커 좌우 출력을 확인하고 녹음·영상은 서버로 보내지 않습니다.
+description: "화상회의 전에 웹캠 해상도, 마이크 입력, 녹음 재생, 스피커 좌우 출력을 확인합니다. 영상과 녹음은 서버로 보내지 않습니다."
 category: device
 order: 10
 featured_image: 'https://picsum.photos/seed/tools-camera-mic/1600/900'

@@ -2,7 +2,7 @@
 title: 코드 타자
 subtitle: 진짜 코드처럼 생긴 짧은 스니펫을 따라 치며 손을 푸는 개발자용 타자 게임
 summary: JS·Python·SQL·Shell·Go 등 짧은 코드를 들여쓰기까지 그대로 따라 치기. WPM과 정확도 측정.
-description: JavaScript, Python, SQL, Shell, Go, Rust 등 짧은 코드 스니펫을 들여쓰기와 기호까지 정확히 따라 치는 개발자용 타자 게임. WPM, 정확도, 오타 하이라이트, 최고 기록 저장.
+description: "JavaScript, Python, SQL 등 코드 스니펫을 기호까지 정확히 따라 치는 개발자 타자 게임. WPM과 정확도를 기록합니다."
 category: game
 order: 10
 featured_image: 'https://picsum.photos/seed/tools-code-typing/1600/900'

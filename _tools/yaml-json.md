@@ -2,7 +2,7 @@
 title: YAML ↔ JSON 변환
 subtitle: YAML과 JSON을 서로 바꾸고 문법 오류 위치를 표시
 summary: YAML을 JSON으로, JSON을 YAML로 변환하고 오류가 난 행·열을 알려 줌
-description: YAML을 JSON으로, JSON을 YAML로 변환합니다. 여러 문서가 든 YAML, 앵커와 병합 키(<<)를 지원하고, 문법 오류가 있으면 행과 열을 표시합니다. 변환은 브라우저 안에서만 합니다.
+description: "YAML을 JSON으로, JSON을 YAML로 변환합니다. 여러 문서, 앵커, 병합 키를 지원하고 문법 오류는 행과 열로 알려 줍니다."
 category: dev
 order: 120
 featured_image: 'https://picsum.photos/seed/tools-yaml-json/1600/900'

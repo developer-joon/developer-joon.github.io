@@ -2,7 +2,7 @@
 title: 마크다운 미리보기
 subtitle: GFM 마크다운을 실시간으로 미리 보고 안전한 HTML로 복사
 summary: 마크다운을 나란히 미리 보고, 정리된 HTML을 복사. 초안은 브라우저에 자동 저장
-description: GitHub 스타일 마크다운(표, 할 일 목록, 취소선)을 입력하는 대로 미리 보여 주고, DOMPurify로 정리한 안전한 HTML을 복사할 수 있습니다. 작성 중인 초안은 이 브라우저에만 자동 저장됩니다.
+description: "GitHub 스타일 마크다운을 입력하는 대로 미리 보고 안전하게 정리한 HTML을 복사합니다. 초안은 브라우저에 자동 저장됩니다."
 category: dev
 order: 150
 featured_image: 'https://picsum.photos/seed/tools-markdown/1600/900'

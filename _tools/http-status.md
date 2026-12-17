@@ -2,7 +2,7 @@
 title: HTTP 상태 코드 사전
 subtitle: 표준 HTTP 상태 코드의 뜻과 흔한 원인, 해결 방법
 summary: 100부터 511까지 표준 HTTP 상태 코드를 한국어로 설명하고 원인과 해결 방법을 정리
-description: RFC 9110 등에 정의된 표준 HTTP 상태 코드 63개를 한국어로 설명합니다. 코드별로 흔한 원인과 확인·해결 방법을 정리했고, 숫자나 키워드로 검색하고 1xx~5xx 분류로 걸러 볼 수 있습니다.
+description: "HTTP 상태 코드 63개를 한국어로 설명하는 사전. 코드별 흔한 원인과 해결 방법을 정리했고 번호나 키워드로 검색합니다."
 category: dev
 order: 160
 featured_image: 'https://picsum.photos/seed/tools-http-status/1600/900'

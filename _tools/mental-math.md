@@ -2,7 +2,7 @@
 title: 암산 챌린지
 subtitle: 60초 동안 사칙연산 문제를 몇 개나 맞힐 수 있을까
 summary: 60초 사칙연산 암산. 초등 저학년·초등 고학년·성인 세 단계, 단계별 최고 점수.
-description: 60초 동안 덧셈, 뺄셈, 곱셈, 나눗셈 문제를 최대한 많이 푸는 암산 게임. 초등 저학년, 초등 고학년, 성인 세 단계로 어린이부터 어른까지 함께 할 수 있고 최고 점수를 브라우저에 저장합니다.
+description: "60초 동안 사칙연산 문제를 최대한 많이 푸는 암산 게임. 초등 저학년부터 성인까지 세 단계로 함께 즐길 수 있습니다."
 category: game
 order: 60
 featured_image: 'https://picsum.photos/seed/tools-mental-math/1600/900'

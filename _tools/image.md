@@ -2,7 +2,7 @@
 title: 이미지 압축·변환
 subtitle: 업로드 없이 브라우저 안에서 사진 용량 줄이기, 크기 조절, JPG·PNG·WebP 변환
 summary: 여러 장을 한 번에 압축하고 크기·포맷을 바꿉니다. 파일은 서버로 가지 않습니다.
-description: 사진을 서버에 올리지 않고 브라우저에서 바로 압축하고 크기를 줄이고 JPG, PNG, WebP, AVIF로 변환합니다. 여러 장을 한 번에 처리하고 ZIP으로 받을 수 있습니다.
+description: "사진을 업로드 없이 브라우저에서 압축하고 크기를 줄이며 JPG, PNG, WebP, AVIF로 변환합니다. 여러 장을 ZIP으로 받습니다."
 category: file
 order: 10
 featured_image: 'https://picsum.photos/seed/tools-image/1600/900'

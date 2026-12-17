@@ -2,7 +2,7 @@
 title: 모니터 불량화소·화면 테스트
 subtitle: 단색 전체화면으로 불량화소를 찾고, 계조·밴딩과 주사율까지 확인
 summary: 단색 전체화면 불량화소 검사, 그라데이션 밴딩, 픽셀 깜빡이기, 화면 정보
-description: 모니터·노트북·폰 화면의 불량화소(데드픽셀, 핫픽셀)를 찾는 단색 전체화면 테스트. 그라데이션 밴딩 검사, 고착 화소용 깜빡이기, 해상도·devicePixelRatio·색 영역·주사율 추정까지 브라우저에서 확인합니다.
+description: "모니터·노트북·폰 화면의 불량화소(데드픽셀)를 단색 전체화면으로 찾는 테스트. 밴딩 검사와 주사율 추정도 합니다."
 category: device
 order: 30
 featured_image: 'https://picsum.photos/seed/tools-screen-test/1600/900'

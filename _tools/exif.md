@@ -2,7 +2,7 @@
 title: 사진 위치정보(EXIF) 확인·제거
 subtitle: 사진에 GPS 좌표와 촬영 정보가 남아 있는지 확인하고, 업로드 없이 지웁니다
 summary: 사진 속 GPS·카메라 정보를 보고 지웁니다. JPEG는 화질 손실 없이 제거 가능.
-description: 사진 파일에 숨어 있는 GPS 위치, 촬영 날짜, 기기 정보(EXIF)를 브라우저에서 바로 확인하고 제거합니다. JPEG는 재압축 없이 무손실로 지울 수 있고 파일은 서버로 가지 않습니다.
+description: "사진 속 GPS 위치, 촬영 날짜, 기기 정보(EXIF)를 확인하고 지웁니다. JPEG는 무손실로 지우고 파일은 업로드하지 않습니다."
 category: file
 order: 20
 featured_image: 'https://picsum.photos/seed/tools-exif/1600/900'

@@ -2,7 +2,7 @@
 title: 날짜 계산기
 subtitle: D-day, 날짜 더하기·빼기, 만 나이, 기념일, 근무일수
 summary: D-day·기념일(100일·1주년), 두 날짜 사이 일수, 만 나이, 주말·공휴일 뺀 근무일수
-description: D-day 계산(당일 포함 여부 선택), 날짜 더하기·빼기, 두 날짜 사이 일수·주·개월, 만 나이, 100일·1주년 기념일 목록, 주말과 2026~2027년 공휴일을 뺀 근무일수를 한 페이지에서 계산합니다.
+description: "D-day, 날짜 더하기·빼기, 두 날짜 사이 일수, 만 나이, 100일 기념일, 공휴일을 뺀 근무일수를 계산합니다."
 category: calc
 order: 30
 featured_image: 'https://picsum.photos/seed/tools-date-calc/1600/900'

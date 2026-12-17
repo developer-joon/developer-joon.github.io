@@ -2,7 +2,7 @@
 title: 계산기
 subtitle: 공학 계산기, 메모리·계산 기록, 환율 계산을 한 페이지에서
 summary: 괄호·삼각함수·로그를 지원하는 공학 계산기와 기록, 원화 환율 계산기
-description: 괄호, 삼각함수, 로그, 거듭제곱, 팩토리얼을 지원하는 온라인 공학 계산기. 메모리와 계산 기록은 브라우저에 저장되고, 원화·달러·엔화 등 주요 통화 환율 계산도 함께 쓸 수 있다.
+description: "삼각함수·로그·팩토리얼을 지원하는 온라인 공학 계산기. 계산 기록과 메모리를 저장하고 환율 계산도 함께 합니다."
 category: calc
 order: 10
 featured_image: 'https://picsum.photos/seed/tools-calculator/1600/900'

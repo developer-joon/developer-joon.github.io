@@ -2,7 +2,7 @@
 title: Base64·URL 인코더
 subtitle: UTF-8 안전한 Base64, Base64URL, URL 인코딩·디코딩
 summary: 한글도 깨지지 않는 Base64·Base64URL·URL 인코딩과 디코딩
-description: 텍스트를 Base64, Base64URL, URL 퍼센트 인코딩으로 변환하고 다시 디코딩합니다. 한글과 이모지도 UTF-8로 처리해 깨지지 않고, 모든 처리는 브라우저 안에서만 이뤄집니다.
+description: "텍스트를 Base64, Base64URL, URL 인코딩으로 변환하고 디코딩합니다. 한글과 이모지도 UTF-8로 깨지지 않게 처리합니다."
 category: dev
 order: 30
 featured_image: 'https://picsum.photos/seed/tools-encode/1600/900'

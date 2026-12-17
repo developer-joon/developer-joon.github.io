@@ -2,7 +2,7 @@
 title: 버그 찾기 퀴즈
 subtitle: 짧은 코드에서 버그가 숨은 한 줄을 30초 안에 찍는 개발자용 퀴즈
 summary: JS·Python·SQL·Shell·Go·Java 코드 조각에서 버그 있는 줄 고르기. 해설, 제한 시간, 연속 정답.
-description: 짧은 코드 스니펫에서 버그가 있는 줄을 골라내는 개발자용 퀴즈. JavaScript, Python, SQL, Shell, Go, Java 문제 26개, 문제마다 해설과 30초 제한 시간, 연속 정답 기록.
+description: "코드 스니펫에서 버그가 있는 줄을 찾는 개발자 퀴즈. JavaScript, Python, SQL 등 26문제와 해설을 제공합니다."
 category: game
 order: 20
 featured_image: 'https://picsum.photos/seed/tools-bug-hunt/1600/900'

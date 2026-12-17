@@ -2,7 +2,7 @@
 title: CIDR·서브넷 계산기
 subtitle: IPv4 네트워크, 브로드캐스트, 마스크, 호스트 범위
 summary: IPv4 CIDR에서 네트워크·브로드캐스트·마스크·호스트 범위와 개수를 계산
-description: IPv4 주소와 CIDR 프리픽스 또는 서브넷 마스크를 넣으면 네트워크 주소, 브로드캐스트 주소, 서브넷 마스크, 와일드카드 마스크, 사용 가능한 호스트 범위와 개수를 계산합니다.
+description: "IPv4 주소와 CIDR로 네트워크·브로드캐스트 주소, 서브넷 마스크, 사용 가능한 호스트 범위와 개수를 계산합니다."
 category: dev
 order: 70
 featured_image: 'https://picsum.photos/seed/tools-cidr/1600/900'
