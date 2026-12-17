@@ -2,7 +2,7 @@
 title: Unix 타임스탬프 변환
 subtitle: 초·밀리초 자동 인식, KST와 UTC 동시 표시
 summary: Unix 타임스탬프와 날짜를 서로 변환하고 현재 epoch를 실시간으로 표시
-description: Unix 타임스탬프를 한국 시간(KST)과 UTC 날짜로 바꾸고, 날짜를 다시 타임스탬프로 변환합니다. 초·밀리초·마이크로초 단위를 자릿수로 자동 인식하고 현재 epoch 값을 실시간으로 보여 줍니다.
+description: "Unix 타임스탬프를 한국 시간(KST)과 UTC 날짜로 바꾸고 날짜를 타임스탬프로 변환합니다. 초·밀리초 단위를 자동 인식합니다."
 category: dev
 order: 60
 featured_image: 'https://picsum.photos/seed/tools-timestamp/1600/900'

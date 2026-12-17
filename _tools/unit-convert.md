@@ -2,7 +2,7 @@
 title: 단위 변환
 subtitle: 평↔㎡부터 길이, 무게, 부피, 온도, 데이터 용량, 속도까지
 summary: 평↔㎡, 아파트 평형 표, 길이·무게·부피·온도·데이터(KB/KiB)·속도 변환
-description: 평과 제곱미터(1평 = 400/121㎡), 아파트 전용·공급 평형 표, 길이·무게·부피·온도·데이터 용량(KB와 KiB)·속도 단위를 한 번에 변환합니다. 입력한 값의 모든 단위 결과를 표로 보여 줍니다.
+description: "평↔제곱미터, 아파트 평형 표, 길이·무게·부피·온도·데이터 용량·속도 단위를 한 번에 변환하는 단위 변환기입니다."
 category: calc
 order: 40
 featured_image: 'https://picsum.photos/seed/tools-unit-convert/1600/900'

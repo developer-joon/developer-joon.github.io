@@ -2,7 +2,7 @@
 title: 텍스트 비교 (Diff)
 subtitle: 두 텍스트의 차이를 줄 단위와 글자 단위로 비교
 summary: 두 텍스트를 나란히 또는 unified 형식으로 비교하고, 바뀐 글자를 강조
-description: 두 텍스트의 차이를 Myers 알고리즘으로 줄 단위 비교하고, 바뀐 줄 안의 글자까지 강조합니다. 나란히 보기와 unified diff 보기, 공백·대소문자 무시를 지원하며 입력은 브라우저 밖으로 나가지 않습니다.
+description: "두 텍스트를 줄 단위로 비교하고 바뀐 글자까지 강조하는 온라인 diff 도구. 나란히 보기와 unified 보기를 지원합니다."
 category: dev
 order: 110
 featured_image: 'https://picsum.photos/seed/tools-diff/1600/900'

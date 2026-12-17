@@ -2,7 +2,7 @@
 title: 음성 받아쓰기
 subtitle: Whisper로 녹음·영상 속 말을 글로, 파일은 업로드하지 않는다
 summary: 브라우저 안에서 Whisper를 돌려 음성을 텍스트와 SRT 자막으로 만든다
-description: 오디오·영상 파일이나 마이크 녹음을 브라우저 안의 Whisper 모델(Transformers.js)로 받아써 타임스탬프가 붙은 텍스트와 SRT 자막으로 저장하는 도구. 파일은 서버로 업로드하지 않고 기기에서만 처리한다.
+description: "오디오·영상 파일과 마이크 녹음을 브라우저 안의 Whisper 모델로 받아써 텍스트와 SRT 자막으로 저장합니다. 업로드하지 않습니다."
 category: ai
 order: 30
 featured_image: 'https://picsum.photos/seed/tools-transcribe/1600/900'

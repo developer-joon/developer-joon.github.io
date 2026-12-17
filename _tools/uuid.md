@@ -2,7 +2,7 @@
 title: UUID 생성기
 subtitle: UUID v4와 시간순 정렬되는 v7을 한 번에 여러 개
 summary: 랜덤 UUID v4와 시간순 정렬되는 UUID v7을 최대 1,000개까지 생성
-description: 브라우저 암호학적 난수로 UUID v4를 만들고, RFC 9562 규격의 시간순 정렬 UUID v7도 생성합니다. 최대 1,000개까지 한 번에 만들고 대문자, 하이픈 제거 옵션과 복사를 지원합니다.
+description: "UUID v4와 시간순 정렬되는 UUID v7을 최대 1,000개까지 한 번에 생성합니다. 대문자·하이픈 제거 옵션과 복사를 지원합니다."
 category: dev
 order: 90
 featured_image: 'https://picsum.photos/seed/tools-uuid/1600/900'

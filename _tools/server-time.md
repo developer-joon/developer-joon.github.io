@@ -2,7 +2,7 @@
 title: 티켓팅 서버시간
 subtitle: 예매 사이트의 서버 시계를 밀리초 단위로 추정하고, 오픈 시각까지 카운트다운합니다
 summary: 예매 사이트·임의 도메인의 서버시간을 ms 단위로 추정하고 도메인별 공유 메시지까지
-description: NOL 티켓(인터파크), 멜론티켓, YES24 티켓, 티켓링크, 코레일, SRT는 물론 직접 입력한 도메인의 서버시간을 Date 헤더와 왕복 지연 보정으로 밀리초 단위까지 추정하고, 오픈 시각 카운트다운과 도메인별 공유 메시지를 제공합니다.
+description: "인터파크, 멜론티켓, YES24, 코레일, SRT 등 예매 사이트의 서버시간을 밀리초 단위로 추정하고 오픈 시각을 카운트다운합니다."
 category: ticket
 order: 10
 featured_image: 'https://picsum.photos/seed/tools-server-time/1600/900'

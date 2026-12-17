@@ -2,7 +2,7 @@
 title: 사다리 타기·돌림판·랜덤 뽑기
 subtitle: 내기, 순서 정하기, 경품 추첨, 팀 나누기를 한 페이지에서
 summary: 사다리 타기, 가중치 돌림판, 번호·이름 랜덤 뽑기와 팀 나누기
-description: 2~12명 사다리 타기, 항목별 가중치를 줄 수 있는 돌림판, 번호나 이름 중 N개 랜덤 뽑기(중복 허용 선택), 랜덤 팀 나누기를 브라우저에서 바로 합니다. 난수는 crypto.getRandomValues로 만듭니다.
+description: "사다리 타기, 가중치 돌림판, 이름·번호 랜덤 뽑기, 팀 나누기를 한곳에서 합니다. 공정한 암호학적 난수를 씁니다."
 category: game
 order: 70
 featured_image: 'https://picsum.photos/seed/tools-random-picker/1600/900'

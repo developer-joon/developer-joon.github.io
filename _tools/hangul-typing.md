@@ -2,7 +2,7 @@
 title: 한글 타자 연습
 subtitle: 자리 연습부터 짧은 글까지, 두벌식 타수와 정확도를 바로 확인
 summary: 두벌식 자리·낱말·짧은 글 연습. 타수와 정확도, 최고 기록 저장
-description: 두벌식 자판 그림을 보며 기본 자리, 윗줄, 아랫줄을 익히고 낱말과 짧은 글로 타수(타/분)와 정확도를 측정하는 한글 타자 연습. 설치 없이 브라우저에서 바로 쓸 수 있습니다.
+description: "두벌식 자판 그림을 보며 자리를 익히고 낱말과 짧은 글로 타수와 정확도를 재는 한글 타자 연습. 설치가 필요 없습니다."
 category: game
 order: 80
 featured_image: 'https://picsum.photos/seed/tools-hangul-typing/1600/900'

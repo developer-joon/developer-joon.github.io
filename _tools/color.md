@@ -2,7 +2,7 @@
 title: 색상 변환·명도 대비 검사
 subtitle: HEX·RGB·HSL·OKLCH 변환과 WCAG 명도 대비 검사
 summary: HEX, RGB, HSL, OKLCH를 서로 바꾸고 글자색과 배경색의 WCAG 대비를 검사
-description: HEX, RGB, HSL, OKLCH 색상 값을 서로 변환하고, 글자색과 배경색의 WCAG 2.x 명도 대비를 계산해 AA·AAA 통과 여부를 보여 줍니다. 기준에 못 미치면 가장 가까운 통과 색을 제안합니다.
+description: "HEX·RGB·HSL·OKLCH 색상 변환과 WCAG 명도 대비 검사. AA·AAA 통과 여부를 보여 주고 통과하는 색을 제안합니다."
 category: dev
 order: 140
 featured_image: 'https://picsum.photos/seed/tools-color/1600/900'

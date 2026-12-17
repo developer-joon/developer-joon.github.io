@@ -2,7 +2,7 @@
 title: PDF 합치기·나누기·페이지 정리
 subtitle: 여러 PDF를 하나로 합치고, 범위로 나누고, 페이지를 회전·삭제합니다. 업로드 없이.
 summary: PDF 합치기, 페이지 범위로 나누기, 회전·삭제·순서 변경. 파일은 서버로 가지 않습니다.
-description: 여러 PDF를 하나로 합치고, 1-3,5 같은 페이지 범위로 나누고, 페이지를 회전·삭제·순서 변경합니다. 서버 업로드 없이 브라우저 안에서 pdf-lib로 처리합니다.
+description: "여러 PDF를 하나로 합치고, 페이지 범위로 나누고, 회전·삭제·순서 변경을 합니다. 서버 업로드 없이 브라우저에서 처리합니다."
 category: file
 order: 30
 featured_image: 'https://picsum.photos/seed/tools-pdf/1600/900'

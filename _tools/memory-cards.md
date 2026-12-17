@@ -2,7 +2,7 @@
 title: 카드 짝 맞추기
 subtitle: 뒤집힌 그림 카드를 기억해서 같은 짝을 찾는 가족용 기억력 게임
 summary: 과일·동물 그림 카드 짝 맞추기. 쉬움 4×3, 보통 4×4, 어려움 6×5. 횟수와 시간 기록.
-description: 뒤집힌 이모지 카드 두 장씩 열어 같은 그림을 찾는 기억력 게임. 쉬움 4×3, 보통 4×4, 어려움 6×5 세 단계, 뒤집은 횟수와 걸린 시간, 난이도별 최고 기록 저장.
+description: "뒤집힌 이모지 카드 두 장을 열어 같은 그림을 찾는 기억력 게임. 쉬움·보통·어려움 세 단계와 최고 기록을 제공합니다."
 category: game
 order: 40
 featured_image: 'https://picsum.photos/seed/tools-memory-cards/1600/900'

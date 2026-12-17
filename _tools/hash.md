@@ -2,7 +2,7 @@
 title: 해시 생성기
 subtitle: 텍스트와 파일의 SHA-1·SHA-256·SHA-384·SHA-512
 summary: 텍스트나 파일의 SHA 해시를 브라우저에서 계산
-description: 텍스트나 파일의 SHA-1, SHA-256, SHA-384, SHA-512 해시를 브라우저 Web Crypto API로 계산합니다. 파일은 업로드되지 않고 내 컴퓨터 안에서만 읽습니다. 다운로드 파일 체크섬 확인에 쓸 수 있습니다.
+description: "텍스트나 파일의 SHA-1, SHA-256, SHA-512 해시를 계산합니다. 파일은 업로드하지 않고 다운로드 체크섬 확인에 씁니다."
 category: dev
 order: 50
 featured_image: 'https://picsum.photos/seed/tools-hash/1600/900'

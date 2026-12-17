@@ -2,7 +2,7 @@
 title: 이미지 배경 지우기
 subtitle: 사진 배경을 브라우저 안에서 지우고 투명 PNG로 저장
 summary: 배경 제거 모델을 브라우저에서 돌려 투명 PNG를 만든다. 사진은 업로드하지 않는다
-description: 인물 사진의 배경을 브라우저 안의 배경 제거 모델(MODNet, ormbg)로 지우고 투명 PNG로 저장하는 도구. 단색이나 다른 이미지로 배경을 바꿀 수 있고, 사진은 서버로 업로드하지 않는다.
+description: "인물 사진 배경을 브라우저 안의 AI 모델로 지우고 투명 PNG로 저장합니다. 배경색을 바꿀 수 있고 사진은 업로드하지 않습니다."
 category: ai
 order: 40
 featured_image: 'https://picsum.photos/seed/tools-remove-bg/1600/900'

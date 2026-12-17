@@ -2,7 +2,7 @@
 title: DNS 조회
 subtitle: Cloudflare·Google DNS-over-HTTPS로 레코드를 바로 확인
 summary: A, AAAA, MX, TXT 등 DNS 레코드를 조회하고 두 리졸버 결과를 비교
-description: 도메인의 A, AAAA, CNAME, MX, TXT, NS, SOA, CAA, SRV 레코드를 Cloudflare와 Google DNS-over-HTTPS로 조회하고, 두 리졸버 결과를 나란히 비교하는 브라우저 도구입니다.
+description: "도메인의 A, AAAA, CNAME, MX, TXT, NS 레코드를 Cloudflare와 Google DNS로 조회해 결과를 비교합니다."
 category: dev
 order: 10
 featured_image: 'https://picsum.photos/seed/tools-dns/1600/900'

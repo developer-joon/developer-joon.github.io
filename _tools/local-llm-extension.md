@@ -2,7 +2,7 @@
 title: 로컬 LLM Chrome 확장 프로그램
 subtitle: 어떤 사이트를 보든 사이드 패널에서 기기 안 LLM과 대화한다
 summary: 브라우저 로컬 LLM을 Chrome 사이드 패널로. 선택한 글 요약·번역·설명, 페이지 요약
-description: Bread Lab 브라우저 로컬 LLM의 Chrome 확장 프로그램. 사이드 패널에서 WebGPU로 작은 언어 모델을 실행하고, 선택한 글이나 보고 있는 페이지를 요약·번역한다. 대화는 기기 밖으로 나가지 않는다. 설치 방법과 권한 설명.
+description: "브라우저 로컬 LLM Chrome 확장 프로그램. 사이드 패널에서 선택한 글과 페이지를 요약·번역합니다. 설치 방법과 권한 설명."
 category: ai
 order: 50
 featured_image: 'https://picsum.photos/seed/tools-local-llm-extension/1600/900'

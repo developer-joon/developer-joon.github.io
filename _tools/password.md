@@ -2,7 +2,7 @@
 title: 비밀번호·패스프레이즈 생성기
 subtitle: 브라우저 암호 난수로 만드는 비밀번호와 외우기 쉬운 패스프레이즈
 summary: 편향 없는 암호 난수로 비밀번호와 패스프레이즈를 만들고 엔트로피를 보여 줌. 아무것도 저장하지 않음
-description: crypto.getRandomValues와 거부 샘플링으로 편향 없는 비밀번호를 만듭니다. 길이, 문자 종류, 헷갈리는 문자 제외를 고를 수 있고, EFF 단어 목록으로 패스프레이즈도 만듭니다. 엔트로피를 표시하며 아무것도 저장하지 않습니다.
+description: "편향 없는 난수로 안전한 비밀번호와 EFF 단어 목록 패스프레이즈를 만듭니다. 엔트로피를 표시하고 아무것도 저장하지 않습니다."
 category: dev
 order: 170
 featured_image: 'https://picsum.photos/seed/tools-password/1600/900'

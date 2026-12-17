@@ -2,7 +2,7 @@
 title: 오늘 뭐 먹지?
 subtitle: 조건 몇 개만 고르면 점심 메뉴를 대신 뽑아 드립니다
 summary: 종류·가격·매운맛 필터로 점심 메뉴 뽑기, 팀 투표용 후보 3개 복사
-description: 한식, 중식, 일식, 분식 등 80여 가지 메뉴에서 국물·면·밥, 가격대, 매운맛, 혼밥 가능 여부로 걸러 점심 메뉴를 랜덤으로 뽑습니다. 최근 먹은 메뉴 제외와 팀 투표용 후보 복사도 지원합니다.
+description: "오늘 점심 뭐 먹지? 한식·중식·일식·분식 80여 메뉴를 국물·가격대·매운맛으로 걸러 랜덤으로 추천합니다."
 category: game
 order: 90
 featured_image: 'https://picsum.photos/seed/tools-lunch-picker/1600/900'

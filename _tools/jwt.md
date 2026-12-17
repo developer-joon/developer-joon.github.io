@@ -2,7 +2,7 @@
 title: JWT 디코더
 subtitle: 헤더·페이로드 확인과 만료 시각 계산 (서명 검증 없음)
 summary: JWT 헤더와 페이로드를 펼쳐 보고 exp·iat·nbf를 사람이 읽는 시간으로
-description: JWT의 헤더와 페이로드를 디코딩하고 exp, iat, nbf를 한국 시간으로 바꿔 만료 여부를 보여 줍니다. 서명은 검증하지 않으며, 토큰은 브라우저 밖으로 전송되지 않습니다.
+description: "JWT 헤더와 페이로드를 디코딩하고 exp·iat·nbf를 한국 시간으로 보여 줘 만료 여부를 확인합니다. 토큰은 전송하지 않습니다."
 category: dev
 order: 40
 featured_image: 'https://picsum.photos/seed/tools-jwt/1600/900'

@@ -2,7 +2,7 @@
 title: 숫자 순서 찾기
 subtitle: 흩어진 숫자를 1부터 차례로 누르는 두뇌 훈련 게임. 큰 글씨, 높은 대비
 summary: 섞인 숫자를 1부터 순서대로 누르기. 3×3, 4×4, 5×5. 어르신 두뇌 훈련과 전 연령용.
-description: 격자에 섞인 숫자를 1부터 순서대로 빠르게 누르는 두뇌 훈련 게임. 3×3, 4×4, 5×5 세 가지 크기, 큰 글씨와 높은 대비의 버튼, 크기별 최고 기록을 브라우저에 저장합니다.
+description: "격자에 섞인 숫자를 1부터 순서대로 빠르게 누르는 두뇌 훈련 게임. 3×3부터 5×5까지 크기별 최고 기록을 저장합니다."
 category: game
 order: 50
 featured_image: 'https://picsum.photos/seed/tools-number-order/1600/900'

@@ -2,7 +2,7 @@
 title: 화면 녹화
 subtitle: 설치 없이 브라우저에서 화면·탭·창을 녹화하고 파일로 저장
 summary: 화면·창·탭 녹화, 탭 오디오·마이크 함께 녹음, 일시정지, 파일 저장
-description: 프로그램 설치 없이 브라우저에서 바로 쓰는 화면 녹화 도구. 전체 화면·창·탭을 녹화하고 탭 오디오와 마이크를 섞어 녹음하며, 일시정지와 WebM·MP4 저장을 지원합니다. 녹화 영상은 서버로 보내지 않습니다.
+description: "설치 없이 브라우저에서 화면·창·탭을 녹화하고 탭 소리와 마이크를 함께 녹음합니다. WebM·MP4로 저장하고 업로드하지 않습니다."
 category: device
 order: 40
 featured_image: 'https://picsum.photos/seed/tools-screen-record/1600/900'

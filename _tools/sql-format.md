@@ -2,7 +2,7 @@
 title: SQL 정리기
 subtitle: 한 줄로 뭉친 SQL을 읽기 좋게 줄바꿈하고, 반대로 압축
 summary: SQL을 절(clause) 단위로 줄바꿈·들여쓰기하거나 한 줄로 압축
-description: 한 줄로 뭉친 SQL을 SELECT, FROM, WHERE, JOIN 같은 절 단위로 줄바꿈하고 들여쓰기합니다. 키워드 대소문자를 맞추고, 주석을 지운 한 줄 SQL로 압축할 수도 있습니다. 브라우저 안에서만 처리합니다.
+description: "한 줄로 뭉친 SQL을 SELECT, FROM, WHERE 같은 절 단위로 줄바꿈하고 들여쓰는 SQL 정리기. 한 줄 압축도 지원합니다."
 category: dev
 order: 180
 featured_image: 'https://picsum.photos/seed/tools-sql-format/1600/900'

@@ -2,7 +2,7 @@
 title: 정규식 테스터
 subtitle: JavaScript 정규식 매치 하이라이트와 그룹 표
 summary: 정규식을 실시간으로 테스트하고 매치와 캡처 그룹을 표로 확인
-description: JavaScript 정규식을 입력하면 테스트 문자열에서 매치된 부분을 하이라이트하고 캡처 그룹과 이름 있는 그룹을 표로 보여 줍니다. 백트래킹이 폭발하는 패턴은 1초 후 자동으로 중단합니다.
+description: "JavaScript 정규식 테스터. 매치 부분을 하이라이트하고 캡처 그룹을 표로 보여 주며, 폭주하는 패턴은 1초 뒤 중단합니다."
 category: dev
 order: 80
 featured_image: 'https://picsum.photos/seed/tools-regex/1600/900'

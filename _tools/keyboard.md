@@ -2,7 +2,7 @@
 title: 키보드 테스트
 subtitle: 키가 제대로 눌리는지, 채터링·동시 입력(롤오버)까지 브라우저에서 확인
 summary: 화면 키보드로 키 입력 확인, 채터링 감지, N키 롤오버 측정
-description: 키보드의 모든 키가 눌리는지 화면 배열로 확인하는 키보드 테스트. 한국어 106키·ANSI 104키·Mac 배열을 지원하고 key·code·keyCode, 오토리피트, 채터링, N키 롤오버 동시 입력 개수를 보여 줍니다.
+description: "모든 키가 눌리는지 화면 배열로 확인하는 키보드 테스트. 한국어 106키·ANSI·Mac 배열과 채터링, 동시 입력을 확인합니다."
 category: device
 order: 20
 featured_image: 'https://picsum.photos/seed/tools-keyboard/1600/900'

@@ -2,7 +2,7 @@
 title: AI 글 다듬기
 subtitle: 맞춤법 교정, 말투 바꾸기, 번역, 3줄 요약을 내 브라우저 안에서
 summary: 작은 언어 모델을 브라우저에서 돌려 글을 다듬는다. 입력한 글은 서버로 가지 않는다
-description: 맞춤법·문장 다듬기, 공손하게, 짧게, 친근하게, 영어·한국어 번역, 3줄 요약을 브라우저 안의 작은 언어 모델(Qwen2.5)로 처리하는 도구. WebGPU로 기기에서 직접 실행하고 입력한 글은 서버로 보내지 않는다.
+description: "맞춤법 교정, 말투 바꾸기, 번역, 3줄 요약을 브라우저 안의 AI(Qwen2.5)로 처리합니다. 입력한 글은 서버로 보내지 않습니다."
 category: ai
 order: 20
 featured_image: 'https://picsum.photos/seed/tools-ai-writer/1600/900'

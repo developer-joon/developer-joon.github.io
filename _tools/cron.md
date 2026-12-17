@@ -2,7 +2,7 @@
 title: cron 표현식 해석기
 subtitle: cron 스케줄을 한국어로 풀고 다음 실행 시각 10개를 KST·UTC로 표시
 summary: cron 표현식을 한국어 문장으로 풀고 다음 실행 시각 10개를 한국 시간과 UTC로 보여 줌
-description: 5필드 표준 cron과 초를 포함한 6필드 cron을 한국어로 설명하고 다음 실행 시각 10개를 KST와 UTC로 계산합니다. 범위, 간격, 목록, JAN·MON 같은 이름, @daily 매크로를 지원합니다.
+description: "cron 표현식을 한국어로 풀어 설명하고 다음 실행 시각 10개를 KST와 UTC로 보여 줍니다. 6필드와 @daily도 지원합니다."
 category: dev
 order: 130
 featured_image: 'https://picsum.photos/seed/tools-cron/1600/900'
