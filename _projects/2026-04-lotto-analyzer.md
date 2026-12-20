@@ -1,8 +1,8 @@
 ---
 title: '🎰 로또 자동 구매 & 분석 실험'
-subtitle: '구매와 결과 확인 자동화를 검증한 기록'
+subtitle: '구매와 결과 확인 자동화를 검증하고 매주 운영하는 기록'
 date: 2026-02-01 00:03:00
-description: 동행복권 구매와 결과 확인 과정에 AI 에이전트와 브라우저 자동화를 적용해 본 구현·검증 기록
+description: 동행복권 구매와 당첨 확인을 AI 에이전트로 자동화해 본 기록과, 스크립트로 바꿔 매주 운영하는 현황
 featured_image: '/images/project-lotto-analyzer/cover.jpg'
 ---
 
@@ -10,24 +10,24 @@ featured_image: '/images/project-lotto-analyzer/cover.jpg'
   <div style="display: flex; flex-wrap: wrap; gap: 24px; justify-content: space-between; align-items: center;">
     <div>
       <span style="font-size: 0.85em; text-transform: uppercase; letter-spacing: 2px; color: #ffd700;">Status</span>
-      <div style="font-size: 1.4em; font-weight: 700; margin-top: 4px;">📚 자동화 실험 기록</div>
+      <div style="font-size: 1.4em; font-weight: 700; margin-top: 4px;">🔁 매주 자동 운영 중</div>
     </div>
     <div style="text-align: center;">
-      <span style="font-size: 0.85em; text-transform: uppercase; letter-spacing: 2px; color: #ffd700;">기록 범위</span>
-      <div style="font-size: 1.8em; font-weight: 700; margin-top: 4px;">구현·검증 과정</div>
+      <span style="font-size: 0.85em; text-transform: uppercase; letter-spacing: 2px; color: #ffd700;">실행 방식</span>
+      <div style="font-size: 1.8em; font-weight: 700; margin-top: 4px;">스크립트</div>
     </div>
     <div style="text-align: right;">
-      <span style="font-size: 0.85em; text-transform: uppercase; letter-spacing: 2px; color: #ffd700;">현재 구매 여부</span>
-      <div style="font-size: 1.4em; font-weight: 700; margin-top: 4px;">공개하지 않음</div>
+      <span style="font-size: 0.85em; text-transform: uppercase; letter-spacing: 2px; color: #ffd700;">구매 주기</span>
+      <div style="font-size: 1.4em; font-weight: 700; margin-top: 4px;">매주 월요일</div>
     </div>
   </div>
 </div>
 
 ## 💡 한 줄 요약
 
-> 로또 구매와 당첨 확인 과정을 AI 에이전트로 자동화해 본 구현·검증 기록이다.
+> 로또 구매와 당첨 확인을 AI 에이전트로 자동화해 봤고, 지금은 스크립트로 바꿔 매주 운영하고 있다.
 
-이 페이지는 자동화 실험을 정리한 문서이며, 현재 구매나 자동 실행 여부를 나타내지 않는다.
+2026년 2월에는 AI 에이전트가 브라우저를 직접 조작해 구매했다. 2026년 12월부터는 집에서 놀던 노트북에서 스크립트가 매주 월요일 구매와 당첨 확인을 실행한다.
 
 ---
 
@@ -40,7 +40,17 @@ featured_image: '/images/project-lotto-analyzer/cover.jpg'
 
 ---
 
-## ⚙️ 구현했던 자동화 흐름
+## 🔁 2026년 12월: AI 대신 스크립트로
+
+AI 에이전트를 매주 돌리는 대신, 구매와 당첨 확인 시나리오를 스크립트로 구현했다.
+
+- **실행 장비:** 집에서 쓰지 않던 노트북
+- **주기:** 매주 월요일 구매, 당첨 확인
+- **진행:** 12월에 스크립트를 만들고 첫 구매까지 마쳤다. 첫 당첨 확인은 다음 주에 한다.
+
+---
+
+## ⚙️ 2월에 구현했던 자동화 흐름 (AI 에이전트)
 
 ```
 구매 작업                             결과 확인 작업
@@ -84,17 +94,18 @@ featured_image: '/images/project-lotto-analyzer/cover.jpg'
 | **Phase 0** | 2026.02 | 수동 구매 테스트 | ✅ 실험 완료 |
 | **Phase 1** | 2026.02 | 자동 구매 흐름 구축 | ✅ 구현 완료 |
 | **Phase 2** | 2026.02 | 브라우저 자동화 제약 대응 | ✅ 검증 완료 |
+| **Phase 3** | 2026.12 | 스크립트 전환, 매주 월요일 자동 구매·당첨 확인 | 🟢 운영 중 |
 | **후속 아이디어** | — | 당첨 통계·번호 패턴 분석 | ⚪ 미정 |
 
 ---
 
-## 🧾 당시 실험 기록
+## 🧾 구매·당첨 기록
 
 | 회차 | 구매일 | 당첨번호 | 결과 | 당첨금 | 메모 |
 |------|--------|----------|------|--------|------|
-| 1212 | 2026.02.20 | **5, 8, 25, 31, 41, 44** + 보너스 45 | ❌ 낙첨 | ₩0 | 자동 구매 흐름을 검증한 당시 기록 |
+| 1212 | 2026.02.20 | **5, 8, 25, 31, 41, 44** + 보너스 45 | ❌ 낙첨 | ₩0 | AI 에이전트 자동 구매 흐름을 검증한 당시 기록 |
 
-이 기록만으로 현재 구매 여부, 누적 투자금, 누적 당첨금 또는 수익률을 추정하지 않는다.
+12월부터의 스크립트 운영 결과는 당첨 확인 후 이 표에 이어서 기록한다. 누적 투자금, 누적 당첨금, 수익률은 기록이 쌓인 뒤 정리한다.
 
 ---
 
