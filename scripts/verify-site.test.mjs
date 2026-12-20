@@ -269,7 +269,7 @@ test('Kkorinote rejects a missing common footer link', async () => {
 
 test('Kkorinote source pages use exact routes, canonicals, layout, and approved copy', async () => {
   const sourceContracts = [
-    ['_pages/kkorinote-index.md', '/kkorinote/', 'https://breadlab.ai/kkorinote/', ['반려동물의 투약·증상·병원 기록을 한곳에.', '투약·접종 알림', '기록 타임라인', '병원용 리포트(PDF)', '가족과 함께 돌보기(iCloud)', '기록은 내 기기와 내 iCloud에만 저장돼요. 건강 기록을 광고에 쓰지 않아요.', 'App Store 재심사 중 · 곧 출시']],
+    ['_pages/kkorinote-index.md', '/kkorinote/', 'https://breadlab.ai/kkorinote/', ['반려동물의 투약·증상·병원 기록을 한곳에.', '투약·접종 알림', '기록 타임라인', '병원용 리포트(PDF)', '가족과 함께 돌보기(iCloud)', '기록은 내 기기와 내 iCloud에만 저장돼요. 건강 기록을 광고에 쓰지 않아요.', 'App Store 재심사 중 · 출시 전']],
     ['_pages/kkorinote-privacy.md', '/kkorinote/privacy/', 'https://breadlab.ai/kkorinote/privacy/', ['# 꼬리노트 개인정보처리방침', '2026년 11월 28일', '김준우(개인 개발자, 이하 “운영자”)', '## 3. 개인정보의 국외 이전', '## 7. 유럽(EEA)·영국·스위스 이용자 안내', '[kkorinote.support@gmail.com](mailto:kkorinote.support@gmail.com)']],
     ['_pages/kkorinote-terms.md', '/kkorinote/terms/', 'https://breadlab.ai/kkorinote/terms/', ['https://www.apple.com/legal/internetservices/itunes/dev/stdeula/', '모든 기능은 무료', '비소모성', 'reportaproblem.apple.com', '꼬리노트는 기록 도구이며 수의사의 진단·처방을 대신하지 않습니다.', '알림은 기기 상태(무음·배터리·알림 설정)에 따라 늦거나 오지 않을 수 있으니 중요한 투약은 따로 확인하세요.', '접근하거나 복구할 수 없습니다', '/kkorinote/support/', '2026년 11월 28일']],
     ['_pages/kkorinote-support.md', '/kkorinote/support/', 'https://breadlab.ai/kkorinote/support/', ['mailto:kkorinote.support@gmail.com', '2~3영업일', '앱 버전(설정 하단)', 'iOS 버전', '기기 모델', '건강 기록 내용은 보내지 마세요', 'iOS 설정 > 알림 > 꼬리노트', '집중 모드', '앱을 지운 적이 있으면 알림을 다시 설정', '같은 Apple 계정', 'iCloud', '저장 공간', '반려동물 > 함께 돌보기에서 초대', '설정 > 구매 복원', '설정 > 데이터', '7일', '취소', '유럽(EEA)·영국·스위스', '설정 > 개인정보 > 광고 개인정보 설정']],

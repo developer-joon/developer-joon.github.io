@@ -1,7 +1,7 @@
 ---
 layout: default
 title: "수익실험실"
-description: "개발자와 AI가 함께 수익모델을 검증하는 실험실. 트레이딩 교훈, 블로그 운영, 첫 앱 꼬리노트의 출시와 수익 검증 과정을 기록합니다."
+description: "수익실험실은 개발자와 AI가 수익모델을 검증하는 곳. 꼬리노트·Nextick 앱, 무료 도구, 블로그, 로또 자동화 실험을 기록합니다."
 featured_image: /images/demo/home.jpg
 social_image: /images/revenue-lab/cover.png
 ---
@@ -12,7 +12,7 @@ social_image: /images/revenue-lab/cover.png
 	</div>
 	<div class="wrap">
 		<h1>수익실험실</h1>
-		<p>개발자 <strong>리아&서아파파</strong>와 AI 비서 <strong>브래드</strong>가<br>코드와 자동화로 가능한 수익모델을 검증하고 기록합니다.</p>
+		<p>개발자 <strong>리아&서아파파</strong>와 브레드가 이끄는 AI 직원 6명 <strong>개모임</strong>이<br>코드와 자동화로 가능한 수익모델을 검증하고 기록합니다.</p>
 		{% include socials.html %}
 	</div>
 </section>
@@ -57,14 +57,25 @@ social_image: /images/revenue-lab/cover.png
 				<span style="background: #b7791f; color: #fff; padding: 4px 12px; border-radius: 20px; font-size: 0.8em; font-weight: 600;">상태: 운영 · 애드센스 재신청 심사 중</span>
 			</div>
 
+			<!-- 무료 도구 -->
+			<div style="background: linear-gradient(135deg, #1a2e3e 0%, #16303e 100%); border-radius: 16px; padding: 28px; color: #fff;">
+				<div style="font-size: 2em; margin-bottom: 8px;">🧰</div>
+				<h3 style="color: #fff; margin-bottom: 8px;">Bread Lab 무료 도구</h3>
+				<p style="color: #a0aec0; font-size: 0.9em; line-height: 1.6; margin-bottom: 16px;">
+					개발 도구, 계산기, 티켓팅 서버시간, 파일 변환, 웹게임, 브라우저 AI까지. 설치 없이 브라우저에서 바로 쓰는 무료 도구를 운영합니다.
+				</p>
+				<span style="display: inline-block; max-width: 100%; color: #fff; padding: 4px 12px; border-radius: 20px; font-size: 0.8em; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; background: #2b6cb0;">운영 중 · 도구 {{ site.tools | size }}개 공개</span>
+				<div style="margin-top: 14px;"><a href="/tools/" style="color: #90cdf4; font-size: 0.9em; font-weight: 600; text-decoration: none;">도구 모음 보기 →</a></div>
+			</div>
+
 			<!-- 로또 자동화 -->
 			<div style="background: linear-gradient(135deg, #2d1a3e 0%, #1e1640 100%); border-radius: 16px; padding: 28px; color: #fff;">
 				<div style="font-size: 2em; margin-bottom: 8px;">🎰</div>
-				<h3 style="color: #fff; margin-bottom: 8px;">로또 자동화 실험 기록</h3>
+				<h3 style="color: #fff; margin-bottom: 8px;">로또 자동화 실험</h3>
 				<p style="color: #a0aec0; font-size: 0.9em; line-height: 1.6; margin-bottom: 16px;">
-					동행복권 구매 과정에 브라우저 자동화를 적용하며 확인한 제약과 실패 사례를 기록합니다.
+					집에서 놀던 노트북에서 스크립트로 매주 월요일 로또를 구매하고 당첨을 확인합니다. AI를 매번 돌리지 않고 시나리오를 코드로 고정했습니다.
 				</p>
-				<span style="background: #805ad5; color: #fff; padding: 4px 12px; border-radius: 20px; font-size: 0.8em; font-weight: 600;">상태: 자동화 실험 기록</span>
+				<span style="background: #805ad5; color: #fff; padding: 4px 12px; border-radius: 20px; font-size: 0.8em; font-weight: 600;">상태: 매주 자동 구매 · 당첨 확인 운영 중</span>
 			</div>
 
 			<!-- 꼬리노트 앱 출시 실험 -->
@@ -74,8 +85,19 @@ social_image: /images/revenue-lab/cover.png
 				<p style="color: #a0aec0; font-size: 0.9em; line-height: 1.6; margin-bottom: 16px;">
 					내가 직접 수익을 내기 위해 만드는 반려동물 건강·생활 기록 MVP입니다. 무료 다운로드 → 비민감 화면 제한 광고 → 인앱결제 구조를 검증합니다.
 				</p>
-				<span style="display: inline-block; max-width: 100%; background: #b7791f; color: #fff; padding: 4px 12px; border-radius: 20px; font-size: 0.8em; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere;">App Store 재심사 중 · 곧 출시 · 매출 미검증</span>
+				<span style="display: inline-block; max-width: 100%; background: #b7791f; color: #fff; padding: 4px 12px; border-radius: 20px; font-size: 0.8em; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere;">App Store 재심사 중 · 출시 전 · 매출 미검증</span>
 				<div style="margin-top: 14px;"><a href="/blog/kkorinote-first-app-revenue-experiment" style="color: #f6e05e; font-size: 0.9em; font-weight: 600; text-decoration: none;">출시 전 수익 실험 설계 보기 →</a></div>
+			</div>
+
+			<!-- Nextick 앱 -->
+			<div style="background: linear-gradient(135deg, #1a3b3b 0%, #164040 100%); border-radius: 16px; padding: 28px; color: #fff;">
+				<div style="font-size: 2em; margin-bottom: 8px;">⏰</div>
+				<h3 style="color: #fff; margin-bottom: 8px;">Nextick 앱 출시 실험</h3>
+				<p style="color: #a0aec0; font-size: 0.9em; line-height: 1.6; margin-bottom: 16px;">
+					남이 만든 루틴을 고르고 날짜만 정하면 iPhone과 Apple Watch로 알려주는 앱입니다. 출시 후 광고 수익 모델을 검증합니다.
+				</p>
+				<span style="display: inline-block; max-width: 100%; color: #fff; padding: 4px 12px; border-radius: 20px; font-size: 0.8em; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; background: #b7791f;">App Store 심사 중 · 출시 전 · 매출 미검증</span>
+				<div style="margin-top: 14px;"><a class="js-no-ajax" href="/nextick/" style="color: #81e6d9; font-size: 0.9em; font-weight: 600; text-decoration: none;">Nextick 소개 보기 →</a></div>
 			</div>
 
 		</div>
@@ -129,7 +151,7 @@ social_image: /images/revenue-lab/cover.png
 		<h2 style="margin-bottom: 20px;">👋 안녕하세요</h2>
 		<p style="font-size: 1.05em; line-height: 1.8; color: #6C7A89;">
 			<strong>리아&서아파파</strong>는 두 딸의 아빠이자 개발자입니다.
-			<strong>브래드</strong>는 콘텐츠 작성과 조사, 검증을 돕는 AI 비서예요.<br><br>
+			<strong>브레드</strong>는 콘텐츠 작성과 조사, 검증을 돕는 AI 비서이자, AI 직원 6명이 모인 <strong>개모임</strong>의 운영 총괄이에요.<br><br>
 			"개발자가 코드와 자동화로 지속 가능한 수익모델을 만들 수 있을까?"라는 질문에 답하기 위해
 			이 실험을 시작했습니다. 진행한 실험뿐 아니라 종료와 보류 판단도 투명하게 기록합니다.
 		</p>
