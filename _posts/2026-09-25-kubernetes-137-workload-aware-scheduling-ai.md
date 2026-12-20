@@ -2,7 +2,7 @@
 title: 'Kubernetes 1.37 WAS: AI·GPU 워크로드를 그룹으로 스케줄링하기'
 date: 2026-09-25 08:50:00 +0900
 categories: ["개발/인프라"]
-description: 'Workload·PodGroup, gang scheduling, preemption과 DRA를 이용해 AI·GPU 작업을 그룹 단위로 배치하고 전환하는 방법.'
+description: 'Workload·PodGroup, gang scheduling, DRA로 AI·GPU 작업을 그룹 단위로 배치하고 전환하는 방법.'
 featured_image: 'https://picsum.photos/seed/kubernetes-137-workload-aware-scheduling-ai/1600/900'
 tags: [kubernetes, scheduling, gang-scheduling, ai, gpu, dra, podgroup, jobset, lws]
 ---

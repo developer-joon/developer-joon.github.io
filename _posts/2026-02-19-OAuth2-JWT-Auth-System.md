@@ -1,7 +1,7 @@
 ---
 title: 'OAuth 2.0과 JWT로 안전한 인증 시스템 구축하기: PKCE·Spring Security 통합 심화 가이드'
 date: 2026-02-19 00:00:00
-description: 'OAuth 2.0 Authorization Code·PKCE 플로우부터 JWT 구조, 리프레시 토큰, Spring Security 연동, 보안 베스트 프랙티스까지 안전한 인증 시스템 구현 단계를 실전 코드와 함께 분석합니다.'
+description: 'OAuth 2.0 PKCE 플로우, JWT 구조, 리프레시 토큰, Spring Security 연동을 실전 코드와 함께 분석합니다.'
 featured_image: '/images/2026-02-19-OAuth2-JWT-Auth-System/cover.jpg'
 ---
 

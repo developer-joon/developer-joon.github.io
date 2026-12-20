@@ -1,7 +1,7 @@
 ---
 title: 'Zuckerberg의 AI CEO 에이전트 — 빅테크의 AI 자동화 최전선'
 date: 2026-03-24 00:00:00
-description: 'Mark Zuckerberg가 자신의 CEO 업무를 보조하는 AI 에이전트를 개발 중이다. 정보 검색과 의사결정 보조를 넘어 조직 계층을 건너뛰는 이 실험은 빅테크 AI 자동화 경쟁의 시작을 알린다. CEO도 AI에 대체되는 시대, 중간관리자의 미래는?'
+description: 'Zuckerberg가 CEO 업무를 보조하는 AI 에이전트를 개발 중이다. 조직 계층을 건너뛰는 실험과 중간관리자의 미래를 짚는다.'
 featured_image: '/images/2026-03-24-Zuckerberg-AI-CEO-Agent-BigTech/cover.jpg'
 tags: [ai-agent, bigtech, meta, enterprise-ai]
 ---

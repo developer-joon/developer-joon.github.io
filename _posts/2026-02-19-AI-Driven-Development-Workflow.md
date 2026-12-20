@@ -1,7 +1,7 @@
 ---
 title: 'AI 기반 개발 워크플로우: 기획부터 배포까지 AI와 함께 일하기'
 date: 2026-02-19 00:00:00
-description: '기획부터 설계, 코딩, 테스트, 코드 리뷰, 배포까지 개발 전 단계에서 AI를 활용하는 실전 워크플로우. GitHub Actions AI 코드 리뷰 자동화, REST API 프로젝트 실습, 생산성 측정 데이터를 포함합니다.'
+description: '기획부터 코딩, 테스트, 코드 리뷰, 배포까지 AI를 활용하는 실전 워크플로우와 GitHub Actions 리뷰 자동화를 다룹니다.'
 featured_image: '/images/2026-02-19-AI-Driven-Development-Workflow/cover.jpg'
 ---
 

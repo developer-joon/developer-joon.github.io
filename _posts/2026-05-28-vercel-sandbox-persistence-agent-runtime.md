@@ -2,7 +2,7 @@
 title: 'Vercel Sandbox Persistence GA — 에이전트 런타임이 상태를 갖기 시작했다'
 date: 2026-05-28 12:30:00
 categories: ["AI 에이전트"]
-description: 'Vercel Sandbox Persistence GA는 AI 에이전트 실행 환경이 휘발성 샌드박스에서 상태를 유지하는 개발 런타임으로 이동하고 있음을 보여준다.'
+description: 'Vercel Sandbox Persistence GA는 에이전트 실행 환경이 휘발성 샌드박스에서 상태 유지 런타임으로 이동함을 보여준다.'
 featured_image: 'https://picsum.photos/seed/vercel-sandbox-persistence-agent-runtime/1600/900'
 tags: [vercel, sandbox, ai-agent, runtime, devtools]
 ---

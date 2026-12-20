@@ -1,7 +1,7 @@
 ---
 title: '2026년 2월 암호화폐 시장 폭락 분석: BTC $63K 붕괴, AI 공포, 그리고 바닥 신호'
 date: 2026-02-24 00:00:00
-description: '비트코인이 10월 ATH $126K에서 50% 폭락하며 $63K까지 하락했습니다. AI 산업의 충격파, 40만 BTC 저가 매집, RSI 극단적 과매도까지 — 2026년 2월 암호화폐 시장의 핵심 뉴스와 투자자를 위한 전략적 시사점을 정리합니다.'
+description: '비트코인이 ATH $126K에서 $63K까지 폭락한 2026년 2월 암호화폐 시장의 핵심 뉴스와 바닥 신호, 전략적 시사점을 정리합니다.'
 featured_image: '/images/2026-02-24-Crypto-Market-Crash-Feb-2026/cover.jpg'
 tags: [trading-bot, 수익실험]
 ---

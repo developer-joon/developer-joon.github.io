@@ -2,7 +2,7 @@
 title: 'MCP 런타임 거버넌스 — Identity, Call-time Authorization, Audit 설계'
 date: 2026-09-25 08:00:00 +0900
 categories: ["AI 보안"]
-description: 'MCP 운영에서 사람, 에이전트 런타임, 클라이언트, 서버, 권한 부여 서버, downstream SaaS identity를 분리하고 호출 시점 정책·감사·격리·복구를 설계하는 방법을 다룬다.'
+description: 'MCP 운영에서 사람, 에이전트, 클라이언트, 서버 identity를 분리하고 호출 시점 정책·감사·격리를 설계하는 방법을 다룬다.'
 featured_image: 'https://picsum.photos/seed/mcp-runtime-governance-identity-authorization-audit/1600/900'
 tags: [mcp, oauth, identity, authorization, audit, ai-security, runtime-governance]
 ---

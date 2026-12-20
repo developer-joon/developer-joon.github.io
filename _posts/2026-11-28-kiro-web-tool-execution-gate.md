@@ -2,7 +2,7 @@
 title: 'AI 코딩 에이전트가 문서 속 도구 호출을 실행했다: Kiro Web에서 배우는 실행 게이트'
 date: 2026-11-28 08:25:00 +0900
 categories: ["보안"]
-description: 'Kiro Web 사고를 바탕으로 비신뢰 콘텐츠가 AI 에이전트의 명령으로 승격되지 않도록 출처 검증, 명시적 승인, 최소 권한과 감사 로그를 설계한다.'
+description: 'Kiro Web 사고를 바탕으로 비신뢰 콘텐츠가 에이전트 명령이 되지 않도록 출처 검증, 명시적 승인, 최소 권한을 설계한다.'
 featured_image: 'https://picsum.photos/seed/kiro-web-tool-execution-gate/1600/900'
 tags: [ai-agent, kiro-web, prompt-injection, tool-use, execution-gate, least-privilege]
 ---

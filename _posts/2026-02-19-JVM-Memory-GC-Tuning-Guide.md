@@ -1,7 +1,7 @@
 ---
 title: 'JVM 메모리 구조와 GC 튜닝 실전 가이드'
 date: 2026-02-19 00:00:00
-description: 'JVM 메모리 구조(Heap, Stack, Metaspace)를 깊이 이해하고 G1GC, ZGC 비교 분석과 GC 로그 해석법, jstat·jmap·VisualVM을 활용한 실전 튜닝 사례를 다룹니다.'
+description: 'JVM Heap·Stack·Metaspace 구조, G1GC·ZGC 비교, GC 로그 해석과 jstat·jmap 튜닝 사례를 다룹니다.'
 featured_image: '/images/2026-02-19-JVM-Memory-GC-Tuning-Guide/cover.jpg'
 ---
 

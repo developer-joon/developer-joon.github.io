@@ -1,7 +1,7 @@
 ---
 title: 'Cilium 1.19 릴리스 — Kubernetes 네트워킹의 새로운 기준'
 date: 2026-03-21 10:00:00
-description: 'Cilium 1.19가 출시되었습니다. Multi-Pool IPAM GA 승격, Ztunnel 베타, Encryption Strict Mode 등 핵심 변경 사항을 실무 관점에서 분석합니다.'
+description: 'Multi-Pool IPAM GA, Ztunnel 베타, Encryption Strict Mode 등 Cilium 1.19 변경점을 분석합니다.'
 featured_image: '/images/2026-03-21-Cilium-119-Kubernetes-Networking/cover.jpg'
 tags: [kubernetes, cilium, networking, ebpf, cloud-native]
 ---

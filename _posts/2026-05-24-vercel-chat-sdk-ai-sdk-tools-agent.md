@@ -2,7 +2,7 @@
 title: 'Vercel Chat SDK의 AI SDK Tools 통합 — 챗봇에서 에이전트 런타임으로'
 date: 2026-05-24 11:00:00
 categories: ["AI 에이전트"]
-description: 'Vercel Chat SDK가 AI SDK Tools를 내장하면서 챗봇 구현은 단순 메시지 UI를 넘어, 승인·프리셋·도구 호출을 갖춘 에이전트 런타임으로 이동하고 있다.'
+description: 'AI SDK Tools를 내장한 Vercel Chat SDK는 챗봇을 승인·프리셋·도구 호출을 갖춘 에이전트 런타임으로 확장하고 있다.'
 featured_image: 'https://picsum.photos/seed/vercel-chat-sdk-ai-sdk-tools-agent/1600/900'
 tags: [vercel, ai-sdk, chat-sdk, ai-agent, frontend]
 ---

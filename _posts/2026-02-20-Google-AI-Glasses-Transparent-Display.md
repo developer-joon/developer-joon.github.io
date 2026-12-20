@@ -1,7 +1,7 @@
 ---
 title: '구글 AI 안경의 미래: 투명 디스플레이가 바꿀 세상'
 date: 2026-02-20 00:00:00
-description: '구글이 공개한 투명 디스플레이 기반 AI 안경 디자인 시스템, 젯팩 컴포즈 글리머. 메타·애플과의 경쟁 속에서 현실과 디지털을 자연스럽게 융합하는 새로운 인터페이스 디자인을 살펴봅니다.'
+description: '구글이 공개한 투명 디스플레이 AI 안경 디자인 시스템 젯팩 컴포즈 글리머와 메타·애플과의 경쟁 구도를 살펴봅니다.'
 featured_image: '/images/2026-02-20-Google-AI-Glasses-Transparent-Display/cover.jpg'
 tags: [ai-news]
 ---

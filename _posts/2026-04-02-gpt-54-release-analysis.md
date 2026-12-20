@@ -1,7 +1,7 @@
 ---
 title: 'GPT-5.4 출시 — 컴퓨터 사용, 100만 토큰, 33% 낮은 오류율'
 date: 2026-04-02 00:00:00
-description: 'OpenAI가 발표한 GPT-5.4는 네이티브 컴퓨터 사용, 100만 토큰 컨텍스트, 툴 서치 등으로 AI 에이전트 시대를 본격화합니다. 벤치마크, 가격, 실전 활용 전략을 심층 분석합니다.'
+description: '네이티브 컴퓨터 사용, 100만 토큰 컨텍스트, 툴 서치를 갖춘 GPT-5.4의 벤치마크, 가격, 실전 활용 전략을 분석합니다.'
 featured_image: '/images/demo/blog.jpg'
 tags: [ai, openai, llm, gpt-5]
 ---

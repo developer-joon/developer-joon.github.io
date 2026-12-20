@@ -1,7 +1,7 @@
 ---
 title: '프롬프트 테스팅 자동화: Promptfoo로 LLM 품질 관리하기'
 date: 2026-03-14 04:00:00
-description: 'Promptfoo를 활용한 LLM 프롬프트 테스팅 및 보안 검증 완벽 가이드. 프롬프트 인젝션 방어, RAG 성능 벤치마크, CI/CD 통합으로 프로덕션 LLM 앱의 품질을 자동화하는 방법을 소개합니다.'
+description: 'Promptfoo로 프롬프트 인젝션 방어, RAG 벤치마크, CI/CD 통합까지 LLM 앱의 프롬프트 테스트를 자동화하는 방법을 소개합니다.'
 featured_image: '/images/2026-03-14-Promptfoo-LLM-Testing-Automation/cover.jpg'
 ---
 

@@ -2,7 +2,7 @@
 title: 'Kubernetes 1.37 Volume Hardening: noexec·nosuid·nodev와 emptyDir 권한을 안전하게 도입하는 법'
 date: 2026-09-25 08:30:00 +0900
 categories: ["개발/인프라"]
-description: 'Kubernetes 1.37의 VolumeBindMountOptions와 EmptyDirVolumeMode가 막는 위험과 남기는 한계를 구분하고, alpha gate·runtime capability·version skew를 고려한 rollout과 rollback 절차를 정리한다.'
+description: 'VolumeBindMountOptions와 EmptyDirVolumeMode의 효과와 한계, rollout·rollback 절차를 정리한다.'
 featured_image: 'https://picsum.photos/seed/kubernetes-137-volume-hardening/1600/900'
 tags: [kubernetes, volume, emptydir, noexec, nosuid, nodev, storage-security]
 ---

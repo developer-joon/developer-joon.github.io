@@ -1,7 +1,7 @@
 ---
 title: 'Edge.js — WebAssembly 샌드박스에서 Node.js를 안전하게 돌리는 새로운 런타임'
 date: 2026-03-21 16:00:00
-description: 'Wasmer가 출시한 Edge.js는 WebAssembly 위에서 Node.js를 안전하게 실행하는 런타임입니다. AI와 엣지 컴퓨팅을 겨냥한 이 프로젝트의 아키텍처와 가능성을 분석합니다.'
+description: 'WebAssembly 위에서 Node.js를 안전하게 실행하는 Wasmer의 Edge.js. AI와 엣지를 겨냥한 아키텍처를 분석합니다.'
 featured_image: '/images/2026-03-21-Edge-js-Node-Wasm-AI/cover.jpg'
 tags: [nodejs, webassembly, ai, edge-computing, runtime]
 ---

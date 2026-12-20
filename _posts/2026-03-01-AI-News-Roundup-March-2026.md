@@ -1,7 +1,7 @@
 ---
 title: '2026년 2월 AI 뉴스 총정리 — 펜타곤 vs Anthropic, AI 에이전트 시대 개막'
 date: 2026-03-01 10:00:00
-description: '2026년 2월 AI 업계 핵심 뉴스를 총정리합니다. Anthropic과 미 국방부의 대치, OpenAI의 군사 AI 계약, Perplexity Computer 출시, Google Flow 확장, AI 안전 논의까지 주요 이슈를 한눈에 살펴보세요.'
+description: '펜타곤과 Anthropic의 대치, OpenAI 군사 AI 계약 등 2026년 2월 AI 업계 핵심 뉴스를 정리합니다.'
 featured_image: '/images/2026-03-01-AI-News-Roundup-March-2026/cover.jpg'
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: 'GPT-5.4 vs Claude 4.6 Opus vs Gemini 3.1 Pro — 2026년 3월 LLM 성능 비교'
 date: 2026-03-14 00:00:00
-description: '2026년 3월 출시된 최신 LLM 모델들을 비교 분석합니다. GPT-5.4, Claude 4.6 Opus/Sonnet, Gemini 3.1 Pro, DeepSeek V3.2 등 주요 모델의 성능, 가격, 개발자 관점 활용 가이드를 제공합니다.'
+description: 'GPT-5.4, Claude 4.6 Opus, Gemini 3.1 Pro, DeepSeek V3.2의 성능과 가격을 개발자 관점에서 비교합니다.'
 featured_image: '/images/2026-03-14-LLM-Comparison-GPT54-Claude46-Gemini31-March-2026/cover.jpg'
 ---
 

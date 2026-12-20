@@ -2,7 +2,7 @@
 title: '브라우저에서 바로 쓰는 개발 도구 10종을 Bread Lab에 만들었다'
 date: 2026-12-18 09:00:00 +0900
 categories: ["개발/도구"]
-description: 'DNS 조회, JSON 포맷터, Base64·URL 인코더, JWT 디코더, 해시, 타임스탬프, CIDR 계산기, 정규식 테스터, UUID, 내 IP 확인까지. 서버 없이 브라우저에서만 동작하는 개발 도구 모음을 소개한다.'
+description: 'DNS 조회, JSON 포맷터, JWT 디코더, CIDR 계산기, 정규식 테스터 등 서버 없이 브라우저에서만 동작하는 개발 도구를 소개한다.'
 tags: [개발도구, DNS, DoH, JWT, 정규식, UUID, 브라우저]
 featured_image: 'https://picsum.photos/seed/2026-12-18-breadlab-dev-tools-in-browser/1600/900'
 ---

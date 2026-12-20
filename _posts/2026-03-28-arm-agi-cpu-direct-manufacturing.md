@@ -1,7 +1,7 @@
 ---
 title: 'ARM AGI CPU — 30년 라이선스 모델을 버리고 직접 제조에 나서다'
 date: 2026-03-28 02:00:00
-description: 'ARM 최초 자체 제조 CPU 발표. 136코어 Neoverse V3 기반 AGI CPU로 AI 데이터센터 공략. Intel, AMD, 퀄컴, 애플과의 경쟁 구도 변화 분석'
+description: '136코어 Neoverse V3 기반 ARM 최초 자체 제조 CPU의 AI 데이터센터 공략과 Intel, AMD, 애플과의 경쟁 구도 분석'
 featured_image: '/images/2026-03-28-arm-agi-cpu-direct-manufacturing/cover.jpg'
 tags: ai, arm, semiconductor, hardware
 ---

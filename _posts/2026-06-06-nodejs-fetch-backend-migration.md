@@ -2,7 +2,7 @@
 title: 'Node.js 백엔드에서 Axios를 걷어내도 될까 — Fetch 내장 시대의 마이그레이션 기준'
 date: 2026-06-06 10:20:00
 categories: ["백엔드 개발"]
-description: 'Node.js의 WHATWG Fetch 흐름과 Node.js 24 LTS/26 Current 업데이트를 바탕으로, 백엔드에서 Axios를 계속 쓸지 내장 fetch로 옮길지 판단하는 기준과 마이그레이션 주의점을 정리한다.'
+description: 'Node.js 내장 fetch 흐름을 바탕으로 백엔드에서 Axios를 유지할지 옮길지 판단하는 기준과 마이그레이션 주의점을 정리한다.'
 featured_image: 'https://picsum.photos/seed/nodejs-fetch-backend-migration/1600/900'
 tags: [nodejs, backend, fetch, axios, migration]
 ---

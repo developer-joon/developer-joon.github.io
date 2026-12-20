@@ -2,7 +2,7 @@
 title: '글자수 세기부터 연봉 실수령액까지, 생활 계산기 6종을 만들었다'
 date: 2026-12-26 09:00:00 +0900
 categories: ["개발/도구"]
-description: 'Bread Lab Tools에 글자수 세기, 날짜 계산기, 단위 변환, 연봉 실수령액, 대출 이자, 사다리·돌림판 6가지 생활 도구를 추가했다. 계산 방식과 기준 자료, 한계를 정리한다.'
+description: '글자수 세기, 날짜 계산, 단위 변환, 연봉 실수령액, 대출 이자, 사다리·돌림판을 추가했다. 계산 방식과 기준 자료를 정리한다.'
 tags: [BreadLabTools, 계산기, 연봉실수령액, 날짜계산기, 대출이자, 사다리타기, JavaScript]
 featured_image: 'https://picsum.photos/seed/2026-12-26-breadlab-everyday-calculators/1600/900'
 ---

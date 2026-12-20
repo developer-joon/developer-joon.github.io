@@ -1,7 +1,7 @@
 ---
 title: 'AI가 코드를 짠다 — Google의 낙관 vs Amazon의 현실, 개발자 역할은 어디로?'
 date: 2026-03-21 12:00:00
-description: 'Google은 AI가 코드의 절반 이상을 쓴다고 자랑하고, Amazon은 AI 코드 때문에 장애가 터졌다. 2026년 개발자의 역할 변화를 양쪽 시각에서 분석합니다.'
+description: 'AI가 코드 절반 이상을 쓴다는 Google, AI 코드로 장애를 겪은 Amazon. 양쪽 시각에서 2026년 개발자 역할 변화를 분석합니다.'
 featured_image: '/images/2026-03-21-AI-Coding-Google-Amazon-Developer-Role/cover.jpg'
 tags: [ai, developer, career, google, amazon]
 ---

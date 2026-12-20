@@ -2,7 +2,7 @@
 title: '11분 무인 Kubernetes 업그레이드보다 중요한 concurrency: 1'
 date: 2026-08-16 10:00:00
 categories: ["개발/인프라"]
-description: 'Kairos와 GitOps 도구로 Kubernetes 노드를 자동 업그레이드한 사례를 통해 A/B 롤백, 서명 검증, etcd quorum과 동시성 실패 모드를 살펴본다.'
+description: 'Kairos와 GitOps로 노드를 자동 업그레이드한 사례에서 A/B 롤백, 서명 검증, etcd quorum과 동시성 실패 모드를 살펴본다.'
 featured_image: 'https://picsum.photos/seed/kairos-kubernetes-self-healing-upgrade/1600/900'
 tags: [kubernetes, kairos, gitops, argocd, etcd, cosign, kyverno, platform-engineering]
 ---

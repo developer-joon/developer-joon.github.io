@@ -2,7 +2,7 @@
 title: '잠깐 쉬어 가는 브라우저 미니게임 6종을 만들었다'
 date: 2026-12-23 09:00:00 +0900
 categories: ["개발/도구"]
-description: 'Bread Lab Tools에 개발자용 코드 타자와 버그 찾기 퀴즈, 전 연령용 반응속도·카드 짝 맞추기·숫자 순서 찾기·암산 게임을 추가했다. 바닐라 JS로 만들고 기록은 브라우저에만 저장한다.'
+description: '코드 타자, 버그 찾기 퀴즈, 반응속도, 카드 짝 맞추기, 암산 등 미니게임을 바닐라 JS로 만들었다. 기록은 브라우저에만 저장한다.'
 tags: [BreadLab, 웹게임, 미니게임, JavaScript, 바닐라JS, localStorage, 개발자]
 featured_image: 'https://picsum.photos/seed/2026-12-23-breadlab-mini-games-for-a-short-break/1600/900'
 ---

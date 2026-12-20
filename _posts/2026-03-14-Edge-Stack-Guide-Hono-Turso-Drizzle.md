@@ -1,7 +1,7 @@
 ---
 title: '엣지 스택 완벽 가이드: Hono + Turso + Drizzle로 글로벌 저지연 앱 만들기'
 date: 2026-03-14 02:00:00
-description: 'Hono, Turso, Drizzle ORM을 활용한 엣지 컴퓨팅 스택 구축 가이드. Cloudflare Workers와 Deno Deploy에서 사용자에게 가장 가까운 서버로 밀리초 단위 응답을 제공하는 방법을 소개합니다.'
+description: 'Hono, Turso, Drizzle ORM 엣지 스택으로 Cloudflare Workers에서 밀리초 단위 응답을 내는 방법을 소개합니다.'
 featured_image: 'https://picsum.photos/seed/Edge-Stack-Guide-Hono-Turso-Drizzle/1600/900'
 ---
 

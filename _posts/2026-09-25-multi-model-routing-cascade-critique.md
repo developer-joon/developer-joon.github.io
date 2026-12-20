@@ -2,7 +2,7 @@
 title: '멀티모델 라우팅 운영 설계: Single, Cascade, Critique의 비용과 실패 경계'
 date: 2026-09-25 07:20:00 +0900
 categories: ["AI 에이전트"]
-description: '멀티모델 오케스트레이션을 Single, Cascade, Critique 흐름으로 나누고 품질 게이트 오판, 상관 실패, 지연시간, 전체 워크플로 비용, 격리와 안전한 패치 적용까지 운영 관점에서 분석한다.'
+description: '멀티모델 오케스트레이션을 Single, Cascade, Critique로 나누고 품질 게이트 오판, 상관 실패, 지연시간과 비용을 분석한다.'
 featured_image: 'https://picsum.photos/seed/multi-model-routing-cascade-critique/1600/900'
 tags: [ai-agent, multi-model, model-routing, cascade, critique, llmops, observability]
 ---

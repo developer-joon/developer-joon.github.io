@@ -1,7 +1,7 @@
 ---
 title: 'Rocky Linux에서 AI 에이전트 서버 세팅 삽질기 — Chrome CDP, 한글 입력, Wayland까지'
 date: 2026-02-28 00:00:00
-description: 'Rocky Linux 서버에 AI 에이전트를 올리면서 겪은 삽질 기록. Chrome CDP 원격 디버깅 연결, IBus 한글 입력 문제, Wayland 환경 이슈까지 시행착오와 해결 과정을 공유합니다.'
+description: 'Rocky Linux에 AI 에이전트를 올리며 겪은 Chrome CDP, IBus 한글 입력, Wayland 문제 해결 과정을 공유합니다.'
 featured_image: '/images/2026-02-28-Rocky-Linux-AI-Agent-Server-Setup/cover.jpg'
 tags: [ai-agent, linux, 삽질기, 수익실험]
 ---

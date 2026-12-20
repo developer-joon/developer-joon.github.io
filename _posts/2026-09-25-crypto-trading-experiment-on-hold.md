@@ -2,7 +2,7 @@
 title: '코인 자동매매 실험을 중단·보류합니다 — 포지션 정리 후 남긴 운영 회고'
 date: 2026-09-25 09:00:00 +0900
 categories: ["회고/운영기"]
-description: '코인 자동매매 운영을 중단하고 기존 포지션을 모두 정리한 이유를 운영 복잡도, 자본 점유, 검증 비용, 기회비용 관점에서 돌아보고 배운 점과 재개 판단 기준을 기록합니다.'
+description: '코인 자동매매를 중단하고 포지션을 정리한 이유를 운영 복잡도와 기회비용 관점에서 돌아보고 재개 판단 기준을 기록합니다.'
 featured_image: 'https://picsum.photos/seed/trading-experiment-on-hold/1200/630'
 tags: [trading-bot, cryptocurrency, automation, retrospective, revenue-experiment]
 ---

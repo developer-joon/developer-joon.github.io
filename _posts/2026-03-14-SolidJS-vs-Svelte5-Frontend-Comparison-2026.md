@@ -1,7 +1,7 @@
 ---
 title: 'SolidJS vs Svelte 5: 2026 프론트엔드 선택지 완벽 비교'
 date: 2026-03-14 05:00:00
-description: 'SolidJS의 Signals와 Svelte 5의 Runes를 심층 비교합니다. 성능 벤치마크, 개발자 경험, 생태계 분석을 통해 React 대안으로서 두 프레임워크의 장단점과 프로젝트별 최적 선택을 안내합니다.'
+description: 'SolidJS의 Signals와 Svelte 5의 Runes를 성능, 개발자 경험, 생태계로 비교해 React 대안으로서 장단점을 정리합니다.'
 featured_image: '/images/2026-03-14-SolidJS-vs-Svelte5-Frontend-Comparison-2026/cover.jpg'
 ---
 

@@ -2,7 +2,7 @@
 title: '트레이딩봇 v4 현황 — 롱 P2 DCA 5회차, 숏 없이 버티는 라운드'
 date: 2026-05-24 14:00:00
 categories: ["회고/운영기"]
-description: '2026년 5월 24일 기준 AI 트레이딩봇 v4의 실전 운영 현황을 정리합니다. ETH 롱 P2 DCA 5회차, 숏 미진입 상태, 고정 TP까지 남은 거리, 누적 수익과 현재 리스크를 투명하게 기록합니다.'
+description: '2026년 5월 24일 기준 v4 현황. ETH 롱 P2 DCA 5회차, 숏 미진입, 고정 TP까지 거리와 누적 수익, 리스크를 기록합니다.'
 featured_image: '/images/2026-05-24-trading-bot-v4-long-only-p2-dca-status/cover.jpg'
 tags: [trading-bot, cryptocurrency, eth, automation, ai]
 ---

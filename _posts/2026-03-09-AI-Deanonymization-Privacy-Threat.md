@@ -1,7 +1,7 @@
 ---
 title: 'AI가 익명 계정을 찾아낸다 — SNS 익명성의 종말이 시작됐다'
 date: 2026-03-09 09:00:00
-description: 'LLM이 익명 SNS 계정의 실제 신원을 90% 정확도로 식별한다는 연구 결과가 발표됐다. AI 시대에 온라인 익명성은 어떻게 무너지고 있으며, 우리는 무엇을 준비해야 하는가?'
+description: 'LLM이 익명 SNS 계정의 실제 신원을 90% 정확도로 식별한다는 연구. 무너지는 온라인 익명성과 대비책을 짚는다.'
 featured_image: '/images/2026-03-09-AI-Deanonymization-Privacy-Threat/cover.jpg'
 ---
 

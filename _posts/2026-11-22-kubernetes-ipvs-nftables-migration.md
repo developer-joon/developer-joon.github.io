@@ -2,7 +2,7 @@
 title: 'Kubernetes IPVS 종료 대비: nftables 전환을 왕복 검증했다'
 date: 2026-11-22 06:55:00 +0900
 categories: ["개발/인프라"]
-description: 'Kubernetes kube-proxy IPVS의 정확한 종료 일정을 확인하고, v1.37 2노드 클러스터에서 nftables 전환·회귀 테스트·IPVS 롤백·재전환을 검증한 운영 런북을 정리한다.'
+description: 'kube-proxy IPVS 종료 일정을 확인하고 v1.37에서 nftables 전환, 롤백, 재전환을 검증한 운영 런북을 정리한다.'
 featured_image: 'https://picsum.photos/seed/kube-proxy-service-routing/1600/900'
 tags: [kubernetes, kube-proxy, ipvs, nftables, networking, migration, devops]
 ---

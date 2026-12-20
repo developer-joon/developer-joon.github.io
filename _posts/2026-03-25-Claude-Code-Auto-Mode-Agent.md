@@ -1,7 +1,7 @@
 ---
 title: 'Claude Code Auto Mode — AI가 스스로 권한을 판단하는 시대'
 date: 2026-03-25 19:00:00
-description: 'Anthropic이 Claude Code에 Auto Mode를 도입했다. AI가 안전한 작업은 자동 실행하고 위험한 작업은 차단하는 새로운 권한 모델을 분석한다.'
+description: 'Claude Code에 도입된 Auto Mode. 안전한 작업은 자동 실행하고 위험한 작업은 차단하는 새 권한 모델을 분석한다.'
 featured_image: '/images/2026-03-25-Claude-Code-Auto-Mode-Agent/cover.jpg'
 tags: [ai-agent, claude, anthropic, coding]
 ---

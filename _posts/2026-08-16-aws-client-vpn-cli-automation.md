@@ -2,7 +2,7 @@
 title: 'VPN이 GUI 전용이면 자동화할 수 없는 것들 — AWS Client VPN CLI'
 date: 2026-08-16 11:30:00
 categories: ["개발/인프라"]
-description: 'AWS VPN Client 6.0의 CLI와 중앙 관리 기능을 바탕으로 원격 개발·CI·에이전트 환경의 VPN 자동화, 자격증명과 실패 복구 설계를 살펴본다.'
+description: 'AWS VPN Client 6.0의 CLI와 중앙 관리 기능으로 원격 개발·CI·에이전트 환경의 VPN 자동화와 실패 복구 설계를 살펴본다.'
 featured_image: 'https://picsum.photos/seed/aws-client-vpn-cli-automation/1600/900'
 tags: [aws, client-vpn, cli, zero-trust, devops, automation, remote-development]
 ---

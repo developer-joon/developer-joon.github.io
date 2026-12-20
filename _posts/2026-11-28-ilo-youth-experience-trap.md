@@ -2,7 +2,7 @@
 title: '신입인데 경력부터 묻는 공고를 바꾸는 법: ILO의 ‘경험 함정’ 해법'
 date: 2026-11-28 10:55:00 +0900
 categories: ["채용"]
-description: 'ILO의 2026년 정책 브리프를 바탕으로 신입 공고의 연차·학위 대리신호를 실제 과업, 구조화 평가, 온보딩과 양질의 일자리로 바꾸는 방법을 제안한다.'
+description: 'ILO 2026년 정책 브리프를 바탕으로 신입 공고의 연차·학위 대리신호를 실제 과업과 구조화 평가로 바꾸는 방법을 제안한다.'
 featured_image: 'https://picsum.photos/seed/ilo-youth-experience-trap/1600/900'
 tags: [ILO, 신입채용, 청년고용, 스킬기반채용, 직무설계, 온보딩, 경험함정]
 ---

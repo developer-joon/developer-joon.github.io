@@ -1,7 +1,7 @@
 ---
 title: 'MCP 9700만 설치 돌파 — AI 에이전트 인프라 표준화의 전환점'
 date: 2026-04-02 00:00:00
-description: 'Model Context Protocol이 2026년 3월 25일 9700만 설치 달성. 16개월 만에 OpenAI, Google, Microsoft가 채택한 에이전트 인프라 표준의 성장 배경과 보안 과제를 분석합니다.'
+description: '16개월 만에 9700만 설치를 넘기고 OpenAI, Google이 채택한 MCP의 성장 배경과 보안 과제를 분석합니다.'
 featured_image: 'https://picsum.photos/seed/mcp-97-million-installs-agent-standard/1600/900'
 tags: [ai, mcp, ai-agent]
 ---

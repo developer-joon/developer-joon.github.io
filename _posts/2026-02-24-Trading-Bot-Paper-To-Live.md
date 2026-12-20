@@ -1,7 +1,7 @@
 ---
 title: '트레이딩봇 LIVE 전환기 — PAPER에서 실전까지: 첫 실거래부터 호가 단위 삽질까지'
 date: 2026-02-24 00:00:00
-description: 'PAPER 모드에서 LIVE 모드로 전환한 실전 개발기. ETH 첫 DCA 진입, Bybit 헤징 자동화, 지정가 주문 사전등록, Upbit 호가 단위 문제 해결까지 — 0에서 1로 가는 여정의 모든 것.'
+description: 'PAPER에서 LIVE 모드로 전환하며 ETH 첫 DCA 진입, Bybit 헤징 자동화, Upbit 호가 단위 문제를 해결한 개발기입니다.'
 featured_image: '/images/2026-02-24-Trading-Bot-Paper-To-Live/cover.jpg'
 tags: [trading-bot, 수익실험]
 ---

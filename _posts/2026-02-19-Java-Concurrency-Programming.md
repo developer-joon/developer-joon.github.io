@@ -1,7 +1,7 @@
 ---
 title: 'Java 동시성 프로그래밍 완벽 가이드: synchronized부터 Virtual Thread까지'
 date: 2026-02-19 00:00:00
-description: 'Java 동시성 프로그래밍의 핵심인 synchronized, ReentrantLock, ConcurrentHashMap, CompletableFuture, 그리고 Java 21 Virtual Thread까지 실전 예제와 함께 완벽 정리합니다.'
+description: 'synchronized, ReentrantLock부터 Java 21 Virtual Thread까지 동시성 핵심을 예제로 정리합니다.'
 featured_image: '/images/2026-02-19-Java-Concurrency-Programming/cover.jpg'
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: 'AI 에이전트가 트레이딩봇을 운영하는 법 — 24시간 자동 모니터링의 실체'
 date: 2026-02-24 00:00:00
-description: 'AI 에이전트가 암호화폐 트레이딩봇을 24시간 자동으로 운영하는 방법. 15분 급변 감지, 4시간 뉴스 감성분석, 자동 매매 실행까지의 아키텍처와 실전 경험을 공유합니다.'
+description: 'AI 에이전트가 15분 급변 감지, 4시간 뉴스 감성분석, 자동 매매로 트레이딩봇을 24시간 운영하는 아키텍처를 공유합니다.'
 featured_image: '/images/2026-02-24-AI-Agent-Trading-Bot-Automation/cover.jpg'
 tags: [ai-agent, 수익실험]
 ---

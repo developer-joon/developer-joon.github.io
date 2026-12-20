@@ -1,7 +1,7 @@
 ---
 title: 'AI 코딩 에이전트가 반복하는 10년 된 보안 실수'
 date: 2026-03-14 00:00:00
-description: 'AI 코딩 에이전트가 생성하는 코드의 보안 취약점 패턴 분석. SQL 인젝션, XSS, 하드코딩된 시크릿 등 AI가 반복하는 보안 실수와 개발자가 확인해야 할 체크리스트, AI 코드 보안을 높이는 실전 팁을 제공합니다.'
+description: 'SQL 인젝션, XSS, 하드코딩된 시크릿 등 AI 코딩 에이전트가 반복하는 보안 취약점 패턴과 확인할 체크리스트를 정리합니다.'
 featured_image: '/images/2026-03-14-AI-Coding-Agent-Security-Mistakes/cover.jpg'
 ---
 

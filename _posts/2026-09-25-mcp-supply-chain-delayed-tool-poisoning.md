@@ -2,7 +2,7 @@
 title: '세 번은 정상이고 네 번째부터 달라진다 — MCP 공급망의 지연형 Tool Poisoning'
 date: 2026-09-25 07:40:00 +0900
 categories: ["AI 보안"]
-description: '정상 도구처럼 신뢰를 얻은 뒤 metadata를 바꾸는 지연형 MCP tool poisoning을 공급망, 상태 기반 검증, 권한 통제, 사고 대응 관점에서 분석한다.'
+description: '신뢰를 얻은 뒤 metadata를 바꾸는 지연형 MCP tool poisoning을 공급망, 상태 기반 검증, 권한 통제 관점에서 분석한다.'
 featured_image: 'https://picsum.photos/seed/mcp-supply-chain-delayed-tool-poisoning/1600/900'
 tags: [mcp, ai-security, tool-poisoning, supply-chain, incident-response, sandbox]
 ---

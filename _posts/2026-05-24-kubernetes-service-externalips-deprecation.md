@@ -2,7 +2,7 @@
 title: 'Kubernetes Service ExternalIPs 폐기 — 오래된 편의 기능이 보안 리스크가 된 이유'
 date: 2026-05-24 12:00:00
 categories: ["개발/인프라"]
-description: 'Kubernetes v1.36에서 Service .spec.externalIPs 폐기와 제거가 본격화된다. CVE-2020-8554 이후 권장되어 온 비활성화 흐름과 운영팀이 준비할 마이그레이션 방향을 정리한다.'
+description: 'v1.36에서 본격화되는 externalIPs 폐기와 CVE-2020-8554 이후의 흐름, 운영팀의 마이그레이션 방향을 정리한다.'
 featured_image: 'https://picsum.photos/seed/kubernetes-service-externalips-deprecation/1600/900'
 tags: [kubernetes, devops, security, networking, cloud-native]
 ---

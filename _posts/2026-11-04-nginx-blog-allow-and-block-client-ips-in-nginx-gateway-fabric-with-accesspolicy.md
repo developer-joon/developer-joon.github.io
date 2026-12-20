@@ -2,7 +2,7 @@
 title: 'NGINX Gateway Fabric AccessPolicy 실전: Gateway 전체 차단과 Route별 허용을 분리한다'
 date: 2026-11-04 09:00:09 +0900
 categories: ["개발/도구"]
-description: 'NGINX Gateway Fabric 2.8.0의 v1alpha1 AccessPolicy로 Gateway denylist와 HTTPRoute allowlist를 분리하고 client IP rewrite 경계를 검증합니다.'
+description: 'NGINX Gateway Fabric 2.8.0 AccessPolicy로 Gateway 차단과 Route별 허용을 분리해 검증합니다.'
 featured_image: 'https://picsum.photos/seed/news-2026-11-04-nginx-blog-allow-and-block-client-ips-in-nginx-gateway-fabric-with-accesspolicy/1600/900'
 tags: [nginx-gateway-fabric, gateway-api, accesspolicy, kubernetes, cidr, zero-trust]
 ---

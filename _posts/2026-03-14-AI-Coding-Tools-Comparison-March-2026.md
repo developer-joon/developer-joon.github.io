@@ -1,7 +1,7 @@
 ---
 title: '2026년 3월 AI 코딩 도구 대전 — Cursor vs Windsurf vs Claude Code'
 date: 2026-03-14 00:00:00
-description: '2026년 3월 기준 주요 AI 코딩 도구 6종 비교 분석. Windsurf, Cursor, Claude Code, VS Code, Antigravity, Codex의 최신 기능과 가격을 비교하고 선택 가이드를 제공합니다.'
+description: 'Cursor, Windsurf, Claude Code, Codex 등 AI 코딩 도구 6종의 최신 기능과 가격을 비교하고 선택법을 안내합니다.'
 featured_image: '/images/2026-03-14-AI-Coding-Tools-Comparison-March-2026/cover.jpg'
 ---
 

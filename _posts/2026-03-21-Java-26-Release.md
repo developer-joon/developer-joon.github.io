@@ -1,7 +1,7 @@
 ---
 title: 'Java 26 정식 출시 — AI 통합, HTTP/3, Applet API 제거까지 핵심 변경 사항 총정리'
 date: 2026-03-21 15:00:00
-description: 'Oracle이 Java 26을 정식 출시했습니다. AI 추론 최적화, HTTP/3 지원, G1 GC 성능 개선, Applet API 완전 제거 등 핵심 JEP 10개를 실무 관점에서 분석합니다.'
+description: 'AI 추론 최적화, HTTP/3, G1 GC 개선, Applet API 제거 등 Java 26 핵심 JEP 10개를 실무 관점에서 분석합니다.'
 featured_image: '/images/2026-03-21-Java-26-Release/cover.jpg'
 tags: [java, jdk, release, programming]
 ---

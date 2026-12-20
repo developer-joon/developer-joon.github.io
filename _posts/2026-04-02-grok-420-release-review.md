@@ -1,7 +1,7 @@
 ---
 title: 'Grok 4.20 출시 리뷰: xAI의 멀티 에이전트 아키텍처가 만든 차세대 AI'
 date: 2026-04-02 02:00:00
-description: '2026년 2월 17일 베타 출시된 Grok 4.20의 4개 전문 에이전트 시스템, 실시간 X 데이터 통합, Alpha Arena 주식 거래 12.11% 수익률 달성 등 혁신적 기능과 성능을 상세히 분석합니다.'
+description: '4개 전문 에이전트 시스템, 실시간 X 데이터 통합, Alpha Arena 12.11% 수익률 등 Grok 4.20의 기능과 성능을 분석합니다.'
 featured_image: 'https://picsum.photos/seed/grok-420-release-review/1600/900'
 tags: [ai, xai, llm]
 ---

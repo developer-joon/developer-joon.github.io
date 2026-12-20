@@ -2,7 +2,7 @@
 title: '패치했는데도 끝나지 않았다: 실제 악용 중인 Drupal `install.php` 취약점의 2단계 대응'
 date: 2026-11-28 07:50:00 +0900
 categories: ["보안"]
-description: 'Drupal install.php 취약점 두 건의 영향 범위와 후속 업데이트를 구분하고, 노출 확인부터 패치·탐지·격리·복구 판정까지 안전하게 수행하는 대응 절차를 정리한다.'
+description: 'Drupal install.php 취약점 두 건의 영향 범위를 구분하고 노출 확인부터 패치·탐지·격리·복구 판정까지 대응 절차를 정리한다.'
 featured_image: 'https://picsum.photos/seed/drupal-install-php-two-stage-response/1600/900'
 tags: [drupal, install-php, cve-2026-132165, cve-2026-136716, incident-response, patch-management]
 ---

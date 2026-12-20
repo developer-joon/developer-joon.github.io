@@ -1,7 +1,7 @@
 ---
 title: '개발자를 위한 프롬프트 엔지니어링: AI에게 일 잘 시키는 기술'
 date: 2026-02-19 00:00:00
-description: '개발자 관점의 프롬프트 엔지니어링 가이드. 프롬프트 구조(역할/맥락/지시/예시), 개발 업무별 템플릿 10가지, Chain-of-Thought·Few-shot 고급 기법, 실전 Before/After 비교를 다룹니다.'
+description: '프롬프트 구조, 업무별 템플릿 10가지, Chain-of-Thought·Few-shot 기법을 Before/After로 다룹니다.'
 featured_image: '/images/2026-02-19-Prompt-Engineering-for-Developers/cover.jpg'
 ---
 

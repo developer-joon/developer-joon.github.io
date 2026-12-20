@@ -2,7 +2,7 @@
 title: 'Bread Lab 개발 도구 2탄: diff, cron, 색상 대비, 마크다운 등 8종 추가'
 date: 2027-01-06 09:00:00 +0900
 categories: ["개발/도구"]
-description: '텍스트 비교, YAML↔JSON 변환, cron 해석기, 색상 대비 검사, 마크다운 미리보기, HTTP 상태 코드 사전, 비밀번호 생성기, SQL 정리기를 Bread Lab Tools에 추가했다. 어떤 알고리즘과 라이브러리로 만들었는지 정리한다.'
+description: '텍스트 비교, YAML↔JSON 변환, cron 해석기, 색상 대비 검사, SQL 정리기 등을 추가했다. 쓴 알고리즘과 라이브러리를 정리한다.'
 tags: [개발도구, diff, cron, WCAG, 마크다운, 비밀번호, SQL, 브라우저]
 featured_image: 'https://picsum.photos/seed/2027-01-06-breadlab-dev-tools-part-2/1600/900'
 ---

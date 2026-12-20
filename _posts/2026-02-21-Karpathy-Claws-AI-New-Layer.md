@@ -1,7 +1,7 @@
 ---
 title: 'Karpathy가 말한 "Claws" — LLM 에이전트 위의 새로운 AI 레이어'
 date: 2026-02-21 00:00:00
-description: 'Andrej Karpathy가 정의한 Claws 개념을 분석합니다. LLM에서 LLM Agent, 그리고 Claw로 이어지는 AI 스택의 진화와 주요 Claw 프로젝트 비교, 그리고 이 기술이 왜 지금 주목받는지 정리합니다.'
+description: 'Andrej Karpathy가 정의한 Claws 개념과 LLM, Agent, Claw로 이어지는 AI 스택의 진화를 분석합니다.'
 featured_image: '/images/2026-02-21-Karpathy-Claws-AI-New-Layer/cover.jpg'
 tags: [ai-news]
 ---

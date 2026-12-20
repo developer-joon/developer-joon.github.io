@@ -2,7 +2,7 @@
 title: '파일을 업로드하지 않는 파일 도구 4종: 이미지 압축, EXIF 제거, PDF 편집, QR 코드'
 date: 2026-12-28 09:00:00 +0900
 categories: ["개발/도구"]
-description: '이미지 압축·변환, 사진 위치정보 제거, PDF 합치기·나누기, QR 코드 생성기를 만들었다. 모든 처리가 브라우저 안에서 끝나고 파일은 서버로 가지 않는다. 왜 그렇게 만들었는지, 각각 어떻게 동작하는지 정리한다.'
+description: '이미지 압축·변환, 사진 위치정보 제거, PDF 합치기·나누기, QR 코드 생성기를 만들었다. 모든 처리는 브라우저 안에서 끝난다.'
 tags: [BreadLabTools, 개인정보, EXIF, PDF, QR코드, 이미지압축, WebAPI]
 featured_image: 'https://picsum.photos/seed/2026-12-28-breadlab-file-tools-no-upload/1600/900'
 ---

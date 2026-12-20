@@ -1,7 +1,7 @@
 ---
 title: 'AI 에이전트 보안 — 2026년 사이버보안의 핵심 과제'
 date: 2026-03-25 18:00:00
-description: 'AI 에이전트가 기업 인프라에 깊숙이 들어오면서, 보안 패러다임이 근본적으로 바뀌고 있다. Bessemer Venture Partners의 3단계 보안 프레임워크와 CISO가 지금 해야 할 일을 정리한다.'
+description: 'AI 에이전트가 기업 인프라에 들어오며 바뀌는 보안 패러다임. Bessemer의 3단계 보안 프레임워크와 CISO의 할 일을 정리한다.'
 featured_image: '/images/2026-03-25-AI-Agent-Security-2026-Challenge/cover.jpg'
 tags: [ai-agent, security, enterprise]
 ---

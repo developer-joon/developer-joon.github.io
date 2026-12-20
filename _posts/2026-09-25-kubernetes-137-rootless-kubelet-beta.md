@@ -2,7 +2,7 @@
 title: 'Kubernetes 1.37 Rootless Kubelet Beta: 루트 권한을 줄이되 경계를 과신하지 않는 운영법'
 date: 2026-09-25 08:20:00 +0900
 categories: ["개발/인프라"]
-description: 'KubeletInUserNamespace beta가 바꾸는 노드 권한 경계와 바꾸지 않는 보안 경계를 구분하고, 호환성 검증부터 단계적 롤아웃과 롤백까지 운영 관점에서 정리한다.'
+description: 'KubeletInUserNamespace beta가 바꾸는 노드 권한 경계와 바꾸지 않는 보안 경계를 구분하고 단계적 롤아웃과 롤백을 정리한다.'
 featured_image: 'https://picsum.photos/seed/kubernetes-137-rootless-kubelet-beta/1600/900'
 tags: [kubernetes, kubelet, rootless, user-namespace, security, devops, node]
 ---

@@ -2,7 +2,7 @@
 title: 'Nextick 개발 일지: iPhone·Apple Watch 푸시 테스트 완료, 이제 소셜 로그인'
 date: 2026-12-19 09:00:00 +0900
 categories: ["수익실험"]
-description: '루틴 알림 앱 Nextick의 개발 진행 상황. iPhone과 Apple Watch 푸시 알림 테스트를 마쳤고, 카카오·Google·Apple 로그인을 연동하고 있다.'
+description: '루틴 알림 앱 Nextick의 iPhone·Apple Watch 푸시 테스트를 마쳤고, 카카오·Google·Apple 로그인을 연동 중이다.'
 tags: [Nextick, 앱개발, 1인개발, AppleWatch, 푸시알림, 소셜로그인]
 featured_image: 'https://picsum.photos/seed/2026-12-19-nextick-push-test-social-login/1600/900'
 ---

@@ -2,7 +2,7 @@
 title: 'LLM이 14배 빨라지면 서비스도 14배 좋아질까'
 date: 2026-08-16 10:30:00
 categories: ["개발/인프라"]
-description: 'OpenAI Ultrafast 발표를 계기로 TTFT, 출력 속도, 도구 호출, 비용과 fallback을 분리해 초고속 LLM이 실제 제품 지연시간에 미치는 영향을 분석한다.'
+description: 'OpenAI Ultrafast를 계기로 TTFT, 출력 속도, 도구 호출, 비용을 나눠 초고속 LLM이 실제 지연시간에 주는 영향을 분석한다.'
 featured_image: 'https://picsum.photos/seed/ultrafast-llm-latency-economics/1600/900'
 tags: [llm, inference, latency, openai, cerebras, ai-infrastructure, performance]
 ---

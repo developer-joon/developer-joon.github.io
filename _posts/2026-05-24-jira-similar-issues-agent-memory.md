@@ -2,7 +2,7 @@
 title: '과거 Jira Issue 검색으로 에이전트 삽질 줄이기 — 조직 기억을 활용하는 방법'
 date: 2026-05-24 20:00:00
 categories: ["AI 에이전트"]
-description: 'AI 에이전트가 매번 처음부터 추론하지 않게 하려면 과거 Jira Issue를 검색해야 한다. 유사 이슈, 결정 사항, 실패 로그, 해결 패턴을 활용하는 /jira similar 인터페이스를 정리한다.'
+description: '유사 이슈, 결정 사항, 실패 로그, 해결 패턴을 찾는 /jira similar로 에이전트가 매번 처음부터 추론하지 않게 하는 방법을 정리한다.'
 featured_image: 'https://picsum.photos/seed/jira-similar-issues-agent-memory/1600/900'
 tags: [jira, ai-agent, knowledge-management, search, workflow]
 ---

@@ -1,7 +1,7 @@
 ---
 title: 'OpenAI의 Astral 인수 — Python 생태계 통합 본격화'
 date: 2026-04-02 00:00:00
-description: 'OpenAI가 Python 도구 제작사 Astral을 인수하며 Codex 생태계 강화에 나섭니다. uv, Ruff, ty 등 오픈소스 도구 지속 지원 약속과 AI 기반 개발 워크플로의 미래를 살펴봅니다.'
+description: 'Astral 인수로 Codex 생태계를 강화하는 OpenAI. uv, Ruff, ty 지원 약속과 AI 개발 워크플로의 미래를 살펴봅니다.'
 featured_image: 'https://picsum.photos/seed/openai-astral-acquisition-python-ecosystem/1600/900'
 tags: [openai, python, codex, ai, developer-tools]
 ---
