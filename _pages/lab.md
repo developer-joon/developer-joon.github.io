@@ -87,7 +87,7 @@ social_image: /images/revenue-lab/cover.png
     <article data-revenue-category="모바일 앱" style="background: rgba(255,255,255,0.06); border-radius: 12px; padding: 20px; text-align: center;">
       <div style="font-size: 0.8em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">모바일 앱</div>
       <strong data-revenue-status style="display: block; color: #f6e05e; font-size: 1.6em; font-weight: 700; margin-top: 6px;">심사 중</strong>
-      <div style="color: #cbd5e1; font-size: 0.9em; line-height: 1.5;">꼬리노트 App Store 재심사 중 · Nextick 개발 중 · 매출 검증 전</div>
+      <div style="color: #cbd5e1; font-size: 0.9em; line-height: 1.5;">꼬리노트·Nextick App Store 심사 중 · 매출 검증 전</div>
     </article>
   </div>
 </div>
@@ -154,7 +154,7 @@ Jekyll + GitHub Pages 블로그를 운영하며 콘텐츠 기반 수익모델을
 
 - {{ site.posts | size }}개 포스트 공개
 - 상태: 블로그 운영
-- 2026-11-29 애드센스 재신청 완료 · 현재 심사 중 · 승인·수익 미확정
+- 2026-12-20 애드센스 재심사 신청 · 현재 심사 중 · 승인·수익 미확정
 - 쿠팡파트너스 가입 완료 (2026.03) · 제휴 채널 구축 단계
 
 ---
@@ -163,10 +163,10 @@ Jekyll + GitHub Pages 블로그를 운영하며 콘텐츠 기반 수익모델을
 
 꼬리노트는 **내가 직접 수익을 내기 위해 만드는 첫 1인 개발 앱**입니다. 반려동물의 건강·생활 기록을 한곳에 모으는 제품이며, 진단·처방을 제공하거나 수의사의 판단을 대신하지 않습니다.
 
-> **App Store 재심사 중 · AdMob 광고 등록 중 · 출시 전 · 매출 미검증**
+> **App Store 재심사 중 · 출시 전 · 매출 미검증**
 
-- **완료:** Apple Developer Program 등록, 기록·알림·리포트 앱 개발, App Store 심사 제출, 추가 자료 요청에 앱 화면 녹화 영상 제출
-- **진행 중:** App Store 재심사, AdMob 광고 등록
+- **완료:** Apple Developer Program 등록, 기록·알림·리포트 앱 개발, App Store 심사 제출, 추가 자료 요청에 앱 화면 녹화 영상 제출, 1.0 범위 확정(광고만 · iPhone 전용), 광고 동의 팝업 관련 심사 지적(가이드라인 5.1.2(i)) 대응 후 재제출
+- **진행 중:** App Store 재심사, 1.1 업데이트(사진 일기·타임라인) 개발
 - **미완료:** App Store 승인·출시, 다운로드와 매출 검증
 - **수익 가설:** 핵심 기록은 무료로 제공하고, 비민감 화면에만 광고를 제한적으로 배치합니다. 광고 제거·다중 반려동물·가족 공유·백업·장기 리포트는 인앱결제 후보로 검증합니다.
 - **AI 원칙:** AI는 선택형 부가기능입니다. 비용, 사용자 동의, 의료 판단을 하지 않는 경계를 고정하기 전에는 핵심 기능으로 두지 않습니다.
@@ -181,11 +181,11 @@ Jekyll + GitHub Pages 블로그를 운영하며 콘텐츠 기반 수익모델을
 
 Nextick은 남이 만들어 둔 루틴을 고르고 내 날짜만 설정하면, 해야 할 때 iPhone과 Apple Watch로 알려주는 앱입니다. 여행 준비나 저축, 학습처럼 시점이 정해진 일을 매번 직접 일정으로 만들지 않고 따라갈 수 있게 하는 것이 목표입니다.
 
-> **개발 중 · iPhone·Apple Watch 알림 앱 · 출시·매출 미검증**
+> **App Store 심사 중 · iPhone·Apple Watch 알림 앱 · 출시·매출 미검증**
 
-- **완료:** iPhone·Apple Watch 앱과 알림 흐름 개발, iPhone·Apple Watch 푸시 알림 테스트
-- **진행 중:** 카카오·Google·Apple 로그인 연동
-- **다음:** App Store 등록·심사 제출
+- **완료:** iPhone·Apple Watch 앱과 알림 흐름 개발, 푸시 알림 테스트, 카카오·Google·Apple 로그인 연동, 설계 로드맵 7단계 중 6단계 구현, TestFlight 테스트, App Store 심사 제출
+- **진행 중:** App Store 심사
+- **다음:** 7단계(작성 가이드·광고) 구현
 - **수익 실험:** 출시 후 AdMob 광고 모델 검증 예정
 
 <a class="js-no-ajax" href="/nextick/">Nextick 앱 소개 →</a>
@@ -195,6 +195,8 @@ Nextick은 남이 만들어 둔 루틴을 고르고 내 날짜만 설정하면, 
 ## 🤖 AI 에이전트 자동화
 
 AI 에이전트는 콘텐츠 초안, 자료 정리, 반복 작업을 보조합니다. 자동으로 수익을 만들거나 모든 채널을 무인 운영한다는 의미는 아닙니다.
+
+**개모임 실험 (2026.12~):** 운영·개발·전략·디자인·품질검증·마케팅을 맡은 AI 에이전트 6명을 텔레그램 단톡방에 모아, 수익 아이디어를 조사하고 서로 검증하게 합니다. 첫 실험은 QA 외주이며, 2026-12-20 기준 지원 가능 확정 0건 · 외부 지원·지출 없음 · 매출 0원입니다.
 
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin: 20px 0;">
 
@@ -219,4 +221,4 @@ AI 에이전트는 콘텐츠 초안, 자료 정리, 반복 작업을 보조합�
 
 ---
 
-*이 페이지는 검증 가능한 변경이 있을 때 수동 검토 후 업데이트합니다. 최근 업데이트: 2026-11-29*
+*이 페이지는 검증 가능한 변경이 있을 때 수동 검토 후 업데이트합니다. 최근 업데이트: 2026-12-20*
