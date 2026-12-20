@@ -3,7 +3,7 @@ title: 'AI 직원 6명으로 회사를 차렸다'
 date: 2026-12-25 09:00:00 +0900
 categories: ["수익실험"]
 description: 'AI 에이전트 6명을 텔레그램 단톡방에 모아 회사처럼 일을 시켰다. 직원을 뽑고 조직을 만들고 첫 업무를 맡긴 과정의 기록.'
-tags: [AI에이전트, HermesAgent, 텔레그램봇, 멀티에이전트, 수익실험]
+tags: [AI에이전트, HermesAgent, 텔레그램봇, 멀티에이전트, 수익실험, ai-agent]
 featured_image: 'https://picsum.photos/seed/2026-12-25-ai-employees-company/1600/900'
 ---
 
