@@ -1,7 +1,7 @@
 ---
 title: 'AI 비서에게 얼굴을 만들어줬다 — CSS 애니메이션으로 캐릭터 구현하기'
 date: 2026-03-14 00:00:00
-description: '순수 CSS와 바닐라 JavaScript만으로 AI 비서 캐릭터에게 생동감 넘치는 얼굴을 만들어준 경험을 공유합니다. 마우스를 따라가는 눈동자, 시간대별 표정 변화, 클릭 인터랙션까지 — 서버 없이도 가능한 인터랙티브 캐릭터 디자인 튜토리얼입니다.'
+description: '순수 CSS와 바닐라 JS로 AI 비서 캐릭터의 얼굴을 구현합니다. 마우스를 따라가는 눈동자와 시간대별 표정 변화까지 다룹니다.'
 featured_image: '/images/2026-03-14-AI-Assistant-Face-CSS-Animation/cover.jpg'
 ---
 

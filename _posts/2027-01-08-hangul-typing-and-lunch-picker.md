@@ -2,7 +2,7 @@
 title: '한글 타자 연습과 점심 메뉴 뽑기를 브라우저 도구로 만들었다'
 date: 2027-01-08 09:00:00 +0900
 categories: ["개발/도구"]
-description: '두벌식 자리 연습과 IME 조합 이벤트를 고려한 한글 타자 연습, 필터와 최근 기록 제외를 넣은 점심 메뉴 뽑기를 Bread Lab Tools에 추가했다. 타수 계산 규칙과 구현 방식을 정리한다.'
+description: '두벌식 자리 연습과 IME 조합 이벤트를 고려한 한글 타자 연습, 점심 메뉴 뽑기를 추가했다. 타수 계산 규칙과 구현 방식을 정리한다.'
 tags: [BreadLabTools, 한글타자, IME, compositionevent, 점심메뉴, JavaScript]
 featured_image: 'https://picsum.photos/seed/2027-01-08-hangul-typing-and-lunch-picker/1600/900'
 ---

@@ -1,7 +1,7 @@
 ---
 title: 'AI 트레이딩봇 v4 LIVE 1주차 — 첫 숏 익절, 그리고 예상치 못한 버그들'
 date: 2026-03-21 11:00:00
-description: 'AI 트레이딩봇 v4의 LIVE 전환 첫 주를 정리합니다. 숏 포지션 +4.47% 익절 성공, Bybit step_size 버그, 바이빗 최소주문 이슈 등 실전에서만 배울 수 있는 교훈을 공유합니다.'
+description: 'LIVE 전환 첫 주 기록. 숏 포지션 +4.47% 익절, Bybit step_size 버그와 최소주문 이슈에서 얻은 교훈을 공유합니다.'
 featured_image: '/images/2026-03-21-Trading-Bot-v4-Live-Week1-Report/cover.jpg'
 tags: [trading-bot, bitcoin, automation, live-trading]
 ---

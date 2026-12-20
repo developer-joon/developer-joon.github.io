@@ -1,7 +1,7 @@
 ---
 title: "팔란티어가 찾고 앤스로픽이 분석하고 인간이 발사 — AI 군사 작전 '장대한 분노'"
 date: 2026-03-05 19:20:00
-description: "AI가 킬체인에 통합된 현실. 팔란티어의 타겟팅, Claude의 데이터 분석, 그리고 최종 발사 결정은 인간이 내린다. AI 무기화의 현주소와 윤리적 논쟁을 분석한다."
+description: "팔란티어의 타겟팅, Claude의 데이터 분석, 인간의 최종 발사 결정. AI 무기화의 현주소와 윤리적 논쟁을 분석한다."
 featured_image: '/images/2026-03-05-AI-Military-Operation-Fierce-Fury/cover.jpg'
 ---
 

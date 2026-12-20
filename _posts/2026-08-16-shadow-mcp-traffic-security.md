@@ -2,7 +2,7 @@
 title: 'MCP 서버를 허용했는데 왜 보이지 않는가 — Shadow MCP 트래픽 보안'
 date: 2026-08-16 09:30:00
 categories: ["AI 에이전트"]
-description: 'MCP 요청은 일반 HTTPS 트래픽처럼 보일 수 있다. Shadow MCP가 생기는 이유와 클라이언트·네트워크·서버를 함께 통제하는 방법을 정리한다.'
+description: 'MCP 요청은 일반 HTTPS 트래픽처럼 보일 수 있다. Shadow MCP의 원인과 클라이언트·네트워크·서버 통제 방법을 정리한다.'
 featured_image: 'https://picsum.photos/seed/shadow-mcp-traffic-security/1600/900'
 tags: [mcp, ai-agent, zero-trust, network-security, json-rpc, cloudflare]
 ---

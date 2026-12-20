@@ -1,7 +1,7 @@
 ---
 title: 'BTC 자동매매 봇 10,000회 시뮬레이션 — AI 감성 분석과 양방향 DCA의 실전 성과'
 date: 2026-03-01 00:00:00
-description: 'BTC 자동매매 봇의 양방향 DCA 전략과 AI 감성 분석을 결합해 10,000회 이상 시뮬레이션한 결과를 공개합니다. 하락장에서도 수익을 내는 전략의 원리와 은행 대비 성과를 분석합니다.'
+description: '양방향 DCA 전략과 AI 감성 분석을 결합한 BTC 자동매매 봇의 10,000회 이상 시뮬레이션 결과와 은행 대비 성과를 분석합니다.'
 featured_image: '/images/2026-03-01-BTC-Trading-Bot-Simulation-Results/cover.jpg'
 tags: [trading-bot, bitcoin, simulation]
 ---

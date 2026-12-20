@@ -1,7 +1,7 @@
 ---
 title: 'Spring Data 2026: Redis Pub/Sub 어노테이션, MongoDB Bulk API의 진화'
 date: 2026-03-16 00:00:00
-description: 'Spring Data 2026.0.0 M2가 출시되었습니다. Redis Pub/Sub 어노테이션 리스너, MongoDB 멀티 컬렉션 Bulk Write, Type-Safe Property Paths 등 핵심 변경사항을 정리합니다.'
+description: 'Spring Data 2026.0.0 M2의 Redis Pub/Sub 어노테이션 리스너, MongoDB Bulk Write 등을 정리합니다.'
 featured_image: '/images/2026-03-16-Spring-Data-2026-Redis-PubSub-MongoDB-Bulk/cover.jpg'
 ---
 

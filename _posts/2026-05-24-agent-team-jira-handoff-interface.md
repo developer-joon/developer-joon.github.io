@@ -2,7 +2,7 @@
 title: 'AI 에이전트 팀 운영기 — Jira Issue를 업무 인수인계 인터페이스로 쓰기'
 date: 2026-05-24 15:00:00
 categories: ["AI 에이전트"]
-description: 'AI 에이전트를 여러 개 쓰기 시작하면 문제는 모델 성능보다 업무 인수인계와 상태 공유가 된다. Jira Issue를 에이전트와 사람의 공용 작업 객체로 사용하는 운영 방식을 정리한다.'
+description: '에이전트가 늘면 병목은 모델이 아니라 인수인계와 상태 공유다. Jira Issue를 사람과 에이전트의 공용 작업 객체로 쓰는 법을 정리한다.'
 featured_image: 'https://picsum.photos/seed/agent-team-jira-handoff-interface/1600/900'
 tags: [ai-agent, jira, claude-code, workflow, collaboration]
 ---

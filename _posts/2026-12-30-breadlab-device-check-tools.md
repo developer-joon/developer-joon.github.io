@@ -2,7 +2,7 @@
 title: '브라우저로 하는 기기 점검: 카메라·마이크, 키보드, 모니터, 화면 녹화, 게임패드 테스트 도구'
 date: 2026-12-30 09:00:00 +0900
 categories: ["개발/도구"]
-description: 'Bread Lab Tools에 기기 점검 도구 다섯 개를 추가했다. 카메라·마이크, 키보드, 모니터 불량화소, 화면 녹화, 게임패드 테스트를 설치 없이 브라우저에서 하고, 영상·소리·입력은 서버로 보내지 않는다.'
+description: '카메라·마이크, 키보드, 모니터 불량화소, 화면 녹화, 게임패드를 설치 없이 점검한다. 영상·소리·입력은 서버로 보내지 않는다.'
 tags: [BreadLabTools, 웹캠테스트, 키보드테스트, 불량화소, 화면녹화, 게임패드, WebAPI]
 featured_image: 'https://picsum.photos/seed/2026-12-30-breadlab-device-check-tools/1600/900'
 ---

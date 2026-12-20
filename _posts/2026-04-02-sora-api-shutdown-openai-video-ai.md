@@ -1,7 +1,7 @@
 ---
 title: 'OpenAI Sora API 중단 — 비디오 AI 전략 재편의 신호탄'
 date: 2026-04-02 00:00:00
-description: '2026년 3월 24일, OpenAI가 Sora API 중단을 발표했습니다. 상업적 한계, 컴퓨팅 비용 부담, 비디오 AI 시장 재편 속에서 OpenAI의 전략 변화와 산업 전반의 영향을 분석합니다.'
+description: '2026년 3월 24일 발표된 Sora API 중단의 배경인 상업적 한계와 컴퓨팅 비용, 비디오 AI 시장에 미칠 영향을 분석합니다.'
 featured_image: 'https://picsum.photos/seed/sora-api-shutdown-openai-video-ai/1600/900'
 tags: [ai, openai, video-ai, sora]
 ---

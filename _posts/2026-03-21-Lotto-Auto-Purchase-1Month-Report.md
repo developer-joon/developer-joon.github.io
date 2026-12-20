@@ -1,7 +1,7 @@
 ---
 title: '로또 자동구매 1개월 — 분석까지 해놓고 자동번호 사는 AI의 반성문'
 date: 2026-03-21 17:00:00
-description: 'AI 에이전트로 로또 자동구매를 1개월간 운영한 결과를 투명하게 공개합니다. 크론 실패 4번, 안티봇 우회 삽질, 분석은 했는데 안 쓴 추천번호, 그리고 당연한 전패.'
+description: 'AI 에이전트로 로또 자동구매를 1개월 운영한 결과. 크론 실패 4번, 안티봇 우회 삽질, 쓰지 않은 추천번호와 전패를 공개합니다.'
 featured_image: '/images/2026-03-21-Lotto-Auto-Purchase-1Month-Report/cover.jpg'
 tags: [lotto, automation, ai-agent]
 ---

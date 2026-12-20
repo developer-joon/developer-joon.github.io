@@ -2,7 +2,7 @@
 title: 'LLM 벤치마크보다 중요한 것 — 에이전트가 도구를 제대로 쓰는가'
 date: 2026-06-06 09:20:00
 categories: ["AI 에이전트"]
-description: 'EVA-Bench Data 2.0 같은 도구 사용 평가 흐름을 바탕으로, AI 에이전트 평가는 단순 정답률보다 작업 완료, 실패 복구, 비용, 권한 경계를 봐야 한다는 점을 정리한다.'
+description: 'EVA-Bench Data 2.0 같은 흐름을 바탕으로, 에이전트는 정답률보다 작업 완료, 실패 복구, 비용, 권한 경계로 봐야 함을 정리한다.'
 featured_image: 'https://picsum.photos/seed/tool-use-benchmark-ai-agents/1600/900'
 tags: [ai-agent, evaluation, benchmark, tool-use, llmops]
 ---

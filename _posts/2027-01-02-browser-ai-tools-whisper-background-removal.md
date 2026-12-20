@@ -2,7 +2,7 @@
 title: '업로드 없이 브라우저에서 돌리는 AI 도구 3가지: 글 다듬기, 음성 받아쓰기, 배경 지우기'
 date: 2027-01-02 09:00:00 +0900
 categories: ["개발/도구"]
-description: 'WebLLM과 Transformers.js로 글 다듬기, Whisper 음성 받아쓰기, 이미지 배경 지우기를 브라우저 안에서만 처리하는 도구를 만들었다. 동작 방식과 모델 선택, 한계를 정리한다.'
+description: 'WebLLM과 Transformers.js로 글 다듬기, Whisper 받아쓰기, 배경 지우기를 브라우저에서 처리하고 한계를 정리한다.'
 tags: [WebGPU, WebLLM, TransformersJS, Whisper, 배경제거, 온디바이스AI, 브라우저]
 featured_image: 'https://picsum.photos/seed/2027-01-02-browser-ai-tools-whisper-background-removal/1600/900'
 ---

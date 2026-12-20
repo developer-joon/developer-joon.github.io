@@ -1,7 +1,7 @@
 ---
 title: '에이전트 팀으로 리듬게임을 하루만에 만든 이야기'
 date: 2026-03-14 00:00:00
-description: 'Claude Code 에이전트 팀(아키텍트, 백엔드, 프론트엔드, DevOps, QA 등 8개 역할)을 구성해서 웹 리듬게임 "Bread Rhythm"을 24시간 만에 개발하고 배포한 실제 경험을 공유합니다. React + Go + K8s 풀스택 개발 과정과 에이전트 협업 노하우를 담았습니다.'
+description: 'Claude Code 에이전트 8개 역할로 팀을 꾸려 웹 리듬게임을 24시간 만에 개발·배포한 React + Go + K8s 경험을 공유합니다.'
 featured_image: '/images/2026-03-14-Agent-Team-Rhythm-Game-One-Day/cover.jpg'
 ---
 

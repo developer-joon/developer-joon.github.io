@@ -1,7 +1,7 @@
 ---
 title: 'Lightpanda — Zig로 만든 AI 전용 헤드리스 브라우저가 Chrome을 대체할 수 있을까?'
 date: 2026-03-21 09:00:00
-description: 'Lightpanda는 Zig로 처음부터 새로 만든 헤드리스 브라우저입니다. Chrome보다 11배 빠르고 메모리 9배 적게 쓰는 이 프로젝트가 AI 에이전트 시대에 왜 주목받는지 분석합니다.'
+description: 'Zig로 새로 만든 헤드리스 브라우저 Lightpanda. Chrome보다 11배 빠르고 메모리는 9배 적게 쓰는 이유와 의미를 분석합니다.'
 featured_image: '/images/2026-03-21-Lightpanda-Zig-Headless-Browser-AI/cover.jpg'
 tags: [browser, zig, ai-agent, open-source]
 ---

@@ -1,7 +1,7 @@
 ---
 title: "AI로 코드 재작성해서 라이선스 변경? — Copyleft의 종말이 올 수도 있다"
 date: 2026-03-05 19:10:00
-description: "chardet 프로젝트의 LGPL→MIT 라이선스 변경 시도와 AI 저작권 불인정 판결이 만들어낸 법적 패러독스. Copyleft는 살아남을 수 있을까?"
+description: "chardet의 LGPL→MIT 라이선스 변경 시도와 AI 저작권 불인정 판결이 만든 법적 패러독스. Copyleft는 살아남을까?"
 featured_image: '/images/2026-03-05-AI-Relicensing-Copyleft-Crisis/cover.jpg'
 ---
 

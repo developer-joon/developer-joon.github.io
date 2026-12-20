@@ -1,7 +1,7 @@
 ---
 title: 'AI 코딩 에이전트 전쟁 — 2026년 3월 GitHub 트렌딩 분석'
 date: 2026-03-24 00:00:00
-description: '2026년 3월 셋째 주 GitHub 트렌딩을 분석한 결과, AI 코딩 에이전트 도구 전성시대가 본격화되고 있습니다. superpowers, everything-claude-code, deepagents 등 에이전트 하네스 프레임워크부터 MiroFish, TradingAgents 같은 예측/트레이딩 AI, claude-hud, context-hub 등 개발자 경험 도구까지, 주간 수만 스타를 받은 프로젝트들을 심층 분석합니다.'
+description: '3월 셋째 주 GitHub 트렌딩 분석. superpowers, deepagents 등 에이전트 하네스부터 개발자 경험 도구까지 짚어봅니다.'
 featured_image: '/images/2026-03-24-GitHub-Trending-AI-Coding-Agents-March/cover.jpg'
 tags: ai-agent github open-source developer-tools
 ---

@@ -1,7 +1,7 @@
 ---
 title: 'Gleam으로 시작하는 타입 안전 함수형 프로그래밍'
 date: 2026-03-14 01:00:00
-description: 'Gleam은 Erlang VM 위에서 동작하는 타입 안전 함수형 언어입니다. Elixir의 확장성과 OCaml의 타입 시스템을 결합하면서도 낮은 학습 곡선을 자랑합니다. 함수형 프로그래밍 입문자와 Erlang 생태계 개발자 모두를 위한 가이드.'
+description: 'Erlang VM 위의 타입 안전 함수형 언어 Gleam. Elixir의 확장성과 OCaml의 타입 시스템을 결합한 언어를 소개합니다.'
 featured_image: 'https://picsum.photos/seed/Gleam-Type-Safe-Functional-Programming/1600/900'
 ---
 

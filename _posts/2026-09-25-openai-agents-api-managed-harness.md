@@ -2,7 +2,7 @@
 title: 'OpenAI Agents API와 관리형 Harness — 에이전트 운영 경계를 다시 그리는 법'
 date: 2026-09-25 07:00:00 +0900
 categories: ["AI 에이전트"]
-description: 'OpenAI Agents API의 관리형 harness가 맡는 세션·오케스트레이션·복구의 경계와 환경 선택, 권한, 관찰 가능성, 데이터 보존, build-vs-buy 판단을 운영 관점에서 분석한다.'
+description: 'OpenAI Agents API 관리형 harness의 세션·복구 경계와 권한, 관찰 가능성, build-vs-buy 판단을 분석한다.'
 featured_image: 'https://picsum.photos/seed/openai-agents-api-managed-harness/1600/900'
 tags: [openai, agents-api, ai-agent, managed-harness, mcp, agent-operations]
 ---

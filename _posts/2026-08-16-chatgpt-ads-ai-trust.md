@@ -2,7 +2,7 @@
 title: 'AI 답변 옆 광고는 검색 광고와 무엇이 다른가'
 date: 2026-08-16 11:00:00
 categories: ["AI 뉴스/시장분석"]
-description: 'OpenAI의 ChatGPT 광고 테스트를 계기로 대화형 AI에서 광고와 답변의 독립성, 추천 편향, 민감정보, 무료·유료 제품 차등 문제를 분석한다.'
+description: 'ChatGPT 광고 테스트를 계기로 대화형 AI에서 광고와 답변의 독립성, 추천 편향, 민감정보, 무료·유료 차등 문제를 분석한다.'
 featured_image: 'https://picsum.photos/seed/chatgpt-ads-ai-trust/1600/900'
 tags: [chatgpt, advertising, ai-product, privacy, trust, openai, product-design]
 ---

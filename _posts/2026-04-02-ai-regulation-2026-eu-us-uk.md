@@ -1,7 +1,7 @@
 ---
 title: '2026년 AI 규제 가속: EU AI Act 첫 공식 조사부터 미국 주법까지'
 date: 2026-04-02 00:00:00
-description: '2026년 3월 AI 규제가 급격히 가속되고 있습니다. EU AI Act 첫 공식 조사, 미국 3개 주 AI 투명성법, 영국 AI 안전성 평가까지 글로벌 AI 규제 동향을 총정리합니다.'
+description: 'EU AI Act 첫 공식 조사, 미국 3개 주 AI 투명성법, 영국 AI 안전성 평가까지 2026년 3월 글로벌 AI 규제 동향을 정리합니다.'
 featured_image: '/images/2026-04-02-ai-regulation-2026-eu-us-uk/cover.jpg'
 tags: [ai, regulation, ai-policy]
 ---

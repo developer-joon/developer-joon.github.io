@@ -2,7 +2,7 @@
 title: 'Jira Issue로 요구사항 분석하기 — 에이전트가 바로 코딩하지 않게 만드는 방법'
 date: 2026-05-24 17:00:00
 categories: ["AI 에이전트"]
-description: 'AI 에이전트에게 Jira Issue를 주고 바로 구현시키면 누락과 오해가 생긴다. 명시 요구사항, 암묵 요구사항, 완료 기준, 리스크, 열린 질문을 먼저 분리하는 분석 인터페이스를 정리한다.'
+description: '이슈를 받자마자 구현하면 누락이 생긴다. 명시·암묵 요구사항, 완료 기준, 리스크, 열린 질문을 먼저 분리하는 분석 방식을 정리한다.'
 featured_image: 'https://picsum.photos/seed/jira-requirements-analysis-for-agents/1600/900'
 tags: [jira, requirements, ai-agent, claude-code, software-development]
 ---

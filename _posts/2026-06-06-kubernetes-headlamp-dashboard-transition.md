@@ -2,7 +2,7 @@
 title: 'Kubernetes Dashboard에서 Headlamp로 — 운영 UI 전환이 말해주는 것'
 date: 2026-06-06 10:40:00
 categories: ["개발/인프라"]
-description: 'Kubernetes 공식 블로그의 Dashboard에서 Headlamp로의 전환 흐름을 바탕으로, 클러스터 운영 UI는 단순 조회 도구가 아니라 권한, 확장성, 멀티클러스터 운영 모델을 담는 인터페이스라는 점을 정리한다.'
+description: 'Headlamp 전환 흐름을 바탕으로, 클러스터 운영 UI가 권한, 확장성, 멀티클러스터 운영 모델을 담는 인터페이스임을 정리한다.'
 featured_image: 'https://picsum.photos/seed/kubernetes-headlamp-dashboard-transition/1600/900'
 tags: [kubernetes, headlamp, dashboard, devops, platform-engineering]
 ---

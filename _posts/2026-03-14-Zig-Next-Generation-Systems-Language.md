@@ -1,7 +1,7 @@
 ---
 title: 'Zig: C/C++를 대체할 차세대 시스템 언어'
 date: 2026-03-14 00:00:00
-description: 'Zig 언어의 특징과 철학을 알아보고, Bun, Lightpanda, TigerBeetle 등 실전 사례를 통해 왜 C/C++ 개발자들이 주목하는지 살펴봅니다. Zero-cost 추상화와 메모리 안전성을 동시에 제공하는 Zig의 혁신을 경험하세요.'
+description: 'Bun, Lightpanda, TigerBeetle 등 실전 사례로 Zig의 특징과 철학, C/C++ 개발자들이 주목하는 이유를 살펴봅니다.'
 featured_image: '/images/2026-03-14-Zig-Next-Generation-Systems-Language/cover.jpg'
 ---
 

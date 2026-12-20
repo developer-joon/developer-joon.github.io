@@ -1,7 +1,7 @@
 ---
 title: 'LLM API 실전 활용: RAG 파이프라인으로 나만의 AI 서비스 만들기와 운영 전략'
 date: 2026-02-19 00:00:00
-description: 'RAG 아키텍처 설계부터 벡터 DB(ChromaDB·Pinecone) 연동, 임베딩·청킹 전략, LangChain 파이프라인, 프롬프트 엔지니어링까지 나만의 LLM 기반 AI 서비스를 운영하는 실전 가이드입니다.'
+description: 'RAG 설계, ChromaDB·Pinecone 연동, 임베딩·청킹 전략, LangChain 파이프라인까지 LLM 서비스 운영 실전 가이드입니다.'
 featured_image: '/images/2026-02-19-LLM-RAG-Pipeline-Guide/cover.jpg'
 ---
 

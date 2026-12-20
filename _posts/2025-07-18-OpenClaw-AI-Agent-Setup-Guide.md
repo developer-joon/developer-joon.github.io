@@ -1,7 +1,7 @@
 ---
 title: 'OpenClaw 완벽 가이드: 리눅스 서버에 나만의 AI 비서 구축하기'
 date: 2025-07-18 00:00:00
-description: 'OpenClaw를 리눅스 서버에 설치하고, Telegram 연동부터 브라우저 자동화, 크론 작업까지 설정하는 실전 가이드입니다. 24시간 돌아가는 개인 AI 비서를 직접 만들어봅시다.'
+description: 'OpenClaw를 리눅스 서버에 설치해 Telegram 연동, 브라우저 자동화, 크론 작업까지 설정하는 실전 가이드입니다.'
 featured_image: '/images/openclaw-guide-cover.jpg'
 tags: [ai-agent, 수익실험]
 ---

@@ -1,7 +1,7 @@
 ---
 title: 'Spring WebFlux로 리액티브 API 구축하기: 논블로킹의 모든 것'
 date: 2026-02-19 00:00:00
-description: 'Spring WebFlux와 Reactive Streams를 활용한 논블로킹 API 구축 방법을 알아봅니다. Mono/Flux, WebClient, R2DBC, 배압 처리와 Spring MVC 대비 성능 비교까지 실전 예시와 함께 정리했습니다.'
+description: 'Mono/Flux, WebClient, R2DBC, 배압 처리와 Spring MVC 대비 성능까지 WebFlux 논블로킹 API를 정리했습니다.'
 featured_image: '/images/2026-02-19-Spring-WebFlux-Reactive-API/cover.jpg'
 ---
 

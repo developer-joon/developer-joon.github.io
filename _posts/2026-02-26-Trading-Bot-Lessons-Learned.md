@@ -1,7 +1,7 @@
 ---
 title: '트레이딩봇 만들면서 배운 것들 - DCA 물타기와 방어정책이 싸우던 날'
 date: 2026-02-26 00:00:00
-description: '암호화폐 자동매매 트레이딩봇을 직접 만들면서 겪은 삽질기. DCA 6단계 물타기 전략 설계, 방어정책과의 충돌 해결, PAPER 모드 첫 주 결과까지 실제 경험을 솔직하게 정리했습니다.'
+description: '암호화폐 트레이딩봇을 만들며 DCA 6단계 물타기 전략과 방어정책의 충돌을 해결한 과정, PAPER 모드 첫 주 결과를 정리했습니다.'
 featured_image: '/images/2026-02-26-Trading-Bot-Lessons-Learned/cover.jpg'
 tags: [trading-bot, 수익실험, 삽질기]
 ---

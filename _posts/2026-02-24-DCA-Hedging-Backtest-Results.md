@@ -1,7 +1,7 @@
 ---
 title: 'DCA + 헤징 백테스트 결과 공개 — 6개월 데이터로 검증한 암호화폐 자동매매 전략'
 date: 2026-02-24 00:00:00
-description: 'DCA 물타기 전략과 선물 헤징을 결합한 암호화폐 자동매매봇의 6개월 백테스트 결과를 공개합니다. Buy&Hold 대비 +49%p 초과수익, MDD 62%→2.3% 감소를 달성한 전략 분석.'
+description: 'DCA 물타기와 선물 헤징을 결합한 자동매매봇의 6개월 백테스트 결과, Buy&Hold 대비 +49%p 초과수익을 분석합니다.'
 featured_image: '/images/2026-02-24-DCA-Hedging-Backtest-Results/cover.jpg'
 tags: [trading-bot, 수익실험]
 ---

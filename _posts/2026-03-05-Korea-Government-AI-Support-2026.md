@@ -1,7 +1,7 @@
 ---
 title: '한국 정부 AI 올인: 92억 오픈소스 + GPU 4000장, 개발자가 활용하는 법'
 date: 2026-03-05 00:00:00
-description: '2026년 3월 한국 정부의 AI 지원 정책 총정리. 92억 오픈소스 SW 사업, GPU 4000장 공급, AI 인재양성까지 — 개발자가 실질적으로 활용하는 방법을 안내합니다.'
+description: '2026년 3월 한국 정부 AI 지원 정책 총정리. 92억 오픈소스 사업, GPU 4000장 공급을 개발자가 활용하는 법을 안내합니다.'
 featured_image: '/images/2026-03-05-Korea-Government-AI-Support-2026/cover.jpg'
 ---
 

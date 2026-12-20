@@ -1,7 +1,7 @@
 ---
 title: 'Kubernetes v1.36 프리뷰: Ingress NGINX 은퇴와 Gateway API 마이그레이션 준비'
 date: 2026-04-02 00:00:00
-description: 'Kubernetes v1.36의 주요 변경사항을 살펴봅니다. Ingress NGINX 은퇴, externalIPs 폐기, Gateway API 전환, DRA 개선 등 실무에 미치는 영향과 마이그레이션 전략을 안내합니다.'
+description: 'Ingress NGINX 은퇴, externalIPs 폐기, Gateway API 전환 등 v1.36 변경사항과 마이그레이션 전략을 안내합니다.'
 featured_image: '/images/2026-04-02-kubernetes-v136-sneak-peek/cover.jpg'
 tags: [kubernetes, devops, cloud-native]
 ---

@@ -1,7 +1,7 @@
 ---
 title: 'Gemini 3.1 Pro 심층 분석: 16개 벤치마크 중 13개 1위 달성한 Google의 AI 역습'
 date: 2026-04-02 01:00:00
-description: '2026년 2월 20일 출시된 Gemini 3.1 Pro의 벤치마크 성능, 가격 경쟁력, 멀티모달 능력을 분석합니다. 750만 MAU 돌파, ARC-AGI-2 77.1% 달성, GPT-5.2/Claude Opus 4.6와의 상세 비교.'
+description: 'ARC-AGI-2 77.1%를 달성한 Gemini 3.1 Pro의 벤치마크, 가격, 멀티모달 능력을 GPT-5.2와 비교 분석합니다.'
 featured_image: 'https://picsum.photos/seed/gemini-31-ultra-analysis/1600/900'
 tags: [ai, google, llm]
 ---

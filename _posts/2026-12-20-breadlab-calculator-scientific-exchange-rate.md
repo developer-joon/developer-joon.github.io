@@ -2,7 +2,7 @@
 title: '브라우저 공학 계산기와 환율 계산기를 만들었다: eval 없이 수식 파서 직접 짜기'
 date: 2026-12-20 09:00:00 +0900
 categories: ["개발/도구"]
-description: 'Bread Lab Tools에 공학 계산기, 메모리·계산 기록, 원화 환율 계산기를 한 페이지로 추가했다. eval을 쓰지 않고 수식 파서를 직접 만든 이유와 환율 데이터의 한계를 정리한다.'
+description: 'Bread Lab Tools에 공학 계산기와 원화 환율 계산기를 추가했다. eval 없이 수식 파서를 짠 이유와 환율 데이터 한계를 정리한다.'
 tags: [BreadLabTools, 계산기, 공학계산기, 환율계산기, JavaScript, 파서]
 featured_image: 'https://picsum.photos/seed/2026-12-20-breadlab-calculator-scientific-exchange-rate/1600/900'
 ---

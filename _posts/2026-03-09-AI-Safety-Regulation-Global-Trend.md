@@ -1,7 +1,7 @@
 ---
 title: 'AI 안전 규제, 2026년 전 세계가 움직인다 — 소송에서 법안까지 총정리'
 date: 2026-03-09 10:00:00
-description: '제미나이 소송, EU AI Act 본격 시행, 미국 주별 규제 확산까지. 2026년 AI 안전 규제의 글로벌 동향을 정리하고, 개발자와 기업이 준비해야 할 것을 분석한다.'
+description: '제미나이 소송, EU AI Act 시행, 미국 주별 규제까지 2026년 AI 안전 규제 동향과 개발자가 준비할 것을 정리한다.'
 featured_image: '/images/2026-03-09-AI-Safety-Regulation-Global-Trend/cover.jpg'
 ---
 

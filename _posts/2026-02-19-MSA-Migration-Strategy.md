@@ -1,7 +1,7 @@
 ---
 title: '모놀리스에서 마이크로서비스로: MSA 전환 실전 전략'
 date: 2026-02-19 00:00:00
-description: '모놀리식 아키텍처에서 마이크로서비스(MSA)로 전환하는 실전 전략을 소개합니다. 스트랭글러 패턴, 도메인 분리, API Gateway, 서비스 메시, 분산 트레이싱, Circuit Breaker까지 단계별로 정리했습니다.'
+description: '스트랭글러 패턴, 도메인 분리, API Gateway, 서비스 메시, Circuit Breaker까지 MSA 전환 전략을 단계별로 정리했습니다.'
 featured_image: '/images/2026-02-19-MSA-Migration-Strategy/cover.jpg'
 ---
 

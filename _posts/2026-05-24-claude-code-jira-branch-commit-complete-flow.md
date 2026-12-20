@@ -2,7 +2,7 @@
 title: 'Claude Code Jira 플러그인 개발기 — 이슈번호로 브랜치 만들고 개발 완료까지 연결하기'
 date: 2026-05-24 18:00:00
 categories: ["AI 에이전트"]
-description: 'Jira 플러그인은 개발 방식을 강제하지 않아야 한다. 대신 이슈번호로 브랜치를 만들고, 개발 시작을 기록하고, 커밋과 개발 완료까지 연결하는 작업 라이프사이클을 표준화해야 한다.'
+description: '개발 방식은 강제하지 않되, 이슈번호 브랜치 생성부터 개발 시작 기록, 커밋, 개발 완료까지 작업 라이프사이클을 표준화하는 법을 정리한다.'
 featured_image: 'https://picsum.photos/seed/claude-code-jira-branch-commit-complete-flow/1600/900'
 tags: [claude-code, jira, git, ai-agent, workflow]
 ---

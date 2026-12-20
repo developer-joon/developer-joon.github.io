@@ -2,7 +2,7 @@
 title: 'AI 에이전트의 테스트 결과를 Jira에 남기는 법 — 재현 가능한 업무 로그 만들기'
 date: 2026-05-24 19:00:00
 categories: ["AI 에이전트"]
-description: 'AI 에이전트가 코드를 수정한 뒤 테스트 결과를 대화창에만 남기면 재현성이 떨어진다. Jira에 실행 명령, 결과, 실패 원인, 남은 리스크를 구조화해 남기는 방식을 정리한다.'
+description: '테스트 결과를 대화창에만 남기면 재현성이 떨어진다. 실행 명령, 결과, 실패 원인, 남은 리스크를 Jira에 구조화해 남기는 법을 정리한다.'
 featured_image: 'https://picsum.photos/seed/ai-agent-test-results-in-jira/1600/900'
 tags: [ai-agent, jira, testing, claude-code, qa]
 ---

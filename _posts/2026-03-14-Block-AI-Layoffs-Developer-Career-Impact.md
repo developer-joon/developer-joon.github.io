@@ -1,7 +1,7 @@
 ---
 title: 'AI 자동화로 직원 40% 해고 — Block(스퀘어) 사태가 개발자에게 시사하는 것'
 date: 2026-03-14 00:00:00
-description: 'Jack Dorsey의 Block(구 Square)이 AI 자동화를 이유로 직원 40%를 해고한 사건을 분석하고, 개발자 커리어에 미치는 영향과 AI 시대 생존 전략을 제시합니다.'
+description: 'Jack Dorsey의 Block이 AI 자동화를 이유로 직원 40%를 해고한 사건을 분석하고 개발자의 AI 시대 생존 전략을 제시합니다.'
 featured_image: '/images/2026-03-14-Block-AI-Layoffs-Developer-Career-Impact/cover.jpg'
 ---
 

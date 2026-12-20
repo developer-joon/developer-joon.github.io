@@ -1,7 +1,7 @@
 ---
 title: 'MCP 서버 직접 만들기 — Python과 TypeScript로 첫 서버 구축'
 date: 2026-02-20 00:00:00
-description: 'MCP 서버를 Python FastMCP와 TypeScript SDK로 직접 구축하는 실습 가이드. Tools, Resources, Prompts 구현법과 디버깅 팁까지.'
+description: 'Python FastMCP와 TypeScript SDK로 MCP 서버를 만들며 Tools, Resources, Prompts 구현법을 다룹니다.'
 featured_image: '/images/2026-02-20-MCP-Build-Server-Python-TypeScript/cover.jpg'
 ---
 

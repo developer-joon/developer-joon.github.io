@@ -1,7 +1,7 @@
 ---
 title: 'AI 코딩 어시스턴트 200% 활용법: GitHub Copilot, Cursor, Claude Code 실전 비교'
 date: 2026-02-19 00:00:00
-description: 'GitHub Copilot, Cursor, Claude Code 3대 AI 코딩 도구를 가격·성능·특징별로 비교하고, 생산성 3배 높이는 실전 꿀팁과 프롬프트 작성법, Before/After 워크플로우를 정리했습니다.'
+description: 'GitHub Copilot, Cursor, Claude Code를 가격·성능·특징별로 비교하고 생산성을 높이는 프롬프트 작성법을 정리했습니다.'
 featured_image: '/images/2026-02-19-AI-Coding-Assistant-Ultimate-Guide/cover.jpg'
 ---
 

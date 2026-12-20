@@ -1,7 +1,7 @@
 ---
 title: 'TypeScript 6.0 RC 분석: ES5 폐기와 TypeScript 7.0 Go 포트 준비'
 date: 2026-04-02 00:00:00
-description: 'TypeScript 6.0 RC의 주요 변경사항과 breaking changes를 분석합니다. ES5 deprecated, strict 기본값, baseUrl 폐기, types 기본값 변경 등 TypeScript 7.0 Go 네이티브 포트를 위한 전환 전략을 안내합니다.'
+description: 'ES5 폐기, strict 기본값, baseUrl 폐기 등 6.0 RC의 주요 변경과 7.0 Go 포트 대비 전환 전략을 안내합니다.'
 featured_image: 'https://picsum.photos/seed/typescript-6-rc-migration-guide/1600/900'
 tags: [typescript, frontend, javascript]
 ---

@@ -1,7 +1,7 @@
 ---
 title: 'AI 에이전트로 로또 자동구매 삽질기 - 안티봇 우회부터 MutationObserver까지'
 date: 2026-02-24 00:00:00
-description: 'AI 에이전트로 동행복권 로또6/45 자동구매를 시도하며 겪은 삽질기. 안티봇 감지 우회, 동적 DOM 변화 대응, MutationObserver 해결 과정을 경험 기반으로 정리했습니다.'
+description: 'AI 에이전트로 동행복권 로또6/45 자동구매를 시도하며 안티봇 우회와 MutationObserver로 해결한 과정을 정리했습니다.'
 featured_image: '/images/2026-02-24-Lotto-Auto-Purchase-AI-Agent/cover.jpg'
 tags: [lotto, 수익실험]
 ---

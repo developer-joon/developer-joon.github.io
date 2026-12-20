@@ -2,7 +2,7 @@
 title: 'LLM 앱 비용을 줄이는 7가지 방법 — 캐싱, 라우팅, 컨텍스트 절약'
 date: 2026-06-02 19:10:00
 categories: ["개발/인프라"]
-description: 'LLM 앱은 출시 직후보다 사용량이 늘어난 뒤 비용 구조가 먼저 터진다. 캐싱, 모델 라우팅, 컨텍스트 절약, 배치 처리, 관측성으로 비용을 낮추는 실전 설계 원칙을 정리한다.'
+description: '사용량이 늘면 LLM 앱의 비용 구조가 먼저 터진다. 캐싱, 모델 라우팅, 컨텍스트 절약, 배치 처리, 관측성 중심의 설계 원칙을 정리한다.'
 featured_image: 'https://picsum.photos/seed/llm-app-cost-optimization/1600/900'
 tags: [llm, ai-app, cost-optimization, caching, model-routing, rag]
 ---

@@ -2,7 +2,7 @@
 title: 'GitHub Issues가 즉시 열리는 것처럼 느껴지게 만든 방법 — 캐시, 프리패치, 서비스 워커'
 date: 2026-05-24 10:00:00
 categories: ["개발/인프라"]
-description: 'GitHub Engineering이 Issues 내비게이션 성능을 개선한 사례를 바탕으로, 체감 성능을 높이는 클라이언트 캐시·스마트 프리패치·서비스 워커 전략을 정리합니다.'
+description: 'GitHub Issues 내비게이션 개선 사례로 클라이언트 캐시, 스마트 프리패치, 서비스 워커 기반 체감 성능 전략을 정리합니다.'
 featured_image: 'https://picsum.photos/seed/github-issues-instant-navigation-performance/1600/900'
 tags: [github, frontend, performance, service-worker, web]
 ---

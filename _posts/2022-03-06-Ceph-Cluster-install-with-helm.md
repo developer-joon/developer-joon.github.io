@@ -1,7 +1,7 @@
 ---
 title: '[Kubernets] Ceph Cluster install with helm'
 date: 2022-03-06 00:00:00
-description: '쿠버네티스에 가상스토리지를 구성하는 방법에 대해 알아보도록 하겠습니다. 쿠버네티스에서 영구 저장하가 위해선 PV(persistent volume)를 생성해야하는데 싱글노드일땐 호스트 마운트로 사용해도 무관하지만. 멀티노드일땐 가상스토리지는 필수로 사용하는게 좋습니다. 이번에 온프레미스 멀티노드로 쿠버네티스를 구성하였고, ceph(가상스토리지)를 설치를 진행해보았습니다. 공식문서에서 제공하는 가이드 방식은 yaml파일 하나씩 쿠버네티스에 배포하는방식을 설명하지만 helm을 통해 더욱 쉽게 배포를 진행해보겠습니다. '
+description: '온프레미스 멀티노드 쿠버네티스에 PV용 가상스토리지 Ceph를 helm으로 쉽게 설치하는 방법을 알아보겠습니다.'
 featured_image: '/images/sauerland-g27a304e52_1920.jpg'
 ---
 

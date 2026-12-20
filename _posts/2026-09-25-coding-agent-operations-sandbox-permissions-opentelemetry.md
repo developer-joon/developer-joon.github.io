@@ -2,7 +2,7 @@
 title: '코딩 에이전트 운영 통제: Sandbox·권한·OTel·Proof of Presence'
 date: 2026-09-25 09:00:00 +0900
 categories: ["AI 에이전트"]
-description: 'GitHub Copilot의 sandbox, 관리형 권한, OpenTelemetry와 Proof of Presence를 연결해 실행·승인·감사를 설계하는 방법.'
+description: 'Copilot의 sandbox, 관리형 권한, OpenTelemetry, Proof of Presence로 실행·승인·감사를 설계하는 방법.'
 featured_image: 'https://picsum.photos/seed/coding-agent-operations-control-plane/1600/900'
 tags: [github-copilot, coding-agent, sandbox, opentelemetry, permissions, proof-of-presence, agent-security]
 ---
