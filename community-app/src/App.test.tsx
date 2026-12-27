@@ -168,6 +168,6 @@ describe('App', () => {
     expect(screen.queryByRole('region', { name: '계정 작업' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '글쓰기' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Google.*로그인/ })).not.toBeInTheDocument()
-    expect(within(screen.getByRole('banner')).getByRole('link', { name: '브레드랩' })).toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Ria & Seoa PaPa' })).toBeInTheDocument()
   })
 })
