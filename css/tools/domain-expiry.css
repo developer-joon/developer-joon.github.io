@@ -1,0 +1,12 @@
+/* 도메인 만료일 조회 */
+#de-input { min-height: 6em; }
+.de-card { margin-top: 1em; padding: 1em; border: 1px solid #e1e4e8; border-radius: 8px; background: #ffffff; }
+.de-card h3 { margin: 0 0 0.3em; font-size: 1.05em; word-break: break-all; }
+.de-card .tool-table th { text-align: left; font-weight: 600; white-space: nowrap; width: 6em; vertical-align: top; }
+.de-card .tool-table td { word-break: break-all; }
+.de-days { font-size: 1.3em; font-weight: 700; margin: 0 0 0.5em; }
+.de-days--ok { color: #1e8449; }
+.de-days--warn { color: #b9770e; }
+.de-days--danger, .de-days--expired { color: #c0392b; }
+.de-days--unknown { color: #777777; }
+#de-ics { margin-top: 1.25em; }
