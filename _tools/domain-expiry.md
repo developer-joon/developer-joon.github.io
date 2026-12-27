@@ -30,7 +30,7 @@ scripts:
 <button type="button" class="tool-btn tool-btn--ghost" id="de-ics-btn">캘린더 파일(.ics) 받기</button>
 </div>
 </div>
-<p class="tool-muted">조회 요청은 브라우저에서 IANA와 각 도메인 레지스트리의 RDAP 서버로 바로 갑니다. 브레드랩 서버는 거치지 않습니다. 마지막으로 조회한 도메인 목록만 이 브라우저(localStorage)에 남습니다.</p>
+<p class="tool-muted">조회 요청은 브라우저에서 IANA와 각 도메인 레지스트리의 RDAP 서버로 바로 갑니다. Bread Lab 서버는 거치지 않습니다. 마지막으로 조회한 도메인 목록만 이 브라우저(localStorage)에 남습니다.</p>
 </div>
 
 ## 사용법
