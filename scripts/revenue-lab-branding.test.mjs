@@ -311,8 +311,8 @@ test('index.html description names 수익실험실', () => {
   assert.match(indexFrontMatter.description, /수익실험실/u)
 })
 
-test('index.html visible hero heading is exactly 수익실험실', () => {
-  assert.equal(extractVisibleH1Text(readRepositoryFile('index.html'), 'index.html'), brandName)
+test('index.html visible hero heading is exactly the site name Ria & Seoa PaPa', () => {
+  assert.equal(extractVisibleH1Text(readRepositoryFile('index.html'), 'index.html'), 'Ria & Seoa PaPa')
 })
 
 test('_pages/lab.md uses 수익실험실 as its exact front-matter title', () => {
