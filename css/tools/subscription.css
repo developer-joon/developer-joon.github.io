@@ -1,0 +1,6 @@
+/* 구독료 계산기 */
+.sub-calc .sub-table th { text-align: left; font-weight: 600; }
+.sub-calc .sub-table td { vertical-align: middle; }
+.sub-calc .sub-remove { padding: 0.25em 0.7em; font-size: 0.85em; }
+.sub-calc #sub-list { overflow-x: auto; margin-top: 0.5em; }
+.labor-result .sub-gap { margin-top: 1.2em; }
