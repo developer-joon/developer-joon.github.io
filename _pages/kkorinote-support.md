@@ -2,7 +2,7 @@
 layout: kkorinote
 title: 꼬리노트 지원
 permalink: /kkorinote/support/
-canonical_url: https://breadlab.ai/kkorinote/support/
+canonical_url: https://www.breadlab.ai/kkorinote/support/
 description: 꼬리노트 문의 방법과 알림, iCloud, 가족 공유, 구매 복원, 데이터 및 광고 관련 도움말입니다.
 ---
 

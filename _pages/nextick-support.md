@@ -2,7 +2,7 @@
 layout: nextick
 title: Nextick 지원
 permalink: /nextick/support/
-canonical_url: https://breadlab.ai/nextick/support/
+canonical_url: https://www.breadlab.ai/nextick/support/
 description: Nextick의 로그인, 기기 동기화, 서버 푸시, 탈퇴, 데이터 받기와 커뮤니티 신고 도움말입니다.
 ---
 

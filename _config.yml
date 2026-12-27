@@ -1,4 +1,4 @@
-site: Ria & Seoa PaPa
+site: 브레드랩
 
 url: https://www.breadlab.ai
 baseurl: /
@@ -68,6 +68,14 @@ defaults:
       layout: "tool"
   - scope:
       path: "blog/page"
+    values:
+      sitemap: false
+  - scope:
+      path: "naver90af4e9fb27c046bc886d74649ecd586.html"
+    values:
+      sitemap: false
+  - scope:
+      path: "navera39375214f0c025dcf366d4e85cb849e.html"
     values:
       sitemap: false
 

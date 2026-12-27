@@ -2,7 +2,7 @@
 layout: kkorinote
 title: 꼬리노트 이용약관
 permalink: /kkorinote/terms/
-canonical_url: https://breadlab.ai/kkorinote/terms/
+canonical_url: https://www.breadlab.ai/kkorinote/terms/
 description: 꼬리노트 앱의 이용 조건, 구매, 의료 면책, 데이터 보관과 공유에 관한 안내입니다.
 ---
 

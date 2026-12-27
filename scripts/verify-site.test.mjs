@@ -26,26 +26,26 @@ test('post paragraphs wrap unbroken source URLs within the mobile viewport', asy
 })
 
 const shellTitles = new Map([
-  ['community/index.html', '<title>Community · Ria &amp; Seoa PaPa</title>'],
-  ['community/write/index.html', '<title>글쓰기 · Ria &amp; Seoa PaPa</title>'],
-  ['community/post/index.html', '<title>게시글 · Ria &amp; Seoa PaPa</title>'],
-  ['community/edit/index.html', '<title>글 수정 · Ria &amp; Seoa PaPa</title>'],
-  ['community/admin/reports/index.html', '<title>신고 관리 · Ria &amp; Seoa PaPa</title>'],
-  ['community/auth/callback/index.html', '<title>로그인 처리 · Ria &amp; Seoa PaPa</title>'],
+  ['community/index.html', '<title>Community · 브레드랩</title>'],
+  ['community/write/index.html', '<title>글쓰기 · 브레드랩</title>'],
+  ['community/post/index.html', '<title>게시글 · 브레드랩</title>'],
+  ['community/edit/index.html', '<title>글 수정 · 브레드랩</title>'],
+  ['community/admin/reports/index.html', '<title>신고 관리 · 브레드랩</title>'],
+  ['community/auth/callback/index.html', '<title>로그인 처리 · 브레드랩</title>'],
 ])
 
 const kkorinoteRoutes = [
-  ['kkorinote/index.html', '꼬리노트', 'https://breadlab.ai/kkorinote/', '반려동물의 투약·증상·병원 기록을 한곳에.'],
-  ['kkorinote/privacy/index.html', '꼬리노트 개인정보처리방침', 'https://breadlab.ai/kkorinote/privacy/', '개인정보의 국외 이전'],
-  ['kkorinote/terms/index.html', '꼬리노트 이용약관', 'https://breadlab.ai/kkorinote/terms/', 'Apple 표준 최종 사용자 사용권 계약'],
-  ['kkorinote/support/index.html', '꼬리노트 지원', 'https://breadlab.ai/kkorinote/support/', 'kkorinote.support@gmail.com'],
+  ['kkorinote/index.html', '꼬리노트', 'https://www.breadlab.ai/kkorinote/', '반려동물의 투약·증상·병원 기록을 한곳에.'],
+  ['kkorinote/privacy/index.html', '꼬리노트 개인정보처리방침', 'https://www.breadlab.ai/kkorinote/privacy/', '개인정보의 국외 이전'],
+  ['kkorinote/terms/index.html', '꼬리노트 이용약관', 'https://www.breadlab.ai/kkorinote/terms/', 'Apple 표준 최종 사용자 사용권 계약'],
+  ['kkorinote/support/index.html', '꼬리노트 지원', 'https://www.breadlab.ai/kkorinote/support/', 'kkorinote.support@gmail.com'],
 ]
 
 const nextickRoutes = [
-  ['nextick/index.html', 'Nextick', 'https://breadlab.ai/nextick/', '남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', ['시작일 또는 기준 날짜', '다른 사람이 올린 루틴', '내 루틴을 공유', '작성자를 팔로우', 'App Store 심사 중 · 출시 전']],
-  ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', 'https://breadlab.ai/nextick/privacy/', '개인정보의 국외 이전', ['법률 자문이 아니며', '대한민국에서 직접 운영', 'PostgreSQL', 'Apple', 'Google', '카카오', '이메일과 실명은 저장하지 않습니다', 'APNs 푸시 토큰', '즉시 삭제', '최대 30일', '내 데이터 받기', 'JSON', '만 16세', 'ATT', 'UMP', '제3자 제공·처리위탁', '계약 이행', '정당한 이익', '감독기관', '6개월']],
-  ['nextick/terms/index.html', 'Nextick 이용약관', 'https://breadlab.ai/nextick/terms/', 'Apple 표준 최종 사용자 사용권 계약', ['법률 자문이 아니며', '만 16세', '혐오·차별', '괴롭힘', '음란', '폭력', '스팸·광고', '개인정보 노출', '사기', '무관용', '이용자는 루틴·댓글·사용자를 신고하고 다른 이용자를 차단', '운영자는 신고를 검토하고 콘텐츠 숨김과 계정 정지', '이의 제기', '[신고]', '조건부 알림', '데이터 손실']],
-  ['nextick/support/index.html', 'Nextick 지원', 'https://breadlab.ai/nextick/support/', 'nextick.support@gmail.com', ['로그인이 안 돼요', '다른 기기에서 내 루틴이 안 보여요', '회원 탈퇴는 어떻게 하나요', '내 데이터를 받고 싶어요', 'JSON', '신고하거나 차단하려면', '운영 정책으로 중단됨', '이의 제기', '서버 푸시', '[신고]', '콘텐츠 주소 또는 이름']],
+  ['nextick/index.html', 'Nextick', 'https://www.breadlab.ai/nextick/', '남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', ['시작일 또는 기준 날짜', '다른 사람이 올린 루틴', '내 루틴을 공유', '작성자를 팔로우', 'App Store 심사 중 · 출시 전']],
+  ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', 'https://www.breadlab.ai/nextick/privacy/', '개인정보의 국외 이전', ['법률 자문이 아니며', '대한민국에서 직접 운영', 'PostgreSQL', 'Apple', 'Google', '카카오', '이메일과 실명은 저장하지 않습니다', 'APNs 푸시 토큰', '즉시 삭제', '최대 30일', '내 데이터 받기', 'JSON', '만 16세', 'ATT', 'UMP', '제3자 제공·처리위탁', '계약 이행', '정당한 이익', '감독기관', '6개월']],
+  ['nextick/terms/index.html', 'Nextick 이용약관', 'https://www.breadlab.ai/nextick/terms/', 'Apple 표준 최종 사용자 사용권 계약', ['법률 자문이 아니며', '만 16세', '혐오·차별', '괴롭힘', '음란', '폭력', '스팸·광고', '개인정보 노출', '사기', '무관용', '이용자는 루틴·댓글·사용자를 신고하고 다른 이용자를 차단', '운영자는 신고를 검토하고 콘텐츠 숨김과 계정 정지', '이의 제기', '[신고]', '조건부 알림', '데이터 손실']],
+  ['nextick/support/index.html', 'Nextick 지원', 'https://www.breadlab.ai/nextick/support/', 'nextick.support@gmail.com', ['로그인이 안 돼요', '다른 기기에서 내 루틴이 안 보여요', '회원 탈퇴는 어떻게 하나요', '내 데이터를 받고 싶어요', 'JSON', '신고하거나 차단하려면', '운영 정책으로 중단됨', '이의 제기', '서버 푸시', '[신고]', '콘텐츠 주소 또는 이름']],
 ]
 
 function kkorinoteFixture(title, canonical, coreCopy) {
@@ -66,12 +66,12 @@ async function put(root, relativePath, content = '') {
 async function makeValidArtifact() {
   const root = await mkdtemp(path.join(tmpdir(), 'verify-site-test-'))
   const routes = [
-    ['index.html', '<title>Ria & Seoa PaPa – 수익실험실</title>', 'https://www.breadlab.ai/', '<ul class="menu__list"><li><a class="menu__list__item__link js-no-ajax" href="/community/">Community</a></li></ul>'],
-    ['blog/index.html', '<title>Bread Lab 블로그 – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/', ''],
-    ['lab/index.html', '<title>수익실험실 – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/lab/', ''],
+    ['index.html', '<title>브레드랩 – 수익실험실</title>', 'https://www.breadlab.ai/', '<ul class="menu__list"><li><a class="menu__list__item__link js-no-ajax" href="/community/">Community</a></li></ul>'],
+    ['blog/index.html', '<title>Bread Lab 블로그 – 브레드랩</title>', 'https://www.breadlab.ai/blog/', ''],
+    ['lab/index.html', '<title>수익실험실 – 브레드랩</title>', 'https://www.breadlab.ai/lab/', ''],
 
-    ['blog/ceph-cluster-install-with-helm.html', '<title>[Kubernets] Ceph Cluster install with helm – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm', ''],
-    ['404.html', '<title>Page Not Found – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/404.html', ''],
+    ['blog/ceph-cluster-install-with-helm.html', '<title>[Kubernets] Ceph Cluster install with helm – 브레드랩</title>', 'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm', ''],
+    ['404.html', '<title>Page Not Found – 브레드랩</title>', 'https://www.breadlab.ai/404.html', ''],
   ]
   for (const [relativePath, title, canonical, body] of routes) {
     await put(root, relativePath, `<!doctype html><html><head>${title}<link rel="canonical" href="${canonical}"></head><body>${body}</body></html>`)
@@ -86,7 +86,7 @@ async function makeValidArtifact() {
     await put(root, relativePath, `${title}<script type="module" src="/community/assets/main-Qw12Er34.js"></script><img src="/community/assets/logo-Xy12Za34.png"><img srcset="/community/assets/logo-Xy12Za34.png 1x, https://cdn.example/logo.png 2x, data:image/png;base64,AA== 3x"><img src="https://cdn.example/logo.png"><img src="data:image/png;base64,AA==">`)
   }
   await put(root, snapshotPath, `<title>Published snapshot example | Breadlab 커뮤니티</title><link rel="canonical" href="${snapshotUrl}"><meta property="og:type" content="article"><meta property="og:url" content="${snapshotUrl}"><script type="application/ld+json">{"@type":"BlogPosting"}</script>`)
-  await put(root, 'privacy.html', '<title>개인정보처리방침 – Ria & Seoa PaPa</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 Google OAuth 로그인은 Supabase Auth를 사용합니다. 안정적인 provider subject는 인증 계층에서만 사용하고 공개 프로필에는 개인정보가 아닌 결정적 로그인 이름, 최대 120자의 Google 표시 이름, 최대 2,048자의 HTTPS 프로필 이미지 URL, 사용자 ID와 로그인 세션 정보를 처리합니다. 이메일과 provider access token 또는 refresh token은 공개 프로필에 저장하지 않습니다. 처리 완료 후 최대 3년')
+  await put(root, 'privacy.html', '<title>개인정보처리방침 – 브레드랩</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 Google OAuth 로그인은 Supabase Auth를 사용합니다. 안정적인 provider subject는 인증 계층에서만 사용하고 공개 프로필에는 개인정보가 아닌 결정적 로그인 이름, 최대 120자의 Google 표시 이름, 최대 2,048자의 HTTPS 프로필 이미지 URL, 사용자 ID와 로그인 세션 정보를 처리합니다. 이메일과 provider access token 또는 refresh token은 공개 프로필에 저장하지 않습니다. 처리 완료 후 최대 3년')
   await put(root, 'CNAME', 'www.breadlab.ai\n')
   await put(root, 'robots.txt', 'User-agent: *\nAllow: /\nSitemap: https://www.breadlab.ai/sitemap.xml\n')
   await put(root, 'sitemap.xml', [
@@ -223,7 +223,7 @@ test('Kkorinote rejects stale metadata and missing core copy', async () => {
   await withArtifact(async (root) => {
     const route = path.join(root, 'kkorinote/terms/index.html')
     const html = await readFile(route, 'utf8')
-    await writeFile(route, html.replace('꼬리노트 이용약관', '잘못된 제목').replace('https://breadlab.ai/kkorinote/terms/', 'https://www.breadlab.ai/stale/').replace('Apple 표준 최종 사용자 사용권 계약', ''))
+    await writeFile(route, html.replace('꼬리노트 이용약관', '잘못된 제목').replace('https://www.breadlab.ai/kkorinote/terms/', 'https://www.breadlab.ai/stale/').replace('Apple 표준 최종 사용자 사용권 계약', ''))
     const result = verify(root)
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /kkorinote\/terms\/index\.html.*(?:title|canonical|core copy)/i)
@@ -269,10 +269,10 @@ test('Kkorinote rejects a missing common footer link', async () => {
 
 test('Kkorinote source pages use exact routes, canonicals, layout, and approved copy', async () => {
   const sourceContracts = [
-    ['_pages/kkorinote-index.md', '/kkorinote/', 'https://breadlab.ai/kkorinote/', ['반려동물의 투약·증상·병원 기록을 한곳에.', '투약·접종 알림', '기록 타임라인', '병원용 리포트(PDF)', '가족과 함께 돌보기(iCloud)', '기록은 내 기기와 내 iCloud에만 저장돼요. 건강 기록을 광고에 쓰지 않아요.', 'App Store 재심사 중 · 출시 전']],
-    ['_pages/kkorinote-privacy.md', '/kkorinote/privacy/', 'https://breadlab.ai/kkorinote/privacy/', ['# 꼬리노트 개인정보처리방침', '2026년 11월 28일', '김준우(개인 개발자, 이하 “운영자”)', '## 3. 개인정보의 국외 이전', '## 7. 유럽(EEA)·영국·스위스 이용자 안내', '[kkorinote.support@gmail.com](mailto:kkorinote.support@gmail.com)']],
-    ['_pages/kkorinote-terms.md', '/kkorinote/terms/', 'https://breadlab.ai/kkorinote/terms/', ['https://www.apple.com/legal/internetservices/itunes/dev/stdeula/', '모든 기능은 무료', '비소모성', 'reportaproblem.apple.com', '꼬리노트는 기록 도구이며 수의사의 진단·처방을 대신하지 않습니다.', '알림은 기기 상태(무음·배터리·알림 설정)에 따라 늦거나 오지 않을 수 있으니 중요한 투약은 따로 확인하세요.', '접근하거나 복구할 수 없습니다', '/kkorinote/support/', '2026년 11월 28일']],
-    ['_pages/kkorinote-support.md', '/kkorinote/support/', 'https://breadlab.ai/kkorinote/support/', ['mailto:kkorinote.support@gmail.com', '2~3영업일', '앱 버전(설정 하단)', 'iOS 버전', '기기 모델', '건강 기록 내용은 보내지 마세요', 'iOS 설정 > 알림 > 꼬리노트', '집중 모드', '앱을 지운 적이 있으면 알림을 다시 설정', '같은 Apple 계정', 'iCloud', '저장 공간', '반려동물 > 함께 돌보기에서 초대', '설정 > 구매 복원', '설정 > 데이터', '7일', '취소', '유럽(EEA)·영국·스위스', '설정 > 개인정보 > 광고 개인정보 설정']],
+    ['_pages/kkorinote-index.md', '/kkorinote/', 'https://www.breadlab.ai/kkorinote/', ['반려동물의 투약·증상·병원 기록을 한곳에.', '투약·접종 알림', '기록 타임라인', '병원용 리포트(PDF)', '가족과 함께 돌보기(iCloud)', '기록은 내 기기와 내 iCloud에만 저장돼요. 건강 기록을 광고에 쓰지 않아요.', 'App Store 재심사 중 · 출시 전']],
+    ['_pages/kkorinote-privacy.md', '/kkorinote/privacy/', 'https://www.breadlab.ai/kkorinote/privacy/', ['# 꼬리노트 개인정보처리방침', '2026년 11월 28일', '김준우(개인 개발자, 이하 “운영자”)', '## 3. 개인정보의 국외 이전', '## 7. 유럽(EEA)·영국·스위스 이용자 안내', '[kkorinote.support@gmail.com](mailto:kkorinote.support@gmail.com)']],
+    ['_pages/kkorinote-terms.md', '/kkorinote/terms/', 'https://www.breadlab.ai/kkorinote/terms/', ['https://www.apple.com/legal/internetservices/itunes/dev/stdeula/', '모든 기능은 무료', '비소모성', 'reportaproblem.apple.com', '꼬리노트는 기록 도구이며 수의사의 진단·처방을 대신하지 않습니다.', '알림은 기기 상태(무음·배터리·알림 설정)에 따라 늦거나 오지 않을 수 있으니 중요한 투약은 따로 확인하세요.', '접근하거나 복구할 수 없습니다', '/kkorinote/support/', '2026년 11월 28일']],
+    ['_pages/kkorinote-support.md', '/kkorinote/support/', 'https://www.breadlab.ai/kkorinote/support/', ['mailto:kkorinote.support@gmail.com', '2~3영업일', '앱 버전(설정 하단)', 'iOS 버전', '기기 모델', '건강 기록 내용은 보내지 마세요', 'iOS 설정 > 알림 > 꼬리노트', '집중 모드', '앱을 지운 적이 있으면 알림을 다시 설정', '같은 Apple 계정', 'iCloud', '저장 공간', '반려동물 > 함께 돌보기에서 초대', '설정 > 구매 복원', '설정 > 데이터', '7일', '취소', '유럽(EEA)·영국·스위스', '설정 > 개인정보 > 광고 개인정보 설정']],
   ]
   for (const [relativePath, permalink, canonical, copy] of sourceContracts) {
     const source = await readFile(path.join(repoRoot, relativePath), 'utf8')
@@ -325,7 +325,7 @@ test('Nextick rejects stale metadata and missing core copy', async () => {
   await withArtifact(async (root) => {
     const route = path.join(root, 'nextick/terms/index.html')
     const html = await readFile(route, 'utf8')
-    await writeFile(route, html.replace('Nextick 이용약관', '잘못된 제목').replace('https://breadlab.ai/nextick/terms/', 'https://www.breadlab.ai/stale/').replace('Apple 표준 최종 사용자 사용권 계약', ''))
+    await writeFile(route, html.replace('Nextick 이용약관', '잘못된 제목').replace('https://www.breadlab.ai/nextick/terms/', 'https://www.breadlab.ai/stale/').replace('Apple 표준 최종 사용자 사용권 계약', ''))
     const result = verify(root)
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /nextick\/terms\/index\.html.*(?:title|canonical|core copy)/i)
@@ -412,10 +412,10 @@ test('Nextick rejects a missing heading and common footer link', async () => {
 
 test('Nextick source pages use exact routes, canonicals, layout, and server-based copy', async () => {
   const sourceContracts = [
-    ['_pages/nextick-index.md', '/nextick/', 'https://breadlab.ai/nextick/', ['남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', '여행 준비', '저축', '학습', '시작일 또는 기준 날짜', 'iPhone', 'Apple Watch', '다른 사람이 올린 루틴', '내 루틴을 공유', '작성자를 팔로우', 'App Store 심사 중 · 출시 전']],
-    ['_pages/nextick-privacy.md', '/nextick/privacy/', 'https://breadlab.ai/nextick/privacy/', ['# Nextick 개인정보처리방침', '2026년 12월 23일', '김준우(개인 개발자, 이하 “운영자”)', '법률 자문이 아니며', '대한민국에서 직접 운영', 'PostgreSQL', 'Apple', 'Google', '카카오', '이메일과 실명은 저장하지 않습니다', 'APNs 푸시 토큰', '즉시 삭제', '최대 30일', '내 데이터 받기', 'JSON', '만 16세', 'ATT', 'UMP', '제3자 제공·처리위탁 및 개인정보의 국외 이전', '계약 이행', '정당한 이익', '감독기관', 'nextick.support@gmail.com', '6개월']],
-    ['_pages/nextick-terms.md', '/nextick/terms/', 'https://breadlab.ai/nextick/terms/', ['법률 자문이 아니며', '일정·알림 관리 도구', '만 16세', '불법', '혐오·차별', '괴롭힘', '음란', '폭력', '스팸·광고', '개인정보 노출', '사기', '무관용', '이용자는 루틴·댓글·사용자를 신고하고 다른 이용자를 차단', '운영자는 신고를 검토하고 콘텐츠 숨김과 계정 정지', '이의 제기', '[신고]', '조건부 알림', '데이터 손실', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/', '/nextick/privacy/', '/nextick/support/']],
-    ['_pages/nextick-support.md', '/nextick/support/', 'https://breadlab.ai/nextick/support/', ['mailto:nextick.support@gmail.com', '2~3영업일', '로그인이 안 돼요', '다른 기기에서 내 루틴이 안 보여요', '회원 탈퇴는 어떻게 하나요', '내 데이터를 받고 싶어요', 'JSON', '신고하거나 차단하려면', '운영 정책으로 중단됨', '이의 제기', '서버 푸시', '[신고]', '콘텐츠 주소 또는 이름', '민감한 일정 내용']],
+    ['_pages/nextick-index.md', '/nextick/', 'https://www.breadlab.ai/nextick/', ['남이 만든 루틴을 고르고 날짜만 정하면, 필요한 순간에 알려드려요.', '여행 준비', '저축', '학습', '시작일 또는 기준 날짜', 'iPhone', 'Apple Watch', '다른 사람이 올린 루틴', '내 루틴을 공유', '작성자를 팔로우', 'App Store 심사 중 · 출시 전']],
+    ['_pages/nextick-privacy.md', '/nextick/privacy/', 'https://www.breadlab.ai/nextick/privacy/', ['# Nextick 개인정보처리방침', '2026년 12월 23일', '김준우(개인 개발자, 이하 “운영자”)', '법률 자문이 아니며', '대한민국에서 직접 운영', 'PostgreSQL', 'Apple', 'Google', '카카오', '이메일과 실명은 저장하지 않습니다', 'APNs 푸시 토큰', '즉시 삭제', '최대 30일', '내 데이터 받기', 'JSON', '만 16세', 'ATT', 'UMP', '제3자 제공·처리위탁 및 개인정보의 국외 이전', '계약 이행', '정당한 이익', '감독기관', 'nextick.support@gmail.com', '6개월']],
+    ['_pages/nextick-terms.md', '/nextick/terms/', 'https://www.breadlab.ai/nextick/terms/', ['법률 자문이 아니며', '일정·알림 관리 도구', '만 16세', '불법', '혐오·차별', '괴롭힘', '음란', '폭력', '스팸·광고', '개인정보 노출', '사기', '무관용', '이용자는 루틴·댓글·사용자를 신고하고 다른 이용자를 차단', '운영자는 신고를 검토하고 콘텐츠 숨김과 계정 정지', '이의 제기', '[신고]', '조건부 알림', '데이터 손실', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/', '/nextick/privacy/', '/nextick/support/']],
+    ['_pages/nextick-support.md', '/nextick/support/', 'https://www.breadlab.ai/nextick/support/', ['mailto:nextick.support@gmail.com', '2~3영업일', '로그인이 안 돼요', '다른 기기에서 내 루틴이 안 보여요', '회원 탈퇴는 어떻게 하나요', '내 데이터를 받고 싶어요', 'JSON', '신고하거나 차단하려면', '운영 정책으로 중단됨', '이의 제기', '서버 푸시', '[신고]', '콘텐츠 주소 또는 이름', '민감한 일정 내용']],
   ]
   for (const [relativePath, permalink, canonical, copy] of sourceContracts) {
     const source = await readFile(path.join(repoRoot, relativePath), 'utf8')
@@ -542,8 +542,8 @@ test('rejects a symbolic-link artifact while accepting ordinary files and direct
 })
 
 for (const [relativePath, staleTitle] of [
-  ['index.html', '<title>Ria & Seoa PaPa – 0 → 1</title>'],
-  ['lab/index.html', '<title>0 → 1 – Ria & Seoa PaPa</title>'],
+  ['index.html', '<title>브레드랩 – 0 → 1</title>'],
+  ['lab/index.html', '<title>0 → 1 – 브레드랩</title>'],
 ]) {
   test(`rejects the stale 0 → 1 title for ${relativePath}`, async () => {
     await withArtifact(async (root) => {
@@ -567,8 +567,8 @@ test('accepts the current Bread Lab blog title and rejects the old title', async
     await writeFile(
       artifactPath,
       html.replace(
-        '<title>Bread Lab 블로그 – Ria & Seoa PaPa</title>',
-        '<title>Blog – Ria & Seoa PaPa</title>',
+        '<title>Bread Lab 블로그 – 브레드랩</title>',
+        '<title>Blog – 브레드랩</title>',
       ),
     )
     const rejected = verify(root)
@@ -578,8 +578,8 @@ test('accepts the current Bread Lab blog title and rejects the old title', async
 })
 
 const routeTitleDecoys = [
-  ['index.html', 'Ria & Seoa PaPa – 수익실험실', 'Ria & Seoa PaPa – 0 → 1'],
-  ['lab/index.html', '수익실험실 – Ria & Seoa PaPa', '0 → 1 – Ria & Seoa PaPa'],
+  ['index.html', '브레드랩 – 수익실험실', '브레드랩 – 0 → 1'],
+  ['lab/index.html', '수익실험실 – 브레드랩', '0 → 1 – 브레드랩'],
 ]
 const titleDecoyMarkup = [
   ['comment', (html, expectedTitle) => html.replace('</head>', `<!-- <title>${expectedTitle}</title> --></head>`)],
@@ -619,7 +619,7 @@ test('rejects duplicate effective document titles', async () => {
     const html = await readFile(artifactPath, 'utf8')
     await writeFile(
       artifactPath,
-      html.replace('</head>', '<title>Ria & Seoa PaPa – 수익실험실</title></head>'),
+      html.replace('</head>', '<title>브레드랩 – 수익실험실</title></head>'),
     )
 
     const result = verify(root)
@@ -634,7 +634,7 @@ test('rejects a stale implied-head title before an explicit head containing the 
     const html = await readFile(artifactPath, 'utf8')
     await writeFile(
       artifactPath,
-      html.replace('<head>', '<title>Ria & Seoa PaPa – 0 → 1</title><head>'),
+      html.replace('<head>', '<title>브레드랩 – 0 → 1</title><head>'),
     )
 
     const result = verify(root)
@@ -649,7 +649,7 @@ test('rejects a sole expected title before the explicit head', async () => {
     const html = await readFile(artifactPath, 'utf8')
     await writeFile(
       artifactPath,
-      html.replace('<head><title>Ria & Seoa PaPa – 수익실험실</title>', '<title>Ria & Seoa PaPa – 수익실험실</title><head>'),
+      html.replace('<head><title>브레드랩 – 수익실험실</title>', '<title>브레드랩 – 수익실험실</title><head>'),
     )
 
     const result = verify(root)
@@ -664,7 +664,7 @@ test('rejects a duplicate title after an explicit head end but before body start
     const html = await readFile(artifactPath, 'utf8')
     await writeFile(
       artifactPath,
-      html.replace('</head><body>', '</head><title>Ria & Seoa PaPa – 0 → 1</title><body>'),
+      html.replace('</head><body>', '</head><title>브레드랩 – 0 → 1</title><body>'),
     )
 
     const result = verify(root)
@@ -679,8 +679,8 @@ test('rejects a sole expected title after the explicit head end but before body 
     const html = await readFile(artifactPath, 'utf8')
     await writeFile(
       artifactPath,
-      html.replace('<title>Ria & Seoa PaPa – 수익실험실</title>', '')
-        .replace('</head><body>', '</head><title>Ria & Seoa PaPa – 수익실험실</title><body>'),
+      html.replace('<title>브레드랩 – 수익실험실</title>', '')
+        .replace('</head><body>', '</head><title>브레드랩 – 수익실험실</title><body>'),
     )
 
     const result = verify(root)
@@ -690,10 +690,10 @@ test('rejects a sole expected title after the explicit head end but before body 
 })
 
 for (const [label, mutate] of [
-  ['before head', (html) => html.replace('<head>', '<title>Ria & Seoa PaPa – 0 → 1</title><head>')],
-  ['after head before body', (html) => html.replace('</head><body>', '</head><title>Ria & Seoa PaPa – 0 → 1</title><body>')],
-  ['inside body', (html) => html.replace('</body>', '<title>Ria & Seoa PaPa – 0 → 1</title></body>')],
-  ['after body', (html) => html.replace('</html>', '<title>Ria & Seoa PaPa – 0 → 1</title></html>')],
+  ['before head', (html) => html.replace('<head>', '<title>브레드랩 – 0 → 1</title><head>')],
+  ['after head before body', (html) => html.replace('</head><body>', '</head><title>브레드랩 – 0 → 1</title><body>')],
+  ['inside body', (html) => html.replace('</body>', '<title>브레드랩 – 0 → 1</title></body>')],
+  ['after body', (html) => html.replace('</html>', '<title>브레드랩 – 0 → 1</title></html>')],
 ]) {
   test(`rejects a real title ${label} despite a correct explicit-head title`, async () => {
     await withArtifact(async (root) => {
@@ -712,7 +712,7 @@ for (const [label, mutate] of [
   ['unclosed head', (html) => html.replace('</head>', '')],
   ['duplicate head', (html) => html.replace('<head>', '<head><head>')],
   ['duplicate head end', (html) => html.replace('</head>', '</head></head>')],
-  ['missing title', (html) => html.replace('<title>Ria & Seoa PaPa – 수익실험실</title>', '')],
+  ['missing title', (html) => html.replace('<title>브레드랩 – 수익실험실</title>', '')],
 ]) {
   test(`rejects a generated route with ${label}`, async () => {
     await withArtifact(async (root) => {
@@ -954,7 +954,7 @@ test('rejects body-starting text after a closed head before a second head decoy'
       artifactPath,
       html.replace(
         '</head><body>',
-        '</head>body text<head><title>Ria & Seoa PaPa – 수익실험실</title></head><body>',
+        '</head>body text<head><title>브레드랩 – 수익실험실</title></head><body>',
       ),
     )
 
@@ -970,8 +970,8 @@ test('rejects non-whitespace body-starting text followed by an expected title de
     const html = await readFile(artifactPath, 'utf8')
     await writeFile(
       artifactPath,
-      html.replace('<title>Ria & Seoa PaPa – 수익실험실</title>', '')
-        .replace('</head><body>', '</head>body text<title>Ria & Seoa PaPa – 수익실험실</title><body>'),
+      html.replace('<title>브레드랩 – 수익실험실</title>', '')
+        .replace('</head><body>', '</head>body text<title>브레드랩 – 수익실험실</title><body>'),
     )
 
     const result = verify(root)
@@ -1041,7 +1041,7 @@ test('rejects an unterminated comment after the document html', async () => {
 
 test('rejects a generated homepage Community link without the AJAX opt-out class', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><a class="menu__list__item__link" href="/community/">Community</a>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><a class="menu__list__item__link" href="/community/">Community</a>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly accepted a Community link handled by the Jekyll AJAX loader')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1050,7 +1050,7 @@ test('rejects a generated homepage Community link without the AJAX opt-out class
 
 test('rejects a non-breaking space between Community navigation classes', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><a class="menu__list__item__link\u00a0js-no-ajax" href="/community/">Community</a>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><a class="menu__list__item__link\u00a0js-no-ajax" href="/community/">Community</a>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly treated non-ASCII whitespace as an HTML class separator')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1059,7 +1059,7 @@ test('rejects a non-breaking space between Community navigation classes', async 
 
 test('rejects prefixed data attributes masquerading as href and class', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><a data-href="/community/" data-class="js-no-ajax">Community</a>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><a data-href="/community/" data-class="js-no-ajax">Community</a>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly treated data-href and data-class as navigation attributes')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1068,7 +1068,7 @@ test('rejects prefixed data attributes masquerading as href and class', async ()
 
 test('rejects a Community AJAX opt-out that exists only in commented markup', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><!-- <a href="/community/" class="js-no-ajax">Community</a> --><a href="/community/">Community</a>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><!-- <a href="/community/" class="js-no-ajax">Community</a> --><a href="/community/">Community</a>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly accepted a commented-out AJAX opt-out')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1077,7 +1077,7 @@ test('rejects a Community AJAX opt-out that exists only in commented markup', as
 
 test('rejects a Community AJAX opt-out that exists only in a plain-text script', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><script type="text/plain"><a href="/community/" class="js-no-ajax">Community</a></script><a href="/community/">Community</a>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><script type="text/plain"><a href="/community/" class="js-no-ajax">Community</a></script><a href="/community/">Community</a>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly accepted an AJAX opt-out inside a plain-text script')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1086,7 +1086,7 @@ test('rejects a Community AJAX opt-out that exists only in a plain-text script',
 
 test('rejects a Community AJAX opt-out that exists only in a template', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><template><a href="/community/" class="js-no-ajax">Community</a></template><a href="/community/">Community</a>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><template><a href="/community/" class="js-no-ajax">Community</a></template><a href="/community/">Community</a>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly accepted an AJAX opt-out inside a template')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1095,7 +1095,7 @@ test('rejects a Community AJAX opt-out that exists only in a template', async ()
 
 test('rejects a Community AJAX opt-out after a plaintext start tag', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><plaintext><a href="/community/" class="js-no-ajax">Community</a>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><plaintext><a href="/community/" class="js-no-ajax">Community</a>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly parsed markup after a plaintext start tag')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1104,7 +1104,7 @@ test('rejects a Community AJAX opt-out after a plaintext start tag', async () =>
 
 test('rejects a Community AJAX opt-out inside select content', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><select><a href="/community/" class="js-no-ajax">Community</a></select><a href="/community/">Community</a>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><select><a href="/community/" class="js-no-ajax">Community</a></select><a href="/community/">Community</a>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly accepted an anchor from select content')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1113,7 +1113,7 @@ test('rejects a Community AJAX opt-out inside select content', async () => {
 
 test('rejects a Community AJAX opt-out inside frameset noframes content', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><frameset><noframes><a href="/community/" class="js-no-ajax">Community</a></noframes></frameset><a href="/community/">Community</a>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><frameset><noframes><a href="/community/" class="js-no-ajax">Community</a></noframes></frameset><a href="/community/">Community</a>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly accepted an anchor from frameset noframes content')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1126,7 +1126,7 @@ for (const [container, openingTag, closingTag] of [
 ]) {
   test(`treats a self-closing flag on a ${container} as ignored`, async () => {
     await withArtifact(async (root) => {
-      await put(root, 'index.html', `<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/">${openingTag}<a href="/community/" class="js-no-ajax">Community</a>${closingTag}<a href="/community/">Community</a>`)
+      await put(root, 'index.html', `<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/">${openingTag}<a href="/community/" class="js-no-ajax">Community</a>${closingTag}<a href="/community/">Community</a>`)
       const result = verify(root)
       assert.notEqual(result.status, 0, `verifier unexpectedly honored a self-closing flag on a ${container}`)
       assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1136,7 +1136,7 @@ for (const [container, openingTag, closingTag] of [
 
 test('rejects an unmarked Community menu link despite a marked body-link decoy', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><nav><a href="/community/" class="menu__list__item__link">Community</a></nav><main><a href="/community/" class="js-no-ajax">Community</a></main>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><nav><a href="/community/" class="menu__list__item__link">Community</a></nav><main><a href="/community/" class="js-no-ajax">Community</a></main>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly accepted a marked body-link decoy for an unmarked menu link')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1145,7 +1145,7 @@ test('rejects an unmarked Community menu link despite a marked body-link decoy',
 
 test('accepts a marked Community menu link without imposing the opt-out on a body link', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<html><head><title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"></head><body><nav><a href="/community/" class="menu__list__item__link js-no-ajax">Community</a></nav><main><a href="/community/">Community</a></main></body></html>')
+    await put(root, 'index.html', '<html><head><title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"></head><body><nav><a href="/community/" class="menu__list__item__link js-no-ajax">Community</a></nav><main><a href="/community/">Community</a></main></body></html>')
     const result = verify(root)
     assert.equal(result.status, 0, result.stderr)
   })
@@ -1153,7 +1153,7 @@ test('accepts a marked Community menu link without imposing the opt-out on a bod
 
 test('rejects duplicate Community menu links when any lacks the AJAX opt-out', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><nav><a href="/community/" class="menu__list__item__link js-no-ajax">Community</a><a href="/community/" class="menu__list__item__link">Community</a></nav>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><nav><a href="/community/" class="menu__list__item__link js-no-ajax">Community</a><a href="/community/" class="menu__list__item__link">Community</a></nav>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly accepted an unmarked duplicate menu link')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1162,7 +1162,7 @@ test('rejects duplicate Community menu links when any lacks the AJAX opt-out', a
 
 test('rejects a marked Community body link when no actual menu link exists', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><main><a href="/community/" class="js-no-ajax">Community</a></main>')
+    await put(root, 'index.html', '<title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"><main><a href="/community/" class="js-no-ajax">Community</a></main>')
     const result = verify(root)
     assert.notEqual(result.status, 0, 'verifier unexpectedly accepted a body link in place of the Community menu link')
     assert.match(result.stderr, /Community navigation link.*js-no-ajax/)
@@ -1171,7 +1171,7 @@ test('rejects a marked Community body link when no actual menu link exists', asy
 
 test('accepts a marked Community link with a greater-than sign in a quoted attribute', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<html><head><title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"></head><body><a title="1 > 0" href="/community/" class="menu__list__item__link js-no-ajax">Community</a></body></html>')
+    await put(root, 'index.html', '<html><head><title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"></head><body><a title="1 > 0" href="/community/" class="menu__list__item__link js-no-ajax">Community</a></body></html>')
     const result = verify(root)
     assert.equal(result.status, 0, result.stderr)
   })
@@ -1179,7 +1179,7 @@ test('accepts a marked Community link with a greater-than sign in a quoted attri
 
 test('accepts visible Community text inside nested markup with a quoted greater-than attribute', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'index.html', '<html><head><title>Ria & Seoa PaPa – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"></head><body><a href="/community/" class="menu__list__item__link js-no-ajax"><span title="1 > 0">Community</span></a></body></html>')
+    await put(root, 'index.html', '<html><head><title>브레드랩 – 수익실험실</title><link rel="canonical" href="https://www.breadlab.ai/"></head><body><a href="/community/" class="menu__list__item__link js-no-ajax"><span title="1 > 0">Community</span></a></body></html>')
     const result = verify(root)
     assert.equal(result.status, 0, result.stderr)
   })
@@ -1187,7 +1187,7 @@ test('accepts visible Community text inside nested markup with a quoted greater-
 
 test('rejects obsolete GitHub community authentication wording while allowing GitHub giscus disclosure', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'privacy.html', '<title>개인정보처리방침 – Ria & Seoa PaPa</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 GitHub OAuth 로그인 시 GitHub 계정을 식별합니다. 처리 완료 후 최대 3년')
+    await put(root, 'privacy.html', '<title>개인정보처리방침 – 브레드랩</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 GitHub OAuth 로그인 시 GitHub 계정을 식별합니다. 처리 완료 후 최대 3년')
     const result = verify(root)
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /obsolete GitHub community authentication disclosure/)
@@ -1197,7 +1197,7 @@ test('rejects obsolete GitHub community authentication wording while allowing Gi
 
 test('rejects a privacy artifact missing the bounded Google profile and auth-layer data disclosure', async () => {
   await withArtifact(async (root) => {
-    await put(root, 'privacy.html', '<title>개인정보처리방침 – Ria & Seoa PaPa</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 Google OAuth 로그인은 Supabase Auth를 사용합니다. 처리 완료 후 최대 3년')
+    await put(root, 'privacy.html', '<title>개인정보처리방침 – 브레드랩</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 Google OAuth 로그인은 Supabase Auth를 사용합니다. 처리 완료 후 최대 3년')
     const result = verify(root)
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, /stable provider subject|deterministic non-PII login|bounded Google display name|bounded Google avatar URL|public-profile email and provider-token exclusion/)
