@@ -79,7 +79,7 @@ export function AppHeader() {
   return (
     <header className="community-header">
       <div className="community-header__wrap community-wrap">
-        <a className="community-brand" href="/">브레드랩</a>
+        <a className="community-brand" href="/">Ria &amp; Seoa PaPa</a>
         <button
           ref={toggleRef}
           className="menu-toggle"

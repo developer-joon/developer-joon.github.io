@@ -146,12 +146,12 @@ test('builds community snapshots from fixtures by default and requires live cred
 test('keeps community entry titles aligned with the release verifier contract', async () => {
   const verifier = await readFile(path.join(repoRoot, 'scripts/verify-site.mjs'), 'utf8')
   const titles = new Map([
-    ['community-app/index.html', '<title>Community · 브레드랩</title>'],
-    ['community-app/write/index.html', '<title>글쓰기 · 브레드랩</title>'],
-    ['community-app/post/index.html', '<title>게시글 · 브레드랩</title>'],
-    ['community-app/edit/index.html', '<title>글 수정 · 브레드랩</title>'],
-    ['community-app/admin/reports/index.html', '<title>신고 관리 · 브레드랩</title>'],
-    ['community-app/auth/callback/index.html', '<title>로그인 처리 · 브레드랩</title>'],
+    ['community-app/index.html', '<title>Community · Ria &amp; Seoa PaPa</title>'],
+    ['community-app/write/index.html', '<title>글쓰기 · Ria &amp; Seoa PaPa</title>'],
+    ['community-app/post/index.html', '<title>게시글 · Ria &amp; Seoa PaPa</title>'],
+    ['community-app/edit/index.html', '<title>글 수정 · Ria &amp; Seoa PaPa</title>'],
+    ['community-app/admin/reports/index.html', '<title>신고 관리 · Ria &amp; Seoa PaPa</title>'],
+    ['community-app/auth/callback/index.html', '<title>로그인 처리 · Ria &amp; Seoa PaPa</title>'],
   ])
 
   for (const [relativePath, expectedTitle] of titles) {

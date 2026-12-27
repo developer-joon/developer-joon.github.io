@@ -878,7 +878,7 @@ describe('shared shell contract', () => {
 
   it('uses a shared site footer on every community shell', () => {
     expect(read('src/components/AppFooter.tsx')).toContain('Build things. Ship fast. Learn always.')
-    expect(read('src/components/AppFooter.tsx')).toContain('브레드랩')
+    expect(read('src/components/AppFooter.tsx')).toContain('Ria &amp; Seoa PaPa')
     expect(read('src/components/AppFooter.tsx')).toContain('href="/privacy"')
     expect(read('src/components/AppFooter.tsx')).toContain('개인정보처리방침')
     expect([
