@@ -8,7 +8,7 @@ describe('AppFooter', () => {
 
     const footer = screen.getByRole('contentinfo')
     expect(footer).toHaveTextContent('Build things. Ship fast. Learn always.')
-    expect(footer).toHaveTextContent(`© ${new Date().getFullYear()} Ria & Seoa PaPa`)
+    expect(footer).toHaveTextContent(`© ${new Date().getFullYear()} 브레드랩`)
     expect(screen.getByRole('link', { name: '개인정보처리방침' })).toHaveAttribute('href', '/privacy')
   })
 })

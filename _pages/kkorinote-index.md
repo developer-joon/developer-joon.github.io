@@ -2,7 +2,7 @@
 layout: kkorinote
 title: 꼬리노트
 permalink: /kkorinote/
-canonical_url: https://breadlab.ai/kkorinote/
+canonical_url: https://www.breadlab.ai/kkorinote/
 description: 반려동물의 투약·증상·병원 기록을 한곳에서 관리하는 꼬리노트입니다.
 ---
 

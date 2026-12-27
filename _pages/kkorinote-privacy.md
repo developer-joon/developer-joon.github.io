@@ -3,7 +3,7 @@ layout: kkorinote
 title: 꼬리노트 개인정보처리방침
 subtitle: Privacy Policy
 permalink: /kkorinote/privacy/
-canonical_url: https://breadlab.ai/kkorinote/privacy/
+canonical_url: https://www.breadlab.ai/kkorinote/privacy/
 description: '꼬리노트 개인정보처리방침. 앱에서 처리하는 정보, 저장 위치, 광고 및 이용자 권리를 안내합니다.'
 ---
 

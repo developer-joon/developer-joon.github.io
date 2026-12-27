@@ -46,11 +46,11 @@ async function put(root, relativePath, content = '') {
 async function makeValidArtifact() {
   const root = await mkdtemp(path.join(tmpdir(), 'community-operations-docs-'))
   const routes = [
-    ['index.html', '<title>Ria & Seoa PaPa – 수익실험실</title>', 'https://www.breadlab.ai/', '<a href="/community/">Community</a>'],
-    ['blog/index.html', '<title>Bread Lab 블로그 – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/', ''],
-    ['lab/index.html', '<title>수익실험실 – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/lab/', ''],
-    ['blog/ceph-cluster-install-with-helm.html', '<title>[Kubernets] Ceph Cluster install with helm – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm', ''],
-    ['404.html', '<title>Page Not Found – Ria & Seoa PaPa</title>', 'https://www.breadlab.ai/404.html', ''],
+    ['index.html', '<title>브레드랩 – 수익실험실</title>', 'https://www.breadlab.ai/', '<a href="/community/">Community</a>'],
+    ['blog/index.html', '<title>Bread Lab 블로그 – 브레드랩</title>', 'https://www.breadlab.ai/blog/', ''],
+    ['lab/index.html', '<title>수익실험실 – 브레드랩</title>', 'https://www.breadlab.ai/lab/', ''],
+    ['blog/ceph-cluster-install-with-helm.html', '<title>[Kubernets] Ceph Cluster install with helm – 브레드랩</title>', 'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm', ''],
+    ['404.html', '<title>Page Not Found – 브레드랩</title>', 'https://www.breadlab.ai/404.html', ''],
   ]
   for (const [relativePath, title, canonical, body] of routes) {
     await put(root, relativePath, `<!doctype html><html><head>${title}<link rel="canonical" href="${canonical}"></head><body>${body}</body></html>`)
@@ -69,7 +69,7 @@ async function makeValidArtifact() {
   const snapshotId = '11111111-1111-4111-8111-111111111111'
   const snapshotUrl = `https://www.breadlab.ai/community/content/${snapshotId}/`
   await put(root, `community/content/${snapshotId}/index.html`, `<link rel="canonical" href="${snapshotUrl}"><meta property="og:type" content="article"><meta property="og:url" content="${snapshotUrl}"><script type="application/ld+json">{"@type":"BlogPosting"}</script>`)
-  await put(root, 'privacy.html', '<title>개인정보처리방침 – Ria & Seoa PaPa</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 Google OAuth 로그인은 Supabase Auth를 사용합니다. 안정적인 provider subject는 인증 계층에서만 사용하고 공개 프로필에는 개인정보가 아닌 결정적 로그인 이름, 최대 120자의 Google 표시 이름, 최대 2,048자의 HTTPS 프로필 이미지 URL, 사용자 ID와 로그인 세션 정보를 처리합니다. 이메일과 provider access token 또는 refresh token은 공개 프로필에 저장하지 않습니다. 처리 완료 후 최대 3년')
+  await put(root, 'privacy.html', '<title>개인정보처리방침 – 브레드랩</title><link rel="canonical" href="https://www.breadlab.ai/privacy">giscus 댓글은 GitHub 계정으로 인증됩니다. 커뮤니티 Google OAuth 로그인은 Supabase Auth를 사용합니다. 안정적인 provider subject는 인증 계층에서만 사용하고 공개 프로필에는 개인정보가 아닌 결정적 로그인 이름, 최대 120자의 Google 표시 이름, 최대 2,048자의 HTTPS 프로필 이미지 URL, 사용자 ID와 로그인 세션 정보를 처리합니다. 이메일과 provider access token 또는 refresh token은 공개 프로필에 저장하지 않습니다. 처리 완료 후 최대 3년')
   await put(root, 'CNAME', 'www.breadlab.ai\n')
   await put(root, 'robots.txt', 'User-agent: *\nAllow: /\nSitemap: https://www.breadlab.ai/sitemap.xml\n')
   await put(root, 'sitemap.xml', [

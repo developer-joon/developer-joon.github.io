@@ -757,23 +757,23 @@ async function main() {
   }
 
   const routeChecks = [
-    ['index.html', 'Ria & Seoa PaPa – 수익실험실', 'https://www.breadlab.ai/'],
-    ['blog/index.html', 'Bread Lab 블로그 – Ria & Seoa PaPa', 'https://www.breadlab.ai/blog/'],
-    ['lab/index.html', '수익실험실 – Ria & Seoa PaPa', 'https://www.breadlab.ai/lab/'],
-    ['kkorinote/index.html', '꼬리노트', 'https://breadlab.ai/kkorinote/'],
-    ['kkorinote/privacy/index.html', '꼬리노트 개인정보처리방침', 'https://breadlab.ai/kkorinote/privacy/'],
-    ['kkorinote/terms/index.html', '꼬리노트 이용약관', 'https://breadlab.ai/kkorinote/terms/'],
-    ['kkorinote/support/index.html', '꼬리노트 지원', 'https://breadlab.ai/kkorinote/support/'],
-    ['nextick/index.html', 'Nextick', 'https://breadlab.ai/nextick/'],
-    ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', 'https://breadlab.ai/nextick/privacy/'],
-    ['nextick/terms/index.html', 'Nextick 이용약관', 'https://breadlab.ai/nextick/terms/'],
-    ['nextick/support/index.html', 'Nextick 지원', 'https://breadlab.ai/nextick/support/'],
+    ['index.html', '브레드랩 – 수익실험실', 'https://www.breadlab.ai/'],
+    ['blog/index.html', 'Bread Lab 블로그 – 브레드랩', 'https://www.breadlab.ai/blog/'],
+    ['lab/index.html', '수익실험실 – 브레드랩', 'https://www.breadlab.ai/lab/'],
+    ['kkorinote/index.html', '꼬리노트', 'https://www.breadlab.ai/kkorinote/'],
+    ['kkorinote/privacy/index.html', '꼬리노트 개인정보처리방침', 'https://www.breadlab.ai/kkorinote/privacy/'],
+    ['kkorinote/terms/index.html', '꼬리노트 이용약관', 'https://www.breadlab.ai/kkorinote/terms/'],
+    ['kkorinote/support/index.html', '꼬리노트 지원', 'https://www.breadlab.ai/kkorinote/support/'],
+    ['nextick/index.html', 'Nextick', 'https://www.breadlab.ai/nextick/'],
+    ['nextick/privacy/index.html', 'Nextick 개인정보처리방침', 'https://www.breadlab.ai/nextick/privacy/'],
+    ['nextick/terms/index.html', 'Nextick 이용약관', 'https://www.breadlab.ai/nextick/terms/'],
+    ['nextick/support/index.html', 'Nextick 지원', 'https://www.breadlab.ai/nextick/support/'],
     [
       'blog/ceph-cluster-install-with-helm.html',
-      '[Kubernets] Ceph Cluster install with helm – Ria & Seoa PaPa',
+      '[Kubernets] Ceph Cluster install with helm – 브레드랩',
       'https://www.breadlab.ai/blog/ceph-cluster-install-with-helm',
     ],
-    ['404.html', 'Page Not Found – Ria & Seoa PaPa', 'https://www.breadlab.ai/404.html'],
+    ['404.html', 'Page Not Found – 브레드랩', 'https://www.breadlab.ai/404.html'],
   ]
   for (const [relativePath, expectedTitle, canonical] of routeChecks) {
     const html = await readText(relativePath)
@@ -901,7 +901,7 @@ async function main() {
     fail('missing required artifact: privacy.html (or privacy/index.html)')
   } else {
     const privacy = await readText(privacyPath)
-    assertIncludes(privacy, '<title>개인정보처리방침 – Ria & Seoa PaPa</title>', privacyPath, 'expected title')
+    assertIncludes(privacy, '<title>개인정보처리방침 – 브레드랩</title>', privacyPath, 'expected title')
     assertIncludes(privacy, '<link rel="canonical" href="https://www.breadlab.ai/privacy">', privacyPath, 'canonical URL')
     assertIncludes(privacy, '커뮤니티 Google OAuth 로그인', privacyPath, 'Google community OAuth disclosure')
     assertIncludes(privacy, 'Supabase Auth', privacyPath, 'Supabase Auth processor disclosure')
@@ -919,12 +919,12 @@ async function main() {
   }
 
   const communityShells = [
-    ['community/index.html', '<title>Community · Ria &amp; Seoa PaPa</title>'],
-    ['community/write/index.html', '<title>글쓰기 · Ria &amp; Seoa PaPa</title>'],
-    ['community/post/index.html', '<title>게시글 · Ria &amp; Seoa PaPa</title>'],
-    ['community/edit/index.html', '<title>글 수정 · Ria &amp; Seoa PaPa</title>'],
-    ['community/admin/reports/index.html', '<title>신고 관리 · Ria &amp; Seoa PaPa</title>'],
-    ['community/auth/callback/index.html', '<title>로그인 처리 · Ria &amp; Seoa PaPa</title>'],
+    ['community/index.html', '<title>Community · 브레드랩</title>'],
+    ['community/write/index.html', '<title>글쓰기 · 브레드랩</title>'],
+    ['community/post/index.html', '<title>게시글 · 브레드랩</title>'],
+    ['community/edit/index.html', '<title>글 수정 · 브레드랩</title>'],
+    ['community/admin/reports/index.html', '<title>신고 관리 · 브레드랩</title>'],
+    ['community/auth/callback/index.html', '<title>로그인 처리 · 브레드랩</title>'],
   ]
   for (const [relativePath, title] of communityShells) {
     const html = await readText(relativePath)

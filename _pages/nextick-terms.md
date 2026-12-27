@@ -2,7 +2,7 @@
 layout: nextick
 title: Nextick 이용약관
 permalink: /nextick/terms/
-canonical_url: https://breadlab.ai/nextick/terms/
+canonical_url: https://www.breadlab.ai/nextick/terms/
 description: Nextick 계정, 루틴·커뮤니티 콘텐츠, 서버 알림, 광고 및 이용 조건을 안내합니다.
 ---
 

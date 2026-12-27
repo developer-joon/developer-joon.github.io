@@ -2,7 +2,7 @@
 layout: nextick
 title: Nextick 개인정보처리방침
 permalink: /nextick/privacy/
-canonical_url: https://breadlab.ai/nextick/privacy/
+canonical_url: https://www.breadlab.ai/nextick/privacy/
 description: Nextick의 계정, 루틴, 커뮤니티, 서버 푸시, 광고 및 이용자 권리를 안내하는 개인정보처리방침입니다.
 ---
 

@@ -2,7 +2,7 @@
 layout: nextick
 title: Nextick
 permalink: /nextick/
-canonical_url: https://breadlab.ai/nextick/
+canonical_url: https://www.breadlab.ai/nextick/
 description: 미리 만든 루틴을 고르고 날짜만 정하면 iPhone과 Apple Watch로 필요한 순간을 알려주는 Nextick입니다.
 ---
 
