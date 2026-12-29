@@ -134,7 +134,7 @@ social_image: /images/revenue-lab/cover.png
 
 동행복권 구매 과정에 브라우저 자동화를 적용하며 확인한 제약과 실패 사례를 기록해 왔습니다. 2026년 12월부터는 집에서 놀던 노트북에서 스크립트로 매주 월요일 구매와 당첨 확인을 실행합니다. AI를 매번 돌리지 않고 구매 시나리오를 코드로 고정했습니다.
 
-> **매주 자동 구매 운영 중 · 첫 구매 완료 · 당첨 확인 전 · 수익 미확정**
+> **매주 자동 구매 운영 중 · 첫 당첨 확인 1256회 5등(5,000원) · 누적 본전**
 
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin: 20px 0;">
 
