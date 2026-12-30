@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Xen Orchestra 인증 우회 실제 악용: 가상화 관리면이 뚫렸을 때 패치만으로 부족한 이유'
 date: 2026-11-28 08:15:00 +0900
 categories: ["보안"]

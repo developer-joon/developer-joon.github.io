@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Gleam으로 시작하는 타입 안전 함수형 프로그래밍'
 date: 2026-03-14 01:00:00
 description: 'Erlang VM 위의 타입 안전 함수형 언어 Gleam. Elixir의 확장성과 OCaml의 타입 시스템을 결합한 언어를 소개합니다.'

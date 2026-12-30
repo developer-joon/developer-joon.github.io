@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Rust 웹 프레임워크 전쟁: Leptos vs Axum vs Actix'
 date: 2026-03-14 04:00:00
 description: '풀스택 WASM의 Leptos, 모던 API의 Axum, 극한 성능의 Actix를 아키텍처와 벤치마크로 비교해 최적의 선택을 안내합니다.'

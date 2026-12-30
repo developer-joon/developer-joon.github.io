@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'VPN이 GUI 전용이면 자동화할 수 없는 것들 — AWS Client VPN CLI'
 date: 2026-08-16 11:30:00
 categories: ["개발/인프라"]

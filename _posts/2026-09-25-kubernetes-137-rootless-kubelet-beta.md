@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Kubernetes 1.37 Rootless Kubelet Beta: 루트 권한을 줄이되 경계를 과신하지 않는 운영법'
 date: 2026-09-25 08:20:00 +0900
 categories: ["개발/인프라"]

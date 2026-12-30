@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'GitHub Issues가 즉시 열리는 것처럼 느껴지게 만든 방법 — 캐시, 프리패치, 서비스 워커'
 date: 2026-05-24 10:00:00
 categories: ["개발/인프라"]

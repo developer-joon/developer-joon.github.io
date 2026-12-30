@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Vercel Chat SDK의 AI SDK Tools 통합 — 챗봇에서 에이전트 런타임으로'
 date: 2026-05-24 11:00:00
 categories: ["AI 에이전트"]

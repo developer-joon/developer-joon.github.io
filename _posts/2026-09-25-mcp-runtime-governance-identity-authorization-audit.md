@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'MCP 런타임 거버넌스 — Identity, Call-time Authorization, Audit 설계'
 date: 2026-09-25 08:00:00 +0900
 categories: ["AI 보안"]

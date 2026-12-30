@@ -535,14 +535,12 @@ test('About states the human author, bounded AI role, and review/correction poli
 })
 
 const guides = [
-  ['_pages/guide-ai-agent-operations.md', '/guides/ai-agent-operations/', 'AI 에이전트 운영과 보안'],
+  ['_pages/guide-ai-agent-operations.md', '/guides/ai-agent-operations/', 'AI 에이전트 운영기'],
   ['_pages/guide-development-infrastructure.md', '/guides/development-infrastructure/', '개발·인프라 운영'],
-  ['_pages/guide-security-response.md', '/guides/security-response/', '보안 대응과 검증'],
-  ['_pages/guide-work-benefits.md', '/guides/work-benefits/', '일·채용·기업 복지'],
   ['_pages/guide-revenue-products.md', '/guides/revenue-products/', '수익실험과 제품 운영'],
 ]
 
-test('blog index introduces the evidence-first scope and links five exact topic cards', async () => {
+test('blog index introduces the evidence-first scope and links three exact topic cards', async () => {
   const blog = sanitizeContractSource(await source('blog/index.html'))
   assert.match(blog, /근거[^\n]*(?:검증|운영)|(?:검증|운영)[^\n]*근거/, 'blog index must describe Bread Lab as evidence-first')
   assert.match(blog, /Bread Lab/, 'blog index must identify Bread Lab')
@@ -552,10 +550,10 @@ test('blog index introduces the evidence-first scope and links five exact topic 
     assert.match(blog, new RegExp(`<a\\b[^>]*href=["']${escapedRoute}["'][^>]*>[\\s\\S]*?${escapedTitle}[\\s\\S]*?<\\/a>`), `blog index must link the ${title} card to ${route}`)
   }
   const cardLinks = [...blog.matchAll(/<a\b[^>]*class=["'][^"']*topic-card[^"']*["'][^>]*href=["']([^"']+)["']/g)].map(match => match[1])
-  assert.deepEqual(cardLinks, guides.map(([, route]) => route), 'blog index must expose exactly five repository-owned topic cards')
+  assert.deepEqual(cardLinks, guides.map(([, route]) => route), 'blog index must expose exactly three repository-owned topic cards')
 })
 
-test('guides index exposes one semantic list of all five topic lanes', async () => {
+test('guides index exposes one semantic list of all three topic lanes', async () => {
   const relativePath = '_pages/guides.md'
   const text = await source(relativePath)
   const metadata = frontMatter(text, relativePath)
@@ -566,7 +564,7 @@ test('guides index exposes one semantic list of all five topic lanes', async () 
   const renderedSource = sanitizeContractSource(text)
   assert.match(renderedSource, /<ul\b[^>]*class=["'][^"']*topic-grid--guides[^"']*["'][^>]*>/, `${relativePath} must use a semantic list wrapper`)
   const topicItems = [...renderedSource.matchAll(/<li\b[^>]*class=["'][^"']*topic-grid__item[^"']*["'][^>]*>[\s\S]*?<\/li>/g)]
-  assert.equal(topicItems.length, guides.length, `${relativePath} must expose exactly five semantic topic items`)
+  assert.equal(topicItems.length, guides.length, `${relativePath} must expose exactly three semantic topic items`)
   for (const [, route, title] of guides) {
     const escapedRoute = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -650,7 +648,7 @@ test('topic hubs use distinct source-backed posts and reserve latest for the new
   }
 })
 
-test('five topic guide sources define stable routes and useful navigation sections', async () => {
+test('three topic guide sources define stable routes and useful navigation sections', async () => {
   for (const [relativePath, permalink, title] of guides) {
     let text
     try {
@@ -669,10 +667,6 @@ test('five topic guide sources define stable routes and useful navigation sectio
 })
 
 const representativePosts = [
-  ['_posts/2026-11-28-agentcore-hooks-fail-closed.md', '/guides/ai-agent-operations/', 4],
-  ['_posts/2026-11-28-nginx-http2-active-path-patch-verification.md', '/guides/development-infrastructure/', 3],
-  ['_posts/2026-11-28-xen-orchestra-breach-recovery.md', '/guides/security-response/', 3],
-  ['_posts/2026-11-28-short-term-parental-leave-guide.md', '/guides/work-benefits/', 4],
   ['_posts/2026-10-17-kkorinote-first-app-revenue-experiment.md', '/guides/revenue-products/', 6],
 ]
 
@@ -762,8 +756,8 @@ function openingAnswerBlock(rawPost) {
 }
 
 test('one fixed representative post per lane is answer-first and links its guide', async () => {
-  assert.equal(representativePosts.length, 5, 'the answer-first contract must cover exactly five fixed posts')
-  assert.equal(new Set(representativePosts.map(([relativePath]) => relativePath)).size, 5, 'representative post paths must be unique')
+  assert.equal(representativePosts.length, 1, 'the answer-first contract must cover exactly one fixed post')
+  assert.equal(new Set(representativePosts.map(([relativePath]) => relativePath)).size, 1, 'representative post paths must be unique')
 
   for (const [relativePath, guide, sourceCount] of representativePosts) {
     const rawPost = await source(relativePath)

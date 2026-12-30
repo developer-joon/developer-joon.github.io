@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'MCP 실전 연동 가이드 — Claude Desktop, VS Code에서 내 서버 연결하기'
 date: 2026-02-20 00:00:00
 description: 'MCP 서버를 Claude Desktop과 VS Code에 연동하고, 원격 배포와 보안까지. MCP 시리즈 완결편.'

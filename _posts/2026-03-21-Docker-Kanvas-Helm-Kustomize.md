@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Docker Kanvas — Compose에서 Kubernetes까지, Helm과 Kustomize에 도전장'
 date: 2026-03-21 14:00:00
 description: 'Compose 파일을 Kubernetes 배포 아티팩트로 변환하는 Docker Kanvas. Helm, Kustomize와의 차이를 분석합니다.'

@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'MCP(Model Context Protocol)란 무엇인가? — AI의 USB-C 포트'
 date: 2026-02-20 00:00:00
 description: 'AI 앱과 외부 시스템을 연결하는 표준 프로토콜 MCP의 개념, 아키텍처, 핵심 기능을 알기 쉽게 정리합니다.'

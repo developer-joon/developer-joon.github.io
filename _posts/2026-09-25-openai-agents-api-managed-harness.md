@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'OpenAI Agents API와 관리형 Harness — 에이전트 운영 경계를 다시 그리는 법'
 date: 2026-09-25 07:00:00 +0900
 categories: ["AI 에이전트"]

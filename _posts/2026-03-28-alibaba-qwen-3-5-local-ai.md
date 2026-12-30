@@ -1,4 +1,5 @@
 ---
+published: false
 title: '알리바바 Qwen 3.5 — 9B 파라미터로 노트북에서 GPT-4급 성능, 로컬 AI 시대의 문을 열다'
 date: 2026-03-28 00:00:00
 description: '9B 파라미터로 GPT-4급 성능을 내는 Qwen 3.5가 노트북과 스마트폰에서 여는 로컬 AI 시대의 의미와 활용법을 살펴봅니다.'

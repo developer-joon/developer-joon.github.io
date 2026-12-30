@@ -1,4 +1,5 @@
 ---
+published: false
 title: '2026년 2월 AI 뉴스 총정리 — 펜타곤 vs Anthropic, AI 에이전트 시대 개막'
 date: 2026-03-01 10:00:00
 description: '펜타곤과 Anthropic의 대치, OpenAI 군사 AI 계약 등 2026년 2월 AI 업계 핵심 뉴스를 정리합니다.'

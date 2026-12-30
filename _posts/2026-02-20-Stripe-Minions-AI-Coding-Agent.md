@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Stripe Minions: AI 코딩 에이전트는 어디까지 왔나'
 date: 2026-02-20 00:00:00
 description: '매주 1300개 이상의 PR을 작성하는 Stripe의 AI 코딩 에이전트 Minions로 완전 자율 코딩의 실체와 미래를 살펴봅니다.'

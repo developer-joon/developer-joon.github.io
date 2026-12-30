@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Edge.js — WebAssembly 샌드박스에서 Node.js를 안전하게 돌리는 새로운 런타임'
 date: 2026-03-21 16:00:00
 description: 'WebAssembly 위에서 Node.js를 안전하게 실행하는 Wasmer의 Edge.js. AI와 엣지를 겨냥한 아키텍처를 분석합니다.'

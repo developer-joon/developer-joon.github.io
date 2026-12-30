@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'AI 코딩 에이전트 전쟁 — 2026년 3월 GitHub 트렌딩 분석'
 date: 2026-03-24 00:00:00
 description: '3월 셋째 주 GitHub 트렌딩 분석. superpowers, deepagents 등 에이전트 하네스부터 개발자 경험 도구까지 짚어봅니다.'

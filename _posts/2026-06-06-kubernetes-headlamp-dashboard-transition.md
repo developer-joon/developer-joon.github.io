@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Kubernetes Dashboard에서 Headlamp로 — 운영 UI 전환이 말해주는 것'
 date: 2026-06-06 10:40:00
 categories: ["개발/인프라"]

@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Gemini 3.1 Pro 출시: 구글 AI의 새로운 도약'
 date: 2026-02-20 00:00:00
 description: 'ARC-AGI-2 77.1%로 추론 성능을 두 배 끌어올린 Gemini 3.1 Pro의 출시 플랫폼, 비용 논쟁, 경쟁사 비교를 짚어봅니다.'

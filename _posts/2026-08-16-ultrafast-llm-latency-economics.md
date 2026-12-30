@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'LLM이 14배 빨라지면 서비스도 14배 좋아질까'
 date: 2026-08-16 10:30:00
 categories: ["개발/인프라"]

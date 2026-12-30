@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'NVIDIA LPU 출시 — Groq 기술로 추론 속도 10배, GPU 시대는 끝나는가'
 date: 2026-03-28 01:00:00
 description: 'GTC 2026에서 공개된 Groq 기술 기반 추론 전용 칩. GPU 대비 10배 속도와 8배 전력 효율이 인프라 팀에 주는 의미 분석'

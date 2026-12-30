@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Next.js 16과 에이전틱 미래: MCP로 AI 에이전트와 협업하는 개발 환경'
 date: 2026-03-16 00:00:00
 description: 'MCP를 내장 지원하는 Next.js 16에서 AI 코딩 에이전트가 앱 상태를 파악하고 에러를 진단하는 개발 워크플로우를 소개합니다.'

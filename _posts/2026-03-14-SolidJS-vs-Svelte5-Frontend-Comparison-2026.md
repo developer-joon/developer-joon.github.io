@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'SolidJS vs Svelte 5: 2026 프론트엔드 선택지 완벽 비교'
 date: 2026-03-14 05:00:00
 description: 'SolidJS의 Signals와 Svelte 5의 Runes를 성능, 개발자 경험, 생태계로 비교해 React 대안으로서 장단점을 정리합니다.'

@@ -20,13 +20,11 @@ const routes = [
   { route: '/guides/', file: 'guides/index.html', canonical: `${origin}/guides/`, kind: 'guide' },
   { route: '/guides/ai-agent-operations/', file: 'guides/ai-agent-operations/index.html', canonical: `${origin}/guides/ai-agent-operations/`, kind: 'guide' },
   { route: '/guides/development-infrastructure/', file: 'guides/development-infrastructure/index.html', canonical: `${origin}/guides/development-infrastructure/`, kind: 'guide' },
-  { route: '/guides/security-response/', file: 'guides/security-response/index.html', canonical: `${origin}/guides/security-response/`, kind: 'guide' },
-  { route: '/guides/work-benefits/', file: 'guides/work-benefits/index.html', canonical: `${origin}/guides/work-benefits/`, kind: 'guide' },
   { route: '/guides/revenue-products/', file: 'guides/revenue-products/index.html', canonical: `${origin}/guides/revenue-products/`, kind: 'guide' },
-  { route: '/blog/agentcore-hooks-fail-closed', file: 'blog/agentcore-hooks-fail-closed.html', canonical: `${origin}/blog/agentcore-hooks-fail-closed`, kind: 'post' },
-  { route: '/blog/nginx-http2-active-path-patch-verification', file: 'blog/nginx-http2-active-path-patch-verification.html', canonical: `${origin}/blog/nginx-http2-active-path-patch-verification`, kind: 'post' },
-  { route: '/blog/xen-orchestra-breach-recovery', file: 'blog/xen-orchestra-breach-recovery.html', canonical: `${origin}/blog/xen-orchestra-breach-recovery`, kind: 'post' },
-  { route: '/blog/short-term-parental-leave-guide', file: 'blog/short-term-parental-leave-guide.html', canonical: `${origin}/blog/short-term-parental-leave-guide`, kind: 'post' },
+  { route: '/blog/claude-code-jira-plugin-retrospective', file: 'blog/claude-code-jira-plugin-retrospective.html', canonical: `${origin}/blog/claude-code-jira-plugin-retrospective`, kind: 'post' },
+  { route: '/blog/kubernetes-ipvs-nftables-migration', file: 'blog/kubernetes-ipvs-nftables-migration.html', canonical: `${origin}/blog/kubernetes-ipvs-nftables-migration`, kind: 'post' },
+  { route: '/blog/crypto-trading-experiment-on-hold', file: 'blog/crypto-trading-experiment-on-hold.html', canonical: `${origin}/blog/crypto-trading-experiment-on-hold`, kind: 'post' },
+  { route: '/blog/ai-employees-company', file: 'blog/ai-employees-company.html', canonical: `${origin}/blog/ai-employees-company`, kind: 'post' },
   { route: '/blog/kkorinote-first-app-revenue-experiment', file: 'blog/kkorinote-first-app-revenue-experiment.html', canonical: `${origin}/blog/kkorinote-first-app-revenue-experiment`, kind: 'post' },
 ]
 
@@ -124,7 +122,7 @@ test('accepts the complete fixed SEO artifact matrix and ignores inert decoys', 
   await withFixture(async root => {
     const result = run(root)
     assert.equal(result.status, 0, result.stderr)
-    assert.match(result.stdout, /Verified SEO artifact: 13 routes, 7 JSON-LD documents, 14 graph entities/)
+    assert.match(result.stdout, /Verified SEO artifact: 11 routes, 7 JSON-LD documents, 14 graph entities/)
   }, { decoys: true })
 })
 
@@ -258,7 +256,7 @@ for (const [label, transform, expected] of [
   ['wrong breadcrumb id', (html, entry) => html.replace(`${entry.canonical}#breadcrumb`, `${entry.canonical}#other`), /BreadcrumbList\.@id.*#breadcrumb/i],
 ]) {
   test(`rejects post identity mutation: ${label}`, async () => {
-    const entry = routes[8]
+    const entry = routes[6]
     await rejectsMutation(label, entry.file, html => transform(html, entry), expected)
   })
 }
@@ -272,36 +270,36 @@ for (const [label, relativePath, transform, expected] of [
     .replace(`${aboutUrl}#profile`, `${aboutUrl}#wrong`)
     .replace(`"url":"${aboutUrl}"`, `"url":"${origin}/wrong"`)
     .replace(`"mainEntity":{"@id":"${personId}"}`, `"mainEntity":{"@id":"${origin}/wrong#person"}`), /ProfilePage\.@id|ProfilePage\.url|ProfilePage\.mainEntity/i],
-  ['reported post identity bundle', routes[8].file, html => html
-    .replace(`${routes[8].canonical}#article`, `${routes[8].canonical}#wrong`)
-    .replace(`${routes[8].canonical}#breadcrumb`, `${routes[8].canonical}#wrong`)
+  ['reported post identity bundle', routes[6].file, html => html
+    .replace(`${routes[6].canonical}#article`, `${routes[6].canonical}#wrong`)
+    .replace(`${routes[6].canonical}#breadcrumb`, `${routes[6].canonical}#wrong`)
     .replace('"publisher":{"@type":"Organization"', '"publisher":{"@type":"Person"'), /BlogPosting\.@id|BreadcrumbList\.@id|publisher @type/i],
 ]) {
   test(`rejects ${label} with identity-specific failures`, async () => rejectsMutation(label, relativePath, transform, expected))
 }
 
 test('rejects missing post author identity', async () => rejectsMutation(
-  'missing author', routes[8].file, html => html.replace(/,"author":\{[^}]+\}/, ''),
+  'missing author', routes[6].file, html => html.replace(/,"author":\{[^}]+\}/, ''),
   /author.*object/i,
 ))
 
 test('rejects wrong post author identity', async () => rejectsMutation(
-  'wrong author identity', routes[8].file, html => html.replace(personId, `${aboutUrl}#other`),
+  'wrong author identity', routes[6].file, html => html.replace(personId, `${aboutUrl}#other`),
   /author @id.*https:\/\/www\.breadlab\.ai\/about#person/i,
 ))
 
 test('rejects fabricated dateModified', async () => rejectsMutation(
-  'fabricated modified date', routes[8].file, html => html.replace('"datePublished":', '"dateModified":"2026-11-29T00:00:00+09:00","datePublished":'),
+  'fabricated modified date', routes[6].file, html => html.replace('"datePublished":', '"dateModified":"2026-11-29T00:00:00+09:00","datePublished":'),
   /dateModified must be absent/i,
 ))
 
 test('rejects post JSON-LD canonical mismatch', async () => rejectsMutation(
-  'post canonical mismatch', routes[8].file, html => html.replace(`"url":"${routes[8].canonical}"`, '"url":"https://www.breadlab.ai/blog/wrong"'),
+  'post canonical mismatch', routes[6].file, html => html.replace(`"url":"${routes[6].canonical}"`, '"url":"https://www.breadlab.ai/blog/wrong"'),
   /BlogPosting\.url.*canonical/i,
 ))
 
 test('rejects breadcrumb final-item mismatch', async () => rejectsMutation(
-  'breadcrumb mismatch', routes[8].file, html => html.replace(`"position":3,"item":"${routes[8].canonical}"`, '"position":3,"item":"https://www.breadlab.ai/blog/wrong"'),
+  'breadcrumb mismatch', routes[6].file, html => html.replace(`"position":3,"item":"${routes[6].canonical}"`, '"position":3,"item":"https://www.breadlab.ai/blog/wrong"'),
   /breadcrumb final item.*canonical/i,
 ))
 

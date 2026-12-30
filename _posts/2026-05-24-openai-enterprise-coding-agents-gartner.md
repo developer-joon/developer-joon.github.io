@@ -1,4 +1,5 @@
 ---
+published: false
 title: '엔터프라이즈 코딩 에이전트 경쟁 — OpenAI가 Gartner 리더로 오른 의미'
 date: 2026-05-24 09:00:00
 categories: ["AI 뉴스/시장분석"]

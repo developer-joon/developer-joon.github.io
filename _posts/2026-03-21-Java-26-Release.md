@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Java 26 정식 출시 — AI 통합, HTTP/3, Applet API 제거까지 핵심 변경 사항 총정리'
 date: 2026-03-21 15:00:00
 description: 'AI 추론 최적화, HTTP/3, G1 GC 개선, Applet API 제거 등 Java 26 핵심 JEP 10개를 실무 관점에서 분석합니다.'

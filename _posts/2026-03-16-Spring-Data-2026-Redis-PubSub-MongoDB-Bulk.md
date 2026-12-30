@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Spring Data 2026: Redis Pub/Sub 어노테이션, MongoDB Bulk API의 진화'
 date: 2026-03-16 00:00:00
 description: 'Spring Data 2026.0.0 M2의 Redis Pub/Sub 어노테이션 리스너, MongoDB Bulk Write 등을 정리합니다.'

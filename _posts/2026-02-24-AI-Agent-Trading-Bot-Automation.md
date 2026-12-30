@@ -290,7 +290,6 @@ AI 에이전트 + 트레이딩봇의 조합은 **"잠자는 동안에도 시장�
 - [고급 DCA 전략으로 암호화폐 자동매매 봇 만들기](/blog/advanced-trading-bot-dca-strategy)
 - [트레이딩봇 LIVE 전환기 — PAPER에서 실전까지](/blog/trading-bot-paper-to-live)
 - [DCA + 헤징 백테스트 결과 공개](/blog/dca-hedging-backtest-results)
-- [2026년 2월 암호화폐 시장 폭락 분석](/blog/crypto-market-crash-feb-2026)
 
 ### 참고 자료
 

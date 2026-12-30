@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'AI 답변 옆 광고는 검색 광고와 무엇이 다른가'
 date: 2026-08-16 11:00:00
 categories: ["AI 뉴스/시장분석"]

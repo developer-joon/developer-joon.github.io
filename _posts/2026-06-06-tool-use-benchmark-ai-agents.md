@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'LLM 벤치마크보다 중요한 것 — 에이전트가 도구를 제대로 쓰는가'
 date: 2026-06-06 09:20:00
 categories: ["AI 에이전트"]

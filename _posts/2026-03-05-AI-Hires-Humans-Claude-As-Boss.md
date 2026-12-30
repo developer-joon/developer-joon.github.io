@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'AI가 인간을 고용하는 시대 — Claude가 내 상사라면?'
 date: 2026-03-05 00:00:00
 description: 'AI 에이전트가 사람에게 업무를 위임하는 시대. Claude를 상사처럼 활용한 실제 경험과 AI 에이전트 자동화의 현실을 솔직하게 공유합니다.'

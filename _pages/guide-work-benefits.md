@@ -1,4 +1,5 @@
 ---
+published: false
 title: 일·채용·기업 복지
 description: 일과 채용, 기업 복지 제도의 적용 범위와 신청·운영 절차를 구분해 정리한 가이드입니다.
 permalink: /guides/work-benefits/

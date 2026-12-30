@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'AI 코딩 에이전트의 다음 전장은 IDE가 아니라 CLI와 API다'
 date: 2026-06-06 09:00:00
 categories: ["AI 에이전트"]

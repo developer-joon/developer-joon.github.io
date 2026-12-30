@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Vercel Sandbox Persistence GA — 에이전트 런타임이 상태를 갖기 시작했다'
 date: 2026-05-28 12:30:00
 categories: ["AI 에이전트"]

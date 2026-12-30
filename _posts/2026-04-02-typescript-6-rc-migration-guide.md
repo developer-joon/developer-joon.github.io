@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'TypeScript 6.0 RC 분석: ES5 폐기와 TypeScript 7.0 Go 포트 준비'
 date: 2026-04-02 00:00:00
 description: 'ES5 폐기, strict 기본값, baseUrl 폐기 등 6.0 RC의 주요 변경과 7.0 Go 포트 대비 전환 전략을 안내합니다.'

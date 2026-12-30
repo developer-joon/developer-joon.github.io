@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'OpenAI의 Astral 인수 — Python 생태계 통합 본격화'
 date: 2026-04-02 00:00:00
 description: 'Astral 인수로 Codex 생태계를 강화하는 OpenAI. uv, Ruff, ty 지원 약속과 AI 개발 워크플로의 미래를 살펴봅니다.'

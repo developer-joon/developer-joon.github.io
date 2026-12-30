@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'AI 메모리 기능의 진짜 문제 — 기억하는 것보다 잊는 설계가 어렵다'
 date: 2026-06-06 09:40:00
 categories: ["AI 뉴스/시장분석"]
