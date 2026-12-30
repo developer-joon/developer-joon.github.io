@@ -1,4 +1,5 @@
 ---
+published: false
 title: '패치했는데도 끝나지 않았다: 실제 악용 중인 Drupal `install.php` 취약점의 2단계 대응'
 date: 2026-11-28 07:50:00 +0900
 categories: ["보안"]

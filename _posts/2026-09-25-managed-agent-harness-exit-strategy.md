@@ -1,4 +1,5 @@
 ---
+published: false
 title: '관리형 Agent Harness Exit Strategy: 세션·도구·Artifact 이식성'
 date: 2026-09-25 10:20:00 +0900
 categories: ["AI 에이전트"]

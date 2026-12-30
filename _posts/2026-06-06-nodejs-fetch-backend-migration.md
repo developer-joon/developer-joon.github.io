@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Node.js 백엔드에서 Axios를 걷어내도 될까 — Fetch 내장 시대의 마이그레이션 기준'
 date: 2026-06-06 10:20:00
 categories: ["백엔드 개발"]

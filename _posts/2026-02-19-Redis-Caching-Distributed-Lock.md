@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Redis 실전 활용 전략: 캐싱 설계부터 분산 락까지 완전 로드맵과 운영 체크리스트'
 date: 2026-02-19 00:00:00
 description: 'Cache-Aside 캐시 전략, TTL 설계, 캐시 스탬피드 방지, Redisson 분산 락까지 실전 예제로 다룹니다.'

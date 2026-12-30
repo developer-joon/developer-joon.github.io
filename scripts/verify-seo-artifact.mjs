@@ -20,13 +20,11 @@ const ROUTES = [
   { route: '/guides/', file: 'guides/index.html', canonical: `${ORIGIN}/guides/`, kind: 'guide', types: [] },
   { route: '/guides/ai-agent-operations/', file: 'guides/ai-agent-operations/index.html', canonical: `${ORIGIN}/guides/ai-agent-operations/`, kind: 'guide', types: [] },
   { route: '/guides/development-infrastructure/', file: 'guides/development-infrastructure/index.html', canonical: `${ORIGIN}/guides/development-infrastructure/`, kind: 'guide', types: [] },
-  { route: '/guides/security-response/', file: 'guides/security-response/index.html', canonical: `${ORIGIN}/guides/security-response/`, kind: 'guide', types: [] },
-  { route: '/guides/work-benefits/', file: 'guides/work-benefits/index.html', canonical: `${ORIGIN}/guides/work-benefits/`, kind: 'guide', types: [] },
   { route: '/guides/revenue-products/', file: 'guides/revenue-products/index.html', canonical: `${ORIGIN}/guides/revenue-products/`, kind: 'guide', types: [] },
-  { route: '/blog/agentcore-hooks-fail-closed', file: 'blog/agentcore-hooks-fail-closed.html', canonical: `${ORIGIN}/blog/agentcore-hooks-fail-closed`, kind: 'post', types: ['BlogPosting', 'BreadcrumbList'] },
-  { route: '/blog/nginx-http2-active-path-patch-verification', file: 'blog/nginx-http2-active-path-patch-verification.html', canonical: `${ORIGIN}/blog/nginx-http2-active-path-patch-verification`, kind: 'post', types: ['BlogPosting', 'BreadcrumbList'] },
-  { route: '/blog/xen-orchestra-breach-recovery', file: 'blog/xen-orchestra-breach-recovery.html', canonical: `${ORIGIN}/blog/xen-orchestra-breach-recovery`, kind: 'post', types: ['BlogPosting', 'BreadcrumbList'] },
-  { route: '/blog/short-term-parental-leave-guide', file: 'blog/short-term-parental-leave-guide.html', canonical: `${ORIGIN}/blog/short-term-parental-leave-guide`, kind: 'post', types: ['BlogPosting', 'BreadcrumbList'] },
+  { route: '/blog/claude-code-jira-plugin-retrospective', file: 'blog/claude-code-jira-plugin-retrospective.html', canonical: `${ORIGIN}/blog/claude-code-jira-plugin-retrospective`, kind: 'post', types: ['BlogPosting', 'BreadcrumbList'] },
+  { route: '/blog/kubernetes-ipvs-nftables-migration', file: 'blog/kubernetes-ipvs-nftables-migration.html', canonical: `${ORIGIN}/blog/kubernetes-ipvs-nftables-migration`, kind: 'post', types: ['BlogPosting', 'BreadcrumbList'] },
+  { route: '/blog/crypto-trading-experiment-on-hold', file: 'blog/crypto-trading-experiment-on-hold.html', canonical: `${ORIGIN}/blog/crypto-trading-experiment-on-hold`, kind: 'post', types: ['BlogPosting', 'BreadcrumbList'] },
+  { route: '/blog/ai-employees-company', file: 'blog/ai-employees-company.html', canonical: `${ORIGIN}/blog/ai-employees-company`, kind: 'post', types: ['BlogPosting', 'BreadcrumbList'] },
   { route: '/blog/kkorinote-first-app-revenue-experiment', file: 'blog/kkorinote-first-app-revenue-experiment.html', canonical: `${ORIGIN}/blog/kkorinote-first-app-revenue-experiment`, kind: 'post', types: ['BlogPosting', 'BreadcrumbList'] },
 ]
 

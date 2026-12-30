@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Zuckerberg의 AI CEO 에이전트 — 빅테크의 AI 자동화 최전선'
 date: 2026-03-24 00:00:00
 description: 'Zuckerberg가 CEO 업무를 보조하는 AI 에이전트를 개발 중이다. 조직 계층을 건너뛰는 실험과 중간관리자의 미래를 짚는다.'

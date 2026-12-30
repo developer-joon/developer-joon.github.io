@@ -1,4 +1,5 @@
 ---
+published: false
 title: '에이전트 Prompt Caching 비용 최적화: Prefix·TTL·Invalidation'
 date: 2026-09-25 08:10:00 +0900
 categories: ["AI 에이전트"]

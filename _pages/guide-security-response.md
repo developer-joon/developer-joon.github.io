@@ -1,4 +1,5 @@
 ---
+published: false
 title: 보안 대응과 검증
 description: 보안 사고의 노출 차단, 증거 보존, 영향 조사와 신뢰 가능한 복구 기준을 정리한 가이드입니다.
 permalink: /guides/security-response/

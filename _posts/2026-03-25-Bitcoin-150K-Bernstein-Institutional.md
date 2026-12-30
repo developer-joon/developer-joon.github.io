@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Bernstein, 비트코인 바닥 선언 — 연말 $150,000 목표 유지'
 date: 2026-03-25 17:00:00
 description: '월스트리트 브로커 Bernstein이 비트코인 바닥을 선언하고 연말 $150,000 목표를 재확인했다. 핵심 근거는 기관 투자 전환이다.'

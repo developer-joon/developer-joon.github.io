@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Gemini 3.1 Pro 심층 분석: 16개 벤치마크 중 13개 1위 달성한 Google의 AI 역습'
 date: 2026-04-02 01:00:00
 description: 'ARC-AGI-2 77.1%를 달성한 Gemini 3.1 Pro의 벤치마크, 가격, 멀티모달 능력을 GPT-5.2와 비교 분석합니다.'

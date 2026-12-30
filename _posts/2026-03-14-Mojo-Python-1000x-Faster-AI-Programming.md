@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Mojo로 Python 코드 1000배 빠르게 만들기: AI 시대의 고성능 언어'
 date: 2026-03-14 01:00:00
 description: 'Python 문법 그대로 GPU 네이티브 성능을 내는 Mojo 언어로 AI/ML 코드 성능을 끌어올리는 방법과 사례를 소개합니다.'

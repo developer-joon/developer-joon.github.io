@@ -1,4 +1,5 @@
 ---
+published: false
 title: '관리형 Agent Harness의 기본값이 바뀌면: AgentCore hook으로 fail-closed 회귀 테스트'
 date: 2026-11-28 07:35:00 +0900
 categories: ["AI"]

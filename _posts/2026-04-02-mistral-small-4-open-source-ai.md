@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Mistral Small 4 — 119B 파라미터 MoE, 4개 모델 통합한 오픈소스 AI'
 date: 2026-04-02 00:00:00
 description: '119B MoE로 추론, 멀티모달, 코딩을 통합한 Apache 2.0 오픈소스 Mistral Small 4의 속도와 처리량을 분석합니다.'

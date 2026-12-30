@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Kubernetes Service ExternalIPs 폐기 — 오래된 편의 기능이 보안 리스크가 된 이유'
 date: 2026-05-24 12:00:00
 categories: ["개발/인프라"]

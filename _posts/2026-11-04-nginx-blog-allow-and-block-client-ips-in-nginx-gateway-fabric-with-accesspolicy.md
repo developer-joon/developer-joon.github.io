@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'NGINX Gateway Fabric AccessPolicy 실전: Gateway 전체 차단과 Route별 허용을 분리한다'
 date: 2026-11-04 09:00:09 +0900
 categories: ["개발/도구"]

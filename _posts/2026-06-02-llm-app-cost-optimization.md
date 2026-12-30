@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'LLM 앱 비용을 줄이는 7가지 방법 — 캐싱, 라우팅, 컨텍스트 절약'
 date: 2026-06-02 19:10:00
 categories: ["개발/인프라"]

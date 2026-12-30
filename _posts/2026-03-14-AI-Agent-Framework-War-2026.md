@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'AI 에이전트 프레임워크 전쟁 2026: Superpowers, LangChain, CrewAI 완벽 비교'
 date: 2026-03-14 03:00:00
 description: 'Superpowers, LangChain, CrewAI, AutoGen의 아키텍처와 커뮤니티를 비교하고 프로젝트별 선택 가이드를 제공합니다.'

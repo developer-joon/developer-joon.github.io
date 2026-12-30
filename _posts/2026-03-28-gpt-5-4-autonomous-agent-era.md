@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'GPT-5.4 출시 — 자율 에이전트 시대를 여는 OpenAI의 최신 모델'
 date: 2026-03-28 00:00:00
 description: '100만 토큰 컨텍스트, 컴퓨터 제어, OSWorld-V 인간 초과 성능까지. 개발자가 알아야 할 GPT-5.4의 핵심 변화 분석'

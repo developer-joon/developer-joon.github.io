@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'LLM API 실전 활용: RAG 파이프라인으로 나만의 AI 서비스 만들기와 운영 전략'
 date: 2026-02-19 00:00:00
 description: 'RAG 설계, ChromaDB·Pinecone 연동, 임베딩·청킹 전략, LangChain 파이프라인까지 LLM 서비스 운영 실전 가이드입니다.'

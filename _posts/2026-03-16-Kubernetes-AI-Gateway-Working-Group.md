@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Kubernetes AI Gateway: AI 워크로드 네트워킹의 새 표준'
 date: 2026-03-16 00:00:00
 description: 'AI Gateway WG가 발족했습니다. 토큰 기반 rate limiting, 프롬프트 가드레일, 시맨틱 라우팅 표준화를 정리합니다.'

@@ -1,4 +1,5 @@
 ---
+published: false
 title: '코딩 에이전트 운영 통제: Sandbox·권한·OTel·Proof of Presence'
 date: 2026-09-25 09:00:00 +0900
 categories: ["AI 에이전트"]

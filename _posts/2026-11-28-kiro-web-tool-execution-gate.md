@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'AI 코딩 에이전트가 문서 속 도구 호출을 실행했다: Kiro Web에서 배우는 실행 게이트'
 date: 2026-11-28 08:25:00 +0900
 categories: ["보안"]

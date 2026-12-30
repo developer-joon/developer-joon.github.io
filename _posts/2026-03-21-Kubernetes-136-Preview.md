@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Kubernetes 1.36 프리뷰 — Ingress 은퇴, Gateway API 시대의 개막'
 date: 2026-03-21 13:00:00
 description: '2026년 4월 22일 출시 예정. Ingress-Nginx 은퇴, User Namespaces 강화, DRA 업데이트를 미리 살펴봅니다.'

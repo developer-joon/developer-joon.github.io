@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'HTMX + Astro로 Zero-JS 인터랙티브 웹사이트 만들기'
 date: 2026-03-14 03:00:00
 description: 'HTMX와 Astro 조합으로 JavaScript 번들 없이 서버 렌더링 HTML만으로 인터랙티브 웹을 만드는 방법을 실전 예시로 소개합니다.'

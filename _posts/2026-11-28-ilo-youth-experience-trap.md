@@ -1,4 +1,5 @@
 ---
+published: false
 title: '신입인데 경력부터 묻는 공고를 바꾸는 법: ILO의 ‘경험 함정’ 해법'
 date: 2026-11-28 10:55:00 +0900
 categories: ["채용"]

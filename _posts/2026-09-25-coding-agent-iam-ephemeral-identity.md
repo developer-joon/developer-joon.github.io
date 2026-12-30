@@ -1,4 +1,5 @@
 ---
+published: false
 title: '코딩 에이전트 IAM: 사람 계정 대신 작업별 임시 자격 증명'
 date: 2026-09-25 10:40:00 +0900
 categories: ["AI 보안"]

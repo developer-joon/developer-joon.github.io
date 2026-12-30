@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Docker Hardened Images — 컨테이너 보안의 출발점은 베이스 이미지다'
 date: 2026-06-06 10:00:00
 categories: ["개발/인프라"]

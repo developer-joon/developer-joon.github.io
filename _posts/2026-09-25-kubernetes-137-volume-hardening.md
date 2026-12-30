@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Kubernetes 1.37 Volume Hardening: noexec·nosuid·nodev와 emptyDir 권한을 안전하게 도입하는 법'
 date: 2026-09-25 08:30:00 +0900
 categories: ["개발/인프라"]

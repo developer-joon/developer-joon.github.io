@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Kubernetes 1.37 WAS: AI·GPU 워크로드를 그룹으로 스케줄링하기'
 date: 2026-09-25 08:50:00 +0900
 categories: ["개발/인프라"]

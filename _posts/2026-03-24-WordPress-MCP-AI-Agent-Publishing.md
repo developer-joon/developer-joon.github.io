@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'WordPress × MCP — AI 에이전트가 블로그를 쓰는 시대'
 date: 2026-03-24 00:00:00
 description: 'WordPress.com이 MCP를 통합해 AI 에이전트가 블로그 포스트 작성부터 발행, SEO 최적화까지 자동화하는 시대를 살펴봅니다.'

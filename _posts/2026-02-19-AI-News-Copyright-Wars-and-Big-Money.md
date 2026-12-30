@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'AI 저작권 전쟁 본격화: Netflix vs ByteDance, Google Lyria 3, Meta의 6,500만 달러 로비까지'
 date: 2026-02-19 00:00:00
 description: 'Netflix의 ByteDance 소송 예고, Google Lyria 3, Meta 로비 등 2026년 2월 셋째 주 AI 이슈를 정리합니다.'

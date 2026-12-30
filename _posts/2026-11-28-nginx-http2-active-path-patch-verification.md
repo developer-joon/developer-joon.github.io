@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'NGINX HTTP/2 긴급 패치: 버전만 보지 말고 실제 활성 경로까지 확인하라'
 date: 2026-11-28 07:55:00 +0900
 categories: ["보안"]

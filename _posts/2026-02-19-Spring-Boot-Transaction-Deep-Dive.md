@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Spring Boot 트랜잭션 관리 완벽 이해: @Transactional의 함정과 해결'
 date: 2026-02-19 00:00:00
 description: '@Transactional의 동작 원리와 프록시 기반 AOP의 한계, 전파 옵션, 롤백 규칙, 분산 트랜잭션까지 예제로 정리합니다.'

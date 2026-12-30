@@ -1,4 +1,5 @@
 ---
+published: false
 title: '이벤트 드리븐 아키텍처와 CQRS 패턴 실전 적용'
 date: 2026-02-19 00:00:00
 description: '이벤트 소싱, Kafka와 RabbitMQ 비교, Saga 패턴, 최종 일관성까지 EDA와 CQRS를 코드 예시와 함께 정리했습니다.'

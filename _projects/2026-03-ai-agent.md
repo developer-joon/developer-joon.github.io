@@ -130,7 +130,4 @@ featured_image: '/images/project-ai-agent/cover.jpg'
 ## 📝 관련 포스트
 
 - [OpenClaw로 나만의 AI 에이전트 만들기](/blog/openclaw-ai-agent-setup-guide)
-- [MCP 시리즈 1편: 개념과 원리](/blog/mcp-what-is-model-context-protocol)
-- [MCP 시리즈 2편: 서버 구축](/blog/mcp-build-server-python-typescript)
-- [MCP 시리즈 3편: 실전 연동](/blog/mcp-integration-claude-vscode-deploy)
 - [실전 트레이딩 봇 고도화](/blog/advanced-trading-bot-dca-strategy)

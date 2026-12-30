@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'MCP 서버를 허용했는데 왜 보이지 않는가 — Shadow MCP 트래픽 보안'
 date: 2026-08-16 09:30:00
 categories: ["AI 에이전트"]

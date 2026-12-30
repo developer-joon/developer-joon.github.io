@@ -1,4 +1,5 @@
 ---
+published: false
 title: '11분 무인 Kubernetes 업그레이드보다 중요한 concurrency: 1'
 date: 2026-08-16 10:00:00
 categories: ["개발/인프라"]

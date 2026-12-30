@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'MCP 9700만 설치 돌파 — AI 에이전트 인프라 표준화의 전환점'
 date: 2026-04-02 00:00:00
 description: '16개월 만에 9700만 설치를 넘기고 OpenAI, Google이 채택한 MCP의 성장 배경과 보안 과제를 분석합니다.'

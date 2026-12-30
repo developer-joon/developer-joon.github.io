@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Zig: C/C++를 대체할 차세대 시스템 언어'
 date: 2026-03-14 00:00:00
 description: 'Bun, Lightpanda, TigerBeetle 등 실전 사례로 Zig의 특징과 철학, C/C++ 개발자들이 주목하는 이유를 살펴봅니다.'

@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Cloudflare Claude Managed Agents — 에이전트 실행 환경의 승부처는 샌드박스다'
 date: 2026-05-24 13:00:00
 categories: ["AI 에이전트"]

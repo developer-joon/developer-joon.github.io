@@ -1,4 +1,5 @@
 ---
+published: false
 title: 'Kubernetes는 왜 YAML을 버리지 않고 KYAML을 만들었나'
 date: 2026-08-16 09:00:00
 categories: ["개발/인프라"]
